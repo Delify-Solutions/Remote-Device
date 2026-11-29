@@ -587,7 +587,290 @@ def accounts():
     }
 
 
+class RuleGame:
+    """iPhone giả cho «luật luôn bật»: game đòi cập nhật → App Store (Có gì mới · Cập nhật) → đang tải → «Mở» → màn hình bắt đầu.
+    Mỗi nút là MỘT dòng chữ riêng (như máy thật). `dl_reads`: số lần nhìn màn «đang tải» trước khi tải xong (None = không bao giờ xong)."""
+
+    SCREENS = {"update": ["Update Available", "A new version is available. Download and update the game now.", "Update"],
+               "store": ["eFootball", "Có gì mới", "Phiên bản 5.2", "Cập nhật"],
+               "dl": ["eFootball", "Có gì mới", "Phiên bản 5.2"],
+               "done": ["eFootball", "Có gì mới", "Phiên bản 5.2", "Mở"],
+               "title": ["Konami Digital Entertainment", "Tap to Start"],
+               "menu_update": ["Update Available", "A new version is available.", "Update", "Shop", "eFootball Points"],
+               "done_shop": ["eFootball", "Có gì mới", "Mở", "Shop"],
+               "stuck": ["Upgrade", "Bạn có muốn nâng cấp?"]}
+    FLOW = {("update", "update"): "store", ("store", "capnhat"): "dl", ("done", "mo"): "title"}
+
+    def __init__(self, screen="update", dl_reads=2, done="done"):
+        self.screen, self.dl_reads, self.taps, self.lock, self.done = screen, dl_reads, [], threading.Lock(), done
+        self.pointer, self.ble = None, True
+
+    def lines(self):
+        if self.screen == "dl" and self.dl_reads is not None:
+            self.dl_reads -= 1
+            if self.dl_reads < 0:
+                self.screen = self.done
+        return self.SCREENS[self.screen]
+
+
+class RuleNav:
+    def __init__(self, game, rules=None, extra_read=""):
+        g = self.g = game
+        self.rules = stepexec.compile_rules(rules) if rules else None
+        self.notes = []
+        self.rule_log = self.notes.append
+
+        class H:
+            def send(_s, cmd, wait=0.5):
+                if cmd == "click" and g.pointer:
+                    lab = norm_text(g.pointer[2]).replace(" ", "")
+                    g.taps.append(lab)
+                    g.screen = g.FLOW.get((g.screen, lab), g.screen)
+                return "OK " + cmd.split()[0]
+
+            def wait_connected(_s, timeout=15.0):
+                return True
+
+        class E:
+            def screenshot(_s):
+                return np.zeros((80, 45, 3), dtype=np.uint8)
+
+            def text_lines(_s, img=None):
+                return [{"text": t, "x": 20, "y": 10 + 10 * i, "w": 20, "h": 6} for i, t in enumerate(g.lines())]
+
+            def read_text(_s, img=None, **kw):              # (extra_read: chữ chỉ bộ đọc đầy đủ thấy — vd tesseract, không có trong dòng của Vision)
+                return " ".join(g.lines()) + ((" " + extra_read) if extra_read else "")
+
+            def find_text(_s, needle, img=None, **kw):       # như máy thật: dòng trọn chữ trước, không có thì dòng «có chứa»
+                n = norm_text(needle).replace(" ", "")
+                ls = _s.text_lines()
+                hit = next((l for l in ls if norm_text(l["text"]).replace(" ", "") == n), None) or \
+                    next((l for l in ls if n and n in norm_text(l["text"]).replace(" ", "")), None)
+                return (hit["x"], hit["y"]) if hit else None
+        self.h, self.e = H(), E()
+
+    def tap_at(self, x, y, click=True, verify=None, **kw):
+        line = next((l for l in self.e.text_lines() if (l["x"], l["y"]) == (x, y)), None)
+        self.g.pointer = (x, y, line["text"] if line else "")
+        if click:
+            self.h.send("click")
+        return True
+
+
+EF_RULES = [{"text": "Update Available", "tap": "Update"},
+            {"text": "Có gì mới", "tap": "Cập nhật", "then": "Mở", "then_max": 30},
+            {"text": "Upgrade"}, {"text": "Download"}]
+TITLE = [{"type": "wait_text", "text": "Tap to Start", "timeout": 0.3}]
+
+
+def rules_tests():
+    print("== Luật luôn bật của kịch bản (thấy Update / Upgrade / Download thì bấm) ==")
+    import engine, screencheck, store
+    real_settle = stepexec.LOOK_SETTLE
+    stepexec.LOOK_SETTLE = 0
+    try:
+        # (1) cả chuỗi cập nhật: game → App Store → tải xong → «Mở» → kịch bản chạy tiếp
+        g = RuleGame()
+        nav = RuleNav(g, store.norm_rules(EF_RULES))
+        okk, why, idx, touched = stepexec.run_steps(nav, TITLE, {})
+        ok(okk is True and g.screen == "title" and g.taps == ["update", "capnhat", "mo"] and touched is True
+           and len(nav.notes) == 3 and "Update Available" in nav.notes[0] and nav.notes[0].endswith("làm lại bước")
+           and "đang chờ nút cuối (tối đa 30s)" in nav.notes[1] and "chờ «Mở» rồi bấm" in nav.notes[2] and nav.notes[2].endswith("làm lại bước"),
+           "luật luôn bật: bước không làm được (chờ màn hình bắt đầu) → «Update Available» bấm «Update» → App Store bấm «Cập nhật», chờ tải xong "
+           "rồi bấm «Mở» (KHÔNG bấm nhầm dòng «Có gì mới» lúc chờ — so trọn dòng) → làm lại bước, qua; nhật ký ghi mỗi lần làm + lúc bắt đầu chờ lâu",
+           (okk, why, g.taps, nav.notes))
+        # (2) không có luật → bước hỏng như cũ, không bấm gì
+        g2 = RuleGame()
+        okk2, why2, _, t2 = stepexec.run_steps(RuleNav(g2), TITLE, {})
+        ok(okk2 is False and g2.taps == [] and t2 is False and "Tap to Start" in why2, "không có luật → bước hỏng như cũ, không tự bấm gì", (okk2, g2.taps))
+        # (3) tối đa RULE_MAX lần mỗi bước (luật bấm mà màn hình không đổi → thôi, báo hỏng)
+        g3 = RuleGame(screen="stuck")
+        okk3, why3, _, _ = stepexec.run_steps(RuleNav(g3, store.norm_rules(EF_RULES)), TITLE, {})
+        ok(okk3 is False and g3.taps == ["upgrade"] * stepexec.RULE_MAX and stepexec.RULE_MAX == 4,
+           "luật bấm mà màn hình không đổi → tối đa 4 lần mỗi bước rồi báo hỏng (không bấm mãi)", g3.taps)
+        # (4) tải mãi không xong → chờ tối đa then_max rồi thôi; bước báo hỏng; không bấm «Có gì mới»
+        g4 = RuleGame(screen="store", dl_reads=None)
+        nav4 = RuleNav(g4, [{"text": "Có gì mới", "tap": "Cập nhật", "then": "Mở", "then_max": 1}])
+        t0 = time.time()
+        okk4, _, _, _ = stepexec.run_steps(nav4, TITLE, {})
+        ok(okk4 is False and g4.taps == ["capnhat"] and "chưa thấy nút cuối" in " ".join(nav4.notes) and time.time() - t0 < 20,
+           "luật có «rồi chờ»: nút cuối không hiện trong then_max giây → thôi chờ, ghi rõ; không bấm nhầm chữ khác", (g4.taps, nav4.notes))
+        # (5) đang ở bước MUA (nav.buying) → luật không làm gì
+        g5 = RuleGame()
+        nav5 = RuleNav(g5, store.norm_rules(EF_RULES))
+        nav5.buying = True
+        ok(stepexec.apply_rules(nav5) == (False, "") and g5.taps == [], "đang ở bước MUA (tiền thật) → luật luôn bật không bấm gì", g5.taps)
+        # (6) màn hình khác ảnh mẫu → luật thử TRƯỚC khi hỏi AI / tạm dừng
+        real_sc = (screencheck.wants_check, screencheck.score, screencheck.describe)
+        g6 = RuleGame()
+        nav6 = RuleNav(g6, store.norm_rules(EF_RULES))
+        helped = []
+        nav6.screen_helper = lambda st, why, img: (helped.append(why), (False, why))[1]
+        real_wait = stepexec.SCREEN_WAIT
+        try:
+            screencheck.wants_check = lambda st: True
+            cur = [g6]                                       # game đang được kiểm (so ảnh mẫu giả: «khớp» = đang ở màn hình bắt đầu)
+            screencheck.score = lambda ref, shot, lines: {"ok": cur[0].screen == "title"}
+            screencheck.describe = lambda sc: "khác ảnh mẫu"
+            stepexec.SCREEN_WAIT = 0
+            seen6, why6 = stepexec.screen_gate(nav6, {"type": "tap_text", "text": "Tap to Start", "screen": {"x": 1}})
+            helped_first = len(helped)
+            g6b = RuleGame(screen="stuck")
+            cur[0] = g6b
+            nav6b = RuleNav(g6b, [{"text": "Bạn có muốn", "tap": "Không có nút này"}])
+            nav6b.screen_helper = nav6.screen_helper
+            seen6b, _ = stepexec.screen_gate(nav6b, {"type": "tap_text", "text": "Tap to Start", "screen": {"x": 1}})
+        finally:
+            screencheck.wants_check, screencheck.score, screencheck.describe = real_sc
+            stepexec.SCREEN_WAIT = real_wait
+        ok(seen6 is True and g6.taps == ["update", "capnhat", "mo"] and helped_first == 0 and seen6b is False and len(helped) == 1 and g6b.taps == [],
+           "màn hình khác ảnh mẫu: luật luôn bật thử TRƯỚC (cứu được thì không hỏi AI / không tạm dừng máy); không luật nào khớp (thấy chữ "
+           "mà không thấy nút) → mới giao cho bộ xử lý màn hình lạ như cũ", (g6.taps, helped))
+        # (7a) kịch bản thường: ngân sách 4 lần là cho CẢ bước (kiểm màn hình + làm lại), đặt lại ở mỗi bước — bước trước dùng hết không ảnh hưởng
+        g7a = RuleGame(screen="stuck")
+        nav7a = RuleNav(g7a, store.norm_rules(EF_RULES))
+        nav7a.rules_used = stepexec.RULE_MAX                 # «bước trước» đã dùng hết
+        ref_step = {"type": "wait_text", "text": "Tap to Start", "timeout": 0.2, "screen": {"x": 1}, "optional": True}   # (bỏ qua nếu lỗi → bước sau vẫn chạy)
+        real_sc7 = (screencheck.wants_check, screencheck.score, screencheck.describe)
+        real_wait7 = stepexec.SCREEN_WAIT
+        try:
+            screencheck.wants_check = lambda st: bool(st.get("screen"))
+            screencheck.score = lambda ref, shot, lines: {"ok": False}
+            screencheck.describe = lambda sc: "khác ảnh mẫu"
+            stepexec.SCREEN_WAIT = 0
+            engine.run_flow(nav7a, [ref_step, ref_step], log=lambda m: None, stop_on_fail=False)
+        finally:
+            screencheck.wants_check, screencheck.score, screencheck.describe = real_sc7
+            stepexec.SCREEN_WAIT = real_wait7
+        ok(g7a.taps == ["upgrade"] * (2 * stepexec.RULE_MAX),
+           "kịch bản thường: mỗi bước tối đa 4 lần luật cho CẢ bước (kiểm ảnh mẫu + làm lại), ngân sách đặt lại TRƯỚC khi kiểm màn hình của mỗi "
+           "bước (bước trước dùng hết không làm bước sau mất luật)", g7a.taps)
+        # (7) kịch bản thường (engine.run_flow) cũng áp luật, ghi nhật ký
+        g7, logs = RuleGame(), []
+        nav7 = RuleNav(g7, store.norm_rules(EF_RULES))
+        res7 = engine.run_flow(nav7, TITLE, log=logs.append)
+        ok(res7 and res7[-1]["ok"] is True and g7.taps == ["update", "capnhat", "mo"] and sum("↺ luật" in l for l in logs) == 2
+           and sum(n.endswith("làm lại bước") for n in nav7.notes) == 2,
+           "kịch bản thường (1 lần / lặp) cũng áp luật luôn bật: làm luật rồi làm lại bước; nhật ký CỦA MÁY ghi «luật …» (không chỉ in ra màn hình)",
+           (res7, logs, nav7.notes))
+        # (8) kịch bản NHẬN ĐƠN: luật không bật sẵn (nav.order_rules) — mọi giai đoạn của đơn không tự bấm gì
+        g8 = RuleGame()
+        nav8 = RuleNav(g8)
+        nav8.order_rules = stepexec.compile_rules(store.norm_rules(EF_RULES))
+        jf = jobflow.JobFlow.__new__(jobflow.JobFlow)
+        jf.nav, jf.abort, jf.steps = nav8, None, {"after": TITLE, "nav": TITLE, "otp": TITLE, "finish": TITLE}
+        jf._say = lambda *a, **k: None
+        phases = [jf._phase(p, {})[0] for p in ("nav", "otp", "after", "finish")]
+        ok(phases == [False] * 4 and g8.taps == [] and nav8.rules is None,
+           "kịch bản nhận đơn: các giai đoạn trên tài khoản của khách (vào gói, OTP, sau khi mua, đăng xuất) KHÔNG áp luật — tool chỉ làm đúng bước "
+           "đã soạn", (phases, g8.taps))
+        # (9) kiểm game trước khi nhận đơn: áp luật (lần mở game đầu mỗi vòng — nơi hộp cập nhật hay hiện); xong thì tắt lại
+        g9 = RuleGame()
+        nav9 = RuleNav(g9)
+        nav9.order_rules = nav8.order_rules
+        pool_rules = [{"when": "login_success", "value": "Shop"}, {"when": "logged_out", "value": "Tap to Start"}]
+        st9 = jobflow.session_probe(nav9, {"login": TITLE}, pool_rules, 0.2)
+        ok(g9.taps == ["update", "capnhat", "mo"] and g9.screen == "title" and nav9.rules is None and st9 == "out",
+           "kiểm game trước khi nhận đơn: game đòi cập nhật → luật làm trọn chuỗi cập nhật (chưa có đơn, chưa đụng tài khoản của ai); xong thì tắt "
+           "luật lại", (g9.taps, nav9.rules))
+        # (10) đoạn mở game của «Đăng nhập»: luật bật (stepexec.rules_on), TẮT ngay ở bước gõ tài khoản (JobFlow tắt trong before_step)
+        g10 = RuleGame()
+        nav10 = RuleNav(g10)
+        nav10.order_rules = nav8.order_rules
+        two = TITLE + [{"type": "wait_text", "text": "Update Available", "timeout": 0.2}]
+
+        def gate10(i, st):
+            if i == 1:
+                nav10.rules = None                       # như JobFlow: tới bước gõ tài khoản → tắt luật
+                g10.screen = "update"                     # hộp cập nhật hiện lại đúng lúc này
+        with stepexec.rules_on(nav10):
+            on_rules = nav10.rules is nav10.order_rules
+            ok10, _, idx10, _ = stepexec.run_steps(nav10, two + [{"type": "wait_text", "text": "Tap to Start", "timeout": 0.2}], {}, on_step=gate10)
+        jsrc = open(os.path.join(APP, "jobflow.py"), encoding="utf-8").read()
+        ok(on_rules and g10.taps == ["update", "capnhat", "mo"] and ok10 is False and idx10 == 2 and nav10.rules is None
+           and "with stepexec.rules_on(self.nav, guard=" in jsrc and "with stepexec.rules_on(nav, guard=guard) if allow_rules" in jsrc,
+           "«Đăng nhập» của đơn: đoạn mở game áp luật; từ bước gõ tài khoản trở đi tắt (hộp cập nhật hiện lại lúc đó → không bấm, bước hỏng như cũ); "
+           "ra khỏi giai đoạn thì trả về «không luật»", (g10.taps, ok10, idx10))
+        # (9b) kiểm game mà màn hình đang ở tài khoản ĐÃ đăng nhập (luật «đăng nhập thành công» của pool khớp) → luật không bấm gì;
+        #      máy mang trạng thái chờ kiểm tra → luật tắt hẳn
+        g9b = RuleGame(screen="menu_update")
+        nav9b = RuleNav(g9b)
+        nav9b.order_rules = nav8.order_rules
+        st9b = jobflow.session_probe(nav9b, {"login": TITLE}, pool_rules, 0.2)
+        g9c = RuleGame()
+        nav9c = RuleNav(g9c)
+        nav9c.order_rules = nav8.order_rules
+        st9c = jobflow.session_probe(nav9c, {"login": TITLE}, pool_rules, 0.2, allow_rules=False)
+        g9d = RuleGame()
+        nav9d = RuleNav(g9d)
+        nav9d.order_rules = nav8.order_rules
+        st9d = jobflow.session_probe(nav9d, {"login": TITLE}, pool_rules, 0.2)
+        ok(g9b.taps == [] and st9b == "in" and g9c.taps == [] and st9c == "unknown" and g9d.taps == ["update", "capnhat", "mo"] and st9d == "out"
+           and getattr(nav9b, "rules_guard", None) is None and nav9b.rules is None,
+           "kiểm game trước khi nhận đơn: màn hình đang ở tài khoản ĐÃ đăng nhập (sau đơn / đăng xuất hỏng) → luật KHÔNG bấm gì dù có hộp cập nhật; "
+           "máy mang trạng thái chờ kiểm tra → luật tắt hẳn; màn hình chưa đăng nhập → luật làm trọn chuỗi cập nhật rồi nhận ra «chưa đăng nhập»",
+           (g9b.taps, st9b, g9c.taps, st9c, g9d.taps, st9d))
+        # (9e) rào chắn ở MỌI cú bấm: trong lúc chờ nút cuối, game vào một tài khoản → thôi chờ, KHÔNG bấm tiếp; rào chắn đọc đủ chữ (read_text);
+        #      pool không có luật «đăng nhập thành công» → không cho bấm
+        guard = jobflow.login_guard(pool_rules)
+        g9f = RuleGame(screen="store", done="done_shop")
+        nav9f = RuleNav(g9f)
+        nav9f.order_rules = stepexec.compile_rules([{"text": "Có gì mới", "tap": "Cập nhật", "then": "Mở", "then_max": 30}])
+        with stepexec.rules_on(nav9f, guard=guard):
+            f9 = stepexec.apply_rules(nav9f)
+        g9g = RuleGame()
+        nav9g = RuleNav(g9g, extra_read="Shop")
+        nav9g.order_rules = nav8.order_rules
+        with stepexec.rules_on(nav9g, guard=guard):
+            f9g = stepexec.apply_rules(nav9g)
+        g9h = RuleGame()
+        nav9h = RuleNav(g9h)
+        nav9h.order_rules = nav8.order_rules
+        st9h = jobflow.session_probe(nav9h, {"login": TITLE}, [{"when": "logged_out", "value": "Tap to Start"}, {"when": "login_success", "value": "|"}], 0.2)
+        ok(f9[0] is True and "thôi chờ: màn hình đã vào một tài khoản" in f9[1] and g9f.taps == ["capnhat"]
+           and f9g == (False, "") and g9g.taps == [] and g9h.taps == [] and st9h == "unknown",
+           "rào chắn kiểm ở MỌI cú bấm: đang chờ nút cuối mà game vào một tài khoản → thôi, không bấm tiếp; rào chắn đọc đủ chữ như bộ nhận diện "
+           "«đăng nhập thành công» (chữ chỉ tesseract thấy cũng chặn); pool không có luật đó → luật không bấm", (f9, g9f.taps, f9g, g9h.taps))
+        # (9f) _ensure_logged_out chuyển «không luật» xuống CẢ HAI lần kiểm game
+        seen_allow = []
+        real_probe = jobflow.session_probe
+        try:
+            jobflow.session_probe = lambda nav, steps, rules, wait, abort=None, allow_rules=True: (seen_allow.append(allow_rules), "unknown")[1]
+            Runner(lambda n: None)._ensure_logged_out(RuleNav(RuleGame()), {"login": [], "finish": []}, {"rules": []}, 0.1,
+                                                      lambda *a, **k: None, allow_rules=False)
+        finally:
+            jobflow.session_probe = real_probe
+        rsrc = open(os.path.join(APP, "runner.py"), encoding="utf-8").read()
+        ok(seen_allow == [False, False] and 'jst.get("phase") in ("claimed", "purchasing")' in rsrc and "allow_rules=not unsure" in rsrc,
+           "kiểm game: máy đang giữ HOẶC sổ đơn còn dở (tool bị tắt giữa lúc đăng nhập / mua) → cả hai lần kiểm game đều không bật luật", seen_allow)
+        # (9c) rules_on trả lại như cũ kể cả khi có lỗi giữa chừng (vd StaleSession / NotAtLogin từ before_step)
+        nav9e = RuleNav(RuleGame())
+        nav9e.order_rules, nav9e.rules_guard = nav8.order_rules, None
+        try:
+            with stepexec.rules_on(nav9e, guard=lambda txt: True):
+                inside = (nav9e.rules is nav9e.order_rules, nav9e.rules_guard is not None)
+                raise jobflow.StaleSession()
+        except jobflow.StaleSession:
+            pass
+        jsrc9 = open(os.path.join(APP, "jobflow.py"), encoding="utf-8").read()
+        bs = jsrc9[jsrc9.index("        def before_step(i, st):"):]
+        ok(inside == (True, True) and nav9e.rules is None and nav9e.rules_guard is None
+           and bs.index("raise NotAtLogin()") < bs.index("self.nav.rules = None") < bs.index("with stepexec.rules_on(self.nav, guard=")
+           and "allow_rules=not unsure" in open(os.path.join(APP, "runner.py"), encoding="utf-8").read(),
+           "đoạn an toàn: ra khỏi (kể cả vì lỗi) thì luật + rào chắn trả như cũ; «Đăng nhập» của đơn tắt luật NGAY SAU khi xác nhận màn hình chưa "
+           "đăng nhập, TRƯỚC bước gõ tài khoản; «Chạy lại» máy đang giữ không bật luật", inside)
+        # (11) bước có thể đã chạy (bấm / gõ dở) → KHÔNG làm lại dù luật khớp
+        g11 = RuleGame()
+        nav11 = RuleNav(g11, store.norm_rules(EF_RULES))
+        r11 = stepexec.retry_with_rules(nav11, TITLE[0], {}, None, False, "board không phản hồi", True)
+        ok(r11 == (False, "board không phản hồi", True, False) and g11.taps == [],
+           "bước có thể đã chạy (bấm / gõ dở) → không làm luật, không làm lại (tránh bấm đôi / gõ đôi mật khẩu)", (r11, g11.taps))
+    finally:
+        stepexec.LOOK_SETTLE = real_settle
+
+
 def main():
+    rules_tests()
     if not os.path.isdir(GATEWAY_DIR) or shutil.which("php") is None:
         print("BỎ QUA: cần thư mục Web-topup-gateway và lệnh php.")
         return 0

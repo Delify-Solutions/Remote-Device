@@ -1082,6 +1082,182 @@ def check_typable(steps: list, vars: dict):
 SCREEN_WAIT = 8.0        # màn hình khác ảnh mẫu của bước: chờ tối đa chừng này giây (game đang chuyển màn / hiệu ứng) rồi mới coi là «lạ»
 
 
+RULE_MAX = 4            # một bước được luật «cứu» tối đa chừng này lần, rồi mới báo hỏng như thường
+RULE_THEN_MAX = 1800    # (khớp store.RULE_THEN_MAX)
+
+
+def compile_rules(raw) -> list:
+    """Luật luôn bật của kịch bản (đã chuẩn hoá bởi store.norm_rules) → [{alts, tap_alts, then_alts, then_max, label}] cho apply_rules."""
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        if not isinstance(r, dict):
+            continue
+        text = str(r.get("text") or "")
+        alts = alternatives(text)
+        if not alts:
+            continue
+        tap = str(r.get("tap") or "") or text
+        then = str(r.get("then") or "")
+        try:
+            then_max = max(1.0, min(float(r.get("then_max") or 600), RULE_THEN_MAX))
+        except (TypeError, ValueError):
+            then_max = 600.0
+        out.append({"alts": alts, "tap_alts": alternatives(tap) or alts, "then_alts": alternatives(then), "then_max": then_max,
+                    "label": "thấy «%s» → bấm «%s»%s" % (text, tap, (" → chờ «%s» rồi bấm" % then) if then else "")})
+    return out
+
+
+def _button_at(lines, alts):
+    """Tâm của DÒNG chữ (trong `lines` = nav.e.text_lines) mà CẢ DÒNG đúng bằng một trong `alts` — bỏ dấu, không phân biệt hoa thường /
+    khoảng trắng / dấu câu bao quanh (ocr.whole_line: «Update ›» vẫn là «Update»). Nút của luật luôn là một dòng riêng; so trọn dòng để
+    «Mở» không khớp nhầm «Có gì mới», «Update» không khớp «Update Available»."""
+    import ocr
+    for ln in lines or []:
+        if any(ocr.whole_line(_flat(ln.get("text")), _flat(a)) for a in alts):
+            return int(ln["x"]), int(ln["y"])
+    return None
+
+
+def rule_note(nav, note: str):
+    """Ghi một dòng «luật đã làm gì» vào nhật ký của máy (bộ chạy gắn nav.rule_log); không có thì thôi."""
+    fn = getattr(nav, "rule_log", None)
+    if fn and note:
+        try:
+            fn(note)
+        except Exception:
+            pass
+
+
+def apply_rules(nav, abort=None):
+    """LUẬT LUÔN BẬT của kịch bản đang chạy (`nav.rules` — bộ chạy gắn vào lúc chạy thật): nhìn màn hình MỘT lần; luật ĐẦU TIÊN khớp —
+    thấy chữ của luật VÀ thấy nút của luật (trọn dòng) — thì bấm nút đó (có kiểm lại nút còn ở đó lúc bấm); luật có «rồi chờ» thì chờ nút
+    đó hiện (tối đa then_max giây, vd App Store tải xong bản cập nhật) rồi bấm. Trả (đã_làm_gì, lời_báo).
+    Mỗi BƯỚC chỉ được luật làm tối đa RULE_MAX lần, đếm chung mọi đường (nav.rules_used — bộ chạy đặt về 0 khi bắt đầu một bước).
+    Đang ở bước MUA (nav.buying) thì không làm gì. Lỗi chụp / đọc màn hình = không làm gì (một lần nhìn hỏng, không làm hỏng bước)."""
+    rules = getattr(nav, "rules", None)
+    if not rules or getattr(nav, "buying", False):    # đang ở bước MUA (tiền thật): tool không tự bấm gì ngoài bước đã soạn
+        return False, ""
+    used = getattr(nav, "rules_used", 0) or 0
+    if used >= RULE_MAX:
+        return False, ""
+    try:
+        park(nav)
+        _sleep(LOOK_SETTLE, abort)
+        img = nav.e.screenshot()
+        lines = nav.e.text_lines(img) or []
+    except Aborted:
+        raise
+    except Exception:
+        return False, ""
+    txt = norm_text(" ".join(str(l.get("text") or "") for l in lines))
+    if _guard_ok(nav, img, txt) is not True:        # đoạn an toàn của đơn mà màn hình đang ở tài khoản ĐÃ đăng nhập (hay không đọc được) → không bấm
+        return False, ""
+    for r in rules:
+        if not any(text_has(txt, a) for a in r["alts"]):
+            continue
+        pos = _button_at(lines, r["tap_alts"])
+        if not pos:
+            continue
+        nav.rules_used = used + 1
+        ok, why, acted = _tap(nav, pos[0], pos[1], verify=_still_there(nav, r["tap_alts"], pos))
+        if not ok:
+            return acted, "luật %s: chưa bấm được — %s" % (r["label"], why)
+        if not r["then_alts"]:
+            return True, "luật %s" % r["label"]
+        rule_note(nav, "luật %s: đã bấm, đang chờ nút cuối (tối đa %ds)…" % (r["label"], int(r["then_max"])))
+        park(nav)                                     # nút cuối hay hiện đúng chỗ vừa bấm — con trỏ đừng che nó
+        end = time.time() + r["then_max"]
+        while True:
+            _sleep(2.0, abort)
+            try:
+                img = nav.e.screenshot()
+                lines = nav.e.text_lines(img) or []
+            except Aborted:
+                raise
+            except Exception:
+                lines, img = [], None                 # một lần nhìn hỏng: nhìn lại tới hết giờ
+            allow = _guard_ok(nav, img, norm_text(" ".join(str(l.get("text") or "") for l in lines))) if img is not None else None
+            if allow is False:
+                # trong lúc chờ, game đã vào một tài khoản (vd đăng xuất hỏng ở đơn trước) → KHÔNG bấm tiếp
+                return True, "luật %s — thôi chờ: màn hình đã vào một tài khoản, không bấm tiếp" % r["label"]
+            pos = _button_at(lines, r["then_alts"]) if allow else None   # không đọc được để biết → lần này không bấm, nhìn lại
+            if pos:
+                ok, why, _ = _tap(nav, pos[0], pos[1], verify=_still_there(nav, r["then_alts"], pos))
+                return True, "luật %s%s" % (r["label"], "" if ok else " — bấm nút cuối chưa được: %s" % why)
+            if time.time() >= end:
+                return True, "luật %s — chờ %ds chưa thấy nút cuối" % (r["label"], int(r["then_max"]))
+    return False, ""
+
+
+def _guard_ok(nav, img, lines_text: str):
+    """Rào chắn của đoạn an toàn (nav.rules_guard — xem rules_on) cho phép bấm không: True = cho · False = KHÔNG (màn hình đang ở tài
+    khoản đã đăng nhập) · None = không đọc được để biết (bên gọi KHÔNG bấm; đang chờ thì nhìn lại). Đọc ĐỦ chữ như bộ nhận diện «đăng nhập
+    thành công» (read_text: Vision + tesseract) cộng chữ theo dòng. Không có rào chắn → True."""
+    guard = getattr(nav, "rules_guard", None)
+    if guard is None:
+        return True
+    try:
+        full = norm_text(nav.e.read_text(img))
+    except Aborted:
+        raise
+    except Exception:
+        return None
+    try:
+        return bool(guard(full + " " + lines_text))
+    except Exception:
+        return None
+
+
+def retry_with_rules(nav, st: dict, vars: dict, abort, ok, why, acted, say=None):
+    """Bước `st` vừa KHÔNG làm được: nếu nó CHƯA đụng gì vào máy (acted False — bước nhìn không thấy thứ cần tìm, chờ chữ hết giờ…) thì thử
+    luật luôn bật; luật làm được → kiểm lại màn hình (ảnh mẫu) rồi làm lại bước. Bước có thể đã chạy (bấm / gõ dở) thì KHÔNG làm lại —
+    gửi lại có thể thành bấm đôi / gõ đôi mật khẩu. Trong ngân sách RULE_MAX của bước. `say(lời)`: ghi thêm (ngoài nhật ký máy).
+    Trả (ok, why, acted, đã_dùng_luật)."""
+    used = False
+    while not ok and not acted:
+        fired, note = apply_rules(nav, abort)
+        if not fired:
+            if note:
+                rule_note(nav, note)
+            break
+        used = True
+        rule_note(nav, note + " — làm lại bước")
+        if say:
+            say(note)
+        seen, gwhy = screen_gate(nav, st, abort)
+        if not seen:
+            return False, gwhy, acted, used
+        ok, why, acted = exec_step(nav, st, vars, abort)
+    return ok, why, acted, used
+
+
+class rules_on:
+    """Bật «luật luôn bật» của kịch bản NHẬN ĐƠN (nav.order_rules) trong một đoạn AN TOÀN — chưa đụng tài khoản của khách: kiểm game trước
+    khi nhận đơn, đoạn mở game của giai đoạn đăng nhập (tắt lại ngay trước khi gõ tài khoản — xem JobFlow). `guard(chữ_màn_hình)` trả False
+    → luật không bấm gì (JobFlow: màn hình khớp luật «đăng nhập thành công» của pool = đang ở tài khoản của ai đó). Ra khỏi đoạn — kể cả vì
+    lỗi — thì trả như cũ."""
+
+    def __init__(self, nav, guard=None):
+        self.nav, self.guard = nav, guard
+
+    def __enter__(self):
+        self.saved = getattr(self.nav, "rules", None)
+        self.saved_guard = getattr(self.nav, "rules_guard", None)
+        try:
+            self.nav.rules = getattr(self.nav, "order_rules", None) or self.saved
+            self.nav.rules_guard = self.guard
+        except Exception:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.nav.rules, self.nav.rules_guard = self.saved, self.saved_guard
+        except Exception:
+            pass
+        return False
+
+
 def capture_screen(nav):
     """ẢNH MẪU của màn hình đang hiện (cho bước sắp làm): đưa con trỏ ra góc (không che chữ), chụp + đọc chữ HAI lần cách nhau một nhịp,
     chỉ giữ chữ thấy ở cả hai lần (xem screencheck.capture)."""
@@ -1094,7 +1270,7 @@ def capture_screen(nav):
     return screencheck.capture(img, lines, nav.e.text_lines(nav.e.screenshot()))
 
 
-def screen_gate(nav, step: dict, abort=None):
+def screen_gate(nav, step: dict, abort=None, rules_left=RULE_MAX):
     """KIỂM MÀN HÌNH trước khi làm bước (chỉ bước thao tác có ảnh mẫu — xem screencheck.wants_check). Trả (ok, lý do).
     • Khớp ảnh mẫu (ngay, hoặc trong SCREEN_WAIT giây) → (True, "").
     • Vẫn khác: bước «bỏ qua nếu lỗi» → (False, lý do) để bên gọi bỏ qua bước (không tạm dừng máy vì một bước được phép bỏ qua).
@@ -1126,6 +1302,13 @@ def screen_gate(nav, step: dict, abort=None):
             parked = True
         _sleep(1.0, abort)
     why = screencheck.describe(sc) if sc is not None else "không đọc được màn hình để so với ảnh mẫu (%s)" % (err or "?")
+    if rules_left > 0:                              # luật luôn bật của kịch bản thử TRƯỚC (vd hộp «Update Available»), rồi mới hỏi AI / tạm dừng
+        fired, note = apply_rules(nav, abort)       # (trong ngân sách RULE_MAX của bước — nav.rules_used)
+        if fired:
+            rule_note(nav, note + " — nhìn lại màn hình")
+            return screen_gate(nav, step, abort, rules_left - 1)
+        if note:
+            rule_note(nav, note)
     helper = getattr(nav, "screen_helper", None)
     if helper is None or step.get("optional"):
         return False, why
@@ -1139,6 +1322,7 @@ def run_steps(nav, steps: list, vars: dict, abort=None, on_step=None):
     for i, st in enumerate(steps):
         if on_step:
             on_step(i, st)
+        nav.rules_used = 0                              # ngân sách «luật luôn bật» của bước này
         seen, why = screen_gate(nav, st, abort)
         if not seen:                                    # màn hình không phải màn hình của bước này → KHÔNG làm bước (bấm nhầm còn tệ hơn)
             if st.get("optional"):
@@ -1146,6 +1330,9 @@ def run_steps(nav, steps: list, vars: dict, abort=None, on_step=None):
             return False, "%s — %s" % (said(st, vars), why), i, touched
         ok, why, acted = exec_step(nav, st, vars, abort)
         touched = touched or acted or (ok and st.get("type") in INPUT_TYPES)
+        if not ok:                                      # bước không làm được: luật luôn bật của kịch bản «cứu» rồi làm lại bước
+            ok, why, acted, used = retry_with_rules(nav, st, vars, abort, ok, why, acted)
+            touched = touched or used or acted or (ok and st.get("type") in INPUT_TYPES)
         if not ok and not st.get("optional"):
             return False, "%s — %s" % (said(st, vars), observed_why(st, why)), i, touched
         _sleep(STEP_GAP, abort)

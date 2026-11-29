@@ -144,6 +144,7 @@ function init() {
   });
   $("#orders-kb").onchange = (e) => { const sc = scriptOrders(); if (sc) sc.orders.check_keyboard = e.target.checked; updateDirty(); };
   $("#btn-script-run").onclick = (e) => runScript(e.currentTarget);
+  $("#btn-rule-add").onclick = addRule;
   $("#btn-script-stop").onclick = (e) => stopScript(e.currentTarget);
   $("#btn-group-del").onclick = delGroup;
   $("#btn-gw-settings").onclick = () => showView("gateway");        // cấu hình ở trang «Cài đặt → Gateway» (như Telegram / AI)

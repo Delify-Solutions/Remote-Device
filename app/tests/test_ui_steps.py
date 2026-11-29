@@ -1835,6 +1835,44 @@ process.stdout.write(JSON.stringify(out));
            "tới đây (như Telegram / AI); «Nạp lại» / tự đọc lại ở trang này kiểm lại gateway (không quét board); lượt kiểm cũ về muộn không đè "
            "lượt mới; chấm màu ở thẻ con đổi cùng chấm ở trang nhóm", g11 or r11.stderr[-300:])
 
+    # «Luật luôn bật» trong trình sửa kịch bản: vẽ, sửa ghi thẳng vào sc.rules, thêm / xoá; vẽ không làm «có thay đổi» giả
+    if node:
+        h12 = """
+const els = {}, dirty = [];
+const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", textContent: "", hidden: true, open: false, oninput: null, onclick: null });
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+const updateDirty = () => dirty.push(1);
+let SC = null; const currentScript = () => SC;
+%s
+%s
+const row = (i) => ({ dataset: { ri: String(i) } });
+const input = (i, k, v) => els["#rules-list"].oninput({ target: { dataset: { rk: k }, value: v, closest: () => row(i) } });
+const out = {};
+SC = { id: "a", name: "A", steps: [] };
+renderRules(); out.empty = [els["#script-rules"].hidden, els["#rules-count"].textContent, "rules" in SC, dirty.length];
+addRule(); out.added = [SC.rules.length, els["#script-rules"].open, (els["#rules-list"].innerHTML.match(/data-rk=/g) || []).length, dirty.length];
+input(0, "text", "Update Available"); input(0, "tap", "Update"); input(0, "then_max", "99999");
+out.edited = JSON.parse(JSON.stringify(SC.rules));
+SC.rules.push({ text: "A<b>\\"c", tap: "" }); renderRules();
+out.escaped = !els["#rules-list"].innerHTML.includes("A<b>") && els["#rules-list"].innerHTML.includes("A&lt;b>&quot;c");
+els["#rules-list"].onclick({ target: { closest: () => ({ dataset: { rdel: "0" } }) } });
+out.deleted = [SC.rules.length, SC.rules[0].text];
+els["#rules-list"].onclick({ target: { closest: () => ({ dataset: { rdel: "0" } }) } });
+out.allGone = ["rules" in SC, els["#rules-count"].textContent];
+SC = null; renderRules(); out.noScript = els["#script-rules"].hidden;
+process.stdout.write(JSON.stringify(out));
+""" % (function_source(js, "renderRules"), function_source(js, "addRule"))
+        r12 = subprocess.run([node, "-e", h12], capture_output=True, text=True, timeout=30)
+        g12 = json.loads(r12.stdout) if r12.returncode == 0 and r12.stdout else {}
+        sel_src = function_source(js, "selectGroup")
+        ok(g12.get("empty") == [False, "· chưa có", False, 0] and g12.get("added") == [1, True, 4, 1]
+           and g12.get("edited") == [{"text": "Update Available", "tap": "Update", "then_max": 1800}] and g12.get("escaped") is True
+           and g12.get("deleted") == [1, 'A<b>"c'] and g12.get("allGone") == [False, "· chưa có"] and g12.get("noScript") is True
+           and "if (Array.isArray(x.rules) && x.rules.length) one.rules" in sel_src and "renderRules();" in function_source(js, "setGroupSub")
+           and '$("#btn-rule-add").onclick = addRule;' in js,
+           "trình sửa kịch bản → «Luật luôn bật»: vẽ không thêm khoá rỗng (không «thay đổi chưa lưu» giả); «Thêm luật» mở mục + thêm một hàng; sửa ô "
+           "ghi thẳng vào kịch bản (chờ tối đa 1800 giây); chữ lạ được thoát; xoá hết thì bỏ khoá; nạp nhóm giữ nguyên luật khi lưu lại", g12 or r12.stderr[-300:])
+
     print("== 16. Lỗi gặp khi thử trên máy Windows thật ==")
     # (a) thư mục tạm dùng chung với tiến trình nâng quyền: mkdtemp (người khác không sửa được run.cmd) + tệp nhật ký TẠO SẴN bằng quyền thường
     seen_at_call, mk = {}, []

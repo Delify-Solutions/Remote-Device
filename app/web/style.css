@@ -501,6 +501,15 @@ html.ipf-menu-off.layout-navbar-fixed .layout-navbar.navbar-detached { inline-si
 .ed-run-loops input { width: 5.2rem; }
 .ed-run-acts { display: flex; gap: .5rem; flex: 0 0 auto; }
 .ed-run-opts { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; }   /* tuỳ chọn của kịch bản nhận đơn: một hàng riêng dưới câu «Chạy …» */
+/* «Luật luôn bật» của kịch bản: gập sẵn dưới hàng «Chạy …»; mỗi luật một hàng ô nhập, xuống dòng ở khung hẹp */
+.ed-rules { margin: -.4rem 0 1rem; padding-bottom: .6rem; border-bottom: 1px solid var(--bs-border-color); }
+.ed-rules > summary { cursor: pointer; font-size: .9rem; }
+.ed-rules-count { color: var(--bs-secondary-color); font-size: .8rem; }
+.ed-rules-hint { font-size: .8rem; color: var(--bs-secondary-color); margin: .45rem 0; }
+.rule-row { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: flex-end; padding: .45rem 0; border-top: 1px dashed var(--bs-border-color); }
+.rule-row label { display: flex; flex-direction: column; gap: .15rem; font-size: .75rem; color: var(--bs-secondary-color); flex: 1 1 9rem; min-width: 0; }
+.rule-row label.rule-wait { flex: 0 0 6.5rem; }
+.rule-row .btn { flex: 0 0 auto; }
 .ed-run .script-machines { flex-direction: row; flex-wrap: wrap; gap: .4rem; }
 .ed-run .script-machine-row { gap: .35rem; padding: .16rem .3rem .16rem .6rem; border: 1px solid var(--bs-border-color); border-radius: 2rem; flex-wrap: nowrap; }
 .ed-run .script-machine { font-size: .85rem; white-space: nowrap; }

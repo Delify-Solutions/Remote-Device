@@ -110,6 +110,7 @@ function setGroupSub(sub) {
       $("#script-mode").value = sc.mode; $("#script-loops").value = sc.loops;
       $("#script-loops-wrap").hidden = sc.mode !== "loop";
       renderOrdersOpts(sc);
+      renderRules();
       const key = GROUP.id + "/" + sc.id;
       if (SCRIPT_SEL_FOR !== key) { SCRIPT_SEL = {}; SCRIPT_SEL_FOR = key; }     // kịch bản khác → mặc định tích hết; cùng kịch bản → giữ lựa chọn của người dùng
       renderScriptMachines();
@@ -118,6 +119,53 @@ function setGroupSub(sub) {
     bindSteps();
   }
   updateDirty();
+}
+// «Luật luôn bật» của kịch bản đang sửa (xem store.norm_rules): thấy chữ → bấm nút [→ chờ nút → bấm]; bộ chạy dùng khi một bước không làm
+// được. Ô nhập ghi thẳng vào sc.rules (lưu cùng kịch bản); vẽ KHÔNG thêm khoá rỗng vào kịch bản (không làm «có thay đổi chưa lưu» giả).
+function renderRules() {
+  const box = $("#script-rules"), list = $("#rules-list");
+  const sc = currentScript();
+  if (!box || !list) return;
+  box.hidden = !sc;
+  if (!sc) return;
+  const rules = Array.isArray(sc.rules) ? sc.rules : [];
+  const cnt = $("#rules-count"); if (cnt) cnt.textContent = rules.length ? `· ${rules.length} luật` : "· chưa có";
+  list.innerHTML = rules.map((r, i) => `
+    <div class="rule-row" data-ri="${i}">
+      <label>Thấy chữ<input class="form-control form-control-sm" data-rk="text" value="${esc(r.text || "")}" placeholder="vd Update Available"></label>
+      <label>Bấm nút<input class="form-control form-control-sm" data-rk="tap" value="${esc(r.tap || "")}" placeholder="trống = bấm chính chữ đó"></label>
+      <label>Rồi chờ nút<input class="form-control form-control-sm" data-rk="then" value="${esc(r.then || "")}" placeholder="tuỳ chọn, vd Mở"></label>
+      <label class="rule-wait"${r.then ? "" : " hidden"}>tối đa (giây)<input class="form-control form-control-sm" type="number" min="5" max="1800" data-rk="then_max" value="${esc(r.then_max || 600)}"></label>
+      <button type="button" class="btn btn-sm btn-label-secondary" data-rdel="${i}" title="Xoá luật" aria-label="Xoá luật ${i + 1}">✕</button>
+    </div>`).join("");
+  list.oninput = (e) => {
+    const t = e.target, row = t && t.closest ? t.closest("[data-ri]") : null;
+    const r = row ? rules[+row.dataset.ri] : null;
+    if (!r || !t.dataset || !t.dataset.rk) return;
+    if (t.dataset.rk === "then_max") { const n = parseInt(t.value); r.then_max = Math.max(5, Math.min(1800, Number.isFinite(n) ? n : 600)); }
+    else r[t.dataset.rk] = t.value;
+    if (t.dataset.rk === "then") { const w = row.querySelector && row.querySelector(".rule-wait"); if (w) w.hidden = !t.value.trim(); }
+    updateDirty();
+  };
+  list.onchange = (e) => {                          // rời ô «tối đa» thì ô hiện đúng số sẽ lưu (5–1800)
+    const t = e.target, row = t && t.closest ? t.closest("[data-ri]") : null;
+    const r = row ? rules[+row.dataset.ri] : null;
+    if (r && t.dataset && t.dataset.rk === "then_max") t.value = r.then_max;
+  };
+  list.onclick = (e) => {
+    const b = e.target && e.target.closest ? e.target.closest("[data-rdel]") : null;
+    if (!b) return;
+    rules.splice(+b.dataset.rdel, 1);
+    if (!rules.length) delete sc.rules;
+    renderRules(); updateDirty();
+  };
+}
+function addRule() {
+  const sc = currentScript();
+  if (!sc) return;
+  (sc.rules = Array.isArray(sc.rules) ? sc.rules : []).push({ text: "", tap: "" });
+  const box = $("#script-rules"); if (box) box.open = true;
+  renderRules(); updateDirty();
 }
 // «Chạy trên máy»: mỗi máy của nhóm một ô tích; máy đang chạy việc gì thì ghi rõ «nhóm · kịch bản» và không tích được
 function renderScriptMachines() {
@@ -416,6 +464,7 @@ function selectGroup(id) {
     const mode = x.mode === "loop" || x.mode === "orders" ? x.mode : "once";
     const one = { id: x.id, name: x.name, steps: x.steps || [], mode, loops: Number.isFinite(+x.loops) ? +x.loops : (mode === "loop" ? 0 : 1) };
     if (mode === "orders" || x.orders) one.orders = normApi(x.orders);            // kịch bản nhận đơn: pool + bước từng giai đoạn của đơn
+    if (Array.isArray(x.rules) && x.rules.length) one.rules = x.rules.map(r => Object.assign({}, r));   // «luật luôn bật» (giữ nguyên khi lưu lại)
     return one;
   });
   GROUP = JSON.parse(JSON.stringify({ id: g.id, name: g.name, scripts: sc, devices: g.devices || [] }));

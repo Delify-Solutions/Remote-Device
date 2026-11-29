@@ -23,6 +23,7 @@ Chỉ dùng các thao tác cơ bản của máy (để test được bằng máy
   nav.tap_at(x, y, click=False, verify=hàm_kiểm_ảnh)
 """
 from __future__ import annotations
+import contextlib
 import json, os, re, threading, time
 
 import cv2
@@ -173,6 +174,13 @@ def match_rule(text_norm: str, rules: list, when: str):
     return None
 
 
+def login_guard(rules: list):
+    """Rào chắn cho «luật luôn bật» trong đoạn an toàn của đơn (stepexec.rules_on): chỉ cho bấm khi màn hình KHÔNG khớp luật «đăng nhập
+    thành công» của pool. Pool không có luật đó → không phân biệt được đang ở tài khoản nào → không cho bấm."""
+    has = any(isinstance(r, dict) and r.get("when") == "login_success" and stepexec.alternatives(str(r.get("value") or "")) for r in rules or [])
+    return lambda txt: has and not match_rule(txt, rules, "login_success")
+
+
 def wait_rules(nav, rules: list, whens: list, timeout: float, abort=None, interval: float = 1.0):
     """Chụp màn + OCR lặp lại tới khi khớp 1 trong `whens` (xét theo THỨ TỰ ưu tiên đưa vào).
     Trả (when, luật) hoặc (None, None) khi hết giờ."""
@@ -271,17 +279,25 @@ def credential_gate(login: list) -> int:
     return min(len(open_prefix(login)), max(len(login or []) - 1, 0))
 
 
-def session_probe(nav, steps: dict, rules: list, timeout: float, abort=None) -> str:
+def session_probe(nav, steps: dict, rules: list, timeout: float, abort=None, allow_rules=True) -> str:
     """Game đang ở trạng thái nào: "out" (chắc chắn chưa ai đăng nhập) | "in" (đang đăng nhập) |
     "unknown" (không nhận ra màn hình). Chỉ chạy «đoạn mở game» (xem open_prefix) rồi đọc màn hình —
-    không gõ gì của khách; thứ duy nhất được bấm là hộp thoại chắn màn hình mà bước «nếu thấy chữ … thì bấm» trong đoạn đó dọn đi. Bước chờ/kiểm chữ trong đoạn đó hỏng thì bỏ qua (khi game
+    không gõ gì của khách. Thứ được bấm: hộp thoại chắn màn hình mà bước «nếu thấy chữ … thì bấm» trong đoạn đó dọn đi, và «luật luôn bật»
+    của kịch bản (vd game đòi cập nhật) — luật CHỈ khi `allow_rules` (máy không mang trạng thái chờ kiểm tra) VÀ màn hình không khớp luật
+    «đăng nhập thành công» của pool (game có thể còn ở tài khoản của khách — sau đơn, sau lần đăng xuất hỏng). Bước có ảnh mẫu được làm lại
+    sau khi luật làm thì kiểm lại ảnh mẫu (có thể tới bộ xử lý màn hình lạ). Bước chờ/kiểm chữ trong đoạn đó hỏng thì bỏ qua (khi game
     đang đăng nhập sẵn thì màn hình chờ của nó khác)."""
     prefix = open_prefix(steps.get("login") or [])
     stepexec.watch_phase(nav, "Kiểm game trước khi nhận đơn", len(prefix))
-    for st in prefix:
-        ok, why, _ = stepexec.exec_step(nav, st, {}, abort)
-        if not ok and st.get("type") not in ("wait_text", "assert_text") and not st.get("optional"):
-            return "unknown"
+    guard = login_guard(rules)
+    with stepexec.rules_on(nav, guard=guard) if allow_rules else contextlib.nullcontext():
+        for st in prefix:
+            nav.rules_used = 0
+            ok, why, acted = stepexec.exec_step(nav, st, {}, abort)
+            if not ok:
+                ok, why, acted, _ = stepexec.retry_with_rules(nav, st, {}, abort, ok, why, acted)
+            if not ok and st.get("type") not in ("wait_text", "assert_text") and not st.get("optional"):
+                return "unknown"
     stepexec.park(nav)
     w, _ = wait_rules(nav, rules, ["login_success", "logged_out"], timeout, abort)
     return {"login_success": "in", "logged_out": "out"}.get(w, "unknown")
@@ -360,7 +376,7 @@ class JobFlow:
     def _phase(self, phase, vars):
         steps = self.steps.get(phase) or []
         stepexec.watch_phase(self.nav, PHASE_LABEL[phase], len(steps))
-        ok, why, idx, touched = stepexec.run_steps(self.nav, steps, vars, self.abort)
+        ok, why, idx, touched = stepexec.run_steps(self.nav, steps, vars, self.abort)   # (luật luôn bật KHÔNG bật ở đây — xem stepexec.rules_on)
         if not ok:
             self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL[phase], idx + 1, why), "bad")
         return ok, why, idx, touched
@@ -475,11 +491,14 @@ class JobFlow:
             # Từ ĐÂY tool bắt đầu gõ tài khoản của khách. Nếu bị dừng ngang giữa các bước đăng nhập (Dừng ngay, lỗi…) thì không còn chắc
             # «chưa ai đăng nhập» nữa — game có thể đã vào tài khoản của khách. Đánh dấu ngay bây giờ, không đợi các bước đăng nhập chạy xong.
             self.session = "unknown"
+            self.nav.rules = None                 # «luật luôn bật» tắt từ đây: tool không tự bấm gì trên tài khoản của khách
 
         stepexec.check_typable(login, vars)        # tài khoản / mật khẩu không gõ được → từ chối ngay, khi phiên còn chắc chắn «chưa đăng nhập»
         stepexec.watch_phase(self.nav, PHASE_LABEL["login"], len(login))
         try:
-            ok, why, idx, _ = stepexec.run_steps(self.nav, login, vars, self.abort, on_step=before_step)
+            # đoạn mở game: «luật luôn bật» được làm — trừ khi màn hình đang ở tài khoản đã đăng nhập; tắt ở before_step, trước khi gõ tài khoản
+            with stepexec.rules_on(self.nav, guard=login_guard(self.rules)):
+                ok, why, idx, _ = stepexec.run_steps(self.nav, login, vars, self.abort, on_step=before_step)
         except StaleSession:
             self.session = "in"
             raise

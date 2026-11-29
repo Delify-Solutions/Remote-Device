@@ -476,6 +476,15 @@
                       <input id="orders-kb" type="checkbox" checked> Kiểm tra bàn phím tiếng Anh</label>
                   </div>
                 </section>
+                <!-- «Luật luôn bật» của kịch bản: áp cho MỌI bước (gập sẵn cho gọn) -->
+                <details class="ed-rules" id="script-rules" hidden>
+                  <summary>Luật luôn bật <span class="ed-rules-count" id="rules-count"></span></summary>
+                  <p class="ed-rules-hint">Bước nào không làm được (không thấy thứ cần tìm, màn hình khác ảnh mẫu) mà màn hình có chữ của một luật → tool
+                    bấm nút của luật rồi làm lại bước đó (tối đa 4 lần mỗi bước). Nút phải là MỘT dòng chữ riêng (vd «Update»). Kịch bản nhận đơn: chỉ áp
+                    lúc kiểm game trước khi nhận đơn và đoạn mở game trước khi gõ tài khoản — không áp trên tài khoản của khách. Không áp khi «Chạy thử».</p>
+                  <div id="rules-list"></div>
+                  <button type="button" class="btn btn-sm btn-label-secondary" id="btn-rule-add"><i class="ti tabler-plus me-1"></i>Thêm luật</button>
+                </details>
 
                 <div class="ed-grid">
                   <section class="ed-flow card" aria-label="Các bước">

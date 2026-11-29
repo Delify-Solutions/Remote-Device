@@ -336,6 +336,16 @@ class Runner:
         Đồng thời gắn bộ xử lý MÀN HÌNH LẠ của lần chạy này vào máy (xem _screen_helper); _guard gỡ ra khi lần chạy kết thúc."""
         try:
             nav.screen_helper = self._screen_helper(w.get("name") or "", w)
+            # «luật luôn bật» của kịch bản đang chạy: bước nào không làm được mà màn hình khớp một luật → làm luật rồi làm lại bước
+            compiled = stepexec.compile_rules(w.get("rules"))
+            nav.rules_used, nav.rules_guard = 0, None
+            if w.get("mode") == "api":
+                # kịch bản NHẬN ĐƠN: luật KHÔNG bật sẵn — JobFlow chỉ bật trong đoạn chưa đụng tài khoản của khách (kiểm game trước khi nhận
+                # đơn, đoạn mở game của «Đăng nhập» — tắt ngay trước khi gõ tài khoản). OTP / vào gói / mua / sau khi mua / đăng xuất: không.
+                nav.rules, nav.order_rules = None, compiled
+            else:
+                nav.rules, nav.order_rules = compiled, None
+            nav.rule_log = (lambda m, _n=w.get("name") or "": self._log(_n, "↺ " + m))
             w["nav"] = nav
         except Exception:
             pass
@@ -405,9 +415,10 @@ class Runner:
             if start_at:
                 return False
             plan = {"id": group.get("id"), "name": group.get("name"), "mode": "api", "api": store.api_defaults(script.get("orders"))}
+            plan["rules"] = store.norm_rules(script.get("rules"))
         else:                     # «1 lần» / «lặp» — giá trị lạ coi là «1 lần»
             plan = {"id": group.get("id"), "name": group.get("name"), "mode": "loop" if script.get("mode") == "loop" else "once",
-                    "loops": script.get("loops", 0), "steps": list(script.get("steps") or [])}
+                    "loops": script.get("loops", 0), "steps": list(script.get("steps") or []), "rules": store.norm_rules(script.get("rules"))}
             if start_at and not 0 < start_at < len(plan["steps"]):
                 return False                          # «chạy từ bước N» mà kịch bản không có bước N
         mode = plan["mode"]
@@ -444,7 +455,8 @@ class Runner:
                  # (board mất kết nối…) thì dải tiến độ + nút «Chạy tiếp từ bước N» vẫn còn
                  "prog": (held.get("prog") if held is not None and held.get("group_id") == plan["id"]
                           and held.get("script_id") == script.get("id") else None),
-                 "job_id": None, "job_ref": None, "pool": None, "counts": {"done": 0, "failed": 0, "review": 0}}
+                 "job_id": None, "job_ref": None, "pool": None, "counts": {"done": 0, "failed": 0, "review": 0},
+                 "rules": plan.get("rules") or []}
             target = self._run_api if mode == "api" else self._run
             t = threading.Thread(target=self._guard, args=(target, name, plan, w), daemon=True)
             w["thread"] = t
@@ -530,6 +542,12 @@ class Runner:
             if nav is not None and getattr(nav, "screen_helper", None) is not None:
                 try:
                     nav.screen_helper = None             # chạy thử / AI điều khiển máy sau đó: không có ai bấm «Tiếp tục» → không tạm dừng
+                except Exception:
+                    pass
+            if nav is not None:
+                try:
+                    nav.rules, nav.order_rules, nav.rule_log = None, None, None   # luật là của LẦN CHẠY này — chạy thử / AI sau đó không mang
+                    nav.rules_used, nav.rules_guard = 0, None
                 except Exception:
                     pass
             if tr is not None:
@@ -820,7 +838,11 @@ class Runner:
             if not clean:
                 status("Kiểm tra game đã đăng xuất chưa…")
                 try:
-                    state = self._ensure_logged_out(nav, steps, pool, api["login_wait"], say, abort.is_set)
+                    # máy mang trạng thái chờ kiểm tra («Chạy lại» máy đang giữ), hoặc sổ đơn còn dở (tool bị tắt giữa lúc đăng nhập / mua) —
+                    # game có thể còn ở tài khoản của khách: không tự bấm «luật luôn bật»
+                    jst = self.journal.get(name) if self.journal else None
+                    unsure = bool(w.get("carry_hold")) or bool(jst and jst.get("phase") in ("claimed", "purchasing"))
+                    state = self._ensure_logged_out(nav, steps, pool, api["login_wait"], say, abort.is_set, allow_rules=not unsure)
                 except stepexec.Aborted:
                     break
                 except Exception as e:
@@ -950,12 +972,12 @@ class Runner:
         status("đã dừng")
         say("Đã dừng nhận đơn")
 
-    def _ensure_logged_out(self, nav, steps, pool, wait, say, abort=None) -> str:
+    def _ensure_logged_out(self, nav, steps, pool, wait, say, abort=None, allow_rules=True) -> str:
         """Đưa game về trạng thái CHƯA đăng nhập và KIỂM lại. Trả "out" | "in" | "unknown".
         Mở game → đọc màn hình. Nếu còn đăng nhập (hoặc không nhận ra màn hình) thì chạy các bước
         «Kết thúc đơn» (đăng xuất) rồi kiểm lần nữa."""
         rules = pool.get("rules") or []
-        state = jobflow.session_probe(nav, steps, rules, wait, abort)
+        state = jobflow.session_probe(nav, steps, rules, wait, abort, allow_rules=allow_rules)
         if state == "out":
             return state
         say("Game %s → chạy các bước kết thúc đơn (đăng xuất) rồi kiểm lại"
@@ -967,7 +989,7 @@ class Runner:
             raise
         except Exception as e:
             say("Bước kết thúc đơn lỗi: %s" % e, "bad")
-        return jobflow.session_probe(nav, steps, rules, wait, abort)
+        return jobflow.session_probe(nav, steps, rules, wait, abort, allow_rules=allow_rules)
 
     def _finish(self, nav, steps, say, status=None, strict=True):
         """Chạy các bước kết thúc đơn (đăng xuất…).

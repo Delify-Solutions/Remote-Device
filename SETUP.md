@@ -454,6 +454,22 @@ Mã giao diện: `app/web/core.js` (`showView`) + thẻ `data-views` / `#subnav`
   đúng chữ đã đọc trên máy thật, CHƯA bấm lại được trên máy thật.) Trong kịch bản nhận đơn, bước này ở đầu giai đoạn «Đăng nhập» được coi là thuộc **đoạn mở game** —
   nó cũng chạy khi máy kiểm «game chưa đăng nhập» trước lúc nhận đơn (không dọn hộp thoại thì không nhìn thấy gì). Đừng dùng nó để bấm vào thứ đụng
   tới tài khoản của khách.
+- **«Luật luôn bật» của kịch bản** (từ 2026-11-29, trình sửa kịch bản → mục gập «Luật luôn bật» dưới hàng «Chạy …») — cho hộp thoại hiện BẤT
+  NGỜ ở bước nào cũng được (game đòi cập nhật, «Upgrade», «Download»…), không chỉ ngay sau một bước như `tap_if`. Bước nào KHÔNG làm được (không
+  thấy thứ cần tìm, màn hình khác ảnh mẫu) mà màn hình có chữ của một luật → tool bấm nút của luật rồi làm lại bước đó, tối đa 4 lần mỗi bước
+  (`stepexec.RULE_MAX`); màn hình khác ảnh mẫu thì luật được thử TRƯỚC khi hỏi AI / tạm dừng máy. Mỗi luật: thấy chữ (so «có chứa») → bấm nút
+  (để trống = bấm chính chữ đó) → tuỳ chọn «rồi chờ nút» tối đa N giây (≤ 1800) rồi bấm nó. **Nút phải là MỘT dòng chữ riêng** — tool so trọn
+  dòng, để «Mở» không khớp nhầm «Có gì mới», «Update» không khớp «Update Available». Dữ liệu (khoá `rules` của kịch bản, `store.norm_rules`):
+  `[{"text":"Update Available","tap":"Update"},{"text":"Có gì mới","tap":"Cập nhật","then":"Mở","then_max":1200},{"text":"Upgrade","tap":""},
+  {"text":"Download","tap":""}]` — chuỗi cập nhật eFootball: game hiện «Update Available» → bấm «Update» → App Store bấm «Cập nhật», chờ tải xong
+  (tới 20 phút) rồi bấm «Mở» → bước đang chờ màn hình bắt đầu chạy lại. **Kịch bản nhận đơn: chỉ áp khi chưa đụng tài khoản của khách** —
+  lúc kiểm game trước khi nhận đơn (lần mở game đầu mỗi vòng, nơi hộp cập nhật hay hiện) và đoạn mở game của «Đăng nhập»; tắt ngay trước khi
+  gõ tài khoản (OTP, vào gói, mua, sau khi mua, đăng xuất: tool chỉ làm đúng bước đã soạn). Trong hai đoạn đó luật cũng KHÔNG bấm khi màn
+  hình khớp luật «đăng nhập thành công» của pool (game còn ở tài khoản của ai đó — sau đơn, sau lần đăng xuất hỏng), và tắt hẳn khi bấm
+  «Chạy lại» một máy đang dừng chờ kiểm tra. Bước có thể đã chạy (bấm / gõ dở) thì KHÔNG làm
+  lại (tránh bấm đôi / gõ đôi mật khẩu); luật bấm có kiểm lại nút còn ở đó; 4 lần là cho cả bước (mọi đường). Không áp khi «Chạy thử». Nhật ký
+  máy ghi «↺ luật …» mỗi lần luật làm gì (cả lúc bắt đầu chờ lâu). Chữ trên nút App Store (tiếng Việt «Cập nhật» / «Mở») lấy theo iOS
+  tiếng Việt, CHƯA chạy thật trên máy (bài thử dựng lại đúng chuỗi màn hình).
 - **Tìm chữ: dòng khớp NGUYÊN DÒNG được chọn trước** dòng chỉ «có chứa» chữ đó (cùng loại thì lấy dòng đầu theo thứ tự đọc; dấu câu / ký
   hiệu quanh chữ không tính). Đo trên trang đăng nhập KONAMI: tìm «Login» từng khớp cả dòng «Log In with Another KONAMI ID» nằm phía trên nút
   «Login» (so chữ bỏ qua khoảng trắng) — bấm theo chỗ khớp đầu tiên là bấm nhầm sang nút đổi tài khoản. Kịch bản / luật pool cân chỉnh theo

@@ -30,10 +30,20 @@ def run_step(nav, step):
     nhịp bàn phím, báo «máy đang ở bước nào» cho bộ theo dõi). Kịch bản thường không có dữ liệu của đơn nên bước dùng {{biến}} sẽ báo lỗi
     thay vì gõ nguyên chữ {{…}}. Lỗi cấu hình / lỗi bất ngờ → (False, lời báo), không ném ra ngoài."""
     try:
-        ok, why, _ = stepexec.exec_step(nav, step, {})
+        ok, why, acted = stepexec.exec_step(nav, step, {})
     except Exception as e:
+        _set_acted(nav, True)                            # lỗi giữa chừng: có thể đã đụng vào máy
         return False, "lỗi %s: %s" % (step.get("type"), e)
+    _set_acted(nav, acted)
     return ok, stepexec.describe(step, {}) + ((" — " + why) if why else "")
+
+
+def _set_acted(nav, acted):
+    """Ghi lại bước vừa chạy CÓ THỂ đã đụng vào máy chưa (run_flow dùng để không làm lại bước có thể đã chạy)."""
+    try:
+        nav.last_acted = bool(acted)
+    except Exception:
+        pass
 
 
 def capture_ref(nav, step):
@@ -77,6 +87,7 @@ def run_flow(nav, steps, log=print, stop_on_fail=True, stop_check=None, pause_ga
             log("  ⟂ đã dừng theo yêu cầu")
             break
         _tell(on_step, i)
+        nav.rules_used = 0                              # ngân sách «luật luôn bật» của bước này (dùng chung kiểm màn hình + làm lại bước)
         ref = None
         if capture:                                     # chạy thử trong trình sửa: không kiểm màn hình, chụp ảnh mẫu cho bước chưa có
             ref = capture_ref(nav, step)
@@ -95,7 +106,20 @@ def run_flow(nav, steps, log=print, stop_on_fail=True, stop_check=None, pause_ga
                 continue
             log(f"  ⟂ dừng vì bước {i+1}: màn hình khác ảnh mẫu")
             break
+        _set_acted(nav, True)                           # không biết thì coi như có thể đã đụng (không làm lại)
         ok, msg = run_step(nav, step)
+        acted = getattr(nav, "last_acted", True)
+        if not ok and not capture:                      # bước không làm được (chưa đụng gì vào máy): luật luôn bật «cứu» rồi làm lại bước
+            try:
+                ok2, why2, _, used = stepexec.retry_with_rules(nav, step, {}, stop_check, ok, None, acted,
+                                                               say=lambda m, _i=i: log(f"  ↺ {m} — làm lại bước {_i+1}"))
+                if used:
+                    ok, msg = ok2, stepexec.describe(step, {}) + ((" — " + why2) if why2 else "")
+            except stepexec.Aborted:
+                log("  ⟂ đã dừng theo yêu cầu")
+                break
+            except Exception as e:
+                ok, msg = False, "lỗi %s: %s" % (step.get("type"), e)
         log(f"[{i+1}/{len(steps)}] {step.get('type')}: {msg}")
         results.append(dict({"i": i, "type": step.get("type"), "ok": ok, "msg": msg}, **({"screen": ref} if ok and ref else {})))
         _tell(on_step, i, bool(ok), msg)

@@ -182,6 +182,47 @@ def main():
         R0.start_machine("M2", grp, scr_loop3); R0.workers["M2"]["thread"].join(15)
         ok(len(ran) == 3 and R0.status()["M2"]["iter"] == 3, "kịch bản «lặp 3 vòng» chạy đúng 3 vòng (cách chạy nằm trong kịch bản)", (len(ran), R0.status()["M2"]["iter"]))
         ok(R0.start_machine("M1", grp, None) is False, "không nêu kịch bản → không chạy (nhóm không tự chạy được)")
+        # --- «luật luôn bật» của kịch bản: chuẩn hoá khi lưu; gắn vào máy TRONG lúc chạy, gỡ ra khi xong ---
+        raw_rules = [{"text": "  Update   Available ", "tap": "Update"}, {"text": "", "tap": "X"}, "rác",
+                     {"text": "Có gì mới", "tap": "Cập nhật", "then": "Mở", "then_max": 99999}, {"text": "Download", "then": "OK", "then_max": "abc"}]
+        normed = store.norm_rules(raw_rules)
+        g_rules = store.norm_scripts({"id": "GR", "name": "GR", "scripts": [{"id": "a", "name": "A", "steps": [home], "rules": raw_rules},
+                                                                          {"id": "b", "name": "B", "steps": [home], "rules": []}]})
+        many = store.norm_rules([{"text": "t%d" % i} for i in range(30)])
+        ok(normed == [{"text": "Update Available", "tap": "Update"}, {"text": "Có gì mới", "tap": "Cập nhật", "then": "Mở", "then_max": 1800},
+                      {"text": "Download", "tap": "", "then": "OK", "then_max": 600}]
+           and g_rules["scripts"][0]["rules"] == normed and "rules" not in g_rules["scripts"][1] and len(many) == store.RULES_MAX == 12,
+           "luật luôn bật được chuẩn hoá khi lưu: bỏ luật thiếu chữ cần thấy / dữ liệu rác, gộp khoảng trắng, «rồi chờ» tối đa 1800 giây (sai → 600), "
+           "tối đa 12 luật; kịch bản không có luật thì không ghi khoá rỗng", normed)
+        during = []
+        runner.engine.run_flow = lambda nav, steps, stop_check=None, pause_gate=None, **kw: (
+            during.append((nav, list(getattr(nav, "rules", None) or []), callable(getattr(nav, "rule_log", None)))) or [{"ok": True}] * len(steps))
+        scr_rules = {"id": "sr", "name": "Có luật", "steps": [home], "mode": "once", "loops": 1, "rules": raw_rules}
+        ok(R0.start_machine("M1", grp, scr_rules) is True, "kịch bản có luật chạy được")
+        R0.workers["M1"]["thread"].join(10)
+        nav_r, rules_r, has_log = during[0] if during else (None, [], False)
+        scr_rules_api = {"id": "sra", "name": "Đơn có luật", "mode": "orders", "steps": [], "loops": 1, "orders": {"pool": "p"}, "rules": raw_rules}
+        R0.start_machine("M2", grp, scr_rules_api)
+        w_api = R0.workers.get("M2") or {}
+        if w_api.get("thread"):
+            w_api["thread"].join(10)
+        class NavA: pass
+        na, no = NavA(), NavA()
+        na.rules_guard, na.rules_used = (lambda t: True), 3                 # còn sót từ lần chạy trước
+        R0._seen_nav({"name": "M9", "mode": "api", "rules": normed}, na)
+        R0._seen_nav({"name": "M9", "mode": "once", "rules": normed}, no)
+        ok(na.rules is None and len(na.order_rules) == 3 and len(no.rules) == 3 and no.order_rules is None and na.rules_used == 0
+           and na.rules_guard is None
+           and callable(na.rule_log),
+           "gắn luật lúc chạy: kịch bản NHẬN ĐƠN → không bật sẵn (chỉ để sẵn cho đoạn an toàn); kịch bản thường → bật cho cả lần chạy",
+           (na.rules, no.order_rules))
+        ok(w_api.get("rules") == normed and w_api.get("mode") == "api",
+           "kịch bản nhận đơn cũng mang luật (đã chuẩn hoá) vào lần chạy — JobFlow bật trong đoạn an toàn", w_api.get("rules"))
+        ok(len(rules_r) == 3 and [r["label"].split(" →")[0] for r in rules_r] == ["thấy «Update Available»", "thấy «Có gì mới»", "thấy «Download»"]
+           and rules_r[1]["then_max"] == 1800 and has_log and nav_r is not None and getattr(nav_r, "rules", "x") is None
+           and getattr(nav_r, "rule_log", "x") is None,
+           "lúc chạy: luật (đã chuẩn hoá) của ĐÚNG kịch bản đang chạy được gắn vào máy + nhật ký của máy; chạy xong gỡ ra (chạy thử / AI điều "
+           "khiển máy sau đó không mang theo luật)", (rules_r, getattr(nav_r, "rules", "x")))
 
         # --- TẠM DỪNG / TIẾP TỤC (để người xử lý tay): chạy bằng run_flow THẬT, chỉ giả bước ---
         runner.engine.run_flow = real_run_flow

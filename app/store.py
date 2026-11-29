@@ -196,6 +196,34 @@ def api_defaults(api=None):
     return api
 
 
+RULES_MAX = 12                   # số luật tối đa của một kịch bản
+RULE_THEN_MAX = 1800            # «bấm xong thì chờ chữ …» chờ tối đa chừng này giây (tải bản cập nhật game có thể mất nhiều phút)
+
+
+def norm_rules(raw):
+    """«Luật luôn bật» của kịch bản → [{text, tap[, then, then_max]}]: thấy chữ `text` → bấm nút `tap` (trống = bấm chính chữ đó); có
+    `then` thì sau khi bấm chờ nút đó hiện (tối đa `then_max` giây) rồi bấm nó. Luật thiếu chữ cần thấy bị bỏ; tối đa RULES_MAX luật."""
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        if not isinstance(r, dict):
+            continue
+        text = " ".join(str(r.get("text") or "").split())[:120]
+        if not text:
+            continue
+        rule = {"text": text, "tap": " ".join(str(r.get("tap") or "").split())[:120]}
+        then = " ".join(str(r.get("then") or "").split())[:120]
+        if then:
+            try:
+                wait = int(float(r.get("then_max") or 600))
+            except (TypeError, ValueError, OverflowError):
+                wait = 600
+            rule.update(then=then, then_max=max(5, min(wait, RULE_THEN_MAX)))
+        out.append(rule)
+        if len(out) >= RULES_MAX:
+            break
+    return out
+
+
 def norm_scripts(group):
     """Chuẩn hoá danh sách kịch bản của nhóm. MỖI kịch bản tự mang cách chạy của nó:
          {id, name, steps:[...], mode:"once"|"loop"|"orders", loops:int (chỉ khi lặp; 0 = vô hạn)}.
@@ -231,6 +259,9 @@ def norm_scripts(group):
         sc = {"id": sid, "name": name, "steps": list(steps) if isinstance(steps, list) else [], "mode": mode, "loops": loops}
         if mode == "orders" or isinstance(s.get("orders"), dict):
             sc["orders"] = api_defaults(s.get("orders") if isinstance(s.get("orders"), dict) else None)
+        rules = norm_rules(s.get("rules"))
+        if rules:                                  # «luật luôn bật» (xem norm_rules) — chỉ ghi khi có
+            sc["rules"] = rules
         scripts.append(sc)
     if legacy_orders:
         sid = "don"
