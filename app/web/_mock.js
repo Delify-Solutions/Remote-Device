@@ -100,11 +100,18 @@
       { name: "esptool", desc: "Nạp/xoá firmware ESP32", ok: true, version: "4.14.0" },
     ],
     tools: [
-      { name: "arduino-cli", desc: "Biên dịch + nạp firmware ESP32", ok: true, path: "/opt/homebrew/bin/arduino-cli", cmd: "brew install arduino-cli" },
-      { name: "tesseract", desc: "Máy OCR đọc chữ trên màn hình", ok: false, path: null, cmd: "brew install tesseract tesseract-lang" },
-      { name: "iproxy", desc: "Chuyển cổng USB iPhone (tuỳ chọn)", ok: true, path: "/opt/homebrew/bin/iproxy", cmd: "brew install libimobiledevice" },
+      // (trang thử cho thấy đủ các tình trạng — hai mục giữa chỉ có trên Windows)
+      { name: "firmware", title: "Firmware ESP32 (dựng sẵn)", desc: "Nạp vào board bằng esptool — không cần arduino-cli hay bộ biên dịch", ok: true, optional: false,
+        note: "Bản v4, kèm sẵn trong app.", action: "", cmd: "" },
+      { name: "esp-driver", title: "Driver board ESP32 (USB-serial)", desc: "Driver CP210x / CH340 để Windows mở được cổng COM của board", ok: null, optional: false,
+        note: "Windows KHÔNG thấy board ESP32 nào đang cắm. Đã cắm mà vẫn vậy: đổi cáp (cáp chỉ sạc không truyền dữ liệu) hoặc đổi cổng USB — lỗi này không phải do thiếu driver.",
+        action: "", cmd: "" },
+      { name: "apple-usb", title: "Apple Devices (nhận iPhone qua USB)", desc: "Phần mềm của Apple để Windows nói chuyện được với iPhone — thiếu thì app không thấy iPhone, không chụp được màn hình",
+        ok: true, optional: false, note: "Dịch vụ Apple Mobile Device đang chạy.", action: "", cmd: "" },
+      { name: "tesseract", title: "tesseract", desc: "Bộ đọc chữ dự phòng — tuỳ chọn (bộ đọc chính là Apple Vision / RapidOCR đã có sẵn)", ok: false, optional: true,
+        note: "Chưa cài — không sao, app vẫn đọc chữ bằng bộ đọc chính.", action: "Cài", cmd: "brew install tesseract tesseract-lang" },
     ],
-    pkgs_ok: 7, pkgs_total: 8, tools_ok: 2, tools_total: 3,
+    pkgs_ok: 7, pkgs_total: 8, tools_missing: 0,
   };
   // cầu nối AI (MCP) — số liệu giả để xem thử trang «Kết nối AI»
   const AI = { enabled: true, token: "tok-vidu-0123456789abcdefghij" };
@@ -146,8 +153,9 @@
       return P(ports);
     },
     esp_chip: (p) => P({ ok: true, chip: "ESP32-D0WD-V3", mac: "b4:a6:4a:72:05:e0" }),
-    esp_flash: (p, n) => P({ ok: true, name: n, log: "Biên dịch…\nNạp…\n✓ Nạp xong, tên=" + n }),
+    esp_flash: (p, n) => P({ ok: true, name: n, log: "Nạp firmware v4 (tên: " + n + ") vào " + p + "…\n✓ Nạp xong. Chờ board khởi động…\nKiểm tra: OK, tên=" + n }),
     esp_erase: (p) => P({ ok: true, log: "Đã xoá sạch flash." }),
+    esp_why_empty: () => P({ ok: true, note: "Không thấy cổng USB-serial nào của board ESP32 (chip CH340 / CH9102 / CP2102 / FT232). Đã cắm mà vẫn vậy: đổi cáp (cáp chỉ sạc không truyền dữ liệu) hoặc đổi cổng USB." }),
     ios_list: () => P(IOS),
     ios_check: (u) => P({ ok: true, udid: u, trusted: true, dev_mode: false, ddi: false, ready: false }),
     ios_pair: (u) => P({ ok: true, log: "Đã ghép nối." }),

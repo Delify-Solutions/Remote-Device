@@ -205,11 +205,12 @@ async function loadOverview() {
   renderOverview(r);
 }
 
-// Huy hiệu «thiếu N» ở mục «Cài đặt» + thẻ «Hệ thống»: số thứ app BẮT BUỘC cần mà máy này chưa có (thư viện Python bắt buộc, Python quá cũ).
-// Kiểm ngay lúc mở app nên máy thiếu thư viện lộ ra từ màn hình đầu, không phải vào tận trang Hệ thống mới biết. Gói tuỳ chọn (sysinfo đánh dấu
-// `optional`) và công cụ hệ thống không tính — thiếu chúng app vẫn chạy đủ.
+// Huy hiệu «thiếu N» ở mục «Cài đặt» + thẻ «Hệ thống»: số thứ app BẮT BUỘC cần mà máy này chưa có (thư viện Python bắt buộc, Python quá cũ,
+// công cụ bắt buộc đang THIẾU — vd Windows chưa có driver cho board đang cắm, chưa cài Apple Devices). Kiểm ngay lúc mở app nên lộ ra từ màn
+// hình đầu. Không tính: thứ tuỳ chọn (`optional`) và thứ chưa kết luận được (`ok === null`, vd chưa cắm board nào).
 function sysBadge(r) {
-  const n = (r.packages || []).filter(p => !p.ok && !p.optional).length + (r.system && r.system.python_ok === false ? 1 : 0);
+  const n = (r.packages || []).filter(p => !p.ok && !p.optional).length + (r.system && r.system.python_ok === false ? 1 : 0)
+    + (r.tools || []).filter(t => t.ok === false && !t.optional).length;      // công cụ BẮT BUỘC thiếu (vd Windows chưa có driver board / Apple Devices)
   ["#nav-sys-missing", "#nav-sys-tab"].forEach(sel => { const b = $(sel); if (b) { b.hidden = !n; b.textContent = n ? "thiếu " + n : ""; } });
 }
 
@@ -248,20 +249,27 @@ function renderOverview(r) {
       <div class="card-body">${pkgRows}</div>
     </div>`;
 
-  const toolRows = r.tools.map(t => `
+  // Mỗi mục tự mang tình trạng: ok true = sẵn sàng (✓) · false = thiếu (✕ nếu bắt buộc, «–» nếu tuỳ chọn) · null = chưa kết luận được (vd chưa
+  // cắm board nào). `note` nói rõ đang thế nào; `action` = chữ trên nút (không có thì không có nút); `cmd` = lệnh / địa chỉ để tự làm tay.
+  const toolRows = r.tools.map(t => {
+    const bad = t.ok === false && !t.optional;
+    return `
     <div class="ready-item">
-      <div class="ready-ico ${t.ok ? "ok" : "bad"}">${t.ok ? "✓" : "✕"}</div>
-      <div class="ready-info"><div class="ready-title">${esc(t.name)}</div>
-        <div class="ready-desc">${esc(t.desc)}${!t.ok && t.cmd ? `<div class="ov-cmd mono">${esc(t.cmd)}</div>` : ""}</div></div>
-      <div class="ready-act">${t.ok ? `<span class="pill ok">đã cài</span>` :
-        `<button class="btn btn-sm btn-primary" data-tool="${esc(t.name)}">Cài</button>
-         ${t.cmd ? `<button class="btn btn-sm btn-label-secondary" data-copy="${esc(t.cmd)}">Copy</button>` : ""}`}</div>
-    </div>`).join("");
+      <div class="ready-ico ${t.ok === true ? "ok" : bad ? "bad" : ""}">${t.ok === true ? "✓" : bad ? "✕" : "–"}</div>
+      <div class="ready-info"><div class="ready-title">${esc(t.title || t.name)}</div>
+        <div class="ready-desc">${esc(t.desc)}${t.note ? `<div class="ov-note ${bad ? "bad" : ""}">${esc(t.note)}</div>` : ""}
+          ${t.ok !== true && t.cmd ? `<div class="ov-cmd mono">${esc(t.cmd)}</div>` : ""}</div></div>
+      <div class="ready-act">${t.ok === true ? `<span class="pill ok">sẵn sàng</span>` :
+        `${t.action ? `<button class="btn btn-sm btn-primary" data-tool="${esc(t.name)}">${esc(t.action)}</button>` : ""}
+         ${t.cmd ? `<button class="btn btn-sm btn-label-secondary" data-copy="${esc(t.cmd)}">Copy</button>` : ""}
+         ${!t.action && !t.cmd ? `<span class="pill ${bad ? "bad" : "mut"}">${bad ? "thiếu" : t.optional ? "tuỳ chọn" : "chưa rõ"}</span>` : ""}`}</div>
+    </div>`; }).join("");
+  const toolMissing = r.tools.filter(t => t.ok === false && !t.optional).length;
   const toolCard = `
     <div class="card mb-4">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <h5 class="mb-0">Công cụ hệ thống <span class="text-muted" style="font-size:.8rem">(${r.tools_ok}/${r.tools_total})</span></h5>
-        ${r.tools_ok === r.tools_total ? `<span class="pill ok">Đủ</span>` : `<span class="pill warn">thiếu ${r.tools_total - r.tools_ok}</span>`}
+        <h5 class="mb-0">Công cụ hệ thống</h5>
+        ${toolMissing ? `<span class="pill warn">thiếu ${toolMissing}</span>` : `<span class="pill ok">Đủ</span>`}
       </div>
       <div class="card-body">${toolRows}</div>
     </div>`;
@@ -297,9 +305,9 @@ async function installTool(name, btn) {
   try {
     const r = await API().sys_install_tool(name);
     logOv(r.log || "");
-    if (r && r.ok) toast(name + ": cài xong", "ok");
-    else if (r && r.manual) toast("Cần chạy lệnh tay — xem nhật ký bên dưới", "warn");
-    else toast("Cài " + name + " thất bại", "bad");
+    if (r && r.ok) toast("Cài xong", "ok");
+    else if (r && r.manual) toast("Còn bước làm tay — xem nhật ký bên dưới", "warn", 8000);
+    else toast("Chưa cài được — xem nhật ký bên dưới", "bad");
   } catch (e) { logOv("Lỗi: " + e); toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
   loadOverview();

@@ -352,6 +352,8 @@
 .ov-kv { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0;
   border-top: 1px solid var(--bs-border-color); font-size: .85rem; }
 .ov-kv > span:first-child { color: var(--bs-secondary-color); }
+.ov-note { margin-top: .3rem; font-size: .8rem; color: var(--bs-body-color); }
+.ov-note.bad { color: var(--bs-danger); }
 .ov-cmd { margin-top: .4rem; padding: .35rem .55rem; background: var(--bs-body-bg);
   border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); font-size: .76rem; }
 #ov-log {

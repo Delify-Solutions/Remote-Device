@@ -4,3 +4,5 @@
 *.sh text eol=lf
 *.command text eol=lf
 /farm text eol=lf
+# Firmware ESP32 dựng sẵn: tệp nhị phân — không bao giờ đổi xuống dòng (sai một byte là sai dấu kiểm, board không khởi động)
+*.bin binary

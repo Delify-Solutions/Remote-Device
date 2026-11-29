@@ -696,6 +696,18 @@ def main():
                 ok(g1 and "CHỜ NGƯỜI KIỂM TRA" in g1 and f1["ok"] is False and e1["ok"] is False and flashed == [] and gui.RUNNER.hold_reason("M2"),
                    "nạp / xoá board của máy đang giữ → từ chối (không đổi tên board để lách trạng thái giữ), vẫn giữ", (g1, f1, e1, flashed))
                 ok(gui.Api()._port_guard("/dev/cu.khac") is None, "…board khác thì không bị chặn")
+                # tên board sai → từ chối TRƯỚC khi đụng tới phiên / bảng ánh xạ: board đang tốt không bị «mất» khỏi danh sách
+                gui.MGR.board_map["M-ten"] = "/dev/cu.khac"; gui.MGR.ble_map["M-ten"] = True
+                named = []
+                gui.esp.flash = lambda port, name: named.append(name) or {"ok": True, "name": name}
+                try:
+                    bad_name = gui.Api().esp_flash("/dev/cu.khac", "iPhone Farm 2")
+                    kept = (gui.MGR.board_map.get("M-ten"), gui.MGR.ble_map.get("M-ten"))
+                finally:
+                    gui.esp.flash = real_flash
+                    gui.MGR.board_map.pop("M-ten", None); gui.MGR.ble_map.pop("M-ten", None)
+                ok(bad_name["ok"] is False and "Tên board chỉ gồm" in bad_name["log"] and named == [] and kept == ("/dev/cu.khac", True),
+                   "đổi tên board bằng tên sai (có dấu cách) → từ chối ngay, không nạp, board vẫn còn trong bảng ánh xạ", (bad_name, named, kept))
                 gui.RUNNER.ack_hold("M2")
             finally:
                 gui.store.delete_group = real_del

@@ -23,7 +23,8 @@
 #include <BLEDevice.h>        // getPeerDevices / stopAdvertising / startAdvertising (lệnh disconnect)
 #include <esp_system.h>
 
-#define FW_VERSION 3             // 2 = status sức khoẻ / info / reset / watchdog / chống tràn dòng lệnh; 3 = + tổng RAM (tot=), lệnh disconnect, bỏ temp
+#define FW_VERSION 4             // 2 = status sức khoẻ / info / reset / watchdog / chống tràn dòng lệnh; 3 = + tổng RAM (tot=), lệnh disconnect, bỏ temp;
+                                 // 4 = tên board nằm trong Ô CỐ ĐỊNH của tệp firmware (nạp không cần biên dịch lại cho từng board)
 #define MAX_LINE 512             // dòng lệnh dài hơn → bỏ cả dòng + "ERR line-too-long" (không để ăn dần RAM)
 #define RX_BUFFER 2048           // bộ đệm nhận serial (mặc định 256: gửi dồn nhiều lệnh khi board đang bận thì tràn, rớt lệnh)
 #define LOW_HEAP 24000           // RAM trống dưới mức này mà board đang rảnh → tự khởi động lại trước khi hỏng hẳn
@@ -33,10 +34,22 @@
 #define KEY_ESC 0xB1
 #endif
 
-// Tên mỗi board: đặt lúc build bằng -DDEVICE_NAME=\"iPhoneFarm-02\"; mặc định 01.
-#ifndef DEVICE_NAME
-#define DEVICE_NAME "iPhoneFarm-01"
-#endif
+// Tên mỗi board nằm trong một Ô CỐ ĐỊNH của tệp firmware: 8 byte dấu «IPFNAME:» + NAME_MAX byte tên (đệm bằng \\0). Công cụ nạp của app
+// (app/fwimage.py) ghi tên thật vào ô này ngay trong tệp .bin dựng sẵn rồi mới nạp — không phải biên dịch lại cho từng board.
+// `volatile` + `used`: trình biên dịch không được «tính sẵn» nội dung ô vào mã — lúc chạy phải đọc đúng từ ô. ĐỪNG đổi dấu / kích thước ô
+// mà không sửa app/fwimage.py cho khớp.
+#define NAME_MAX 32
+__attribute__((used)) volatile char NAME_SLOT[8 + NAME_MAX] = "IPFNAME:" "iPhoneFarm-01";
+
+static String deviceName() {
+  String s;
+  for (int i = 0; i < NAME_MAX - 1; i++) {
+    char c = NAME_SLOT[8 + i];
+    if (!c) break;
+    s += c;
+  }
+  return s.length() ? s : String("iPhoneFarm");
+}
 
 // «Huỷ kết nối có giữ»: sau lệnh `disconnect` board KHÔNG quảng bá cho tới btResumeAt (iPhone đã ghép nối lại trong <1 s nếu quảng bá).
 static volatile bool btHold = false;
@@ -134,11 +147,11 @@ void setup() {
   Serial.begin(115200);
   Serial.onReceiveError([](hardwareSerial_error_t e) { rxErrors++; });   // tràn FIFO / tràn bộ đệm / lỗi khung
   delay(200);
-  hid.setName(DEVICE_NAME);
+  hid.setName(deviceName().c_str());
   hid.begin();
   enableLoopWDT();                            // vòng loop() kẹt quá ~5 s → board tự reset (lý do rst=panic hoặc task_wdt tuỳ cấu hình core), không đơ vĩnh viễn
   lastRx = millis();
-  reply(String("BOOT " DEVICE_NAME " fw=") + String(FW_VERSION) + " rst=" + resetName());
+  reply(String("BOOT ") + deviceName() + " fw=" + String(FW_VERSION) + " rst=" + resetName());
 }
 
 void doKey(const String &name) {
@@ -209,7 +222,7 @@ void handle(String line) {
   if (line.length() == 0) return;
   cmdCount++;
   if (line == "ping") { reply("pong"); return; }
-  if (line == "whoami") { reply(String("NAME ") + DEVICE_NAME); return; }
+  if (line == "whoami") { reply(String("NAME ") + deviceName()); return; }
   if (line == "status") { doStatus(); return; }
   if (line == "info") { doInfo(); return; }
   if (line == "reset") { doReset(); return; }

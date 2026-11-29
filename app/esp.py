@@ -3,7 +3,8 @@
 esp.py — quản lý board ESP32: dò chip, kiểm tra đã nạp firmware chưa,
 nạp (với tên tuỳ chọn), xoá sạch, đổi tên.
 
-Dùng arduino-cli (đã cấu hình trong ./.arduino) + esptool (trong .venv).
+Nạp = ghi tên board vào firmware DỰNG SẴN (app/firmware/prebuilt, xem fwimage.py) rồi đưa cho esptool (gói Python trong .venv).
+Máy dùng app KHÔNG cần arduino-cli hay bộ biên dịch; dựng lại firmware khi sửa .ino: packaging/build_firmware.py.
 """
 from __future__ import annotations
 import os, re, shutil, subprocess, sys, time, tempfile
@@ -15,11 +16,11 @@ from quietserial import QuietSerial
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # thư mục Remote-Device
 import venvbin
+import fwimage
 VENV_PY = venvbin.python()                      # .venv/bin/python (macOS) hoặc .venv\\Scripts\\python.exe (Windows)
-ARDUINO_DATA = os.path.join(ROOT, ".arduino")
-ARDUINO_CFG = os.path.join(ARDUINO_DATA, "arduino-cli.yaml")
-FW_DIR = os.path.join(ROOT, "app", "firmware", "esp32_hid")
-FQBN = "esp32:esp32:esp32:PartitionScheme=huge_app"
+FW_DIR = os.path.join(ROOT, "app", "firmware", "esp32_hid")          # mã nguồn firmware (để dựng lại — packaging/build_firmware.py)
+PREBUILT = os.path.join(ROOT, "app", "firmware", "prebuilt")          # bộ dựng sẵn mà app nạp
+FLASH_BAUDS = (460800, 115200)                  # nạp nhanh trước; chip USB / cáp kém không chịu được thì thử lại ở tốc độ chậm
 
 UART_VIDPID = {
     (0x10C4, 0xEA60): "CP2102 (Silicon Labs)",
@@ -27,10 +28,6 @@ UART_VIDPID = {
     (0x1A86, 0x55D4): "CH9102",
     (0x0403, 0x6001): "FTDI FT232",
 }
-
-
-def _arduino_cli():
-    return shutil.which("arduino-cli") or "arduino-cli"
 
 
 def list_boards():
@@ -117,45 +114,50 @@ def chip_info(port):
         return {"ok": False, "error": str(e)}
 
 
-def _env():
-    return dict(os.environ, ARDUINO_DIRECTORIES_DATA=ARDUINO_DATA, PYTHONWARNINGS="ignore")
-
-
-def _make_named_sketch(name):
-    """Tạo bản sao firmware với DEVICE_NAME = name trong thư mục tạm. Trả đường sketch dir."""
-    tmp = tempfile.mkdtemp(prefix="ipf_fw_")
-    dst = os.path.join(tmp, "esp32_hid")
-    shutil.copytree(FW_DIR, dst)
-    ino = os.path.join(dst, "esp32_hid.ino")
-    with open(ino, "r", encoding="utf-8") as f:
-        src = f.read()
-    safe = re.sub(r'[^A-Za-z0-9_\-]', '', name) or "iPhoneFarm"
-    src = re.sub(r'#define DEVICE_NAME "[^"]*"', f'#define DEVICE_NAME "{safe}"', src)
-    with open(ino, "w", encoding="utf-8") as f:
-        f.write(src)
-    return dst, tmp
+def _esptool(args, timeout):
+    """Chạy esptool của .venv. Trả (mã thoát, chữ in ra)."""
+    r = subprocess.run([VENV_PY, "-m", "esptool", *args], capture_output=True, text=True, timeout=timeout,
+                       env=dict(os.environ, PYTHONWARNINGS="ignore"))
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
 def flash(port, name, log=print):
-    """Compile firmware (tên = name) rồi nạp vào port. Trả {ok, log}."""
+    """Nạp firmware DỰNG SẴN với tên board = name vào port (không biên dịch — vài chục giây). Trả {ok, name, log}."""
     lines = []
     def out(s): lines.append(s); log(s)
-    sketch, tmp = _make_named_sketch(name)
+    tmp = tempfile.mkdtemp(prefix="ipf_fw_")
     try:
-        out(f"Biên dịch firmware (tên: {name})…")
-        r = subprocess.run(
-            [_arduino_cli(), "compile", "--fqbn", FQBN, "--config-file", ARDUINO_CFG, sketch],
-            capture_output=True, text=True, env=_env(), timeout=300)
-        if r.returncode != 0:
-            out("Lỗi biên dịch:\n" + (r.stderr or r.stdout)[-800:])
+        try:
+            name = fwimage.check_name(name)
+            kit = fwimage.load(PREBUILT)
+            with open(kit["app"], "rb") as f:
+                image = fwimage.set_name(f.read(), name)
+        except fwimage.ImageError as e:
+            out("Lỗi: %s" % e)
             return {"ok": False, "log": "\n".join(lines)}
-        out("Nạp vào " + port + "…")
-        r = subprocess.run(
-            [_arduino_cli(), "upload", "-p", port, "--fqbn", FQBN,
-             "--config-file", ARDUINO_CFG, sketch],
-            capture_output=True, text=True, env=_env(), timeout=180)
-        if r.returncode != 0:
-            out("Lỗi nạp:\n" + (r.stderr or r.stdout)[-800:])
+        app = os.path.join(tmp, "esp32_hid.bin")
+        with open(app, "wb") as f:
+            f.write(image)
+        files = []
+        for p in kit["parts"]:
+            files += [hex(p["offset"]), app if p["role"] == "app" else p["path"]]
+        out("Nạp firmware v%s (tên: %s) vào %s…" % (kit.get("fw_version", "?"), name, port))
+        tail = ""
+        for i, baud in enumerate(FLASH_BAUDS):
+            try:
+                rc, text = _esptool(["--chip", "esp32", "--port", port, "--baud", str(baud), "--before", "default_reset", "--after", "hard_reset",
+                                     "write_flash", "-z", "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep", *files], timeout=240)
+            except subprocess.TimeoutExpired:
+                rc, text = 124, "hết thời gian chờ (board không trả lời)"
+            except Exception as e:
+                rc, text = 1, str(e)
+            if rc == 0:
+                break
+            tail = text[-800:]
+            if i + 1 < len(FLASH_BAUDS):
+                out("Nạp ở tốc độ %d không được — thử lại chậm hơn (%d)…" % (baud, FLASH_BAUDS[i + 1]))
+        else:
+            out("Lỗi nạp:\n" + tail)
             return {"ok": False, "log": "\n".join(lines)}
         out("✓ Nạp xong. Chờ board khởi động…")
         time.sleep(2)
@@ -165,8 +167,10 @@ def flash(port, name, log=print):
                 break
             time.sleep(2)
             p = probe(port)
-        out(f"Kiểm tra: {'OK, tên=' + p['name'] if p['flashed'] else 'chưa thấy phản hồi'}")
-        return {"ok": p["flashed"], "name": p.get("name"), "log": "\n".join(lines)}
+        good = p["flashed"] and p.get("name") == name
+        out("Kiểm tra: %s" % ("OK, tên=" + p["name"] if good else ("board trả lời tên «%s», không phải «%s»" % (p.get("name"), name) if p["flashed"]
+                                                                   else "chưa thấy phản hồi")))
+        return {"ok": good, "name": p.get("name"), "log": "\n".join(lines)}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

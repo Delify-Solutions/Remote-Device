@@ -37,6 +37,14 @@ WizardStyle=modern
 UninstallDisplayName=iPhone Farm {#IpfVer}
 CloseApplications=yes
 SetupLogging=yes
+; bo cai them {app}\bin (chi chua lenh "farm") vao PATH cua nguoi dung -> bao cho Windows biet bien moi truong da doi.
+; KHONG them ca thu muc cai: trong do con setup.bat / run.bat / install-env.bat - ten qua chung, go nham o cua so lenh la chay.
+ChangesEnvironment=yes
+
+#ifdef IpfDrivers
+[Tasks]
+Name: "drivers"; Description: "Cai driver cho board ESP32 - CP210x / CH340 (Windows hoi quyen quan tri mot lan)"; GroupDescription: "Driver:"
+#endif
 
 [InstallDelete]
 ; moi truong cu duoc dung lai tu dau; du lieu nguoi dung (app\data) KHONG bi dong toi
@@ -44,6 +52,7 @@ Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\wheels"
 Type: filesandordirs; Name: "{app}\models"
+; (thu muc {app}\drivers KHONG bi xoa khi cai de: nguoi dung co the da tu giai nen driver cua hang vao do)
 
 [Files]
 Source: "{#IpfStage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -60,11 +69,51 @@ Filename: "{app}\run.bat"; WorkingDir: "{app}"; Description: "Mo iPhone Farm"; F
 Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\wheels"
+Type: filesandordirs; Name: "{app}\drivers"
 Type: files; Name: "{app}\install.log"
 
 [Code]
 var
   EnvFailed: Boolean;
+
+{ PATH cua NGUOI DUNG (HKCU\Environment) - khong can quyen quan tri. Chi them khi chua co; go dung muc cua minh khi go cai. }
+function PathWithout(P, Dir: string): string;
+var
+  Item: string;
+  I: Integer;
+begin
+  Result := '';
+  P := P + ';';
+  while P <> '' do
+  begin
+    I := Pos(';', P);
+    Item := Copy(P, 1, I - 1);
+    Delete(P, 1, I);
+    if (Item <> '') and (CompareText(RemoveBackslashUnlessRoot(Item), RemoveBackslashUnlessRoot(Dir)) <> 0) then
+    begin
+      if Result <> '' then Result := Result + ';';
+      Result := Result + Item;
+    end;
+  end;
+end;
+
+procedure AddToUserPath(Dir: string);
+var
+  P: string;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', P) then P := '';
+  P := PathWithout(P, Dir);
+  if P <> '' then P := P + ';';
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', P + Dir);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  P: string;
+begin
+  if (CurUninstallStep = usPostUninstall) and RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', P) then
+    RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', PathWithout(P, ExpandConstant('{app}\bin')));
+end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
@@ -72,6 +121,20 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    AddToUserPath(ExpandConstant('{app}\bin'));
+#ifdef IpfDrivers
+    if WizardIsTaskSelected('drivers') then
+    begin
+      WizardForm.StatusLabel.Caption := 'Dang cai driver board ESP32 (Windows se hoi quyen quan tri)...';
+      rc := -1;
+      { pnputil can quyen quan tri: chay qua "runas". Tu choi / loi thi KHONG lam hong viec cai app - vao app > Cai dat > He thong bam "Cai driver" sau. }
+      if ShellExec('runas', ExpandConstant('{sysnative}\pnputil.exe'), '/add-driver "' + ExpandConstant('{app}\drivers\*.inf') + '" /subdirs /install',
+                   '', SW_HIDE, ewWaitUntilTerminated, rc) then
+        Log('pnputil /add-driver: ma ' + IntToStr(rc))
+      else
+        Log('khong cai duoc driver board (tu choi quyen quan tri?), ma ' + IntToStr(rc));
+    end;
+#endif
     WizardForm.StatusLabel.Caption := 'Dang cai moi truong Python va thu vien (1-3 phut, khong can mang)...';
     WizardForm.FilenameLabel.Caption := '';
     rc := -1;

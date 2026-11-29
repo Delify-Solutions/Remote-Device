@@ -678,7 +678,8 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   // 1) huy hiệu «thiếu N»
   sysBadge({ ok: true, system: { python_ok: true }, packages: [{ ok: true }, { ok: false }, { ok: false }, { ok: false, optional: true }] }); out.miss2 = badge();
   sysBadge({ ok: true, system: { python_ok: false }, packages: [{ ok: true }] }); out.oldPython = badge();
-  sysBadge({ ok: true, system: { python_ok: true }, packages: [{ ok: true }, { ok: false, optional: true }], tools: [{ ok: false }] }); out.allOk = badge();
+  sysBadge({ ok: true, system: { python_ok: true }, packages: [{ ok: true }, { ok: false, optional: true }], tools: [{ ok: false, optional: true }, { ok: null }, { ok: true }] }); out.allOk = badge();
+  sysBadge({ ok: true, system: { python_ok: true }, packages: [{ ok: true }], tools: [{ ok: false }, { ok: false, optional: true }] }); out.reqTool = badge();
   OVR = { ok: true, system: { python_ok: true }, packages: [{ ok: false }] }; await loadOverview(); out.viaLoad = [badge()[1], badge()[3], n("renderOverview")];
   // 2) trang «Theo dõi» khi chưa có máy nào để hiện
   renderMonLive(); out.beforeLoad = els["#mon-live"].innerHTML;
@@ -715,8 +716,9 @@ const tick = () => new Promise(r => setTimeout(r, 5));
         r2 = subprocess.run([node, "-e", h2], capture_output=True, text=True, timeout=30)
         g2 = json.loads(r2.stdout) if r2.returncode == 0 and r2.stdout else {}
         why = g2 or r2.stderr[-400:]
-        ok(g2.get("miss2") == [False, "thiếu 2", False, "thiếu 2"] and g2.get("oldPython") == [False, "thiếu 1", False, "thiếu 1"] and g2.get("allOk") == [True, "", True, ""],
-           "huy hiệu «thiếu N» ở mục Cài đặt + thẻ Hệ thống: đếm thư viện BẮT BUỘC còn thiếu (và Python quá cũ); gói tuỳ chọn + công cụ thiếu không tính; đủ cả thì ẩn", why)
+        ok(g2.get("miss2") == [False, "thiếu 2", False, "thiếu 2"] and g2.get("oldPython") == [False, "thiếu 1", False, "thiếu 1"] and g2.get("allOk") == [True, "", True, ""]
+           and g2.get("reqTool") == [False, "thiếu 1", False, "thiếu 1"],
+           "huy hiệu «thiếu N» ở mục Cài đặt + thẻ Hệ thống: đếm thư viện + công cụ BẮT BUỘC còn thiếu (và Python quá cũ); thứ tuỳ chọn / chưa kết luận được không tính; đủ cả thì ẩn", why)
         ok(g2.get("viaLoad") == ["thiếu 1", "thiếu 1", 1] and "async function loadOverview(" in js and "async function loadDevices(" in js,
            "kiểm hệ thống (loadOverview) xong là huy hiệu được cập nhật — không cần mở trang Hệ thống", why)
         ok(all("Đang tìm máy" in (g2.get(k) or "") and "Chưa có máy nào" not in (g2.get(k) or "") for k in ("beforeLoad", "scanning"))
@@ -1035,6 +1037,255 @@ process.stdout.write(JSON.stringify(out));
            "thời gian hiện tự chọn (15 giây cho hướng dẫn; 0 = ở lại tới khi đóng); nhiều hơn 4 cái thì cái cũ nhất bị đóng (thêm cái nữa vẫn chỉ 4)", why6)
     else:
         print("  (máy không có node: bỏ qua phép thử chạy hàm toast thật)")
+
+    print("== 15. «Hệ thống»: công cụ tự kiểm thật (không dựa vào PATH), cài từ thứ kèm sẵn trong bản cài ==")
+    import sysinfo
+    KEYS = {"name", "title", "desc", "ok", "optional", "note", "action", "cmd"}
+    here = sysinfo.check_tools()
+    ov = sysinfo.overview()
+    ok(all(set(t) == KEYS for t in here) and here[0]["name"] == "firmware" and here[0]["ok"] is True and not here[0]["optional"] and here[-1]["name"] == "tesseract"
+       and here[-1]["optional"] and not ({"arduino-cli", "iproxy"} & {t["name"] for t in here}) and "tools_missing" in ov and "tools_total" not in ov
+       and "arduino" not in open(os.path.join(app_dir, "sysinfo.py"), encoding="utf-8").read().replace("không cần arduino-cli", "").lower(),
+       "danh sách công cụ: firmware dựng sẵn (bắt buộc, sẵn sàng) … tesseract (tuỳ chọn); không còn arduino-cli / iproxy; mỗi mục đủ các khoá", [sorted(t) for t in here][:1])
+    one = '{"Name":"Silicon Labs CP210x USB to UART Bridge (COM3)","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0001","PNPClass":"Ports","ConfigManagerErrorCode":0}'
+    mixed = ('[{"Name":"CP2102 USB to UART Bridge Controller","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0001","PNPClass":null,"ConfigManagerErrorCode":28},'
+             '{"Name":"USB-SERIAL CH340 (COM5)","PNPDeviceID":"USB\\\\VID_1A86&PID_7523\\\\5","PNPClass":"Ports","ConfigManagerErrorCode":0},'
+             '{"Name":"USB Mouse","PNPDeviceID":"USB\\\\VID_1A86&PID_E2E3\\\\5","PNPClass":"HIDClass","ConfigManagerErrorCode":0}]')
+    ftdi = '{"Name":"USB Serial Converter","PNPDeviceID":"USB\\\\VID_0403&PID_6001\\\\A1","PNPClass":"USB","ConfigManagerErrorCode":0,"Present":true}'
+    gone = ('[{"Name":"Silicon Labs CP210x USB to UART Bridge (COM7)","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0009","PNPClass":"Ports","ConfigManagerErrorCode":45,"Present":false},'
+            '{"Name":"CP2102 USB to UART Bridge Controller","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0007","PNPClass":null,"ConfigManagerErrorCode":28,"Present":false}]')
+    j = lambda text: sysinfo.judge_esp_driver(sysinfo.parse_usb_serial(text))
+    ok(j(one)[0] is True and "COM3" in j(one)[1] and j(mixed)[0] is False and "CP2102" in j(mixed)[1] and "CH340" not in j(mixed)[1] and "driver của hãng" in j(mixed)[1]
+       and sysinfo.missing_driver_chips(sysinfo.parse_usb_serial(mixed)) == ["CP2102"]
+       and len(sysinfo.parse_usb_serial(mixed)) == 2 and j("")[0] is None and "cáp" in j("")[1] and "không phải do thiếu driver" in j("")[1]
+       and j("{sai json")[0] is None and sysinfo.judge_esp_driver(None)[0] is None
+       and j(ftdi)[0] is True and sysinfo.parse_usb_serial(gone) == [] and j(gone)[0] is None and "$_.Present" in open(os.path.join(app_dir, "sysinfo.py"), encoding="utf-8").read(),
+       "driver board trên Windows: có cổng COM → sẵn sàng; Windows thấy board mà chưa có driver → thiếu (nêu đúng chip); KHÔNG thấy thiết bị nào → chưa kết luận, chỉ sang cáp / cổng USB; "
+       "board FT232 (driver hai tầng, nút USB không thuộc lớp Ports) không bị báo oan; thiết bị ĐÃ RÚT mà Windows còn nhớ thì không tính",
+       (j(one), j(mixed), j("")))
+    import esp as _esp, hands as _hands, doctor as _doctor
+    ps_vids = set(re.search(r"VID_\(([0-9A-F|]+)\)", open(os.path.join(app_dir, "sysinfo.py"), encoding="utf-8").read()).group(1).split("|"))
+    ok(set(sysinfo.UART_CHIPS) == set(_esp.UART_VIDPID) == set(_hands.UART_VIDPID) == set(_doctor.KNOWN_UART)
+       and ps_vids == {"%04X" % v for v, _ in sysinfo.UART_CHIPS},
+       "bảng chip USB-serial của board giống nhau ở mọi chỗ (quét cổng, dò driver trên Windows, doctor) — và lệnh hỏi Windows lọc đủ các hãng đó")
+    real = {k: getattr(sysinfo, k) for k in ("windows_usb_serial", "usbmuxd_listening", "bundled_drivers", "_run", "wheel_dir", "_open", "DRIVERS_DIR", "_powershell", "apple_installed")}
+    real_sys = sysinfo.platform.system
+    ran, opened = [], []
+    try:
+        sysinfo.platform.system = lambda: "Windows"
+        sysinfo.windows_usb_serial = lambda: sysinfo.parse_usb_serial(mixed)
+        sysinfo.usbmuxd_listening = lambda timeout=0.5: False
+        sysinfo.apple_installed = lambda: False
+        sysinfo.bundled_drivers = lambda: []
+        win = {t["name"]: t for t in sysinfo.check_tools()}
+        sysinfo.apple_installed = lambda: True
+        win_idle = {t["name"]: t for t in sysinfo.check_tools()}
+        why_missing = sysinfo.why_no_board()
+        sysinfo.bundled_drivers = lambda: [os.path.join(sysinfo.DRIVERS_DIR, "cp210x", "silabser.inf")]
+        win_kit = {t["name"]: t for t in sysinfo.check_tools()}
+        sysinfo.windows_usb_serial = lambda: sysinfo.parse_usb_serial(one)
+        sysinfo.usbmuxd_listening = lambda timeout=0.5: True
+        win_ok = {t["name"]: t for t in sysinfo.check_tools()}
+        why_port = sysinfo.why_no_board()
+        sysinfo.windows_usb_serial = lambda: []
+        win_none = {t["name"]: t for t in sysinfo.check_tools()}
+        why_cable = sysinfo.why_no_board()
+        ok(list(win) == ["firmware", "esp-driver", "apple-usb", "tesseract"] and win["esp-driver"]["ok"] is False and win["esp-driver"]["action"] == "Mở trang tải driver"
+           and win["esp-driver"]["cmd"] == sysinfo.DRIVER_PAGES["CP2102"] and win_kit["esp-driver"]["action"] == "Cài driver" and "«Cài driver»" in win_kit["esp-driver"]["note"]
+           and win["apple-usb"]["ok"] is False and win["apple-usb"]["action"] == "Mở Microsoft Store" and "apps.microsoft.com" in win["apple-usb"]["cmd"] and "iTunes" in win["apple-usb"]["note"]
+           and win_ok["esp-driver"]["ok"] is True and win_ok["apple-usb"]["ok"] is True and not win_ok["esp-driver"]["action"] and not win_ok["apple-usb"]["action"]
+           and win_none["esp-driver"]["ok"] is None and not win_none["esp-driver"]["action"] and "cáp" in win_none["esp-driver"]["note"]
+           and win_idle["apple-usb"]["ok"] is None and not win_idle["apple-usb"]["action"] and "Đã cài" in win_idle["apple-usb"]["note"]
+           and all(set(t) == KEYS for t in win.values()) and set(sysinfo.DRIVER_PAGES) == set(sysinfo.UART_CHIPS.values()),
+           "Windows có thêm 2 mục BẮT BUỘC: driver board (thiếu → «Mở trang tải driver» của đúng hãng; thư mục drivers có sẵn driver → «Cài driver»; không thấy board → chỉ sang cáp) "
+           "+ Apple Devices (chưa cài → «Mở Microsoft Store», nhắc iTunes; ĐÃ CÀI mà dịch vụ chưa chạy → không tính là thiếu); đủ rồi thì không còn nút")
+        ok("CP2102" in why_missing and "Cài đặt → Hệ thống" in why_missing and "cáp" in why_cable and "không phải do thiếu driver" in why_cable
+           and "rút ra cắm lại" in why_port and "COM3" in why_port,
+           "trang quét board trống trên Windows nói luôn vì sao: thiếu driver (chỉ sang trang Hệ thống) · Windows không thấy thiết bị nào (cáp / cổng) · có cổng COM mà app chưa mở được",
+           (why_missing[:70], why_cable[:70], why_port[:70]))
+        # mở trang tải driver của hãng (bản cài công khai không kèm driver)
+        sysinfo._open = lambda url: opened.append(url)
+        sysinfo.bundled_drivers = lambda: []
+        sysinfo.windows_usb_serial = lambda: sysinfo.parse_usb_serial(mixed)
+        page = sysinfo.tool_install("esp-driver")
+        sysinfo.windows_usb_serial = lambda: sysinfo.parse_usb_serial(one)
+        nothing = sysinfo.tool_install("esp-driver")
+        ok(opened == [sysinfo.DRIVER_PAGES["CP2102"]] and page.get("manual") is True and page["ok"] is False and "CP2102" in page["log"] and nothing["ok"] is False and len(opened) == 1,
+           "«Mở trang tải driver»: mở đúng trang của hãng làm ra chip đang thiếu driver, báo còn bước làm tay; không board nào thiếu driver thì không mở gì")
+        # cài driver từ thư mục drivers: pnputil chạy với quyền quản trị, TỪNG .inf một, đọc lại mã của từng lần
+        infs = [os.path.join(sysinfo.DRIVERS_DIR, "cp210x", "silabser.inf"), os.path.join(sysinfo.DRIVERS_DIR, "ch341", "CH341SER.INF")]
+        sysinfo.bundled_drivers = lambda: infs
+        plan = [(0, [0, 259]), (0, [3010, 0]), (1223, None), (0, [5, 0]), (0, [0])]
+        scripts = []
+
+        def fake_ps(script, timeout=25):
+            ran.append(script)
+            rc, codes = plan.pop(0)
+            text = open(re.search(r'"([^"]+install\.cmd)"', script).group(1), encoding="utf-8").read()
+            scripts.append(text)
+            if codes is not None:
+                with open(re.search(r'>> "([^"]+pnputil\.log)"', text).group(1), "w", encoding="utf-8") as f:
+                    f.write("".join("Driver package added.\nIPF-RC=%d\n" % c for c in codes))
+            return rc, "chữ của powershell", ""
+        sysinfo._powershell = fake_ps
+        res = [sysinfo.tool_install("esp-driver") for _ in range(5)]
+        lines = [l for l in scripts[0].splitlines() if l.startswith("pnputil")]
+        ok([r["ok"] for r in res] == [True, True, False, False, False] and "khởi động lại" in res[1]["log"] and "quyền quản trị" in res[2]["log"] and "[5, 0]" in res[3]["log"]
+           and "[0]" in res[4]["log"] and "-Verb RunAs" in ran[0] and len(lines) == 2 and scripts[0].splitlines()[:2] == ["@echo off", "chcp 65001 >nul"]
+           and all(l.startswith('pnputil /add-driver "%s" /install >> ' % p) for l, p in zip(lines, infs)) and "/subdirs" not in scripts[0] and "*.inf" not in scripts[0]
+           and "mã trả về: 0" in res[0]["log"],
+           "«Cài driver»: pnputil /add-driver <từng tệp .inf> /install với quyền quản trị (tệp lệnh đọc theo UTF-8 — tên người dùng có dấu không hỏng đường dẫn); "
+           "mọi tệp trả 0 / 259 / 3010 = xong (3010 nhắc khởi động lại); từ chối quyền, "
+           "một tệp lỗi, hoặc thiếu kết quả của một tệp → không báo xong", [r["log"][:90] for r in res[2:]])
+        ap = sysinfo.tool_install("apple-usb")
+        ok(opened[-1] == sysinfo.APPLE_STORE and "ProductId=9NP83LWLPZ9K" in sysinfo.APPLE_STORE and ap.get("manual") is True and ap["ok"] is False and "Apple Devices" in ap["log"]
+           and sysinfo.tool_install("firmware")["ok"] is False and sysinfo.tool_install("arduino-cli")["ok"] is False,
+           "«Mở Microsoft Store»: mở đúng trang Apple Devices, báo còn bước làm tay; mục không có gì để cài thì từ chối")
+        # hỏi Windows: chỉ đọc stdout (stderr của PowerShell có thể mang dòng tiến độ), mã thoát khác 0 → «không hỏi được»
+        sysinfo.windows_usb_serial = real["windows_usb_serial"]
+        asked = []
+        sysinfo._powershell = lambda script, timeout=25: (asked.append(script), (0, one, "#< CLIXML <Objs>Preparing modules for first use.</Objs>"))[1]
+        via_ps = sysinfo.windows_usb_serial()
+        sysinfo._powershell = lambda script, timeout=25: (1, "", "powershell: not found")
+        ps_down = sysinfo.windows_usb_serial()
+        ok(via_ps and via_ps[0]["chip"] == "CP2102" and via_ps[0]["problem"] == 0 and ps_down is None and "Win32_PnPEntity" in asked[0] and "ConvertTo-Json" in asked[0],
+           "hỏi Windows về thiết bị USB: đọc riêng stdout (dòng tiến độ ở stderr không làm hỏng kết quả); PowerShell lỗi → báo «không hỏi được», không báo bừa", (via_ps, ps_down))
+        # thư mục drivers thật: bỏ bản cho Windows 9x, mỗi tên tệp lấy một bản (bản nằm nông nhất)
+        sysinfo.bundled_drivers = real["bundled_drivers"]
+        with tempfile.TemporaryDirectory() as dd:
+            sysinfo.DRIVERS_DIR = dd
+            for rel in ("cp210x/silabser.inf", "ch341/CH341SER/CH341SER.INF", "ch341/CH341SER/WIN 1X/CH341SER.INF", "ch341/CH341SER/WIN 9X/CH341SER.INF", "ch341/doc.txt"):
+                os.makedirs(os.path.dirname(os.path.join(dd, rel)), exist_ok=True)
+                open(os.path.join(dd, rel), "w").close()
+            found = [os.path.relpath(p, dd).replace(os.sep, "/") for p in sysinfo.bundled_drivers()]
+            sysinfo.DRIVERS_DIR = os.path.join(dd, "khong-co")
+            empty_kit = sysinfo.bundled_drivers()
+        ok(sorted(found, key=str.lower) == ["ch341/CH341SER/CH341SER.INF", "cp210x/silabser.inf"] and empty_kit == [],
+           "thư mục drivers: lấy đúng một tệp .inf cho mỗi driver (bỏ thư mục Windows 9x và bản lặp nằm sâu hơn); không có thư mục thì coi như không có driver", found)
+        # pip: cài từ wheel kèm theo trước, không được mới lên mạng
+        sysinfo.platform.system = real_sys
+        ran.clear(); codes = [0]
+        sysinfo._run = lambda cmd, timeout=0: (ran.append(cmd), (codes.pop(0), "log"))[1]
+        sysinfo.wheel_dir = lambda: "/noi/co/wheels"
+        p1 = sysinfo.pip_install(["pyserial"])
+        first = list(ran[0])
+        ran.clear(); codes = [1, 0]
+        p2 = sysinfo.pip_install(["pyserial"])
+        second = [list(c) for c in ran]
+        ran.clear(); codes = [0]
+        sysinfo.wheel_dir = lambda: None
+        p3 = sysinfo.pip_install(["pyserial"])
+        ok(p1["ok"] and "--no-index" in first and first[first.index("--find-links") + 1] == "/noi/co/wheels" and first[-1] == "pyserial" and "không cần mạng" in p1["log"]
+           and p2["ok"] and len(second) == 2 and "--no-index" in second[0] and "--no-index" not in second[1] and "thử tải từ mạng" in p2["log"]
+           and p3["ok"] and len(ran) == 1 and "--no-index" not in ran[0],
+           "«Cài» thư viện: lấy từ bộ wheel kèm bản cài trước (không cần mạng); bộ đó không có / không đủ thì mới tải từ mạng")
+    finally:
+        for k, v in real.items():
+            setattr(sysinfo, k, v)
+        sysinfo.platform.system = real_sys
+    with tempfile.TemporaryDirectory() as td:
+        real_root = sysinfo.ROOT
+        try:
+            sysinfo.ROOT = td
+            none = sysinfo.wheel_dir()
+            os.makedirs(os.path.join(td, "wheels")); open(os.path.join(td, "wheels", "a-1-py3-none-any.whl"), "w").close()
+            win_dir = sysinfo.wheel_dir()
+            os.remove(os.path.join(td, "wheels", "a-1-py3-none-any.whl"))
+            empty = sysinfo.wheel_dir()
+        finally:
+            sysinfo.ROOT = real_root
+        ok(none is None and win_dir == os.path.join(td, "wheels") and empty is None,
+           "tìm bộ wheel kèm theo ở <thư mục cài>/wheels; không có thư mục / thư mục rỗng (chạy từ mã nguồn) thì coi như không có")
+    import ocr
+    real_which, real_isfile, real_name, real_env = ocr.shutil.which if hasattr(ocr, "shutil") else None, os.path.isfile, os.name, dict(os.environ)
+    import shutil as _sh
+    rw = _sh.which
+    try:
+        _sh.which = lambda n: None
+        ocr.os.name = "nt"
+        os.environ["ProgramFiles"] = "C:\\PF"
+        want = os.path.join("C:\\PF", "Tesseract-OCR", "tesseract.exe")
+        os.path.isfile = lambda p: p == want
+        found_win = ocr.find_tesseract()
+
+        class _Py:
+            class pytesseract:
+                tesseract_cmd = "tesseract"
+
+            @staticmethod
+            def get_tesseract_version():
+                return "5"
+        usable = ocr.usable_tesseract(_Py)
+        set_cmd = _Py.pytesseract.tesseract_cmd
+        os.path.isfile = lambda p: False
+        missing = ocr.find_tesseract()
+    finally:
+        _sh.which, os.path.isfile, ocr.os.name = rw, real_isfile, real_name
+        os.environ.clear(); os.environ.update(real_env)
+    ok(found_win == want and usable is _Py and set_cmd == want and missing is None,
+       "tesseract trên Windows: tìm thẳng ở chỗ cài mặc định (Program Files\\Tesseract-OCR) khi không có trong PATH, và chỉ đường dẫn đó cho pytesseract")
+    here_why = sysinfo.why_no_board()
+    ok("cáp" in here_why and "CP2102" in here_why and 'API().esp_why_empty()' in js and "esp_why_empty" in mock_src and "esp_why_empty" in gui_src
+       and '"esp_why_empty"' in re.search(r"WEB_SAFE_WITH_CUSTOMERS = frozenset\(\((.*?)\)\)", gui_src, re.S).group(1),
+       "quét không ra board nào: backend có sẵn một câu nói rõ nên xem gì (lệnh chỉ đọc, dùng được cả ở chế độ web); giao diện + API giả đều có lệnh đó", here_why[:80])
+    if node:
+        h8 = """
+const els = {};
+const $ = (sel) => (els[sel] = els[sel] || { textContent: "" });
+let ESP = [], ESP_SCANNED = true, SCANNING = false, asked = 0, reply = { ok: true, note: "CÂU CHẨN ĐOÁN" };
+const API = () => ({ esp_why_empty: async () => { asked++; return reply; } });
+const tick = () => new Promise(r => setTimeout(r, 5));
+%s
+%s
+(async () => {
+  const out = {};
+  updateEspSummary(); await tick(); out.empty = [asked, els["#esp-summary"].textContent];
+  ESP = [{ flashed: true }]; updateEspSummary(); await tick(); out.found = [asked, els["#esp-summary"].textContent];
+  ESP = []; SCANNING = true; updateEspSummary(); await tick(); out.scanning = asked;
+  SCANNING = false; ESP_SCANNED = false; updateEspSummary(); await tick(); out.notYet = asked;
+  ESP_SCANNED = true; reply = { ok: false, error: "x" }; updateEspSummary(); await tick(); out.failed = [asked, els["#esp-summary"].textContent];
+  process.stdout.write(JSON.stringify(out));
+})();
+""" % (function_source(js, "updateEspSummary"), "async " + function_source(js, "explainNoBoard"))
+        r8 = subprocess.run([node, "-e", h8], capture_output=True, text=True, timeout=30)
+        g8 = json.loads(r8.stdout) if r8.returncode == 0 and r8.stdout else {}
+        ok(g8.get("empty") == [1, "CÂU CHẨN ĐOÁN"] and g8.get("found") == [1, "Tìm thấy 1 board trên USB."] and g8.get("scanning") == 1 and g8.get("notYet") == 1
+           and (g8.get("failed") or [0, ""])[0] == 2 and "Không thấy board nào" in g8["failed"][1],
+           "trang «Quản lý ESP32»: quét XONG mà không có board → hiện câu chẩn đoán ngay tại đó; có board / đang quét / chưa quét lần nào thì không hỏi; hỏi lỗi thì giữ câu mặc định",
+           g8 or r8.stderr[-300:])
+    tool_keys = set(re.findall(r"\bt\.([a-z_]+)\b", function_source(js, "renderOverview")))
+    mock_tools = re.search(r"tools: \[\n(.*?)\n    \],", mock_src, re.S).group(1)
+    ok(tool_keys <= KEYS and {"title", "note", "action", "optional"} <= tool_keys and all(k + ":" in mock_tools for k in KEYS)
+       and 'data-tool="${esc(t.name)}">${esc(t.action)}' in js and "tools_total" not in js and "tools_total" not in mock_src,
+       "trang Hệ thống + API giả dùng đúng các khoá backend trả; chữ trên nút lấy từ backend («Cài driver», «Mở Microsoft Store»…)", sorted(tool_keys - KEYS))
+    if node:
+        h7 = """
+const els = {};
+const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", onclick: null });
+const $$ = () => [];
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+%s
+%s
+const sys = { os: "Windows", os_version: "11", arch: "AMD64", python: "3.12.7", python_ok: true, venv: "C:/x/.venv", has_winget: true, ocr: "RapidOCR" };
+const row = (name, ok, extra) => Object.assign({ name, title: "T-" + name, desc: "D-" + name, ok, optional: false, note: "N-" + name, action: "", cmd: "" }, extra || {});
+const draw = (tools) => { renderOverview({ system: sys, packages: [], tools, pkgs_ok: 0, pkgs_total: 0, tools_missing: 0 }); return els["#ov-body"].innerHTML; };
+const part = (html, name) => { const i = html.indexOf("T-" + name); return html.slice(html.lastIndexOf("ready-item", i), html.indexOf("</div>\\n    </div>", i)); };
+const html = draw([row("fw", true), row("drv", false, { action: "Cài driver" }), row("cable", null), row("tess", false, { optional: true, action: "Cài", cmd: "winget install X" }), row("apple", false, { action: "Mở Microsoft Store", cmd: "https://apps" })]);
+const out = { missing: /thiếu 2/.test(html), full: /Đủ/.test(draw([row("fw", true), row("cable", null), row("tess", false, { optional: true })])) };
+for (const n of ["fw", "drv", "cable", "tess", "apple"]) { const p = part(html, n);
+  out[n] = { ico: (p.match(/ready-ico ([a-z]*)">(.)/) || []).slice(1), btn: (p.match(/data-tool="([^"]*)">([^<]*)</) || []).slice(1), copy: /data-copy=/.test(p), note: p.includes("N-" + n), pill: (p.match(/class="pill [a-z]+">([^<]*)</) || [])[1] || "" }; }
+process.stdout.write(JSON.stringify(out));
+""" % (function_source(js, "osIcon"), function_source(js, "renderOverview"))
+        r7 = subprocess.run([node, "-e", h7], capture_output=True, text=True, timeout=30)
+        g7 = json.loads(r7.stdout) if r7.returncode == 0 and r7.stdout else {}
+        ok(g7.get("fw") == {"ico": ["ok", "✓"], "btn": [], "copy": False, "note": True, "pill": "sẵn sàng"}
+           and g7.get("drv") == {"ico": ["bad", "✕"], "btn": ["drv", "Cài driver"], "copy": False, "note": True, "pill": ""}
+           and g7.get("cable") == {"ico": ["", "–"], "btn": [], "copy": False, "note": True, "pill": "chưa rõ"}
+           and g7.get("tess") == {"ico": ["", "–"], "btn": ["tess", "Cài"], "copy": True, "note": True, "pill": ""}
+           and g7.get("apple") == {"ico": ["bad", "✕"], "btn": ["apple", "Mở Microsoft Store"], "copy": True, "note": True, "pill": ""}
+           and g7.get("missing") is True and g7.get("full") is True,
+           "vẽ trang Hệ thống: ✓ sẵn sàng · ✕ thiếu thứ BẮT BUỘC (kèm nút đúng chữ) · «–» cho thứ tuỳ chọn / chưa kết luận được; câu tình trạng luôn hiện; đếm «thiếu N» chỉ tính thứ bắt buộc",
+           g7 or r7.stderr[-400:])
 
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0

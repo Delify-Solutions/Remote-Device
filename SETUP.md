@@ -665,7 +665,7 @@ Bộ chạy nhận đơn tự kiểm board **lúc rảnh** (đầu phiên, rồi
 
 Kiểm thử ESP32 (ngoài iPhone):
 ```bash
-./.venv/bin/python app/tests/test_firmware.py            # biên dịch thật firmware (arduino-cli, core esp32 2.0.17) + soi mã: đủ lệnh, giới hạn dòng, watchdog, reset
+./.venv/bin/python app/tests/test_firmware.py            # soi mã + bộ firmware dựng sẵn (ghi tên, dấu kiểm, lệnh esptool); máy có arduino-cli thì biên dịch thật thêm
 ./.venv/bin/python app/tests/test_board.py               # đọc/đánh giá status, quyết định reset, chuỗi phục hồi — board giả, không cần phần cứng
 ./.venv/bin/python app/tests/smoke_board.py iPhoneFarm-03        # board THẬT (tắt app trước): độ trễ, giao thức, gửi dồn, rò RAM, reset mềm/cứng, BLE nối lại
 ```
@@ -713,8 +713,30 @@ khi bỏ dấu; mô hình mặc định Trung + Anh đọc ra «Tiép tyc» — 
    - Tesseract là tuỳ chọn (bộ đọc dự phòng). Không cài thì tool chỉ dùng RapidOCR — không lỗi.
 4. Chạy app: `run.bat`. Dòng lệnh / máy chủ MCP cho AI: `farm.bat` (như `./farm`; trang «Kết nối AI» và `farm.bat mcp-config` tự đưa lệnh
    dùng `farm.bat`). Tệp `.mcp.json` của repo trỏ `./farm` (cho Mac) — trên Windows thêm máy chủ MCP bằng lệnh trang «Kết nối AI» đưa.
-5. Nạp firmware cho board từ Windows: cần thêm arduino-cli (`winget install ArduinoSA.CLI`), core esp32 2.0.17 và thư viện ESP32-BLE-Combo
-   (thư mục `.arduino` / `.arduino-user` không có trong git, cấu hình ở Mac đang trỏ đường dẫn của Mac). Board đã nạp sẵn thì không cần.
+5. Nạp firmware cho board: KHÔNG cần cài gì thêm — app nạp firmware dựng sẵn bằng esptool (xem «Firmware dựng sẵn» bên dưới).
+6. Trang «Cài đặt → Hệ thống» trên Windows có thêm hai mục tự kiểm:
+   - **Driver board ESP32**: hỏi thẳng Windows (`Win32_PnPEntity`) xem board đang cắm có driver chưa. Ba tình trạng: đã có driver (hiện tên cổng
+     COM) · Windows thấy board nhưng chưa có driver (mã lỗi 28) → nút «Mở trang tải driver» của đúng hãng · Windows KHÔNG thấy thiết bị nào →
+     lỗi cáp (cáp chỉ sạc) / cổng USB, không phải thiếu driver.
+   - **Apple Devices**: dịch vụ nhận iPhone qua USB của Apple có đang nghe ở 127.0.0.1:27015 không; nút «Mở Microsoft Store».
+   - **Bản cài công khai KHÔNG kèm driver**: giấy phép của Silicon Labs (CP210x) chỉ cho phát hành lại kèm tệp .inf đã sửa (sửa thì mất chữ ký);
+     WCH (CH340) không ghi điều khoản cho gói .zip. Máy có mạng thì Windows thường tự tải khi cắm board. Máy không mạng: giải nén gói driver của
+     hãng vào `<thư mục cài>\drivers\<tên>\` → trang Hệ thống hiện nút «Cài driver» (chạy `pnputil /add-driver … /install`, Windows hỏi quyền
+     quản trị). Dựng bộ cài riêng có kèm driver: đặt chúng vào `packaging/windows/drivers/` (không vào git) hoặc trỏ `IPF_DRIVERS_DIR` trước khi
+     chạy `packaging/build.sh windows` — bộ cài sẽ có thêm ô «Cài driver cho board ESP32».
+   - Bộ cài Windows thêm thư mục cài vào PATH của người dùng (gõ `farm` ở cửa sổ lệnh nào cũng được); gỡ cài thì gỡ lại.
+
+### Firmware dựng sẵn (từ 2026-11-29) — máy dùng app không cần arduino-cli
+
+- `app/firmware/prebuilt/`: 4 tệp đã biên dịch (bootloader, bảng phân vùng, boot_app0, ứng dụng) + `manifest.json` (SHA-256 từng tệp, SHA-256
+  của `esp32_hid.ino`, bản core + thư viện đã dùng). Có trong git và trong bộ cài.
+- Tên Bluetooth của board nằm trong một **ô cố định** của tệp ứng dụng (`NAME_SLOT` trong `.ino`: dấu `IPFNAME:` + 32 byte). Nạp = chép tệp,
+  ghi tên vào ô, tính lại dấu kiểm + SHA-256 của tệp (`app/fwimage.py`), rồi `esptool write_flash` 4 tệp. Mất ~30 giây, không biên dịch.
+  Đổi tên board = nạp lại như vậy với tên mới.
+- Sửa `esp32_hid.ino` thì PHẢI dựng lại: `python packaging/build_firmware.py` (cần arduino-cli + core esp32 2.0.17 + ESP32 BLE HID Combo 0.3.1
+  + NimBLE-Arduino 2.5.2 theo `.arduino/arduino-cli.yaml` — chỉ máy người phát triển). Quên dựng lại → `test_firmware` đỏ (manifest không
+  khớp mã nguồn).
+- Firmware v4 = v3 + ô tên. Board đang chạy v3 vẫn dùng bình thường; nạp lại từ app là lên v4.
 
 **Đo chất lượng (trên Mac, ép dùng RapidOCR bằng `IPF_OCR=rapid`):**
 

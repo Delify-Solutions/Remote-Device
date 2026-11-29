@@ -122,6 +122,22 @@ printf '%s\n' "$VER" > "$STAGE/VERSION"
 # ---- 6. đóng gói theo hệ điều hành ----
 if [ "$PLATFORM" = windows ]; then
   cp packaging/windows/install-env.bat "$STAGE/install-env.bat"
+  # thư mục bin chỉ chứa lệnh «farm» — bộ cài thêm thư mục NÀY (không phải cả thư mục cài) vào PATH của người dùng
+  mkdir -p "$STAGE/bin"
+  printf '@echo off\r\ncall "%%~dp0..\\farm.bat" %%*\r\n' > "$STAGE/bin/farm.bat"
+  # Driver USB-serial của board (CP210x / CH340): KHÔNG có trong repo và KHÔNG kèm bản phát hành công khai (giấy phép của hãng không cho phát
+  # hành lại nguyên bản). Dựng bản RIÊNG có kèm: đặt các gói driver đã giải nén vào packaging/windows/drivers/<tên>/ (thư mục này không vào git)
+  # hoặc trỏ IPF_DRIVERS_DIR — bộ cài sẽ có ô «Cài driver cho board ESP32», app có nút «Cài driver».
+  DRV_SRC="${IPF_DRIVERS_DIR:-packaging/windows/drivers}"
+  DRV_DEF=()
+  if [ -d "$DRV_SRC" ] && [ -n "$(find "$DRV_SRC" -iname '*.inf' -print -quit)" ]; then
+    mkdir -p "$STAGE/drivers"
+    cp -R "$DRV_SRC"/. "$STAGE/drivers/"
+    DRV_DEF=("/DIpfDrivers=1")
+    echo "Driver board kèm theo: $(find "$STAGE/drivers" -iname '*.inf' | wc -l | tr -d ' ') tệp .inf (bản dựng RIÊNG — đừng phát hành công khai)"
+  else
+    echo "Driver board: không kèm (bản công khai)"
+  fi
   # thư viện C++ của Microsoft mà onnxruntime / opencv cần: đặt cạnh python.exe để máy chưa cài «VC++ Redistributable» vẫn chạy
   for f in msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140_1.dll concrt140.dll; do
     if [ ! -f "$STAGE/runtime/$f" ] && [ -f "/c/Windows/System32/$f" ]; then cp "/c/Windows/System32/$f" "$STAGE/runtime/$f"; fi
@@ -131,7 +147,7 @@ if [ "$PLATFORM" = windows ]; then
   [ -f "$ISCC" ] || { echo "✗ chưa có Inno Setup 6 (choco install innosetup)"; exit 1; }
   OUT="iPhoneFarm-Setup-$VER"
   rm -f "$DIST/$OUT.exe"
-  MSYS2_ARG_CONV_EXCL='*' "$ISCC" "/Qp" "/DIpfVer=$VER" "/DIpfStage=$(cygpath -w "$STAGE")" "/DIpfOutDir=$(cygpath -w "$DIST")" "/DIpfOutName=$OUT" \
+  MSYS2_ARG_CONV_EXCL='*' "$ISCC" "/Qp" "/DIpfVer=$VER" "/DIpfStage=$(cygpath -w "$STAGE")" "/DIpfOutDir=$(cygpath -w "$DIST")" "/DIpfOutName=$OUT" ${DRV_DEF[@]+"${DRV_DEF[@]}"} \
     "$(cygpath -w "$ROOT/packaging/windows/installer.iss")"
   ls -la "$DIST/$OUT.exe"
 else

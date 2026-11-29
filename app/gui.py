@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import cv2
 import webview
 
-import store, engine, fleet, esp, ios, iosdev, sysinfo, prober, jobflow, stepexec, control, boardhealth, presence, history, notify, aiscreen, wallets
+import store, engine, fleet, esp, fwimage, ios, iosdev, sysinfo, prober, jobflow, stepexec, control, boardhealth, presence, history, notify, aiscreen, wallets
 from nav import Nav
 from hands import Hands
 from eyes import Eyes
@@ -172,7 +172,7 @@ def _web_hold(name):
 # iPhone, xoá máy, nạp / xoá board, dò máy, khởi động lại, xoá nhóm, đổi gateway / cầu nối AI, cài đặt… — bị từ chối cho tới khi xử lý xong,
 # vì chúng có thể làm mất dấu máy của khách hoặc gỡ trạng thái giữ. Lệnh mới thêm vào Api mặc định KHÔNG nằm trong danh sách này.
 WEB_SAFE_WITH_CUSTOMERS = frozenset((
-    "sys_overview", "reload_ui", "list_devices", "ios_list", "rescan", "esp_scan",
+    "sys_overview", "reload_ui", "list_devices", "ios_list", "rescan", "esp_scan", "esp_why_empty",
     "screenshot", "ble_status", "run_step", "test_flow", "test_api_steps",            # tự kiểm theo máy thật (_web_privacy / _web_hold)
     "groups_list", "group_save", "group_add_device", "group_remove_device",
     "group_run", "group_stop", "machine_run", "machine_pause", "machine_resume", "machine_stop", "machine_ack", "stop_all",
@@ -819,6 +819,10 @@ class Api:
         why = self._port_guard(port)
         if why:
             return {"ok": False, "log": why}
+        try:
+            name = fwimage.check_name(name)          # tên sai → từ chối NGAY, chưa đóng phiên / chưa bỏ ánh xạ của board nào
+        except fwimage.ImageError as e:
+            return {"ok": False, "log": "Lỗi: %s" % e}
         with MGR.lock:
             # tên board đang nạp trên cổng này (để chuyển cấu hình khi đổi tên)
             old_name = next((n for n, p in MGR.board_map.items() if p == port), None)
@@ -842,6 +846,13 @@ class Api:
                 MGR.board_map.pop(n, None)
                 MGR.ble_map.pop(n, None)
         return r
+
+    def esp_why_empty(self):
+        """Trang «Quản lý ESP32» quét không ra board nào: một câu nói rõ nên xem gì (Windows: thiếu driver hay Windows không thấy thiết bị)."""
+        try:
+            return {"ok": True, "note": sysinfo.why_no_board()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def esp_erase(self, port):
         why = self._port_guard(port)

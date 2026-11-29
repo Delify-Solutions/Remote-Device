@@ -27,6 +27,16 @@ function updateEspSummary() {
     ? `Đang kiểm tra ${ESP.length - pending}/${ESP.length} board…`
     : (ESP.length ? `Tìm thấy ${ESP.length} board trên USB.`
                   : "Không thấy board nào. Cắm ESP32 rồi bấm “Quét board”.");
+  if (!pending && !ESP.length && ESP_SCANNED && !SCANNING) explainNoBoard();
+}
+
+// Quét xong mà không ra board nào: hỏi backend vì sao (Windows: thiếu driver, hay Windows không thấy thiết bị nào → cáp / cổng USB) và nói
+// ngay tại đây — người vận hành gặp lỗi ở trang này, không phải ai cũng biết vào Cài đặt → Hệ thống.
+async function explainNoBoard() {
+  try {
+    const r = await API().esp_why_empty();
+    if (r && r.ok && r.note && !ESP.length && !SCANNING) $("#esp-summary").textContent = r.note;
+  } catch (e) {}
 }
 
 function renderESP() {
@@ -128,7 +138,7 @@ async function handleEsp(action, btn) {
   if (action === "rename") {
     const newName = await askOne("Đổi tên board", "Tên BLE mới", btn.dataset.name, "iPhoneFarm-01");
     if (!newName) return;
-    espSpinner(card, "Đang nạp lại firmware… (20-40s)", true);
+    espSpinner(card, "Đang nạp lại firmware với tên mới… (khoảng 30 giây)", true);
     try {
       const r = await API().esp_flash(port, newName.trim());
       espSpinner(card, "", false);
@@ -141,7 +151,7 @@ async function handleEsp(action, btn) {
     const inp = $(`[data-flashname="${idx}"]`, card);
     const name = (inp && inp.value.trim()) || "";
     if (!name) { toast("Nhập tên BLE trước", "warn"); if (inp) inp.focus(); return; }
-    espSpinner(card, "Đang biên dịch & nạp… (20-40s)", true);
+    espSpinner(card, "Đang nạp firmware… (khoảng 30 giây)", true);
     try {
       const r = await API().esp_flash(port, name);
       espSpinner(card, "", false);

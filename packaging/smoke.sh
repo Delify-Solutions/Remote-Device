@@ -2,7 +2,8 @@
 # packaging/smoke.sh <windows|macos> — CÀI THỬ bộ cài vừa dựng (dist/) vào một thư mục tạm rồi chạy kiểm tra từ chính bản đã cài.
 # Chặn mạng của bước cài (proxy chết) để chắc là cài được khi KHÔNG có mạng.
 #
-#   bắt buộc đạt : cài xong, nạp được mọi thư viện, lệnh pymobiledevice3 / farm chạy được, bộ đọc chữ, dữ liệu mặc định, test_portable, test_wallets, test_mcp, test_webdev
+#   bắt buộc đạt : cài xong, nạp được mọi thư viện, lệnh pymobiledevice3 / farm chạy được, bộ đọc chữ, dữ liệu mặc định, firmware dựng sẵn còn
+#                  nguyên vẹn, cài lại thư viện từ wheel kèm theo khi không có mạng, test_portable, test_wallets, test_mcp, test_webdev, test_firmware
 #   chỉ báo cáo  : các bộ test còn lại — kết quả in ra để xem, không làm hỏng lần dựng. (test_ocr viết cho Apple Vision: trên Windows bộ
 #                  RapidOCR đọc sai DẤU tiếng Việt nên các mục so nguyên văn có dấu không đạt; app tìm chữ theo dạng bỏ dấu.)
 set -uo pipefail
@@ -26,7 +27,9 @@ if [ "$PLATFORM" = windows ]; then
   echo "  mã thoát của bộ cài: $?"
   PY="$INST/.venv/Scripts/python.exe"; PMD="$INST/.venv/Scripts/pymobiledevice3.exe"; FARM=(cmd //c "$(cygpath -w "$INST/farm.bat")")
   must test -f "$INST/.venv/ipf-ok"
-  must test ! -d "$INST/wheels"
+  # bộ cài thêm <thư mục cài>\bin (chỉ có lệnh «farm») vào PATH của người dùng; lệnh đó chạy được từ thư mục khác
+  must bash -c 'MSYS2_ARG_CONV_EXCL="*" reg query "HKCU\\Environment" /v Path | grep -qi "ipf-smoke-install.bin"'
+  must bash -c "cd / && cmd //c \"$(cygpath -w "$INST/bin/farm.bat")\" --help >/dev/null"
 elif [ "$PLATFORM" = macos ]; then
   DMG="$(ls dist/iPhoneFarm-*-macos-arm64.dmg | head -1)"
   MNT="$WORK/ipf-smoke-mnt"
@@ -48,6 +51,7 @@ else
 fi
 
 must test ! -e "$INST/app/data"          # bộ cài không mang theo / không tự tạo dữ liệu người dùng
+must test -n "$(ls "$INST/wheels"/*.whl 2>/dev/null | head -1)"      # wheel được GIỮ ở thư mục cài (cài / sửa thư viện không cần mạng)
 if [ -f "$INST/install.log" ]; then step "install.log (40 dòng cuối)"; tail -40 "$INST/install.log"; fi
 [ -f "$PY" ] || { echo "✗ không có Python của bản cài — dừng"; exit 1; }
 
@@ -67,6 +71,44 @@ sys.path.insert(0, 'app')
 import ocr
 assert ocr.available(), ocr.why_unavailable()
 print('  bộ đọc chữ:', ocr.engine_name())"
+
+step "firmware ESP32 dựng sẵn: đủ tệp, đúng dấu kiểm, ghi tên vào vẫn hợp lệ (không cần arduino-cli)"
+must "$PY" -c "
+import sys
+sys.path.insert(0, 'app')
+import esp, fwimage
+kit = fwimage.load(esp.PREBUILT)
+img = open(kit['app'], 'rb').read()
+a, b = fwimage.inspect(img), fwimage.inspect(fwimage.set_name(img, 'iPhoneFarm-42'))
+assert a['checksum_ok'] and a['hash_ok'] and b == dict(a, name='iPhoneFarm-42'), (a, b)
+print('  firmware v%s, %d tệp, ứng dụng %d byte' % (kit['fw_version'], len(kit['parts']), a['size']))"
+
+step "trang Hệ thống: các mục kiểm + cài lại một thư viện từ wheel kèm theo (không mạng)"
+must "${OFFLINE[@]}" "$PY" -c "
+import sys
+sys.path.insert(0, 'app')
+import sysinfo
+for t in sysinfo.check_tools():
+    print('  [%s] %s — %s' % ({True: 'ok', False: 'thiếu', None: 'chưa rõ'}[t['ok']], t['title'], t['note'][:110]))
+assert sysinfo.check_tools()[0]['name'] == 'firmware' and sysinfo.check_tools()[0]['ok'] is True
+assert sysinfo.wheel_dir(), 'không thấy thư mục wheels của bản cài'
+import subprocess
+# GỠ hẳn một thư viện rồi bấm «Cài» như người dùng: phải cài lại được từ wheel kèm theo (đang chặn mạng) và nạp lại được
+subprocess.run([sys.executable, '-m', 'pip', 'uninstall', '-y', '-q', 'pyserial'], check=True)
+assert subprocess.run([sys.executable, '-c', 'import serial'], stderr=subprocess.DEVNULL).returncode != 0, 'gỡ pyserial không được'
+r = sysinfo.pip_install(['pyserial'])
+assert r['ok'] and 'không cần mạng' in r['log'], r['log'][-400:]
+assert subprocess.run([sys.executable, '-c', 'import serial; print(serial.__version__)']).returncode == 0, 'cài lại xong mà không nạp được'
+print('  gỡ pyserial rồi cài lại từ wheel kèm theo (không mạng): được')"
+if [ "$PLATFORM" = windows ]; then
+  if [ -d "$INST/drivers" ] && [ -n "$(find "$INST/drivers" -iname '*.inf' -print -quit)" ]; then
+    echo "  driver kèm theo: $(find "$INST/drivers" -iname '*.inf' | wc -l | tr -d ' ') tệp .inf"
+    # bộ cài (chạy im lặng, máy dựng có quyền quản trị) đã chạy pnputil /add-driver → driver phải nằm trong kho driver của Windows
+    must bash -c 'pnputil //enum-drivers | grep -qi -E "silabser|ch341ser"'
+  else
+    echo "  (bản dựng này không kèm driver board)"
+  fi
+fi
 
 step "dữ liệu mặc định → nhóm + kịch bản có sẵn ngay lần mở đầu"
 if [ -f app/defaults/groups.json ]; then
@@ -93,7 +135,7 @@ else
 fi
 
 step "bộ test bắt buộc"
-for t in test_portable test_wallets test_mcp test_webdev; do
+for t in test_portable test_wallets test_mcp test_webdev test_firmware; do
   out="$("$PY" "app/tests/$t.py" 2>&1)"; rc=$?
   echo "  $t rc=$rc :: $(printf '%s\n' "$out" | tail -1)"
   [ $rc -eq 0 ] || { printf '%s\n' "$out" | grep -E '✗|Error|Traceback' | head -20; bad=$((bad + 1)); }

@@ -94,11 +94,32 @@ def available() -> bool:
     return _load()
 
 
+def find_tesseract():
+    """Đường dẫn chương trình tesseract: trong PATH, hoặc chỗ cài mặc định trên Windows — bộ cài của tesseract (kể cả qua winget) không
+    thêm nó vào PATH của app đang chạy, nên tìm thẳng ở đó thay vì bắt người dùng sửa biến môi trường. None = chưa cài."""
+    import shutil
+    found = shutil.which("tesseract")
+    if found:
+        return found
+    if os.name == "nt":
+        for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.path.join(os.environ.get("LOCALAPPDATA") or "", "Programs")):
+            cand = os.path.join(base, "Tesseract-OCR", "tesseract.exe") if base else ""
+            if cand and os.path.isfile(cand):
+                return cand
+    return None
+
+
 def usable_tesseract(mod):
     """`mod` (gói pytesseract) nếu CHẠY được chương trình tesseract, không thì None. Có gói pip mà không có chương trình (Windows sau
     setup.bat — tesseract là tuỳ chọn) thì mọi lần gọi ném TesseractNotFoundError → đọc màn hình hỏng dù bộ đọc chính đọc đúng."""
     if mod is None:
         return None
+    try:
+        cmd, cur = find_tesseract(), str(getattr(mod.pytesseract, "tesseract_cmd", "") or "")
+        if cmd and "/" not in cur and "\\" not in cur:       # gói pytesseract mặc định gọi «tesseract» trần (dựa vào PATH) → chỉ cho nó đường dẫn thật
+            mod.pytesseract.tesseract_cmd = cmd
+    except Exception:
+        pass
     try:
         mod.get_tesseract_version()
         return mod

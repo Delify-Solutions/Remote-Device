@@ -1,0 +1,37 @@
+{
+  "fw_version": 4,
+  "fqbn": "esp32:esp32:esp32:PartitionScheme=huge_app",
+  "source_sha256": "465ed04ef3fc5d1afb89ca62a7837108504c442ea34441e0f23bd3aac26e0e92",
+  "core": "esp32:esp32@2.0.17",
+  "libraries": {
+    "ESP32 BLE HID Combo": "0.3.1",
+    "NimBLE-Arduino": "2.5.2"
+  },
+  "built": "2026-11-29",
+  "parts": [
+    {
+      "offset": "0x1000",
+      "file": "bootloader.bin",
+      "role": "bootloader",
+      "sha256": "3d97b71a61331ebaddef2a74e090c35299650f395f1387f85130010e84e46563"
+    },
+    {
+      "offset": "0x8000",
+      "file": "partitions.bin",
+      "role": "partitions",
+      "sha256": "aaae2888c5a6a348004b5b436f47abb25ae32e72d9003902955a998eda723edd"
+    },
+    {
+      "offset": "0xe000",
+      "file": "boot_app0.bin",
+      "role": "boot_app0",
+      "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
+    },
+    {
+      "offset": "0x10000",
+      "file": "esp32_hid.bin",
+      "role": "app",
+      "sha256": "61be4a390da1cbdf9db4a8bf1a7acf2fc6003070d425660ce57cccee1a0594f7"
+    }
+  ]
+}

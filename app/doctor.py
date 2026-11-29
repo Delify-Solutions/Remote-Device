@@ -11,6 +11,7 @@ iPhone đang cắm, và board ESP32 (CP2102/CH340/CH9102) đang cắm.
 """
 from __future__ import annotations
 import importlib.util
+import os
 import platform
 import shutil
 import subprocess
@@ -25,20 +26,11 @@ def head(s): return (f"\033[1m{s}\033[0m" if _C else s)
 
 OKV, MISS, WARNV = ok("[ OK ]"), bad("[THIẾU]"), warn("[ ! ]")
 
-# gói Python cần: (tên import, tên pip, mô tả)
-REQUIRED = [
-    ("pymobiledevice3", "pymobiledevice3", "chụp màn hình + đọc AX của iPhone"),
-    ("serial",          "pyserial",        "điều khiển board ESP32 qua cổng serial"),
-    ("cv2",             "opencv-python-headless",   "nhận diện nút trên ảnh (template match)"),
-    ("numpy",           "numpy",           "xử lý ảnh"),
-    ("PIL",             "pillow",          "đọc/ghi ảnh"),
-    ("pytesseract",     "pytesseract",     "OCR đọc chữ trên màn (cần cả brew tesseract + tesseract-lang)"),
-    ("webview",         "pywebview",       "giao diện app desktop (cửa sổ native)"),
-    ("esptool",         "esptool",         "nạp/xoá firmware ESP32"),
-]
-if platform.system() != "Darwin":      # macOS đọc chữ bằng Apple Vision có sẵn; nơi khác cần RapidOCR (xem ocr.py)
-    REQUIRED.append(("rapidocr", "rapidocr", "đọc chữ trên màn hình (Windows / Linux)"))
-    REQUIRED.append(("onnxruntime", "onnxruntime", "chạy mô hình đọc chữ của RapidOCR (rapidocr không tự cài)"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sysinfo            # MỘT danh sách cho cả trang «Hệ thống» của app lẫn lệnh này
+
+# gói Python cần: (tên import, tên pip, mô tả, tuỳ chọn?)
+REQUIRED = [(imp, pip, desc, pip in sysinfo.OPTIONAL_PACKAGES) for imp, pip, desc in sysinfo.PACKAGES]
 
 # VID:PID của các chip USB-serial hay gặp trên board ESP32
 KNOWN_UART = {
@@ -61,9 +53,11 @@ def check_python():
 def check_packages(fix: bool):
     print(head("\n2) Thư viện Python"))
     missing = []
-    for imp, pip_name, desc in REQUIRED:
+    for imp, pip_name, desc, optional in REQUIRED:
         if importlib.util.find_spec(imp) is not None:
             print(f"   {OKV} {pip_name:<16} — {desc}")
+        elif optional:
+            print(f"   {WARNV} {pip_name:<16} — {desc}")           # tuỳ chọn: thiếu không sao
         else:
             print(f"   {MISS} {pip_name:<16} — {desc}")
             missing.append(pip_name)
@@ -125,29 +119,16 @@ def check_iphones():
 
 
 def check_external_tools():
-    print(head("\n5) Công cụ hệ thống (ngoài pip)"))
-    import shutil
-    tools = [
-        ("arduino-cli", "biên dịch + nạp firmware ESP32 (brew install arduino-cli)"),
-        ("tesseract",   "máy OCR (brew install tesseract tesseract-lang)"),
-        ("iproxy",      "chuyển cổng USB (brew install libimobiledevice) — tuỳ chọn"),
-    ]
-    for name, desc in tools:
-        path = shutil.which(name)
-        print(f"   {OKV if path else WARNV} {name:<12} — {desc}")
-
-
-def check_platform_drivers():
-    print(head("\n6) Driver hệ thống"))
-    sysname = platform.system()
-    if sysname == "Darwin":
-        print(f"   {OKV} macOS: usbmux có sẵn trong hệ thống.")
-        print(f"   {WARNV} CP2102/CH340: macOS mới thường tự nhận; nếu không thấy cổng, cài driver của hãng.")
-    elif sysname == "Windows":
-        print(f"   {WARNV} Windows cần: 'Apple Mobile Device Support' (iTunes) để chụp màn iPhone.")
-        print(f"   {WARNV} Driver CP2102/CH340: thường Windows tự nhận; nếu không, cài VCP driver.")
-    else:
-        print(f"   {WARNV} {sysname}: chưa kiểm tra riêng.")
+    """Thứ app cần ngoài thư viện Python — đúng các mục của trang «Cài đặt → Hệ thống» (firmware dựng sẵn; Windows: driver board, Apple Devices)."""
+    print(head("\n5) Ngoài thư viện Python"))
+    good = True
+    for t in sysinfo.check_tools():
+        mark = OKV if t["ok"] is True else (MISS if (t["ok"] is False and not t["optional"]) else WARNV)
+        good = good and not (t["ok"] is False and not t["optional"])
+        print(f"   {mark} {t['title']} — {t['note'] or t['desc']}")
+        if t["ok"] is not True and t["cmd"]:
+            print(f"        {t['cmd']}")
+    return good
 
 
 def main():
@@ -159,12 +140,12 @@ def main():
         "boards":  check_serial_boards(),
         "iphones": check_iphones(),
     }
-    check_external_tools()
-    check_platform_drivers()
+    results["tools"] = check_external_tools()
 
     print(head("\n=== TÓM TẮT ==="))
     print(f"   Python      : {OKV if results['python'] else MISS}")
     print(f"   Thư viện    : {OKV if results['packages'] else MISS}")
+    print(f"   Ngoài Python: {OKV if results['tools'] else MISS}")
     print(f"   iPhone cắm  : {OKV if results['iphones'] else WARNV}")
     print(f"   Board ESP32 : {OKV if results['boards'] else WARNV}")
     if not results["packages"]:

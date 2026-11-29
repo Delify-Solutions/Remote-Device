@@ -16,6 +16,8 @@ app/web/_backup_precustom/
 # dữ liệu mặc định chỉ đi kèm GÓI PHÁT HÀNH (repo public — không commit)
 Web-topup-gateway/seed.json
 app/defaults/
+# driver USB-serial của hãng cho bản dựng RIÊNG (không được phát hành lại công khai)
+/packaging/windows/drivers/
 # bộ cài dựng bằng packaging/build.sh
 /build/
 /dist/

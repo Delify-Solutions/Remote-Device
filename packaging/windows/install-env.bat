@@ -21,7 +21,7 @@ if errorlevel 1 goto fail
 .venv\Scripts\python.exe -c "import webview, serial, cv2, numpy, pymobiledevice3, cryptography, esptool" >> "%LOG%" 2>&1
 if errorlevel 1 goto fail
 echo ok> .venv\ipf-ok
-rmdir /s /q wheels >> "%LOG%" 2>&1
+rem thu muc wheels DUOC GIU LAI: trang "Cai dat > He thong" cua app cai / sua thu vien tu day, khong can mang
 echo == xong >> "%LOG%"
 exit /b 0
 :fail

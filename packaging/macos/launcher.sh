@@ -41,6 +41,8 @@ setup() {
   cp "$SRC"/models/*.onnx "$models/" || return 1
   /usr/bin/xattr -dr com.apple.quarantine "$DST/.venv" 2>/dev/null
   "$DST/.venv/bin/python" -c 'import webview, serial, cv2, numpy, pymobiledevice3, cryptography, esptool' || return 1
+  # giữ một bản wheel ở thư mục cài: trang «Cài đặt → Hệ thống» cài / sửa thư viện từ đó, không cần mạng (kể cả khi gói .app đã bị xoá / dời)
+  /usr/bin/rsync -a --delete "$SRC/wheels/" "$DST/wheels/" || return 1
   printf '%s\n' "$VER" > "$DST/.ipf-installed" || return 1
   echo "== xong"
 }
