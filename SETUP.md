@@ -468,8 +468,15 @@ Mã giao diện: `app/web/core.js` (`showView`) + thẻ `data-views` / `#subnav`
   hình khớp luật «đăng nhập thành công» của pool (game còn ở tài khoản của ai đó — sau đơn, sau lần đăng xuất hỏng), và tắt hẳn khi bấm
   «Chạy lại» một máy đang dừng chờ kiểm tra. Bước có thể đã chạy (bấm / gõ dở) thì KHÔNG làm
   lại (tránh bấm đôi / gõ đôi mật khẩu); luật bấm có kiểm lại nút còn ở đó; 4 lần là cho cả bước (mọi đường). Không áp khi «Chạy thử». Nhật ký
-  máy ghi «↺ luật …» mỗi lần luật làm gì (cả lúc bắt đầu chờ lâu). Chữ trên nút App Store (tiếng Việt «Cập nhật» / «Mở») lấy theo iOS
-  tiếng Việt, CHƯA chạy thật trên máy (bài thử dựng lại đúng chuỗi màn hình).
+  máy ghi «↺ luật …» mỗi lần luật làm gì (cả lúc bắt đầu chờ lâu).
+  - **Đã chạy thật (2026-11-29, Windows 11 + iPhone 8, kịch bản 1 lần):** game hiện «Update Available» → nhật ký ghi «↺ luật thấy «Update
+    Available» → bấm «Update» — làm lại bước», game chuyển sang App Store. Hai điều thấy trên máy thật:
+    - App Store của máy đó hiện chữ **tiếng Anh** («What's New», «Update», «Open») dù iOS để tiếng Việt — chữ trong App Store theo cửa hàng
+      (vùng) của Apple ID; cửa hàng không có tiếng Việt thì hiện tiếng Anh. Luật chỉ ghi «Có gì mới» / «Cập nhật» / «Mở» sẽ không khớp. Ghi cả
+      hai thứ tiếng bằng «|» (ô nào của luật cũng nhận): `{"text":"Có gì mới|What's New","tap":"Cập nhật|Update","then":"Mở|Open","then_max":1200}`.
+    - App Store **hỏi mật khẩu Apple ID** trước khi tải. Tool không bao giờ gõ mật khẩu này, nên chuỗi dừng ở hộp hỏi (bước hết lượt luật →
+      máy dừng như bước hỏng thường). Muốn cập nhật tự chạy hết: trên iPhone vào Cài đặt → [tên] → Phương tiện & Mục mua → Cài đặt mật khẩu →
+      «Tải về miễn phí: Không yêu cầu» (cập nhật app miễn phí thì không hỏi nữa), hoặc người gõ mật khẩu một lần.
 - **Tìm chữ: dòng khớp NGUYÊN DÒNG được chọn trước** dòng chỉ «có chứa» chữ đó (cùng loại thì lấy dòng đầu theo thứ tự đọc; dấu câu / ký
   hiệu quanh chữ không tính). Đo trên trang đăng nhập KONAMI: tìm «Login» từng khớp cả dòng «Log In with Another KONAMI ID» nằm phía trên nút
   «Login» (so chữ bỏ qua khoảng trắng) — bấm theo chỗ khớp đầu tiên là bấm nhầm sang nút đổi tài khoản. Kịch bản / luật pool cân chỉnh theo
@@ -770,7 +777,9 @@ khi bỏ dấu; mô hình mặc định Trung + Anh đọc ra «Tiép tyc» — 
      bản khác của gói đó trong kho driver, rồi `pnputil /delete-driver <gói> /uninstall`. Gói còn gắn với thiết bị KHÁC (vd mạch gỡ lỗi
      cùng hãng) thì bỏ qua và nói rõ (`/uninstall` gỡ gói khỏi mọi thiết bị dùng nó). Gỡ xong đọc lại board: còn gói nào thì không báo
      xong. Không gỡ / không cài driver khi đang có máy chạy kịch bản hay đang được điều khiển (mọi board cùng loại mất cổng COM một lúc).
-     Đã chạy thử «khô» trên Windows 11 thật (dò đúng gói `oem66.inf` của board, không gỡ); gỡ thật CHƯA chạy trên máy thật.
+     **Đã chạy thật trên Windows 11 (2026-11-29):** bấm «Gỡ driver» → hộp hỏi quyền → xong sau ~27 giây: gói `oem66.inf` của board bị gỡ,
+     board không còn driver (Service trống, kho không còn gói `silabser`); trong lúc gỡ mọi nút cài / gỡ khác bị khoá và đầu thẻ báo việc
+     đang chạy. Bấm «Cài driver» lại thì board nhận lại cổng COM.
    - **Một việc cài / gỡ một lúc**: lỗi gặp trên máy thật — bấm «Cài driver» lần nữa khi lần trước chưa xong (trang tự vẽ lại mỗi 60 giây
      tạo nút mới bấm được) → hai lần cài nâng quyền chạy song song. Giờ backend chỉ chạy một việc (`sysinfo._exclusive`; việc thứ hai trả
      `busy`), trang khoá MỌI nút cài / gỡ trong lúc đó (kể cả sau khi tự vẽ lại), nút đang chạy hiện «Đang cài… / Đang gỡ…», đầu thẻ báo việc
