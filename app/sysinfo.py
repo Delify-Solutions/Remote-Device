@@ -520,9 +520,9 @@ try {
 def install_drivers_wu(hwids):
     """Windows: tải + cài driver CHÍNH THỨC cho các mã phần cứng `hwids` qua Windows Update (Microsoft phát — ta không phát hành lại tệp nào
     nên repo vẫn công khai được). Máy thử không tự cài driver khi cắm board (máy khác có thể tự cài), nhưng hỏi Windows Update đúng mã
-    phần cứng thì có. Đã thử trên Windows 11 thật: CHỈ tới hết bước TÌM (một lần dò riêng thấy «Silicon Laboratories Inc. - Ports» cho
-    CP2102; hàm này chạy thật khi máy đã có driver → «không có»). Bước chọn driver / chấp nhận điều khoản / tải / cài CHƯA chạy trên máy
-    thật — API của Windows Update không cho tải / cài từ phiên đăng nhập từ xa (SSH → E_ACCESSDENIED), phải bấm trong app ngay trên máy.
+    phần cứng thì có. Đã chạy thật trên Windows 11 (2026-11-29): gỡ driver CP210x → bấm «Cài driver» trong app → UAC «Yes» → cài
+    «Silicon Laboratories Inc. - Ports - 11.2.0.167», báo xong đúng, board nhận cổng COM; bấm «No» → báo từ chối quyền. API của Windows
+    Update không cho tải / cài từ phiên đăng nhập từ xa (SSH → E_ACCESSDENIED) — chỉ chạy từ app trên chính máy đó.
     Cần quyền quản trị (UAC) và mạng.
     Trả {ok, log[, none | failed]}: none = Windows Update không có driver cho máy này; failed = Windows Update không dùng được trên máy này
     (lỗi trước khi tìm thấy driver: dịch vụ tắt, mạng, chính sách, script không chạy được, dừng giữa chừng). Lỗi SAU khi đã tìm thấy driver

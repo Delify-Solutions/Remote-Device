@@ -738,10 +738,11 @@ khi bỏ dấu; mô hình mặc định Trung + Anh đọc ra «Tiép tyc» — 
      - Nhật ký ghi mã kết quả + mã HRESULT (0x…) của bước tải và bước cài, và (bước cài) kết quả của TỪNG driver; câu báo lỗi hiện mã kèm lời
        giải thích (bảng `WU_ERRORS` trong `app/sysinfo.py`) — lần chạy thật đầu tiên mà hỏng thì biết vì sao. Cài nhiều driver một lúc mà có
        cái hỏng → báo xong cho cái đã cài, nói rõ cái chưa cài được.
-     - **Đã thử trên Windows 11 thật** (qua SSH): cả chuỗi app → script nâng quyền → nhật ký → đọc kết quả, tới hết bước TÌM (máy đã có driver →
-       «không có»); cách trao đường dẫn với thư mục tạm có nháy thẳng / nháy cong / dấu cách / ngoặc / %. **Chưa thử**: bước CHỌN driver /
-       chấp nhận điều khoản / TẢI / CÀI — API này không cho tải / cài từ phiên đăng nhập từ xa (SSH báo E_ACCESSDENIED), phải bấm trong app
-       ngay trên máy.
+     - **Đã thử trên Windows 11 thật (2026-11-29)**: gỡ driver CP210x → trang Hệ thống báo thiếu → bấm «Cài driver» → hộp hỏi quyền →
+       «Yes» → Windows Update cài «Silicon Laboratories Inc. - Ports - 11.2.0.167», app báo «Đã cài qua Windows Update…», dòng chuyển xanh,
+       board nhận cổng COM. Bấm «No» → app báo từ chối quyền, không mở trang của hãng. Đường dẫn tạm có nháy thẳng / nháy cong / dấu cách /
+       ngoặc / % thử qua SSH. API này không cho tải / cài từ phiên đăng nhập từ xa (SSH báo E_ACCESSDENIED) — chỉ chạy từ app trên máy.
+       Cùng lần thử lộ lỗi: bấm «Cài driver» lần nữa khi lần trước chưa xong → chạy hai lần song song (sửa ở bản sau: khoá nút khi đang cài).
    - Máy không mạng: giải nén gói driver của hãng vào `<thư mục cài>\drivers\<tên>\` → «Cài driver» cài từ thư mục đó (chạy
      `pnputil /add-driver … /install`, Windows hỏi quyền quản trị), không cần Windows Update. Dựng bộ cài riêng có kèm driver: đặt chúng vào
      `packaging/windows/drivers/` (không vào git) hoặc trỏ `IPF_DRIVERS_DIR` trước khi chạy `packaging/build.sh windows` — bộ cài sẽ có thêm
