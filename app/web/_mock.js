@@ -151,7 +151,6 @@
     ios_list: () => P(IOS),
     ios_check: (u) => P({ ok: true, udid: u, trusted: true, dev_mode: false, ddi: false, ready: false }),
     ios_pair: (u) => P({ ok: true, log: "Đã ghép nối." }),
-    ios_enable_devmode: (u) => P({ ok: true, log: "Đã bật. Máy đang khởi động lại…" }),
     ios_reveal_devmode: (u) => P({ ok: true, log: "Đã hiện mục trong Cài đặt." }),
     ios_mount: (u) => P({ ok: true, log: "Đã mount DDI." }),
     probe_match: (name) => new Promise((res) => setTimeout(() => res({

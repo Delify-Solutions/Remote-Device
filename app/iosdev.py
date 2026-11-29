@@ -8,7 +8,8 @@ Phần chụp màn hình (pymobiledevice3 dvt screenshot) cần 3 thứ, mỗi m
   2. Dev Mode — Developer Mode đang bật (iOS 16+)
   3. DDI    — DeveloperDiskImage đã mount
 
-Hàm check() trả trạng thái 3 mục; các hàm còn lại là hành động "bấm 1 cái để sửa".
+Hàm check() trả trạng thái 3 mục; các hàm còn lại là hành động "bấm 1 cái để sửa" (riêng Developer Mode: chỉ làm hiện mục trong
+Cài đặt của iPhone, bật thì tự bấm trên máy).
 """
 from __future__ import annotations
 import os, re, json, subprocess
@@ -87,16 +88,11 @@ def pair(udid):
     return {"ok": rc == 0, "log": (out + "\n" + err).strip() or "Đã gửi yêu cầu ghép nối."}
 
 
-def enable_dev_mode(udid):
-    """Bật Developer Mode — MÁY SẼ KHỞI ĐỘNG LẠI, sau đó xác nhận trên màn hình."""
-    rc, out, err = _run(["amfi", "enable-developer-mode", "--udid", udid], timeout=40)
-    return {"ok": rc == 0, "log": (out + "\n" + err).strip() or "Đã bật. Máy đang khởi động lại…"}
-
-
 def reveal_dev_mode(udid):
-    """Hiện mục Developer Mode trong Cài đặt (nếu chưa thấy)."""
+    """Làm HIỆN mục Developer Mode trong Cài đặt → Quyền riêng tư & Bảo mật của iPhone. Bật thì người dùng tự bấm trên máy (máy khởi động
+    lại rồi hỏi xác nhận + mật mã). App không bật từ xa: iOS từ chối khi máy có đặt mật mã."""
     rc, out, err = _run(["amfi", "reveal-developer-mode", "--udid", udid], timeout=20)
-    return {"ok": rc == 0, "log": (out + "\n" + err).strip() or "Đã hiện mục trong Cài đặt → Quyền riêng tư & Bảo mật."}
+    return {"ok": rc == 0, "log": (out + "\n" + err).strip() or "Đã hiện mục trong Cài đặt → Quyền riêng tư & Bảo mật (chưa thấy: tắt hẳn app Cài đặt rồi mở lại)."}
 
 
 def mount_ddi(udid):

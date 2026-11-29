@@ -878,6 +878,75 @@ const api = window.pywebview.api;
     else:
         print("  (máy không có node: bỏ qua các phép thử chạy mã giao diện thật — showView, huy hiệu «thiếu N», trang Theo dõi, API giả)")
 
+    print("== 13. iPhone cắm USB: nút «Bật Dev» chỉ làm HIỆN mục Developer Mode — bật thì tự bấm trên máy ==")
+    gui_src = open(os.path.join(app_dir, "gui.py"), encoding="utf-8").read()
+    iosdev_src = open(os.path.join(app_dir, "iosdev.py"), encoding="utf-8").read()
+    mock_src = open(os.path.join(app_dir, "web", "_mock.js"), encoding="utf-8").read()
+    ok("ios_enable_devmode" not in js and "ios_enable_devmode" not in gui_src and "ios_enable_devmode" not in mock_src and "enable-developer-mode" not in iosdev_src
+       and js.count('data-iosact="devmode"') == 1 and 'data-act="devmode"' not in js and js.count('data-act="reveal"') == 1,
+       "không còn lệnh bật Developer Mode từ xa (giao diện, backend, API giả); hàng iPhone vẫn có nút «Bật Dev», hộp «Kiểm tra iPhone» chỉ còn nút «Hiện mục»")
+    if app_dir not in sys.path:
+        sys.path.insert(0, app_dir)
+    import iosdev
+    seen, real_run = [], iosdev._run
+    try:
+        iosdev._run = lambda args, timeout=30: (seen.append(list(args)) or (0, "", ""))
+        r_ok = iosdev.reveal_dev_mode("UDID-X")
+        iosdev._run = lambda args, timeout=30: (1, "", "thiết bị đang khoá")
+        r_bad = iosdev.reveal_dev_mode("UDID-X")
+    finally:
+        iosdev._run = real_run
+    ok(seen == [["amfi", "reveal-developer-mode", "--udid", "UDID-X"]] and r_ok["ok"] is True and "Cài đặt" in r_ok["log"]
+       and r_bad == {"ok": False, "log": "thiết bị đang khoá"} and not hasattr(iosdev, "enable_dev_mode"),
+       "backend: lệnh duy nhất gửi tới iPhone là «amfi reveal-developer-mode»; lỗi thì trả đúng lời của công cụ", (seen, r_ok, r_bad))
+    ok('function toast(msg, kind = "", ms = 3200)' in js and "setTimeout(() => t.remove(), 260); }, ms);" in js,
+       "thông báo nổi nhận thời gian hiện (câu hướng dẫn dài ở lại lâu hơn 3 giây)")
+    node = shutil.which("node")
+    if node:
+        howto = re.search(r'const DEVMODE_HOWTO = "[^;]*;', js).group(0)
+        h5 = """
+const calls = [], toasts = [], confirms = [];
+let reply = { ok: true }, READY_UDID = "UDID-Y";
+const API = () => new Proxy({}, { get: (_, name) => async (...a) => { calls.push([name, ...a]); return reply; } });
+const toast = (msg, kind, ms) => toasts.push([msg, kind || "", ms === undefined ? null : ms]);
+const confirmBox = (m) => { confirms.push(m); return true; };
+const busy = () => {}, openReadiness = () => {}, assignBoard = () => {}, recheckBle = () => {}, checkReady = () => {};
+%s
+%s
+%s
+(async () => {
+  const out = { howto: DEVMODE_HOWTO };
+  await iosRowAction("devmode", { dataset: { u: "UDID-X" } });
+  out.row = { calls: calls.slice(), confirms: confirms.length, toasts: toasts.slice() };
+  calls.length = 0; toasts.length = 0; reply = { ok: false, log: "thiết bị đang khoá" };
+  await iosRowAction("devmode", { dataset: { u: "UDID-X" } }); out.rowFail = { calls: calls.slice(), toasts: toasts.slice() };
+  calls.length = 0; toasts.length = 0; reply = { ok: true };
+  await readyAction("reveal", {}); out.dlg = { calls: calls.slice(), confirms: confirms.length, toasts: toasts.slice() };
+  calls.length = 0; toasts.length = 0;
+  await readyAction("devmode", {}); out.dlgOld = calls.length + toasts.length;
+  await iosRowAction("devmode", { dataset: {} }); out.noUdid = [calls.length, toasts.slice(-1)[0]];
+  process.stdout.write(JSON.stringify(out)); process.exit(0);
+})();
+""" % (howto, "async " + function_source(js, "iosRowAction"), "async " + function_source(js, "readyAction"))
+        r5 = subprocess.run([node, "-e", h5], capture_output=True, text=True, timeout=30)
+        g5 = json.loads(r5.stdout) if r5.returncode == 0 and r5.stdout else {}
+        why5 = g5 or r5.stderr[-400:]
+        how = g5.get("howto") or ""
+        row, dlg = g5.get("row") or {}, g5.get("dlg") or {}
+        ok(all(w in how for w in ("Cài đặt", "Quyền riêng tư & Bảo mật", "Developer Mode", "Tự bật trên máy", "bấm «Khởi động lại»", "mật mã",
+                                  "Chưa thấy mục đó: tắt hẳn app Cài đặt rồi mở lại")) and "tắt hẳn app Cài đặt rồi mở lại" in js.split("readyRow(r.dev_mode", 1)[1][:400],
+           "câu hướng dẫn nói rõ: mục nằm ở đâu, tự bật trên máy, phải bấm «Khởi động lại» rồi nhập mật mã, và chưa thấy mục thì tắt hẳn app Cài đặt rồi mở lại (cả ở hộp «Kiểm tra iPhone»)", how)
+        ok(row.get("calls") == [["ios_reveal_devmode", "UDID-X"]] and row.get("confirms") == 0 and row.get("toasts") == [["Xong", "ok", None], [how, "", 15000]],
+           "bấm «Bật Dev» ở hàng iPhone: chỉ gọi lệnh HIỆN mục (không hỏi «sẽ khởi động lại»), rồi hiện hướng dẫn tự bật — ở lại 15 giây", why5)
+        ok((g5.get("rowFail") or {}).get("calls") == [["ios_reveal_devmode", "UDID-X"]] and (g5.get("rowFail") or {}).get("toasts") == [["Lỗi: thiết bị đang khoá", "bad", None]]
+           and g5.get("noUdid") == [0, ["iPhone này chưa đọc được UDID", "warn", None]],
+           "lệnh hiện mục lỗi thì báo đúng lỗi (không báo «Xong»); iPhone chưa đọc được UDID thì không gọi gì", why5)
+        ok(dlg.get("calls") == [["ios_reveal_devmode", "UDID-Y"]] and dlg.get("confirms") == 0 and len(dlg.get("toasts") or []) == 2
+           and dlg["toasts"][1][0].startswith(how) and "Kiểm tra lại" in dlg["toasts"][1][0] and dlg["toasts"][1][2] == 15000 and g5.get("dlgOld") == 0,
+           "hộp «Kiểm tra iPhone»: «Hiện mục» gọi đúng lệnh đó + hướng dẫn; hành động «bật» đời cũ không còn làm gì", why5)
+    else:
+        print("  (máy không có node: bỏ qua phép thử chạy mã thật của nút «Bật Dev»)")
+
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
 

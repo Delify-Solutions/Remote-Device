@@ -302,7 +302,7 @@ function renderIOS() {
         <div class="row-actions-h">
           <button class="btn btn-sm btn-primary"          data-iosact="check"   data-u="${u}" data-nm="${nm}">Kiểm tra</button>
           <button class="btn btn-sm btn-label-secondary"  data-iosact="pair"    data-u="${u}">Ghép nối</button>
-          <button class="btn btn-sm btn-label-secondary"  data-iosact="devmode" data-u="${u}">Bật Dev</button>
+          <button class="btn btn-sm btn-label-secondary"  data-iosact="devmode" data-u="${u}" title="Hiện mục Developer Mode trong Cài đặt của iPhone — rồi tự bật trên máy">Bật Dev</button>
           <button class="btn btn-sm btn-label-secondary"  data-iosact="mount"   data-u="${u}">Mount</button>
           ${isMapped ? "" : `<button class="btn btn-sm btn-label-secondary" data-iosact="assign" data-u="${u}" data-nm="${nm}">Gán board</button>`}
         </div></td>`;
@@ -314,6 +314,12 @@ function renderIOS() {
   renderPager("ios-pager", list.length, IOS_PAGE, p => { IOS_PAGE = p; renderIOS(); });
 }
 
+// Developer Mode: app chỉ làm HIỆN mục đó trong Cài đặt của iPhone — bật thì người dùng tự bấm trên máy. (Không bật từ xa: máy có đặt
+// mật mã thì iOS từ chối, mà máy nào ở đây cũng có mật mã.)
+const DEVMODE_HOWTO = "Đã hiện mục Developer Mode trên iPhone. Tự bật trên máy: Cài đặt → Quyền riêng tư & Bảo mật → Developer Mode "
+  + "(Chế độ nhà phát triển, ở cuối trang) → bật → bấm «Khởi động lại» → máy khởi động lại xong thì mở khoá, bấm «Bật» và nhập mật mã. "
+  + "Chưa thấy mục đó: tắt hẳn app Cài đặt rồi mở lại.";
+
 async function iosRowAction(act, btn) {
   const u = btn.dataset.u;
   if (!u) { toast("iPhone này chưa đọc được UDID", "warn"); return; }
@@ -321,17 +327,15 @@ async function iosRowAction(act, btn) {
   if (act === "assign") return assignBoard(u, btn.dataset.nm || "");
   const map = {
     pair:    { note: "Nhìn iPhone → bấm “Tin cậy” + nhập passcode." },
-    devmode: { confirm: "Bật Developer Mode sẽ KHỞI ĐỘNG LẠI iPhone. Tiếp tục?",
-               note: "Khởi động lại xong: mở khoá máy → xác nhận Developer Mode." },
+    devmode: { note: DEVMODE_HOWTO, ms: 15000 },
     mount:   { note: "Đang tải & mount DDI (lần đầu cần mạng)." },
   }[act];
-  const fn = { pair: "ios_pair", devmode: "ios_enable_devmode", mount: "ios_mount" }[act];
+  const fn = { pair: "ios_pair", devmode: "ios_reveal_devmode", mount: "ios_mount" }[act];
   if (!fn) return;
-  if (map.confirm && !confirmBox(map.confirm)) return;
   busy(btn, true);
   try {
     const r = await API()[fn](u);
-    if (r && r.ok) { toast("Xong", "ok"); if (map.note) toast(map.note, ""); }
+    if (r && r.ok) { toast("Xong", "ok"); if (map.note) toast(map.note, "", map.ms); }
     else toast("Lỗi: " + ((r && (r.log || r.error)) || "không rõ"), "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
@@ -449,9 +453,8 @@ function renderReady(r) {
     <div class="ready-sec">Chụp màn hình — qua cáp USB</div>
     ${readyRow(r.trusted, "Tin cậy máy tính (Trust)", "Cắm USB → bấm “Tin cậy” + nhập passcode trên iPhone",
       `<button class="btn btn-sm btn-primary" data-act="pair">Ghép nối</button>`)}
-    ${readyRow(r.dev_mode, "Developer Mode", "iOS 16+ cần bật (máy sẽ khởi động lại)",
-      `<button class="btn btn-sm btn-primary" data-act="devmode">Bật</button>
-       <button class="btn btn-sm btn-label-secondary" data-act="reveal">Hiện mục</button>`)}
+    ${readyRow(r.dev_mode, "Developer Mode", "iOS 16+ cần bật: bấm «Hiện mục» rồi tự bật trên iPhone — Cài đặt → Quyền riêng tư &amp; Bảo mật → Developer Mode, cuối trang (máy sẽ khởi động lại). Chưa thấy mục đó: tắt hẳn app Cài đặt rồi mở lại",
+      `<button class="btn btn-sm btn-primary" data-act="reveal">Hiện mục</button>`)}
     ${readyRow(r.ddi, "Developer Disk Image", "Mount để chụp màn (lần đầu cần mạng)",
       `<button class="btn btn-sm btn-primary" data-act="mount">Tải &amp; Mount</button>`)}
     <div class="ready-sec">Điều khiển chuột/phím — qua Bluetooth</div>
@@ -478,9 +481,7 @@ async function readyAction(act, btn) {
   if (act === "blerecheck") return recheckBle(btn);
   const map = {
     pair:    { fn: "ios_pair",           confirm: null, note: "Nhìn iPhone và bấm “Tin cậy” + nhập passcode." },
-    devmode: { fn: "ios_enable_devmode", confirm: "Bật Developer Mode sẽ KHỞI ĐỘNG LẠI iPhone. Tiếp tục?",
-               note: "Sau khi khởi động lại: mở khóa máy → xác nhận Developer Mode → bấm “Kiểm tra lại”." },
-    reveal:  { fn: "ios_reveal_devmode", confirm: null, note: "Mở Cài đặt → Quyền riêng tư & Bảo mật → Developer Mode." },
+    reveal:  { fn: "ios_reveal_devmode", confirm: null, note: DEVMODE_HOWTO + " Xong bấm “Kiểm tra lại”.", ms: 15000 },
     mount:   { fn: "ios_mount",          confirm: null, note: null },
   }[act];
   if (!map) return;
@@ -488,7 +489,7 @@ async function readyAction(act, btn) {
   busy(btn, true);
   try {
     const r = await API()[map.fn](READY_UDID);
-    if (r && r.ok) { toast("Xong", "ok"); if (map.note) toast(map.note, ""); }
+    if (r && r.ok) { toast("Xong", "ok"); if (map.note) toast(map.note, "", map.ms); }
     else toast("Lỗi: " + ((r && r.log) || "không rõ"), "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   busy(btn, false);

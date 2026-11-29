@@ -459,7 +459,7 @@ def main():
             # --- cổng chặn: khi có máy của khách, chỉ danh sách lệnh an toàn được gọi ---
             public = [n for n in dir(gui.Api) if not n.startswith("_") and callable(getattr(gui.Api, n))]
             blocked = [n for n in public if gui._web_gate(n)]
-            must_block = {"set_udid", "delete_device", "esp_flash", "esp_erase", "esp_chip", "probe_match", "restart_app", "group_delete", "ios_pair", "ios_enable_devmode",
+            must_block = {"set_udid", "delete_device", "esp_flash", "esp_erase", "esp_chip", "probe_match", "restart_app", "group_delete", "ios_pair",
                           "ios_reveal_devmode", "ios_mount", "ios_check", "board_restart", "board_disconnect_bt", "gateway_save", "ai_set_enabled", "ai_renew_token",
                           "sys_install_pip", "sys_install_tool"}
             ok(must_block <= set(blocked), "có máy của khách: đổi bảng gán / xoá máy / nạp-xoá board / dò máy / khởi động lại / xoá nhóm / đổi gateway-AI… đều bị khoá", sorted(must_block - set(blocked)))

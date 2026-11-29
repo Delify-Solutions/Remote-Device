@@ -721,10 +721,6 @@ class Api:
         try: return iosdev.pair(udid)
         except Exception as e: return {"ok": False, "log": str(e)}
 
-    def ios_enable_devmode(self, udid):
-        try: return iosdev.enable_dev_mode(udid)
-        except Exception as e: return {"ok": False, "log": str(e)}
-
     def ios_reveal_devmode(self, udid):
         try: return iosdev.reveal_dev_mode(udid)
         except Exception as e: return {"ok": False, "log": str(e)}

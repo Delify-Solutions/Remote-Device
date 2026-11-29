@@ -39,13 +39,13 @@ let IOS_LOADING = false;               // đang tải danh sách iPhone qua USB
 /* =========================================================
    Toasts + modal prompt + log
    ========================================================= */
-function toast(msg, kind = "") {
+function toast(msg, kind = "", ms = 3200) {
   const icons = { ok: "✓", bad: "✕", warn: "!", "": "•" };
   const t = document.createElement("div");
   t.className = "app-toast " + kind;
   t.innerHTML = `<span class="ti">${icons[kind] || "•"}</span><span>${esc(msg)}</span>`;
   $("#toasts").appendChild(t);
-  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 260); }, 3200);
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 260); }, ms);
 }
 
 // Modal prompt — fields: [{key,label,value,placeholder}]. Trả về object {key:value} hoặc null nếu huỷ.
