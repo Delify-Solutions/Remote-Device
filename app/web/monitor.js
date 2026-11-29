@@ -194,15 +194,42 @@ function osIcon(os) {
        : "tabler-brand-ubuntu";
 }
 
-async function loadOverview() {
+// Kết quả kiểm hệ thống gần nhất (lúc mở app đã kiểm một lần cho huy hiệu «thiếu N»). Mở trang Hệ thống → vẽ NGAY kết quả đó rồi kiểm lại
+// ngầm; tự đọc lại (60 giây) cũng ngầm. Vòng quay «Đang kiểm tra…» chỉ hiện khi chưa có kết quả nào. Trước đây mỗi lần đọc lại đều xoá
+// trang thành vòng quay → trang co lại, nhảy về đầu, nút đang định bấm biến mất (gặp trên máy Windows thật).
+// `fresh` (sau khi cài, nút «Kiểm tra lại»): kết quả phải phản ánh trạng thái từ GIỜ — lượt kiểm đang chạy có thể bắt đầu trước khi cài
+// xong, nên chạy THÊM một lượt ngay sau nó (lời hứa trả về là của lượt mới đó).
+let OV_LAST = null, OV_BUSY = null, OV_NEXT = null;
+function loadOverview(fresh) {
+  if (OV_BUSY) {                                      // đang kiểm dở: lượt thường dùng chung; lượt «mới» xếp ngay sau (gộp nhiều yêu cầu làm một)
+    if (!fresh) return OV_BUSY;
+    if (!OV_NEXT) {
+      const next = () => { OV_NEXT = null; return loadOverview(); };
+      OV_NEXT = OV_BUSY.then(next, next);              // lượt đang dở hỏng thì vẫn kiểm lại — không để OV_NEXT kẹt mãi
+    }
+    return OV_NEXT;
+  }
   const body = $("#ov-body");
-  body.innerHTML = `<div class="py-5 text-center text-muted"><span class="spinner"></span>&nbsp; Đang kiểm tra hệ thống…</div>`;
-  let r;
-  try { r = await API().sys_overview(); }
-  catch (e) { body.innerHTML = `<div class="text-danger p-3">Lỗi: ${esc(e)}</div>`; return; }
-  if (!r || !r.ok) { body.innerHTML = `<div class="text-danger p-3">Lỗi: ${esc((r && r.error) || "không rõ")}</div>`; return; }
-  sysBadge(r);
-  renderOverview(r);
+  if (OV_LAST) { try { renderOverview(OV_LAST); } catch (e) { OV_LAST = null; } }
+  if (!OV_LAST) body.innerHTML = `<div class="py-5 text-center text-muted"><span class="spinner"></span>&nbsp; Đang kiểm tra hệ thống…</div>`;
+  OV_BUSY = (async () => {
+    let r;
+    try { r = await API().sys_overview(); }
+    catch (e) { r = { ok: false, error: String(e) }; }
+    if (!r || !r.ok) {
+      const msg = "Lỗi kiểm hệ thống: " + ((r && r.error) || "không rõ");
+      if (OV_LAST) toast(msg, "bad"); else body.innerHTML = `<div class="text-danger p-3">${esc(msg)}</div>`;
+      return;
+    }
+    try {
+      sysBadge(r);
+      renderOverview(r);
+      OV_LAST = r;
+    } catch (e) {                                      // dữ liệu lạ làm hỏng phần vẽ: báo rõ, không để lời hứa bị từ chối (không ai bắt)
+      body.innerHTML = `<div class="text-danger p-3">${esc("Không vẽ được trang Hệ thống: " + e)}</div>`;
+    }
+  })().finally(() => { OV_BUSY = null; });
+  return OV_BUSY;
 }
 
 // Huy hiệu «thiếu N» ở mục «Cài đặt» + thẻ «Hệ thống»: số thứ app BẮT BUỘC cần mà máy này chưa có (thư viện Python bắt buộc, Python quá cũ,
@@ -260,7 +287,7 @@ function renderOverview(r) {
         <div class="ready-desc">${esc(t.desc)}${t.note ? `<div class="ov-note ${bad ? "bad" : ""}">${esc(t.note)}</div>` : ""}
           ${t.ok !== true && t.cmd ? `<div class="ov-cmd mono">${esc(t.cmd)}</div>` : ""}</div></div>
       <div class="ready-act">${t.ok === true ? `<span class="pill ok">sẵn sàng</span>` :
-        `${t.action ? `<button class="btn btn-sm btn-primary" data-tool="${esc(t.name)}">${esc(t.action)}</button>` : ""}
+        `${t.action ? `<button class="btn btn-sm btn-primary" data-tool="${esc(t.name)}" data-title="${esc(t.title || t.name)}">${esc(t.action)}</button>` : ""}
          ${t.cmd ? `<button class="btn btn-sm btn-label-secondary" data-copy="${esc(t.cmd)}">Copy</button>` : ""}
          ${!t.action && !t.cmd ? `<span class="pill ${bad ? "bad" : "mut"}">${bad ? "thiếu" : t.optional ? "tuỳ chọn" : "chưa rõ"}</span>` : ""}`}</div>
     </div>`; }).join("");
@@ -278,7 +305,7 @@ function renderOverview(r) {
 
   $$("[data-pip]", $("#ov-body")).forEach(b => b.onclick = () => installPip([b.dataset.pip], b));
   const allBtn = $("#btn-pip-all"); if (allBtn) allBtn.onclick = () => installPip("all", allBtn);
-  $$("[data-tool]", $("#ov-body")).forEach(b => b.onclick = () => installTool(b.dataset.tool, b));
+  $$("[data-tool]", $("#ov-body")).forEach(b => b.onclick = () => installTool(b.dataset.tool, b, b.dataset.title));
   $$("[data-copy]", $("#ov-body")).forEach(b => b.onclick = () => copyText(b.dataset.copy));
 }
 
@@ -296,12 +323,13 @@ async function installPip(names, btn) {
     toast(r && r.ok ? "Cài thư viện xong" : "Cài thất bại — xem nhật ký", r && r.ok ? "ok" : "bad");
   } catch (e) { logOv("Lỗi: " + e); toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
-  loadOverview();
+  loadOverview(true);
 }
 
-async function installTool(name, btn) {
+async function installTool(name, btn, title) {
+  const what = (btn && btn.textContent.trim()) || "Cài";
   busy(btn, true);
-  logOv(`$ cài ${name}…`);
+  logOv(`— ${title || name}: ${what}…`);
   try {
     const r = await API().sys_install_tool(name);
     logOv(r.log || "");
@@ -310,5 +338,5 @@ async function installTool(name, btn) {
     else toast("Chưa cài được — xem nhật ký bên dưới", "bad");
   } catch (e) { logOv("Lỗi: " + e); toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
-  loadOverview();
+  loadOverview(true);
 }

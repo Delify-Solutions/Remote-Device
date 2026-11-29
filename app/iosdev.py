@@ -143,9 +143,17 @@ def _result(ok, out, err, done):
 
 
 # ------------------------- HÀNH ĐỘNG -------------------------
+PAIR_TIMEOUT = 40
+
+
 def pair(udid):
     """Ghép nối (iPhone sẽ hiện hỏi 'Tin cậy máy tính này?' → bấm Tin cậy)."""
-    rc, out, err = _run(["lockdown", "pair", "--udid", udid], timeout=40)
+    rc, out, err = _run(["lockdown", "pair", "--udid", udid], timeout=PAIR_TIMEOUT)
+    if rc == 124:
+        # quá giờ ở bước này gần như luôn là: iPhone đang hiện hỏi «Tin cậy máy tính này?» mà chưa ai bấm (thử trên máy thật) — câu chung về
+        # «máy không trả lời / mạng chậm» làm người vận hành đi tìm sai chỗ
+        return {"ok": False, "log": "iPhone chưa trả lời yêu cầu ghép nối trong %d giây. Mở khoá iPhone, bấm «Tin cậy» và nhập mật mã trên máy, "
+                                   "rồi bấm «Ghép nối» lại.\nCông cụ báo: hết thời gian chờ" % PAIR_TIMEOUT}
     return _result(rc == 0, out, err, "Đã gửi yêu cầu ghép nối.")
 
 

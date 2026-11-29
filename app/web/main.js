@@ -107,7 +107,7 @@ function init() {
   if (qc) qc.onclick = () => { if (q) q.value = ""; setSearch(""); if (q) q.focus(); };
 
   // overview
-  $("#btn-ov-refresh").onclick = () => loadOverview();
+  $("#btn-ov-refresh").onclick = () => loadOverview(true);
   $("#ov-logclear").onclick = () => { $("#ov-log").textContent = ""; $("#ov-logcard").hidden = true; };
 
   // esp

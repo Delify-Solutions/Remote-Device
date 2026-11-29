@@ -4,7 +4,7 @@ ios.py — thông tin thiết bị iPhone đang cắm: model, phiên bản iOS, 
 Dùng pymobiledevice3 usbmux list (đủ thông tin cơ bản).
 """
 from __future__ import annotations
-import json, os, subprocess
+import json, os, socket, subprocess, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import sys
@@ -31,8 +31,38 @@ def model_name(product_type):
     return MODEL.get(product_type, product_type or "?")
 
 
+USBMUXD_PORT = 27015            # Windows: dịch vụ nhận iPhone của Apple (Apple Mobile Device Service) nghe ở 127.0.0.1:27015
+
+
+DOWN_CACHE_SECS = 5.0           # «không nghe» được nhớ chừng này giây: trên Windows mỗi lần dò hỏng tốn đủ 0,5 giây, mà danh sách máy đọc lại liên tục
+_down_until = [0.0]
+
+
+def usbmuxd_up(fresh=False):
+    """Phần nhận iPhone qua USB của Apple có đang nghe ở 127.0.0.1:27015 không (Windows: Apple Mobile Device Service của iTunes, hoặc
+    AppleMobileDeviceProcess.exe của «Apple Devices» bản Store). `fresh` = bỏ qua kết quả «không nghe» đang nhớ."""
+    if not fresh and time.time() < _down_until[0]:
+        return False
+    try:
+        with socket.create_connection(("127.0.0.1", USBMUXD_PORT), timeout=0.5):
+            _down_until[0] = 0.0
+            return True
+    except OSError:
+        _down_until[0] = time.time() + DOWN_CACHE_SECS
+        return False
+
+
+def _usbmuxd_down():
+    """Windows mà phần nhận iPhone của Apple KHÔNG nghe → chắc chắn không thấy iPhone nào. Khi đó khỏi chạy pymobiledevice3: mỗi lần chạy
+    mất ~4 giây chỉ để báo lỗi (đo trên máy Windows thật), mà danh sách máy được đọc lại liên tục → mọi trang chậm theo.
+    macOS / Linux: usbmuxd là của hệ điều hành → không kiểm (luôn False)."""
+    return os.name == "nt" and not usbmuxd_up()
+
+
 def list_connected():
     """Trả [{udid, name, model, product_type, ios, connection}]."""
+    if _usbmuxd_down():
+        return []
     try:
         r = subprocess.run([PMD, "usbmux", "list"], capture_output=True, text=True,
                            timeout=15, env=dict(os.environ, PYTHONWARNINGS="ignore"))

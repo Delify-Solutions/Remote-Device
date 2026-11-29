@@ -12,7 +12,7 @@ hãng chip, «Apple Devices» của Apple — app dò tình trạng rồi mở �
 """
 from __future__ import annotations
 import importlib.util, importlib.metadata as md
-import glob, json, platform, re, shutil, socket, subprocess, sys, os, tempfile
+import glob, json, platform, re, shutil, subprocess, sys, os, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fwimage
 
@@ -60,7 +60,6 @@ DRIVER_PAGES = {
 }
 APPLE_STORE = "ms-windows-store://pdp/?ProductId=9NP83LWLPZ9K"      # «Apple Devices» trên Microsoft Store
 APPLE_STORE_WEB = "https://apps.microsoft.com/detail/9NP83LWLPZ9K"
-USBMUXD_PORT = 27015                                 # Apple Mobile Device Service nghe ở 127.0.0.1:27015 (pymobiledevice3 nối vào đây)
 TESSERACT_CMD = {
     "Darwin":  "brew install tesseract tesseract-lang",
     "Linux":   "sudo apt install -y tesseract-ocr tesseract-ocr-vie",
@@ -142,35 +141,71 @@ def _tesseract_row(sysname):
                 action="" if path else ("Cài" if can else ""), cmd="" if path else TESSERACT_CMD.get(sysname, ""))
 
 
-def usbmuxd_listening(timeout=0.5) -> bool:
-    """Windows: dịch vụ nhận iPhone qua USB của Apple (Apple Mobile Device Service — đi kèm «Apple Devices» / iTunes) đang nghe không."""
-    try:
-        with socket.create_connection(("127.0.0.1", USBMUXD_PORT), timeout=timeout):
-            return True
-    except OSError:
-        return False
+def usbmuxd_listening() -> bool:
+    """Windows: phần nhận iPhone qua USB của Apple đang nghe ở 127.0.0.1:27015 không (dò mới, không dùng kết quả nhớ của ios.py)."""
+    import ios
+    return ios.usbmuxd_up(fresh=True)
+
+
+APPLE_STORE_PKG = "AppleInc.AppleDevices"            # gói Microsoft Store của «Apple Devices»
+APPLE_LAUNCHER = "AppleMobileDeviceLauncher.exe"     # tác vụ khởi động của gói đó → chạy AppleMobileDeviceProcess.exe (nghe ở 127.0.0.1:27015)
 
 
 def apple_installed():
-    """Windows: máy ĐÃ CÀI phần mềm của Apple chưa (dịch vụ «Apple Mobile Device Service», hoặc app Store «Apple Devices» / iTunes) — kể cả khi
-    dịch vụ lúc này chưa chạy. True / False; None = không hỏi được."""
-    ps = ("$s = Get-Service -DisplayName 'Apple Mobile Device Service' -ErrorAction SilentlyContinue; "
-          "$a = Get-AppxPackage -Name '*Apple*Devices*' -ErrorAction SilentlyContinue; $i = Get-AppxPackage -Name '*iTunes*' -ErrorAction SilentlyContinue; "
-          "if ($s -or $a -or $i) { 'IPF-APPLE=yes' } else { 'IPF-APPLE=no' }")
+    """Windows: máy đã cài phần mềm của Apple nào. "store" = «Apple Devices» bản Microsoft Store (KHÔNG có dịch vụ Windows — phần nhận iPhone
+    chạy theo tác vụ khởi động cùng Windows); "service" = có dịch vụ «Apple Mobile Device Service» (iTunes bản tải từ apple.com);
+    False = chưa cài; None = không hỏi được."""
+    ps = ("$a = Get-AppxPackage -Name '%s' -ErrorAction SilentlyContinue; "
+          "$s = Get-Service -DisplayName 'Apple Mobile Device Service' -ErrorAction SilentlyContinue; "
+          "if ($a) { 'IPF-APPLE=store' } elseif ($s) { 'IPF-APPLE=service' } else { 'IPF-APPLE=no' }" % APPLE_STORE_PKG)
     rc, out, _err = _powershell(ps)
-    if "IPF-APPLE=yes" in out:
-        return True
-    return False if "IPF-APPLE=no" in out else None
+    m = re.search(r"IPF-APPLE=(store|service|no)", out)
+    if not m:
+        return None
+    return False if m.group(1) == "no" else m.group(1)
+
+
+def start_apple_service(wait=12.0):
+    """Windows, bản Store: chạy NGAY phần nhận iPhone (tác vụ khởi động của gói) trong phiên của người dùng, khỏi phải khởi động lại máy, rồi chờ
+    tới khi 127.0.0.1:27015 nghe. Phải chạy trong bối cảnh gói (Invoke-CommandInDesktopPackage) — tệp trong WindowsApps không chạy thẳng được.
+    Trả {ok, log}."""
+    # $ErrorActionPreference=Stop + try/catch: lỗi nào (kể cả lỗi chỉ dừng MỘT câu lệnh) cũng nhảy vào catch → dấu IPF-LAUNCH=ok chỉ in khi
+    # thật sự gọi được. AppId lấy từ manifest của gói (không đoán).
+    ps = ("$ErrorActionPreference = 'Stop'; try { "
+          "$p = @(Get-AppxPackage -Name '%s')[0]; if (-not $p) { throw 'chưa cài Apple Devices' }; "
+          "$id = @((Get-AppxPackageManifest $p).Package.Applications.Application)[0].Id; "
+          "Invoke-CommandInDesktopPackage -PackageFamilyName $p.PackageFamilyName -AppId $id -Command (Join-Path $p.InstallLocation '%s'); "
+          "'IPF-LAUNCH=ok' } catch { 'IPF-LAUNCH=err ' + $_.Exception.Message }" % (APPLE_STORE_PKG, APPLE_LAUNCHER))
+    rc, out, err = _powershell(ps, timeout=40)
+    if "IPF-LAUNCH=ok" not in out:
+        m = re.search(r"IPF-LAUNCH=err (.*)", out)
+        why = (m.group(1) if m else ((err or out).strip().splitlines() or ["không rõ lỗi"])[0]).strip()[:300]
+        return {"ok": False, "log": "Không chạy được phần nhận iPhone của «Apple Devices» (%s). Khởi động lại máy là nó tự chạy." % why}
+    end = time.time() + wait
+    while time.time() < end:
+        if usbmuxd_listening():
+            return {"ok": True, "log": "Đã bật phần nhận iPhone của Apple (đang nghe ở 127.0.0.1:27015). Cắm iPhone, bấm «Tin cậy» trên máy."}
+        time.sleep(0.5)
+    return {"ok": False, "log": "Đã chạy phần nhận iPhone của «Apple Devices» nhưng sau %d giây nó vẫn chưa nghe ở 127.0.0.1:27015. "
+                               "Khởi động lại máy rồi bấm «Kiểm tra lại»." % wait}
 
 
 def _apple_row():
     title, desc = "Apple Devices (nhận iPhone qua USB)", "Phần mềm của Apple để Windows nói chuyện được với iPhone — thiếu thì app không thấy iPhone, không chụp được màn hình"
     if usbmuxd_listening():
         return _row("apple-usb", title, desc, True, "Dịch vụ Apple Mobile Device đang chạy.")
-    if apple_installed():
-        # đã cài mà dịch vụ chưa nghe: KHÔNG phải «thiếu» (không tính vào huy hiệu) — chỉ cần mở app của Apple / cắm iPhone
-        return _row("apple-usb", title, desc, None, "Đã cài nhưng dịch vụ nhận iPhone chưa chạy. Mở «Apple Devices» (hoặc iTunes) một lần, cắm iPhone, "
-                    "bấm «Tin cậy» trên máy rồi bấm «Kiểm tra lại».")
+    kind = apple_installed()
+    if kind is None:
+        return _row("apple-usb", title, desc, None, "Không hỏi được Windows đã cài phần mềm của Apple chưa (PowerShell không chạy được). "
+                    "Bấm «Kiểm tra lại».")
+    if kind == "store":
+        # Bản Microsoft Store KHÔNG cài dịch vụ Windows: phần nhận iPhone (AppleMobileDeviceProcess.exe) là tác vụ khởi động cùng Windows → vừa cài
+        # xong thì chưa chạy cho tới lần đăng nhập sau (đo trên máy thật). Không tính là «thiếu»; có nút chạy nó ngay.
+        return _row("apple-usb", title, desc, None, "Đã cài «Apple Devices» nhưng phần nhận iPhone chưa chạy (nó tự chạy mỗi lần đăng nhập Windows). "
+                    "Bấm «Bật dịch vụ Apple» — hoặc khởi động lại máy.", action="Bật dịch vụ Apple")
+    if kind:
+        return _row("apple-usb", title, desc, None, "Đã cài iTunes nhưng dịch vụ «Apple Mobile Device Service» chưa chạy. Khởi động lại máy, hoặc mở "
+                    "services.msc → Apple Mobile Device Service → Start.")
     return _row("apple-usb", title, desc, False,
                 "Chưa cài. Cài «Apple Devices» từ Microsoft Store, mở nó một lần, cắm iPhone rồi bấm «Kiểm tra lại». "
                 "Cài rồi mà vẫn báo thiếu: cài iTunes bản tải từ apple.com (bản đó kèm Apple Mobile Device Service).",
@@ -195,7 +230,7 @@ def windows_usb_serial():
     Trả [{chip, name, cls, problem}] (problem = mã lỗi của Device Manager, 0 = chạy tốt, 28 = chưa cài driver…), hoặc None nếu không hỏi được.
     Win32_PnPEntity giữ cả thiết bị ĐÃ RÚT (Present = False, mã 45) → lọc ngay trong câu hỏi, và lọc lần nữa lúc đọc."""
     ps = ("Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPDeviceID -match 'VID_(10C4|1A86|0403)&PID_' -and $_.Present -ne $false } | "
-          "Select-Object Name, PNPDeviceID, PNPClass, ConfigManagerErrorCode, Present | ConvertTo-Json -Compress")
+          "Select-Object Name, PNPDeviceID, PNPClass, ConfigManagerErrorCode, Present, Service | ConvertTo-Json -Compress")
     rc, out, _err = _powershell(ps)
     if rc != 0:
         return None
@@ -203,7 +238,8 @@ def windows_usb_serial():
 
 
 def parse_usb_serial(text):
-    """Chữ JSON của lệnh PowerShell ở trên → [{chip, name, cls, problem}] (chỉ giữ chip USB-serial của board ESP32). Rỗng = không thấy thiết bị nào."""
+    """Chữ JSON của lệnh PowerShell ở trên → [{chip, name, cls, problem, service}] (chỉ giữ chip USB-serial của board ESP32). Rỗng = không thấy
+    thiết bị nào. `service` = dịch vụ driver đang gắn với thiết bị (vd «silabser», «FTDIBUS»); None = dữ liệu không có trường này."""
     text = (text or "").strip()
     start = min([i for i in (text.find("["), text.find("{")) if i >= 0], default=-1)
     if start < 0:
@@ -226,12 +262,13 @@ def parse_usb_serial(text):
             problem = -1
         if d.get("Present") is False or problem == 45:          # đã rút khỏi máy (Windows còn nhớ) — không phải «đang cắm»
             continue
-        out.append({"chip": chip, "name": str(d.get("Name") or chip), "cls": str(d.get("PNPClass") or ""), "problem": problem})
+        out.append({"chip": chip, "name": str(d.get("Name") or chip), "cls": str(d.get("PNPClass") or ""), "problem": problem,
+                    "service": str(d.get("Service") or "") if "Service" in d else None})
     return out
 
 
 def judge_esp_driver(devs):
-    """(ok, câu nói rõ tình trạng) từ danh sách của windows_usb_serial(). Board có driver = Device Manager không báo mã lỗi cho nó."""
+    """(ok, câu nói rõ tình trạng) từ danh sách của windows_usb_serial(). Thế nào là «có driver»: xem missing_driver_chips."""
     if devs is None:
         return None, "Không hỏi được Windows về thiết bị USB (PowerShell không chạy được)."
     if not devs:
@@ -245,9 +282,15 @@ def judge_esp_driver(devs):
 
 
 def missing_driver_chips(devs):
-    """Tên các chip mà Windows thấy nhưng chưa có driver: Device Manager báo mã lỗi (28 = chưa cài driver…). KHÔNG đòi thiết bị thuộc lớp
-    «Ports»: driver của FTDI chạy hai tầng — nút USB thuộc lớp «USB», cổng COM là nút con — đòi vậy thì board FT232 đang chạy tốt bị báo oan."""
-    return sorted({d["chip"] for d in devs or [] if d["problem"] != 0})
+    """Tên các chip mà Windows thấy nhưng chưa có driver. Có driver = Device Manager KHÔNG báo mã lỗi VÀ thiết bị có dịch vụ driver gắn vào
+    (trường Service). Hai trường hợp «chưa có driver» đã gặp trên máy thật: mã lỗi 28; và — ngay sau khi gỡ driver — mã 0 nhưng Service +
+    lớp đều trống. KHÔNG đòi lớp «Ports»: driver của FTDI chạy hai tầng (nút USB thuộc lớp «USB», cổng COM là nút con). Dữ liệu không có
+    trường Service (bản ghi cũ) thì xét theo lớp: có lớp = có driver."""
+    def has_driver(d):
+        if d["problem"] != 0:
+            return False
+        return bool(d.get("service")) if d.get("service") is not None else bool(d["cls"])
+    return sorted({d["chip"] for d in devs or [] if not has_driver(d)})
 
 
 def why_no_board():
@@ -363,9 +406,14 @@ def install_drivers():
     infs = bundled_drivers()
     if not infs:
         return {"ok": False, "manual": True, "log": "Thư mục «drivers» của bản cài không có driver nào. Tải driver ở trang của hãng rồi cài."}
+    # Thư mục tạm của Python (mkdtemp — từ 3.12.4 trên Windows chỉ SYSTEM, Administrators và «OWNER RIGHTS» vào được: người khác không sửa được
+    # install.cmd trong lúc hộp UAC đang mở). Bẫy đã gặp trên máy thật: tệp do tiến trình NÂNG QUYỀN tạo ra có chủ là nhóm Administrators →
+    # «OWNER RIGHTS» thuộc về nhóm đó → app (quyền thường) không đọc lại được nhật ký → driver cài xong mà báo «chưa cài được». Nên tệp
+    # nhật ký được app TẠO SẴN (chủ là người dùng); tiến trình nâng quyền chỉ ghi nối vào (>>), chủ tệp không đổi → app đọc được.
     tmp = tempfile.mkdtemp(prefix="ipf_drv_")
     try:
         log_path, script = os.path.join(tmp, "pnputil.log"), os.path.join(tmp, "install.cmd")
+        open(log_path, "w", encoding="utf-8").close()
         with open(script, "w", encoding="utf-8", newline="\r\n") as f:
             f.write("@echo off\n")
             f.write("chcp 65001 >nul\n")                  # tệp này viết UTF-8; không có dòng này cmd đọc theo bảng mã OEM → đường dẫn có dấu bị hỏng
@@ -413,6 +461,8 @@ def tool_install(name):
         except Exception as e:
             return {"ok": False, "manual": True, "cmd": url, "log": "Không mở được trình duyệt (%s). Mở tay địa chỉ: %s" % (e, url)}
     if name == "apple-usb" and sysname == "Windows":
+        if not usbmuxd_listening() and apple_installed() == "store":
+            return start_apple_service()
         try:
             _open(APPLE_STORE)                                     # mở đúng trang «Apple Devices» trong Microsoft Store
             return {"ok": False, "manual": True, "cmd": APPLE_STORE_WEB,

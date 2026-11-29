@@ -657,7 +657,7 @@ process.stdout.write(JSON.stringify(out));
         # huy hiệu «thiếu N», trang «Theo dõi» lúc chưa có máy, nạp danh sách máy một lần, «Nạp lại» — chạy các hàm THẬT
         stubs = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "pollMonitor", "espScan", "renderOverview", "loadAI"]
         real = [function_source(js, f) for f in ("sysBadge", "renderMonLive", "startMonitor", "refreshMonitor", "refreshCurrentView")]
-        real += ["async " + function_source(js, f) for f in ("loadOverview", "loadDevices")]
+        real += [function_source(js, "loadOverview"), "async " + function_source(js, "loadDevices")]
         h2 = """
 const els = {};
 const $ = (sel) => (els[sel] = els[sel] || { hidden: true, textContent: "", innerHTML: "", value: "", dataset: {} });
@@ -666,7 +666,7 @@ const esc = (s) => String(s);
 let DEVICES = [], DEVICES_READY = false, DEVICES_LOADING = false, DEVICES_ERROR = "", IOS = [], IOS_LOADING = false, GROUP = null, RUN_STATUS = {}, SCANNING = false, PROBING = false;
 const MON = { timer: 1, live: {}, now: 0, machine: "", sig: "" };
 const calls = [], n = (name) => calls.filter(c => c === name).length;
-let failList = false, OVR = null;
+let failList = false, OVR = null, OV_LAST = null, OV_BUSY = null, OV_NEXT = null;
 const monLiveLine = () => null, monName = (x) => x;
 const API = () => ({ list_devices: async () => { calls.push("list_devices"); await null; if (failList) throw new Error("mat ket noi"); return []; },
                      ios_list: async () => [], sys_overview: async () => { calls.push("sys_overview"); return OVR; } });
@@ -719,7 +719,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
         ok(g2.get("miss2") == [False, "thiếu 2", False, "thiếu 2"] and g2.get("oldPython") == [False, "thiếu 1", False, "thiếu 1"] and g2.get("allOk") == [True, "", True, ""]
            and g2.get("reqTool") == [False, "thiếu 1", False, "thiếu 1"],
            "huy hiệu «thiếu N» ở mục Cài đặt + thẻ Hệ thống: đếm thư viện + công cụ BẮT BUỘC còn thiếu (và Python quá cũ); thứ tuỳ chọn / chưa kết luận được không tính; đủ cả thì ẩn", why)
-        ok(g2.get("viaLoad") == ["thiếu 1", "thiếu 1", 1] and "async function loadOverview(" in js and "async function loadDevices(" in js,
+        ok(g2.get("viaLoad") == ["thiếu 1", "thiếu 1", 1] and "function loadOverview(" in js and "async function loadDevices(" in js,
            "kiểm hệ thống (loadOverview) xong là huy hiệu được cập nhật — không cần mở trang Hệ thống", why)
         ok(all("Đang tìm máy" in (g2.get(k) or "") and "Chưa có máy nào" not in (g2.get(k) or "") for k in ("beforeLoad", "scanning"))
            and "Chưa có máy nào" in (g2.get("none") or "") and "Không tải được" in (g2.get("failed") or "") and "mat ket noi" in (g2.get("failed") or "")
@@ -979,11 +979,17 @@ const busy = () => {}, openReadiness = () => {}, assignBoard = () => {}, recheck
         m_ok, p_ok = iosdev.mount_ddi("U"), iosdev.pair("U")
         iosdev._run = lambda args, timeout=30: (1, "", "")
         p_silent = iosdev.pair("U")
+        iosdev._run = lambda args, timeout=30: (124, "", "hết thời gian chờ")
+        p_timeout, m_timeout = iosdev.pair("U"), iosdev.mount_ddi("U")
     finally:
         iosdev._run = real_run
     ok(m_bad == {"ok": False, "log": said} and p_bad == {"ok": False, "log": said} and m_already == {"ok": True, "log": "The image is already mounted."}
-       and m_ok == {"ok": True, "log": "Đã mount DDI."} and p_ok["ok"] is True and p_ok["log"] and p_silent["ok"] is False and p_silent["log"].startswith("Không rõ lỗi"),
-       "Mount / Ghép nối trả lời báo đã làm rõ; «đã mount sẵn» vẫn tính là xong; công cụ lỗi mà không nói gì thì báo «Không rõ lỗi»", (m_bad, m_already, p_silent))
+       and m_ok == {"ok": True, "log": "Đã mount DDI."} and p_ok["ok"] is True and p_ok["log"] and p_silent["ok"] is False and p_silent["log"].startswith("Không rõ lỗi")
+       and p_timeout["ok"] is False and "bấm «Tin cậy»" in p_timeout["log"].split("\n")[0] and "Developer Disk Image" not in p_timeout["log"]
+       and "Developer Disk Image" in m_timeout["log"],
+       "Mount / Ghép nối trả lời báo đã làm rõ; «đã mount sẵn» vẫn tính là xong; công cụ lỗi mà không nói gì thì báo «Không rõ lỗi»; "
+       "ghép nối quá giờ → nói đúng việc phải làm (bấm «Tin cậy» trên iPhone), không nói chuyện tải Developer Disk Image",
+       (m_bad, m_already, p_silent, p_timeout))
     css = open(os.path.join(app_dir, "web", "style.css"), encoding="utf-8").read()
     ok(re.search(r"\.app-toast \.toast-msg \{[^}]*white-space: pre-line[^}]*max-height:[^;}]+;\s*overflow-y: auto", css) and re.search(r"\.app-toast \.toast-x \{[^}]*cursor: pointer", css)
        and re.search(r"\.app-toast \{[^}]*align-items: flex-start", css) and re.search(r"\.app-toast \.toast-sub \{[^}]*display: block", css)
@@ -1054,14 +1060,19 @@ process.stdout.write(JSON.stringify(out));
     ftdi = '{"Name":"USB Serial Converter","PNPDeviceID":"USB\\\\VID_0403&PID_6001\\\\A1","PNPClass":"USB","ConfigManagerErrorCode":0,"Present":true}'
     gone = ('[{"Name":"Silicon Labs CP210x USB to UART Bridge (COM7)","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0009","PNPClass":"Ports","ConfigManagerErrorCode":45,"Present":false},'
             '{"Name":"CP2102 USB to UART Bridge Controller","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0007","PNPClass":null,"ConfigManagerErrorCode":28,"Present":false}]')
+    bare = '{"Name":"CP2102 USB to UART Bridge Controller","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0001","PNPClass":null,"ConfigManagerErrorCode":0,"Present":true,"Service":""}'
+    bound = '{"Name":"Silicon Labs CP210x USB to UART Bridge (COM5)","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0001","PNPClass":"Ports","ConfigManagerErrorCode":0,"Present":true,"Service":"silabser"}'
     j = lambda text: sysinfo.judge_esp_driver(sysinfo.parse_usb_serial(text))
     ok(j(one)[0] is True and "COM3" in j(one)[1] and j(mixed)[0] is False and "CP2102" in j(mixed)[1] and "CH340" not in j(mixed)[1] and "driver của hãng" in j(mixed)[1]
        and sysinfo.missing_driver_chips(sysinfo.parse_usb_serial(mixed)) == ["CP2102"]
        and len(sysinfo.parse_usb_serial(mixed)) == 2 and j("")[0] is None and "cáp" in j("")[1] and "không phải do thiếu driver" in j("")[1]
        and j("{sai json")[0] is None and sysinfo.judge_esp_driver(None)[0] is None
-       and j(ftdi)[0] is True and sysinfo.parse_usb_serial(gone) == [] and j(gone)[0] is None and "$_.Present" in open(os.path.join(app_dir, "sysinfo.py"), encoding="utf-8").read(),
+       and j(ftdi)[0] is True and sysinfo.parse_usb_serial(gone) == [] and j(gone)[0] is None and "$_.Present" in open(os.path.join(app_dir, "sysinfo.py"), encoding="utf-8").read()
+       and j(bare)[0] is False and "CP2102" in j(bare)[1] and j(bound)[0] is True and "COM5" in j(bound)[1]
+       and "Present, Service | ConvertTo-Json" in open(os.path.join(app_dir, "sysinfo.py"), encoding="utf-8").read(),
        "driver board trên Windows: có cổng COM → sẵn sàng; Windows thấy board mà chưa có driver → thiếu (nêu đúng chip); KHÔNG thấy thiết bị nào → chưa kết luận, chỉ sang cáp / cổng USB; "
-       "board FT232 (driver hai tầng, nút USB không thuộc lớp Ports) không bị báo oan; thiết bị ĐÃ RÚT mà Windows còn nhớ thì không tính",
+       "board FT232 (driver hai tầng, nút USB không thuộc lớp Ports) không bị báo oan; thiết bị ĐÃ RÚT mà Windows còn nhớ thì không tính; "
+       "board vừa bị gỡ driver (mã 0 nhưng không có dịch vụ driver, lớp trống — gặp trên máy thật) vẫn là THIẾU driver",
        (j(one), j(mixed), j("")))
     import esp as _esp, hands as _hands, doctor as _doctor
     ps_vids = set(re.search(r"VID_\(([0-9A-F|]+)\)", open(os.path.join(app_dir, "sysinfo.py"), encoding="utf-8").read()).group(1).split("|"))
@@ -1075,11 +1086,16 @@ process.stdout.write(JSON.stringify(out));
         sysinfo.platform.system = lambda: "Windows"
         sysinfo.windows_usb_serial = lambda: sysinfo.parse_usb_serial(mixed)
         sysinfo.usbmuxd_listening = lambda timeout=0.5: False
+        sysinfo.apple_installed = lambda: None
+        win_unknown = {t["name"]: t for t in sysinfo.check_tools()}
         sysinfo.apple_installed = lambda: False
         sysinfo.bundled_drivers = lambda: []
         win = {t["name"]: t for t in sysinfo.check_tools()}
-        sysinfo.apple_installed = lambda: True
+        sysinfo.apple_installed = lambda: "store"
         win_idle = {t["name"]: t for t in sysinfo.check_tools()}
+        sysinfo.apple_installed = lambda: "service"
+        win_itunes = {t["name"]: t for t in sysinfo.check_tools()}
+        sysinfo.apple_installed = lambda: False
         why_missing = sysinfo.why_no_board()
         sysinfo.bundled_drivers = lambda: [os.path.join(sysinfo.DRIVERS_DIR, "cp210x", "silabser.inf")]
         win_kit = {t["name"]: t for t in sysinfo.check_tools()}
@@ -1095,10 +1111,13 @@ process.stdout.write(JSON.stringify(out));
            and win["apple-usb"]["ok"] is False and win["apple-usb"]["action"] == "Mở Microsoft Store" and "apps.microsoft.com" in win["apple-usb"]["cmd"] and "iTunes" in win["apple-usb"]["note"]
            and win_ok["esp-driver"]["ok"] is True and win_ok["apple-usb"]["ok"] is True and not win_ok["esp-driver"]["action"] and not win_ok["apple-usb"]["action"]
            and win_none["esp-driver"]["ok"] is None and not win_none["esp-driver"]["action"] and "cáp" in win_none["esp-driver"]["note"]
-           and win_idle["apple-usb"]["ok"] is None and not win_idle["apple-usb"]["action"] and "Đã cài" in win_idle["apple-usb"]["note"]
+           and win_idle["apple-usb"]["ok"] is None and win_idle["apple-usb"]["action"] == "Bật dịch vụ Apple" and "đăng nhập Windows" in win_idle["apple-usb"]["note"]
+           and win_itunes["apple-usb"]["ok"] is None and not win_itunes["apple-usb"]["action"] and "Apple Mobile Device Service" in win_itunes["apple-usb"]["note"]
+           and win_unknown["apple-usb"]["ok"] is None and "Không hỏi được" in win_unknown["apple-usb"]["note"]
            and all(set(t) == KEYS for t in win.values()) and set(sysinfo.DRIVER_PAGES) == set(sysinfo.UART_CHIPS.values()),
            "Windows có thêm 2 mục BẮT BUỘC: driver board (thiếu → «Mở trang tải driver» của đúng hãng; thư mục drivers có sẵn driver → «Cài driver»; không thấy board → chỉ sang cáp) "
-           "+ Apple Devices (chưa cài → «Mở Microsoft Store», nhắc iTunes; ĐÃ CÀI mà dịch vụ chưa chạy → không tính là thiếu); đủ rồi thì không còn nút")
+           "+ Apple Devices (chưa cài → «Mở Microsoft Store», nhắc iTunes; đã cài bản Store mà phần nhận iPhone chưa chạy → nút «Bật dịch vụ Apple», "
+           "không tính là thiếu; iTunes mà dịch vụ dừng → chỉ cách bật); đủ rồi thì không còn nút")
         ok("CP2102" in why_missing and "Cài đặt → Hệ thống" in why_missing and "cáp" in why_cable and "không phải do thiếu driver" in why_cable
            and "rút ra cắm lại" in why_port and "COM3" in why_port,
            "trang quét board trống trên Windows nói luôn vì sao: thiếu driver (chỉ sang trang Hệ thống) · Windows không thấy thiết bị nào (cáp / cổng) · có cổng COM mà app chưa mở được",
@@ -1256,7 +1275,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
     tool_keys = set(re.findall(r"\bt\.([a-z_]+)\b", function_source(js, "renderOverview")))
     mock_tools = re.search(r"tools: \[\n(.*?)\n    \],", mock_src, re.S).group(1)
     ok(tool_keys <= KEYS and {"title", "note", "action", "optional"} <= tool_keys and all(k + ":" in mock_tools for k in KEYS)
-       and 'data-tool="${esc(t.name)}">${esc(t.action)}' in js and "tools_total" not in js and "tools_total" not in mock_src,
+       and 'data-tool="${esc(t.name)}" data-title="${esc(t.title || t.name)}">${esc(t.action)}' in js and "tools_total" not in js and "tools_total" not in mock_src,
        "trang Hệ thống + API giả dùng đúng các khoá backend trả; chữ trên nút lấy từ backend («Cài driver», «Mở Microsoft Store»…)", sorted(tool_keys - KEYS))
     if node:
         h7 = """
@@ -1273,7 +1292,7 @@ const part = (html, name) => { const i = html.indexOf("T-" + name); return html.
 const html = draw([row("fw", true), row("drv", false, { action: "Cài driver" }), row("cable", null), row("tess", false, { optional: true, action: "Cài", cmd: "winget install X" }), row("apple", false, { action: "Mở Microsoft Store", cmd: "https://apps" })]);
 const out = { missing: /thiếu 2/.test(html), full: /Đủ/.test(draw([row("fw", true), row("cable", null), row("tess", false, { optional: true })])) };
 for (const n of ["fw", "drv", "cable", "tess", "apple"]) { const p = part(html, n);
-  out[n] = { ico: (p.match(/ready-ico ([a-z]*)">(.)/) || []).slice(1), btn: (p.match(/data-tool="([^"]*)">([^<]*)</) || []).slice(1), copy: /data-copy=/.test(p), note: p.includes("N-" + n), pill: (p.match(/class="pill [a-z]+">([^<]*)</) || [])[1] || "" }; }
+  out[n] = { ico: (p.match(/ready-ico ([a-z]*)">(.)/) || []).slice(1), btn: (p.match(/data-tool="([^"]*)" data-title="[^"]*">([^<]*)</) || []).slice(1), copy: /data-copy=/.test(p), note: p.includes("N-" + n), pill: (p.match(/class="pill [a-z]+">([^<]*)</) || [])[1] || "" }; }
 process.stdout.write(JSON.stringify(out));
 """ % (function_source(js, "osIcon"), function_source(js, "renderOverview"))
         r7 = subprocess.run([node, "-e", h7], capture_output=True, text=True, timeout=30)
@@ -1286,6 +1305,170 @@ process.stdout.write(JSON.stringify(out));
            and g7.get("missing") is True and g7.get("full") is True,
            "vẽ trang Hệ thống: ✓ sẵn sàng · ✕ thiếu thứ BẮT BUỘC (kèm nút đúng chữ) · «–» cho thứ tuỳ chọn / chưa kết luận được; câu tình trạng luôn hiện; đếm «thiếu N» chỉ tính thứ bắt buộc",
            g7 or r7.stderr[-400:])
+
+    print("== 16. Lỗi gặp khi thử trên máy Windows thật ==")
+    # (a) thư mục tạm dùng chung với tiến trình nâng quyền: mkdtemp (người khác không sửa được install.cmd) + tệp nhật ký TẠO SẴN bằng quyền thường
+    seen_at_call, mk = {}, []
+    real_ps2, real_bd, real_mkdtemp = sysinfo._powershell, sysinfo.bundled_drivers, sysinfo.tempfile.mkdtemp
+
+    def spy_ps(script, timeout=25):
+        cmd = re.search(r'"([^"]+install\.cmd)"', script).group(1)
+        log = re.search(r'>> "([^"]+pnputil\.log)"', open(cmd, encoding="utf-8").read()).group(1)
+        seen_at_call.update(exists=os.path.isfile(log), size=os.path.getsize(log) if os.path.isfile(log) else -1, dir=os.path.dirname(log))
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("Driver package added successfully.\nIPF-RC=0\n")
+        return 0, "", ""
+    try:
+        sysinfo._powershell, sysinfo.bundled_drivers = spy_ps, lambda: [os.path.join(sysinfo.DRIVERS_DIR, "cp210x", "silabser.inf")]
+        sysinfo.tempfile.mkdtemp = lambda *a, **k: (mk.append(k.get("prefix")), real_mkdtemp(*a, **k))[1]
+        res_a = sysinfo.install_drivers()
+    finally:
+        sysinfo._powershell, sysinfo.bundled_drivers, sysinfo.tempfile.mkdtemp = real_ps2, real_bd, real_mkdtemp
+    ok(mk == ["ipf_drv_"] and seen_at_call.get("exists") is True and seen_at_call.get("size") == 0 and res_a["ok"] is True
+       and "mã trả về: 0" in res_a["log"] and not os.path.exists(seen_at_call.get("dir", "/khong-co")),
+       "«Cài driver»: thư mục tạm của Python (mkdtemp — người khác không sửa được install.cmd lúc hộp UAC đang mở); tệp nhật ký được app TẠO SẴN "
+       "trước khi chạy tiến trình nâng quyền (chủ tệp là người dùng → đọc lại được — lỗi đã gặp trên máy Windows thật); dọn thư mục sau đó",
+       (mk, seen_at_call, res_a.get("log", "")[:80]))
+    # nút «Bật dịch vụ Apple»: chạy tác vụ khởi động của gói Apple Devices rồi chờ tới khi cổng 27015 nghe
+    real_listen, real_sleep = sysinfo.usbmuxd_listening, sysinfo.time.sleep
+    launched, polls = [], []
+    try:
+        sysinfo.time.sleep = lambda s: None
+        sysinfo._powershell = lambda script, timeout=25: (launched.append(script), (0, "IPF-LAUNCH=ok\n", ""))[1]
+        sysinfo.usbmuxd_listening = lambda: (polls.append(1), len(polls) >= 3)[1]
+        st_ok = sysinfo.start_apple_service(wait=5)
+        sysinfo._powershell = lambda script, timeout=25: (0, "IPF-LAUNCH=err Access is denied.\n", "")
+        st_denied = sysinfo.start_apple_service(wait=5)
+        sysinfo._powershell = lambda script, timeout=25: (1, "", "powershell: khong chay duoc\nchi tiet")
+        st_nops = sysinfo.start_apple_service(wait=5)
+        sysinfo._powershell = lambda script, timeout=25: (0, "IPF-LAUNCH=ok", "")
+        sysinfo.usbmuxd_listening = lambda: False
+        st_never = sysinfo.start_apple_service(wait=0.01)
+        # tool_install("apple-usb"): bản Store đã cài mà cổng chưa nghe → bật dịch vụ; chưa cài → mở Store
+        real_sys2, real_ai, real_start, real_open = sysinfo.platform.system, sysinfo.apple_installed, sysinfo.start_apple_service, sysinfo._open
+        try:
+            sysinfo.platform.system = lambda: "Windows"
+            sysinfo.start_apple_service = lambda wait=12.0: {"ok": True, "log": "BAT"}
+            opened2 = []
+            sysinfo._open = lambda url: opened2.append(url)
+            sysinfo.apple_installed = lambda: "store"
+            via_store_pkg = sysinfo.tool_install("apple-usb")
+            sysinfo.apple_installed = lambda: False
+            via_none = sysinfo.tool_install("apple-usb")
+        finally:
+            sysinfo.platform.system, sysinfo.apple_installed, sysinfo.start_apple_service, sysinfo._open = real_sys2, real_ai, real_start, real_open
+    finally:
+        sysinfo._powershell, sysinfo.usbmuxd_listening, sysinfo.time.sleep = real_ps2, real_listen, real_sleep
+    ok(st_ok["ok"] is True and len(polls) == 3 and "Invoke-CommandInDesktopPackage" in launched[0] and "AppleInc.AppleDevices" in launched[0]
+       and "AppleMobileDeviceLauncher.exe" in launched[0] and "$ErrorActionPreference = 'Stop'" in launched[0] and "catch {" in launched[0]
+       and "Get-AppxPackageManifest" in launched[0] and "-AppId 'App'" not in launched[0]
+       and st_denied["ok"] is False and "(Access is denied.)" in st_denied["log"]
+       and st_nops["ok"] is False and "powershell: khong chay duoc" in st_nops["log"] and "chi tiet" not in st_nops["log"]
+       and st_never["ok"] is False and "Khởi động lại máy" in st_never["log"]
+       and via_store_pkg == {"ok": True, "log": "BAT"} and via_none.get("manual") is True and opened2 == [sysinfo.APPLE_STORE],
+       "«Bật dịch vụ Apple»: chạy AppleMobileDeviceLauncher trong bối cảnh gói «Apple Devices» (Invoke-CommandInDesktopPackage) rồi chờ cổng 27015 "
+       "nghe; bị từ chối / chờ quá lâu → nói rõ và chỉ cách khởi động lại máy; nút trong app gọi đúng việc theo tình trạng (bật dịch vụ / mở Store)",
+       (st_ok, st_denied, st_never, via_store_pkg, via_none))
+    # (b) Windows chưa có dịch vụ nhận iPhone của Apple → không chạy pymobiledevice3 (mỗi lần ~4 giây)
+    import ios as _ios
+    spawned = []
+    real_run, real_name, real_conn = _ios.subprocess.run, _ios.os.name, _ios.socket.create_connection
+    _ios._down_until[0] = 0.0
+    try:
+        _ios.subprocess.run = lambda *a, **k: (spawned.append(a[0]), type("R", (), {"stdout": "[]"})())[1]
+        _ios.os.name = "nt"
+        _ios.socket.create_connection = lambda addr, timeout=None: (_ for _ in ()).throw(ConnectionRefusedError())
+        win_down = _ios.list_connected()
+        n_down = len(spawned)
+        probes = []
+        _ios.socket.create_connection = lambda addr, timeout=None: (probes.append(addr), (_ for _ in ()).throw(ConnectionRefusedError()))[1]
+        _ios.list_connected(); _ios.list_connected()
+        cached = len(probes)                                  # trong 5 giây: không dò lại
+        fresh_down = _ios.usbmuxd_up(fresh=True)
+        fresh_probes = len(probes)
+        _ios._down_until[0] = 0.0
+
+        class _Sock:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        seen_addr = []
+        _ios.socket.create_connection = lambda addr, timeout=None: (seen_addr.append((addr, timeout)), _Sock())[1]
+        win_up = _ios.list_connected()
+        n_up = len(spawned)
+        _ios.os.name = "posix"
+        _ios.socket.create_connection = lambda addr, timeout=None: (_ for _ in ()).throw(AssertionError("macOS không được dò cổng"))
+        mac = _ios.list_connected()
+        n_mac = len(spawned)
+    finally:
+        _ios.subprocess.run, _ios.os.name, _ios.socket.create_connection = real_run, real_name, real_conn
+    _ios._down_until[0] = 0.0
+    ok(win_down == [] and n_down == 0 and win_up == [] and n_up == 1 and seen_addr == [(("127.0.0.1", 27015), 0.5)] and mac == [] and n_mac == 2
+       and cached == 0 and fresh_down is False and fresh_probes == 1,
+       "danh sách iPhone: Windows mà dịch vụ Apple không nghe ở 127.0.0.1:27015 → trả rỗng NGAY, không chạy pymobiledevice3; dịch vụ có nghe → chạy như cũ; "
+       "macOS không dò cổng; «không nghe» được nhớ 5 giây (không dò lại mỗi lần đọc danh sách máy), dò mới thì bỏ qua kết quả nhớ",
+       (n_down, n_up, n_mac, seen_addr, cached, fresh_probes))
+    # (c) trang Hệ thống: vẽ ngay kết quả gần nhất, đọc lại ngầm (không vòng quay), không chồng lượt; lỗi khi đã có kết quả → thông báo
+    if node:
+        h9 = """
+const els = {};
+const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", hidden: true, textContent: "" });
+const esc = (s) => String(s);
+let OV_LAST = null, OV_BUSY = null, OV_NEXT = null, calls = 0, renders = [], toasts = [], reply = null, release = null;
+const toast = (m, k) => toasts.push([m, k]);
+const sysBadge = () => {};
+let renderOverview = (r) => { renders.push(r.tag); els["#ov-body"].innerHTML = "VE:" + r.tag; };
+const API = () => ({ sys_overview: () => { calls++; return new Promise(res => { release = () => res(reply); }); } });
+const tick = () => new Promise(r => setTimeout(r, 5));
+%s
+(async () => {
+  const out = {};
+  reply = { ok: true, tag: "A" };
+  const p1 = loadOverview(); out.first = [els["#ov-body"].innerHTML.includes("Đang kiểm tra"), calls];
+  const p2 = loadOverview(); out.shared = [p1 === p2, calls];                 // đang kiểm dở → không gọi thêm
+  release(); await p1; out.afterFirst = [els["#ov-body"].innerHTML, renders.slice()];
+  reply = { ok: true, tag: "B" };
+  const p3 = loadOverview(); out.second = [els["#ov-body"].innerHTML, calls];   // có kết quả cũ → vẽ ngay, KHÔNG vòng quay
+  release(); await p3; out.afterSecond = els["#ov-body"].innerHTML;
+  reply = { ok: false, error: "hong" };
+  const p4 = loadOverview(); release(); await p4; out.failKept = [els["#ov-body"].innerHTML, toasts.slice()];
+  OV_LAST = null; reply = { ok: false, error: "hong" };
+  const p5 = loadOverview(); release(); await p5; out.failEmpty = els["#ov-body"].innerHTML;
+  // «mới»: đang kiểm dở (lượt bắt đầu TRƯỚC khi cài xong) → chạy thêm một lượt sau nó; nhiều yêu cầu «mới» gộp làm một
+  calls = 0; reply = { ok: true, tag: "CU" };
+  const q1 = loadOverview();
+  const q2 = loadOverview(true), q3 = loadOverview(true);
+  out.freshQueued = [calls, q2 === q3, q1 === q2];
+  release(); await tick(); reply = { ok: true, tag: "MOI" }; release(); await q2;
+  out.freshDone = [calls, els["#ov-body"].innerHTML];
+  const q4 = loadOverview(true); out.freshIdle = calls; release(); await q4;
+  // vẽ trang lỗi một lần (dữ liệu lạ): không bị từ chối lời hứa, báo lỗi trên trang; lượt «mới» xếp sau vẫn chạy
+  let boom = true; const realRender = renderOverview;
+  renderOverview = (r) => { if (boom && r.tag === "LOI") { boom = false; throw new Error("du lieu la"); } realRender(r); };
+  calls = 0; reply = { ok: true, tag: "LOI" };
+  let rejected = false;
+  const y1 = loadOverview(); y1.catch(() => { rejected = true; }); release(); await y1; await tick();
+  out.renderFail = [rejected, els["#ov-body"].innerHTML.includes("Không vẽ được trang Hệ thống"), calls];
+  boom = true; calls = 0;
+  const z1 = loadOverview(); const z2 = loadOverview(true); z1.catch(() => { rejected = true; });
+  release(); await tick(); reply = { ok: true, tag: "SAU" }; release(); await z2;
+  out.afterFail = [rejected, calls, els["#ov-body"].innerHTML];
+  renderOverview = realRender;
+  process.stdout.write(JSON.stringify(out));
+})();
+""" % function_source(js, "loadOverview")
+        r9 = subprocess.run([node, "-e", h9], capture_output=True, text=True, timeout=30)
+        g9 = json.loads(r9.stdout) if r9.returncode == 0 and r9.stdout else {}
+        ok(g9.get("first") == [True, 1] and g9.get("shared") == [True, 1] and g9.get("afterFirst") == ["VE:A", ["A"]]
+           and g9.get("second") == ["VE:A", 2] and g9.get("afterSecond") == "VE:B"
+           and (g9.get("failKept") or [""])[0] == "VE:B" and g9["failKept"][1] == [["Lỗi kiểm hệ thống: hong", "bad"]]
+           and "Lỗi kiểm hệ thống: hong" in (g9.get("failEmpty") or "")
+           and g9.get("freshQueued") == [1, True, False] and g9.get("freshDone") == [2, "VE:MOI"] and g9.get("freshIdle") == 3
+           and g9.get("renderFail") == [False, True, 1] and g9.get("afterFail") == [False, 2, "VE:SAU"]
+           and 'loadOverview(true);' in function_source(js, "installTool") and 'loadOverview(true);' in function_source(js, "installPip")
+           and '$("#btn-ov-refresh").onclick = () => loadOverview(true);' in js,
+           "trang Hệ thống: lần đầu mới hiện vòng quay; sau đó vẽ NGAY kết quả gần nhất rồi đọc lại ngầm (trang không co lại / nhảy về đầu); "
+           "đang kiểm dở thì không gọi chồng; lỗi khi đã có kết quả → giữ trang + thông báo; sau khi cài / bấm «Kiểm tra lại» thì kiểm MỚI "
+           "(chạy thêm một lượt sau lượt đang dở, không hiện kết quả cũ)", g9 or r9.stderr[-300:])
 
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
