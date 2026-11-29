@@ -83,7 +83,7 @@
           </a>
         </li>
         <li class="menu-item">
-          <a class="menu-link app-nav" data-view="alerts" data-views="alerts ai overview" href="javascript:void(0)">
+          <a class="menu-link app-nav" data-view="alerts" data-views="alerts gateway ai overview" href="javascript:void(0)">
             <i class="menu-icon icon-base ti tabler-settings"></i>
             <div>Cài đặt</div>
             <span class="badge rounded-pill bg-label-danger ms-auto" id="nav-sys-missing" title="Thư viện app cần mà máy này chưa có — xem Cài đặt → Hệ thống" hidden></span>
@@ -153,6 +153,7 @@
             <button type="button" class="seg-btn app-sub" data-page="devices" data-view="devices">Thiết bị</button>
             <button type="button" class="seg-btn app-sub" data-page="devices" data-view="esp">Quản lý ESP32 <span class="seg-c" id="nav-esp-count">0</span></button>
             <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="alerts">Thông báo &amp; AI <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-alerts-state">—</span></button>
+            <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="gateway">Gateway <span class="gw-dot" id="gw-dot-tab"></span></button>
             <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="ai">Kết nối AI <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-ai-state">MCP</span></button>
             <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="overview">Hệ thống <span class="badge rounded-pill bg-label-danger" id="nav-sys-tab" hidden></span></button>
           </div>
@@ -290,6 +291,18 @@
               <button class="btn btn-label-secondary" id="btn-wal-refresh"><i class="ti tabler-refresh me-1"></i>Tải lại</button>
             </div>
             <div class="card"><div class="card-body" id="wal-body"><div class="api-note">Đang tải…</div></div></div>
+          </section>
+
+          <!-- ---------- VIEW: GATEWAY (địa chỉ + khoá Topup Gateway; nút «Gateway» ở trang Nhóm & Kịch bản dẫn tới đây) ---------- -->
+          <section class="view" id="view-gateway">
+            <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+              <div>
+                <h4 class="mb-1">Gateway</h4>
+                <small class="text-muted">Topup Gateway giao đơn của khách cho kịch bản nhận đơn. Địa chỉ + khoá Tool chỉ lưu trên máy này.</small>
+              </div>
+              <button class="btn btn-label-secondary" id="btn-gwcfg-check"><i class="ti tabler-refresh me-1"></i>Kiểm tra lại</button>
+            </div>
+            <div class="card"><div class="card-body" id="gwcfg-body"><div class="api-note">Đang tải…</div></div></div>
           </section>
 
           <!-- ---------- VIEW: THÔNG BÁO & AI (Telegram cho admin + AI xử lý màn hình lạ) ---------- -->

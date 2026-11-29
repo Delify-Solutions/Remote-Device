@@ -193,8 +193,31 @@ function normApi(a) {
 }
 
 function setGwState() {
-  const dot = $("#gw-dot");
-  if (dot) dot.className = "gw-dot " + (GW.ok === true ? "ok" : GW.ok === false ? "bad" : "");
+  const cls = "gw-dot " + (GW.ok === true ? "ok" : GW.ok === false ? "bad" : "");
+  ["#gw-dot", "#gw-dot-tab"].forEach(s => { const dot = $(s); if (dot) dot.className = cls; });
+  renderGatewayCfg();
+}
+
+// Thẻ «Cài đặt → Gateway»: tình trạng kết nối + nút sửa. Sửa dùng CHÍNH hộp của nút «Gateway» ở trang Nhóm & Kịch bản (gatewaySettings) —
+// một chỗ lưu, hai chỗ mở (chủ dự án tìm cấu hình gateway ở «Cài đặt» mà không thấy).
+function renderGatewayCfg() {
+  const box = $("#gwcfg-body");
+  if (!box) return;
+  const set = !!(GW.url && GW.has_key);
+  const pools = Array.isArray(GW.pools) ? GW.pools : [];
+  const [cls, text] = !set ? ["", "Chưa nối gateway — kịch bản nhận đơn chưa lấy được đơn."]
+    : GW.ok === true ? ["ok", `Đã nối — gateway có ${pools.length} pool.`]
+    : GW.ok === false ? ["bad", "Không nối được: " + (GW.error || "không rõ lỗi")]
+    : ["", "Đang kiểm tra kết nối…"];
+  box.innerHTML = `
+    <div class="d-flex align-items-center gap-2 mb-3"><span class="gw-dot ${cls}"></span><b>${esc(text)}</b></div>
+    <div class="ov-kv"><span>Địa chỉ gateway</span><span class="mono">${esc(GW.url || "—")}</span></div>
+    <div class="ov-kv"><span>Khoá Tool</span><span class="mono">${GW.has_key ? esc(GW.key_hint || "đã lưu") : "—"}</span></div>
+    ${GW.ok === true && pools.length ? `<div class="ov-kv"><span>Pool</span><span>${pools.map(p => esc(p.name || p.code || "?")
+      + (p.active === false ? " (tạm dừng)" : "")).join(", ")}</span></div>` : ""}
+    <div class="mt-3"><button class="btn btn-primary btn-sm" id="btn-gwcfg-edit">${set ? "Sửa kết nối" : "Nối gateway"}</button></div>
+    <div class="text-muted small mt-2">Khoá tạo ở trang quản trị gateway → Khoá API → loại «Tool».</div>`;
+  $("#btn-gwcfg-edit").onclick = gatewaySettings;
 }
 
 // Dòng «tự báo gateway»: tool tự gửi lên gateway máy nào rảnh ở kịch bản nào + danh mục kịch bản (gateway không gọi được vào tool).
@@ -222,14 +245,19 @@ async function refreshGwSync(now = false) {
   if (a) a.onclick = (ev) => { ev.preventDefault(); toast("Đang báo cho gateway…"); refreshGwSync(true); setTimeout(() => refreshGwSync(), 2500); };
 }
 
+let GW_SEQ = 0;                                       // lượt kiểm gateway mới nhất — lượt cũ về muộn không đè kết quả mới
 async function loadGateway() {
-  try { Object.assign(GW, await API().gateway_get()); } catch (e) {}
+  const seq = ++GW_SEQ;
+  let cfg = null;
+  try { cfg = await API().gateway_get(); } catch (e) {}
+  if (seq !== GW_SEQ) return;
+  if (cfg) Object.assign(GW, cfg);
   if (!GW.url || !GW.has_key) { GW.ok = null; GW.pools = []; setGwState(); renderOrdersUi(); return; }
   GW.ok = null; setGwState();
-  try {
-    const r = await API().gateway_pools();
-    GW.ok = !!(r && r.ok); GW.error = (r && r.error) || ""; GW.pools = (r && r.pools) || [];
-  } catch (e) { GW.ok = false; GW.error = String(e); GW.pools = []; }
+  let r = null, err = "";
+  try { r = await API().gateway_pools(); } catch (e) { err = String(e); }
+  if (seq !== GW_SEQ) return;
+  GW.ok = !!(r && r.ok); GW.error = (r && r.error) || err; GW.pools = (r && r.pools) || [];
   setGwState();
   if (ordersCfg()) loadGwPool(); else renderOrdersUi();
 }

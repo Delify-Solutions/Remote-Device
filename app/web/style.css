@@ -355,6 +355,7 @@
 .ov-kv { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0;
   border-top: 1px solid var(--bs-border-color); font-size: .85rem; }
 .ov-kv > span:first-child { color: var(--bs-secondary-color); }
+.ov-kv > span:last-child { min-width: 0; overflow-wrap: anywhere; text-align: right; }   /* đường dẫn / địa chỉ dài xuống dòng ở khung hẹp */
 .ov-note { margin-top: .3rem; font-size: .8rem; color: var(--bs-body-color); }
 .ov-note.bad { color: var(--bs-danger); }
 .ov-cmd { margin-top: .4rem; padding: .35rem .55rem; background: var(--bs-body-bg);

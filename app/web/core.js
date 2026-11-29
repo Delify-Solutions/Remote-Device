@@ -185,6 +185,7 @@ function showView(name) {
   const pt = document.getElementById("page-title"), label = link && link.querySelector("div");
   if (pt) pt.textContent = label ? label.textContent : "";
   if (name === "overview") loadOverview();
+  if (name === "gateway") loadGateway();
   if (name === "flows") {
     if (was === "view-flows" && GROUP_PAGE === "detail") backToList();   // bấm lại mục menu khi đang ở 1 nhóm → về danh sách
     (async () => { await loadGroups(); await loadGateway(); })();
@@ -231,6 +232,7 @@ function refreshCurrentView(manual = false) {
   else if (id === "view-esp" || id === "view-devices") { if (!SCANNING) espScan(); }
   else if (id === "view-flows") loadDevices();
   else if (id === "view-ai") loadAI();             // trang AI không đụng cổng serial → không quét board
+  else if (id === "view-gateway") loadGateway();   // trang Gateway: kiểm lại kết nối, không quét board
   else espScan();
 }
 

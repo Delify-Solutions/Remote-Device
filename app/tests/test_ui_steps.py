@@ -652,7 +652,8 @@ process.stdout.write(JSON.stringify(out));
         ok(len(got) == len(views) and bad == [], "showView(mọi trang): đúng MỘT trang hiện, mục menu chứa nó được tô, tiêu đề = tên mục, thanh thẻ chỉ hiện ở mục nhiều trang với đúng thẻ đang chọn",
            (r.stderr[-300:] if r.returncode else bad[:2]))
         ok(got.get("monitor", {}).get("called", [None])[-1:] != [None] and "startMonitor" in got["monitor"]["called"] and "stopMonitor" in got["devices"]["called"]
-           and "loadOverview" in got["overview"]["called"] and "loadAlerts" in got["alerts"]["called"] and "loadAI" in got["ai"]["called"] and "loadWallets" in got["wallets"]["called"],
+           and "loadOverview" in got["overview"]["called"] and "loadAlerts" in got["alerts"]["called"] and "loadAI" in got["ai"]["called"] and "loadWallets" in got["wallets"]["called"]
+           and "loadGateway" in got.get("gateway", {}).get("called", []) and got["gateway"].get("title") == got["alerts"].get("title"),
            "mở trang nào thì nạp dữ liệu của trang đó (kể cả khi vào qua thẻ con); rời «Theo dõi» thì dừng theo dõi", {k: v.get("called") for k, v in got.items()})
         # huy hiệu «thiếu N», trang «Theo dõi» lúc chưa có máy, nạp danh sách máy một lần, «Nạp lại» — chạy các hàm THẬT
         stubs = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "pollMonitor", "espScan", "renderOverview", "loadAI"]
@@ -1787,6 +1788,52 @@ const API = () => new Proxy({}, { get: (_, name) => (...a) => { calls.push([name
            "trang Hệ thống, bấm cài / gỡ: khoá MỌI nút ngay (vẽ lại với việc đang chạy); bấm thêm (cài khác, gỡ, cài thư viện) khi chưa xong → chỉ báo "
            "«Đang … — chờ xong», không gọi backend, không hỏi xác nhận; xong → mở khoá + kiểm lại + báo; «Gỡ» hỏi xác nhận trước (huỷ → không làm gì); "
            "backend báo bận → báo vàng, không báo «chưa cài được»", g10 or r10.stderr[-400:])
+
+    # thẻ «Cài đặt → Gateway»: tình trạng + nút sửa dùng chính hộp của nút «Gateway» ở trang nhóm
+    if node:
+        h11 = """
+const els = {};
+const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", className: "", onclick: null });
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const gatewaySettings = () => "HOP";
+let GW = {};
+%s
+%s
+const look = () => ({ text: (els["#gwcfg-body"].innerHTML.match(/<b>([^<]*)<\\/b>/) || [])[1], dot: els["#gw-dot"].className, tab: els["#gw-dot-tab"].className,
+  btn: (els["#gwcfg-body"].innerHTML.match(/id="btn-gwcfg-edit">([^<]*)</) || [])[1], edit: els["#btn-gwcfg-edit"].onclick === gatewaySettings,
+  pools: /Pool<\\/span><span>A, B</.test(els["#gwcfg-body"].innerHTML), hint: els["#gwcfg-body"].innerHTML.includes("gwt_ab12…") });
+const out = {};
+GW = { url: "", has_key: false, ok: null, pools: [] }; setGwState(); out.none = look();
+GW = { url: "https://gw.example.com", has_key: true, key_hint: "gwt_ab12…", ok: null, pools: [] }; setGwState(); out.checking = look();
+GW.ok = true; GW.pools = [{ code: "a", name: "A" }, { code: "b", name: "B" }]; setGwState(); out.ok = look();
+GW.ok = false; GW.error = "khoá sai"; GW.pools = []; setGwState(); out.bad = look();
+GW = { url: "https://gw.example.com/<x>", has_key: true, key_hint: "gwt_ab12…", key: "gwt_BIMAT", ok: true,
+       pools: [{ code: "a", name: "A<b>", active: false }] }; setGwState();
+out.safe = { esc: !els["#gwcfg-body"].innerHTML.includes("<x>") && !els["#gwcfg-body"].innerHTML.includes("A<b>"), noKey: !els["#gwcfg-body"].innerHTML.includes("BIMAT"),
+  paused: els["#gwcfg-body"].innerHTML.includes("A&lt;b> (tạm dừng)") };
+GW = { ok: null, pools: [{ code: "c", name: "CU" }], url: "https://gw.example.com", has_key: true }; setGwState();
+out.checkingHidesPools = !els["#gwcfg-body"].innerHTML.includes("CU");
+GW = {}; setGwState(); out.empty = look();
+process.stdout.write(JSON.stringify(out));
+""" % (function_source(js, "setGwState"), function_source(js, "renderGatewayCfg"))
+        r11 = subprocess.run([node, "-e", h11], capture_output=True, text=True, timeout=30)
+        g11 = json.loads(r11.stdout) if r11.returncode == 0 and r11.stdout else {}
+        html_src = open(os.path.join(app_dir, "web", "index.html"), encoding="utf-8").read()
+        ok(g11.get("none") == {"text": "Chưa nối gateway — kịch bản nhận đơn chưa lấy được đơn.", "dot": "gw-dot ", "tab": "gw-dot ", "btn": "Nối gateway",
+                               "edit": True, "pools": False, "hint": False}
+           and g11.get("checking", {}).get("text") == "Đang kiểm tra kết nối…" and g11["checking"]["btn"] == "Sửa kết nối" and g11["checking"]["hint"] is True
+           and g11.get("ok") == {"text": "Đã nối — gateway có 2 pool.", "dot": "gw-dot ok", "tab": "gw-dot ok", "btn": "Sửa kết nối", "edit": True, "pools": True, "hint": True}
+           and g11.get("bad", {}).get("text") == "Không nối được: khoá sai" and g11["bad"]["dot"] == "gw-dot bad" and g11["bad"]["tab"] == "gw-dot bad"
+           and g11.get("safe") == {"esc": True, "noKey": True, "paused": True} and g11.get("checkingHidesPools") is True
+           and (g11.get("empty") or {}).get("text") == "Chưa nối gateway — kịch bản nhận đơn chưa lấy được đơn." and g11["empty"]["btn"] == "Nối gateway"
+           and 'data-view="gateway">Gateway' in html_src and 'id="view-gateway"' in html_src and 'id="btn-gw-settings"' in html_src
+           and re.search(r'\$\("#btn-gw-settings"\)\.onclick = \(\) => showView\("gateway"\)', js)
+           and 'else if (id === "view-gateway") loadGateway();' in function_source(js, "refreshCurrentView")
+           and "if (seq !== GW_SEQ) return;" in function_source(js, "loadGateway"),
+           "«Cài đặt → Gateway»: thấy được tình trạng (chưa nối / đang kiểm tra / đã nối + pool, pool tạm dừng ghi rõ / lỗi), địa chỉ, gợi ý khoá "
+           "(không bao giờ hiện khoá đầy đủ; chữ lạ được thoát); nút «Nối gateway / Sửa kết nối» mở hộp cấu hình; nút «Gateway» ở trang nhóm dẫn "
+           "tới đây (như Telegram / AI); «Nạp lại» / tự đọc lại ở trang này kiểm lại gateway (không quét board); lượt kiểm cũ về muộn không đè "
+           "lượt mới; chấm màu ở thẻ con đổi cùng chấm ở trang nhóm", g11 or r11.stderr[-300:])
 
     print("== 16. Lỗi gặp khi thử trên máy Windows thật ==")
     # (a) thư mục tạm dùng chung với tiến trình nâng quyền: mkdtemp (người khác không sửa được run.cmd) + tệp nhật ký TẠO SẴN bằng quyền thường
