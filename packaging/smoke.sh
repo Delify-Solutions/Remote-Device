@@ -76,8 +76,16 @@ sys.path.insert(0, 'app')
 import store
 want = json.load(open('app/defaults/groups.json', encoding='utf-8'))
 got = store.get_groups()                       # lần đọc đầu tiên: chưa có app/data/groups.json → nạp từ dữ liệu mặc định
-assert json.load(open(store.GROUPS_FILE, encoding='utf-8')) == got, 'chưa ghi thành dữ liệu của người dùng'
+disk = json.load(open(store.GROUPS_FILE, encoding='utf-8'))
+# Tệp của người dùng mang ĐÚNG các nhóm mặc định. Không đòi tệp trên đĩa giống hệt kết quả đọc: dữ liệu mặc định có thể xuất từ bản app
+# cũ hơn — app đổi sang dạng mới NGAY KHI ĐỌC, lần lưu kế tiếp mới ghi lại. Cái phải đúng: đọc lần nào cũng ra cùng một kết quả (id kịch
+# bản không đổi giữa các lần đọc) và không kịch bản nào bị rơi khi đổi dạng.
+assert [g['id'] for g in disk] == [g['id'] for g in want] and disk, 'chưa ghi thành dữ liệu của người dùng'
 assert [g['id'] for g in got] == [g['id'] for g in want] and got, 'nhóm không được nạp'
+assert got == store.get_groups() == [store.norm_scripts(dict(g)) for g in disk], 'đọc lại ra kết quả khác lần đầu'
+# số kịch bản phải có sau khi đổi dạng: danh sách scripts của nhóm (nhóm đời đầu chỉ có steps → 1 kịch bản), cộng 1 nếu là «nhóm nhận đơn» kiểu cũ
+exp = lambda w: (len(w['scripts']) if isinstance(w.get('scripts'), list) else int(bool(w.get('steps')))) + int(w.get('mode') == 'api')
+assert [len(n['scripts']) for n in got] == [exp(w) for w in want], 'kịch bản mặc định bị rơi khi đổi sang dạng mới'
 assert all(not g.get('devices') for g in want), 'dữ liệu mặc định còn tên máy'
 print('  nhóm: %d, kịch bản: %d' % (len(got), sum(len(g.get('scripts') or []) for g in got)))"
 else
