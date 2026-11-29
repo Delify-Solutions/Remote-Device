@@ -10,7 +10,7 @@ TẮT app iPhone Farm Manager trước khi chạy (cổng serial của board ch�
 
 Kiểm: độ trễ lệnh (p50/p95/tối đa), giao thức (lệnh lạ, dòng quá dài, rác), gửi dồn không rớt lệnh (bộ đệm nhận),
 RAM không rò rỉ sau N lệnh, số liệu sức khoẻ hợp lý (RAM dùng/tổng, lý do reset), huỷ kết nối BT, reset mềm (lệnh `reset`) và reset cứng
-(chân EN qua RTS) đều đưa board về dùng được, BLE nối lại sau reset (nếu có iPhone). Cần firmware v2 (app → Thiết bị → Nạp);
+(chân EN qua RTS) đều đưa board về dùng được, BLE nối lại sau reset (nếu có iPhone). Cần firmware v2 (app → Máy & board → Quản lý ESP32 → Nạp);
 firmware cũ chỉ kiểm được độ trễ + giao thức cơ bản.
 """
 from __future__ import annotations

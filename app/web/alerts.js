@@ -19,7 +19,7 @@ async function loadAlerts() {
   alertsNavState();
 }
 
-// Nhãn ở menu: đọc lại cấu hình (không cần mở trang) rồi vẽ nhãn.
+// Nhãn ở thẻ «Thông báo & AI»: đọc lại cấu hình (không cần mở trang) rồi vẽ nhãn.
 async function alertsBadge() {
   try { TG_CFG = await API().telegram_get(); } catch (e) {}
   try { AIP_CFG = await API().ai_screen_get(); } catch (e) {}

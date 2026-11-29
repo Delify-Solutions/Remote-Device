@@ -8,6 +8,9 @@ const API = () => window.pywebview.api;
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 let DEVICES = [];
+let DEVICES_READY = false;             // đã nạp danh sách máy ít nhất một lần (trước đó «không có máy» chỉ là chưa biết)
+let DEVICES_LOADING = false;           // đang nạp danh sách máy (không nạp chồng)
+let DEVICES_ERROR = "";                // lần nạp danh sách máy gần nhất bị lỗi gì ("" = nạp được)
 let IOS = [];
 let ESP = [];
 let GROUPS = [];                       // danh sách nhóm
@@ -21,7 +24,16 @@ let GROUP_SNAP = "";                   // ảnh chụp trạng thái nhóm lúc 
 let SCREEN = { w: 0, h: 0 };
 let FLOW = { id: "", name: "", steps: [] };   // bản steps đang dựng (của nhóm)
 let ESP_SCANNED = false;               // đã quét ESP lần nào chưa (để tự quét khi mở tab)
-let SCANNING = false;                  // đang quét board (serial) — hiện trạng thái "đang quét"
+let SCANNING = false;                  // đang quét board (serial) — hiện trạng thái "đang quét". Chỉ đổi qua setScanning()
+let SCAN_WATCH = null;
+const SCAN_MAX_MS = 45000;             // một lượt quét bình thường xong trong vài giây (các board được dò song song)
+// Bật / hạ cờ «đang quét board». Quét xong thì backend gọi __scanDone để hạ cờ; lỡ MẤT tín hiệu đó (chế độ web rớt kết nối giữa lượt quét…)
+// thì sau SCAN_MAX_MS tự coi như đã xong — không thì cờ bật mãi: tự đọc lại bị bỏ qua, «Nạp lại» không quét, trang «Theo dõi» đứng ở «Đang tìm máy…».
+function setScanning(on) {
+  SCANNING = !!on;
+  if (SCAN_WATCH) { clearTimeout(SCAN_WATCH); SCAN_WATCH = null; }
+  if (SCANNING) SCAN_WATCH = setTimeout(() => { SCAN_WATCH = null; if (SCANNING) window.__scanDone(); }, SCAN_MAX_MS);
+}
 let IOS_LOADING = false;               // đang tải danh sách iPhone qua USB
 
 /* =========================================================
@@ -142,10 +154,14 @@ function busy(btn, on) {
    ========================================================= */
 function showView(name) {
   const was = ($(".view.active") || {}).id;
-  $$(".app-nav").forEach(b => b.closest(".menu-item").classList.toggle("active", b.dataset.view === name));
+  // Menu có 5 mục; mục nào gồm nhiều trang con (data-views) thì các trang con hiện thành thanh thẻ #subnav ở đầu trang.
+  const link = $$(".app-nav").find(b => (b.dataset.views || b.dataset.view).split(" ").includes(name));
+  $$(".app-nav").forEach(b => b.closest(".menu-item").classList.toggle("active", b === link));
   $$(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + name));
-  const titles = { overview: "Tổng quan", devices: "Thiết bị", esp: "ESP32", flows: "Nhóm & Kịch bản", ai: "Kết nối AI", monitor: "Theo dõi", alerts: "Thông báo & AI", wallets: "Ví & Apple" };
-  const pt = document.getElementById("page-title"); if (pt) pt.textContent = titles[name] || "";
+  const subs = $$(".app-sub").filter(b => { const mine = !!link && b.dataset.page === link.dataset.view; b.hidden = !mine; b.classList.toggle("active", b.dataset.view === name); return mine; });
+  const bar = $("#subnav"); if (bar) bar.hidden = subs.length < 2;
+  const pt = document.getElementById("page-title"), label = link && link.querySelector("div");
+  if (pt) pt.textContent = label ? label.textContent : "";
   if (name === "overview") loadOverview();
   if (name === "flows") {
     if (was === "view-flows" && GROUP_PAGE === "detail") backToList();   // bấm lại mục menu khi đang ở 1 nhóm → về danh sách
@@ -189,6 +205,7 @@ function refreshCurrentView(manual = false) {
   const active = $(".view.active");
   const id = active ? active.id : "";
   if (id === "view-overview") loadOverview();
+  else if (id === "view-monitor") refreshMonitor(manual);
   else if (id === "view-esp" || id === "view-devices") { if (!SCANNING) espScan(); }
   else if (id === "view-flows") loadDevices();
   else if (id === "view-ai") loadAI();             // trang AI không đụng cổng serial → không quét board

@@ -87,7 +87,7 @@ def main():
     else:
         code = ("import sys; sys.path.insert(0, %r); import ocr, sysinfo; print(ocr.engine(), '|', sysinfo.system_info()['ocr'])" % APP)
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=dict(os.environ, IPF_OCR="rapid"), timeout=300)
-        ok(r.stdout.strip().endswith("rapid | RapidOCR"), "bộ đọc = RapidOCR, trang Tổng quan hiện đúng tên bộ đọc", (r.stdout[-200:], r.stderr[-300:]))
+        ok(r.stdout.strip().endswith("rapid | RapidOCR"), "bộ đọc = RapidOCR, trang «Cài đặt → Hệ thống» hiện đúng tên bộ đọc", (r.stdout[-200:], r.stderr[-300:]))
         code = "import sys; sys.path.insert(0, %r); import ocr; print(ocr.available(), ocr.why_unavailable())" % APP
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=dict(os.environ, IPF_OCR="vision"), timeout=120)
         ok(r.stdout.startswith("True") if sys.platform == "darwin" else r.stdout.startswith("False"), "IPF_OCR=vision: chỉ Apple Vision (có trên macOS)", r.stdout)

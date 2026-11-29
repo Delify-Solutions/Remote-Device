@@ -2,7 +2,7 @@
 """
 sysinfo.py — Thông tin hệ thống + kiểm tra/cài thư viện & công cụ cho app.
 
-Dùng cho trang "Tổng quan": phát hiện OS (Mac/Linux/Win), kiểm tra Python,
+Dùng cho trang «Cài đặt → Hệ thống»: phát hiện OS (Mac/Linux/Win), kiểm tra Python,
 các gói pip cần thiết, và công cụ ngoài (arduino-cli / tesseract / iproxy);
 kèm hành động cài đặt (pip install, hoặc brew/apt tuỳ OS).
 """
@@ -28,6 +28,10 @@ PACKAGES = [
 if platform.system() != "Darwin":
     PACKAGES.append(("rapidocr", "rapidocr", "Đọc chữ trên màn hình (Windows / Linux — macOS dùng Apple Vision có sẵn)"))
     PACKAGES.append(("onnxruntime", "onnxruntime", "Chạy mô hình đọc chữ của RapidOCR (rapidocr KHÔNG tự cài gói này)"))
+
+# Gói KHÔNG bắt buộc: thiếu thì app vẫn chạy đủ (bộ đọc chữ chính là Apple Vision / RapidOCR). Trang Hệ thống vẫn liệt kê + cho cài,
+# nhưng KHÔNG tính vào huy hiệu «thiếu N» ở menu — huy hiệu đó chỉ dành cho thứ thiếu là app hỏng việc.
+OPTIONAL_PACKAGES = {"pytesseract"}
 
 # (tên lệnh, mô tả, {os: câu lệnh cài})
 TOOLS = [
@@ -87,7 +91,7 @@ def check_packages():
     out = []
     for imp, pip_name, desc in PACKAGES:
         ok = importlib.util.find_spec(imp) is not None
-        out.append({"name": pip_name, "import": imp, "desc": desc,
+        out.append({"name": pip_name, "import": imp, "desc": desc, "optional": pip_name in OPTIONAL_PACKAGES,
                     "ok": ok, "version": _pkg_version(pip_name) if ok else None})
     return out
 

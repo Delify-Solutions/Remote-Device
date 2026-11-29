@@ -30,7 +30,7 @@ function renderWallets() {
   const curNote = pools.length
     ? pools.map(p => `<b>${esc(p.name)}</b>: ${p.currencies.length ? p.currencies.map(c => `<code>${esc((d.labels || {})[c] || c)}</code>${p.sample && p.sample[c] ? ` <span class="text-muted">(${esc(p.sample[c])})</span>` : ""}`).join(", ") : `<span class="text-warning">chưa khai loại tiền + giá gói</span>`}`).join(" · ")
     : `<span class="text-muted">Chưa đọc được pool nào trên gateway (kịch bản nhận đơn chưa chọn pool, hoặc gateway chưa cấu hình).</span>`;
-  if (!devs.length) { box.innerHTML = `<div class="api-note">Chưa có máy nào — thêm máy ở trang Thiết bị.</div>`; return; }
+  if (!devs.length) { box.innerHTML = `<div class="api-note">Chưa có máy nào — thêm máy ở mục «Máy & board».</div>`; return; }
   const rows = devs.map(dev => {
     const w = ws[dev.name];
     const name = `<div class="fw-medium">${esc(dev.label)}</div>${dev.label !== dev.name ? `<div class="small text-muted mono">${esc(dev.name)}</div>` : ""}${dev.gone ? `<span class="pill warn">máy đã gỡ khỏi tool</span>` : ""}`;

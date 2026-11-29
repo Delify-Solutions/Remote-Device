@@ -20,7 +20,7 @@ window.__devBoard = function (b) {
   renderDevices(); updateCounts();
 };
 window.__scanDone = function () {
-  SCANNING = false;
+  setScanning(false);
   renderESP(); updateEspSummary();
   loadDevices();   // chốt lại: board không thấy = offline, đồng thời làm mới iPhone
 };
@@ -37,9 +37,10 @@ function init() {
 
   // nav
   $$(".app-nav").forEach(b => b.onclick = () => showView(b.dataset.view));
+  $$(".app-sub").forEach(b => b.onclick = () => showView(b.dataset.view));          // thẻ con của mục menu đang mở
   const aiRefresh = $("#btn-ai-refresh");
   if (aiRefresh) aiRefresh.onclick = () => loadAI();
-  if (typeof loadAI === "function") loadAI().catch(() => {});   // chấm trạng thái ở thanh bên đúng ngay từ đầu
+  if (typeof loadAI === "function") loadAI().catch(() => {});   // nhãn trạng thái ở thẻ «Kết nối AI» đúng ngay từ đầu
 
   // theme toggle (light/dark) — persist + reload so Vuexy re-themes the menu
   const themeBtn = $("#btn-theme");
@@ -151,7 +152,7 @@ function init() {
   const walRefresh = $("#btn-wal-refresh"); if (walRefresh) walRefresh.onclick = () => loadWallets();
   loadAiScreen();
   loadTelegram();
-  alertsBadge();                                     // nhãn «Thông báo & AI» ở menu: đã cài Telegram / AI chưa
+  alertsBadge();                                     // nhãn ở thẻ «Thông báo & AI» (mục Cài đặt): đã cài Telegram / AI chưa
   setInterval(() => { loadTelegram(); loadAiScreen(); alertsBadge(); }, 30000);   // lần gửi Telegram gần nhất lỗi thì chấm đỏ
   $("#group-add-dev").onchange = (e) => { const v = e.target.value; if (v) { addMember(v); e.target.value = ""; } };
 
@@ -160,7 +161,7 @@ function init() {
   $("#btn-shot").onclick = (e) => shot(e.currentTarget);
   $("#btn-ble").onclick = (e) => bleStatus(e.currentTarget);
   $$(".mon-tab").forEach(b => b.onclick = () => setMonTab(b.dataset.monTab));
-  $("#btn-mon-refresh").onclick = () => { MON.sig = ""; pollMonitor(); };
+  $("#btn-mon-refresh").onclick = () => { MON.sig = null; pollMonitor(); };   // nút «Tải lại» của trang: đọc lại việc đang chạy + lịch sử đang xem (không quét board)
   $("#mon-machine").onchange = (e) => pickMonMachine(e.target.value);
   $("#btn-mon-older").onclick = () => loadMonMachine(true);
   $("#screen").onclick = onScreenClick;
@@ -179,12 +180,13 @@ function init() {
   $("#btn-clear-log").onclick = (e) => { e.preventDefault(); $("#log").innerHTML = ""; $("#log-last").textContent = ""; };   // preventDefault: nút nằm trong tiêu đề khung gập
 
   // initial load
-  loadOverview();     // trang mặc định
+  setScanning(true);
+  loadDevices();           // máy + iPhone (USB); __scanDone sẽ chốt lại. Gọi TRƯỚC khi mở trang đầu để trang đó không nạp chồng lần nữa
+  showView("monitor");     // trang mặc định: «Theo dõi» — máy nào đang làm gì
+  loadOverview();          // kiểm hệ thống ngay lúc mở app: thiếu thư viện thì mục «Cài đặt» hiện «thiếu N» (mở trang Hệ thống thì kiểm lại lần nữa cho mới)
   API().groups_list().then(g => { GROUPS = g || []; updateCounts(); routeFromHash(); }).catch(() => {});   // số nhóm ở thanh bên + mở đúng trang theo địa chỉ (#flows/<nhóm>)
   window.addEventListener("hashchange", routeFromHash);
-  SCANNING = true;
   espScan();          // quét song song + streaming → badge + board hiện dần
-  loadDevices();      // tải iPhone (USB) song song; __scanDone sẽ chốt lại
   renderSteps();
 }
 

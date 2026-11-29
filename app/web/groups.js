@@ -489,7 +489,7 @@ function renderMembers() {
   if (!box || !GROUP) { if (box) box.innerHTML = ""; return; }
   $("#group-mem-count").textContent = GROUP.devices.length ? `(${GROUP.devices.length} máy)` : "";
   if (!GROUP.devices.length) {
-    box.innerHTML = `<div class="text-muted small py-2">Chưa có máy. Thêm máy ở trên, hoặc gán nhóm từ trang Thiết bị.</div>`;
+    box.innerHTML = `<div class="text-muted small py-2">Chưa có máy. Thêm máy ở trên, hoặc gán nhóm từ mục «Máy & board».</div>`;
     return;
   }
   box.innerHTML = "";

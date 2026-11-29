@@ -239,11 +239,11 @@ Kết quả research về hướng A (khả năng cao là chạy được, chưa
 App có thêm một **cầu nối điều khiển**: AI (Claude Code, Claude Desktop, Cursor… qua giao thức MCP) hoặc lệnh `./farm`
 đọc được màn hình iPhone (ảnh + chữ kèm toạ độ) và bấm / gõ / vuốt / bấm giữ / mở app / chạy-dừng nhóm.
 
-### Kết nối AI (3 cách — xem luôn trong app: mục «Kết nối AI»)
+### Kết nối AI (3 cách — xem luôn trong app: «Cài đặt → Kết nối AI»)
 1. **Claude Code**: mở Claude Code trong thư mục dự án và đồng ý với máy chủ `iphone-farm` (khai sẵn trong `.mcp.json`),
    hoặc chạy một lần `claude mcp add iphone-farm -- /đường/dẫn/Remote-Device/farm mcp`.
 2. **Claude Desktop / Cursor / client MCP khác**: thêm `{"mcpServers": {"iphone-farm": {"command": "/đường/dẫn/Remote-Device/farm", "args": ["mcp"]}}}`.
-3. **HTTP** (khi app đang mở): `http://127.0.0.1:47821/mcp` + tiêu đề `Authorization: Bearer <khoá>`. Khoá xem / đổi ở mục «Kết nối AI»;
+3. **HTTP** (khi app đang mở): `http://127.0.0.1:47821/mcp` + tiêu đề `Authorization: Bearer <khoá>`. Khoá xem / đổi ở «Cài đặt → Kết nối AI»;
    lưu trong `app/data/control.json` (không vào git). Chỉ nghe trên 127.0.0.1.
 
 `./farm mcp-config` in sẵn cả ba cách.
@@ -262,14 +262,20 @@ App có thêm một **cầu nối điều khiển**: AI (Claude Code, Claude Des
 ./farm --help                                # mọi lệnh;  thêm --json để lấy kết quả cho script
 ```
 
+### Bố cục giao diện (từ 2026-11-29)
+
+Menu trái có 5 mục; mục gồm nhiều trang thì các trang hiện thành thanh thẻ ở đầu trang:
+**Theo dõi** (trang mở đầu) · **Máy & board** (Thiết bị · Quản lý ESP32) · **Nhóm & Kịch bản** · **Ví & Apple** · **Cài đặt** (Thông báo & AI · Kết nối AI · Hệ thống).
+Mã giao diện: `app/web/core.js` (`showView`) + thẻ `data-views` / `#subnav` trong `index.html`.
+
 ### Nhóm, máy và kịch bản (mô hình)
-- **Nhóm** gom các máy cùng loại. Một máy có thể ở **nhiều nhóm** (thêm / bớt máy ngay trang của từng nhóm). Trang **Thiết bị** chỉ để xem
+- **Nhóm** gom các máy cùng loại. Một máy có thể ở **nhiều nhóm** (thêm / bớt máy ngay trang của từng nhóm). Trang **Thiết bị** (mục «Máy & board») chỉ để xem
   thống kê (nhóm của máy, máy đang chạy gì) — không gán nhóm ở đó.
 - Trong nhóm có **danh sách kịch bản**. **Cách chạy nằm trong từng kịch bản**: «Chạy 1 lần» hoặc «Lặp lại» (số vòng, 0 = vô hạn), và chạy trên
   những máy nào (ô «Chạy trên máy» + nút Chạy / Dừng trong trình sửa kịch bản). Nhóm không còn «chế độ chạy» / «số vòng» riêng.
-- **Một máy chỉ chạy MỘT kịch bản một lúc**: máy hiện «đang chạy {nhóm} · {kịch bản}» (trang Nhóm, trang Thiết bị, `farm status`); chạy thêm kịch bản
+- **Một máy chỉ chạy MỘT kịch bản một lúc**: máy hiện «đang chạy {nhóm} · {kịch bản}» (trang Nhóm, mục «Máy & board», `farm status`); chạy thêm kịch bản
   trên máy đang bận bị từ chối và nói rõ máy đang chạy gì. Dừng một nhóm / kịch bản chỉ dừng máy đang chạy đúng việc đó — không đụng việc của nhóm khác.
-- **Dừng máy / Tiếp tục / Dừng từng máy** — cùng một bộ nút ở trang Thiết bị (bảng board, và bảng «iPhone cắm USB» với iPhone đã gán board), ở danh sách
+- **Dừng máy / Tiếp tục / Dừng từng máy** — cùng một bộ nút ở mục «Máy & board» (bảng board, và bảng «iPhone cắm USB» với iPhone đã gán board), ở danh sách
   máy trong nhóm và trong kịch bản. «⏸ Dừng máy» (máy đang chạy thì ghi «⏸ Tạm dừng») cho máy đứng yên để **xử lý tay**:
   - máy đang chạy: không kết thúc việc đang chạy (kịch bản: dừng trước bước kế tiếp; máy nhận đơn: làm nốt đơn dở, không nhận đơn mới, và khi
     tiếp tục sẽ kiểm lại «game đã đăng xuất chưa»);
@@ -629,7 +635,7 @@ này ra mạng / đường hầm):
   tuyệt đối trước một trang web cố tình chuẩn bị bảng gán từ trước — bảo đảm chính là «bản web không chạy đơn».
 - **cấu hình gateway không đổi được ở bản web** (khoá Tool là chìa vào đơn của khách). Ở app cửa sổ, đổi sang máy chủ khác thì phải nhập lại khoá —
   khoá đang lưu không tự gửi sang máy chủ mới;
-- `pip install` từ trang Tổng quan chỉ nhận các gói app cần.
+- `pip install` từ trang «Cài đặt → Hệ thống» chỉ nhận các gói app cần.
 - Còn lại đã biết: cookie của `127.0.0.1` được trình duyệt gửi cho MỌI cổng trên máy này (trình duyệt không tách theo cổng) — đừng chạy dịch vụ lạ trên máy khi mở chế độ web;
   khoá nằm trong địa chỉ `?t=` lúc đăng nhập (lịch sử trình duyệt, `ps`); trang «Kết nối AI» vẫn hiện khoá MCP như cửa sổ thật.
 
@@ -646,13 +652,13 @@ Firmware (`app/firmware/esp32_hid/esp32_hid.ino`, `FW_VERSION 3`) nay báo đư�
   2048 byte (mặc định 256 → gửi dồn nhiều lệnh khi board đang bận thì rớt lệnh), watchdog (`loop()` kẹt quá ~5 s → tự reset, lý do báo là `panic` hoặc `task_wdt` tuỳ cấu hình core),
   RAM < 24 KB lúc rảnh → tự khởi động lại sớm.
 - **Nhiệt độ đã BỎ**: ESP32 gốc (D0WD) luôn trả đúng 53,3 °C — không có cảm biến thật nên không hiển thị. Số đáng tin: RAM, lý do reset (`brownout` = nguồn USB yếu: đổi cáp / hub có nguồn), BLE rớt, lỗi serial.
-- Nạp firmware mới: trang **Thiết bị → Nạp** (hoặc `esp.flash`). Firmware cũ vẫn chạy bình thường, chỉ không có số liệu sức khoẻ.
+- Nạp firmware mới: mục **Máy & board → Quản lý ESP32 → Nạp** (hoặc `esp.flash`). Firmware cũ vẫn chạy bình thường, chỉ không có số liệu sức khoẻ.
 
 Ghi chú: «tổng RAM» là vùng **heap** của ESP32 (~256 KB khi đã bật BLE), không phải toàn bộ 520 KB SRAM của chip. `disconnect` giữ tối đa 600 s và **cần firmware v3**
 (board chạy firmware cũ báo «nạp lại firmware»); lệnh dùng thư viện ESP32-BLE-Combo (bản nằm trong `.arduino-user`, không vào git) qua hook `onStarted`. Nút **Khởi động lại**
 tự chuyển sang reset cứng (chân EN) nếu board đơ không nghe lệnh `reset`; cả hai nút dùng được cả với board CHƯA gán iPhone (tự mở cổng riêng, không đòi UDID).
 
-Trong app / AI: thẻ board ở tab **ESP32** hiện **RAM đang dùng / tổng** (vd `129 / 256 KB (51%)`), thời gian chạy, lý do reset, cảnh báo, và hai nút **Khởi động lại** (lệnh `reset`, rồi chờ iPhone nối lại)
+Trong app / AI: thẻ board ở **Máy & board → Quản lý ESP32** hiện **RAM đang dùng / tổng** (vd `129 / 256 KB (51%)`), thời gian chạy, lý do reset, cảnh báo, và hai nút **Khởi động lại** (lệnh `reset`, rồi chờ iPhone nối lại)
 và **Huỷ kết nối BT** (giữ 30 s; chỉ hiện khi đang nối iPhone) — cả hai bị từ chối khi máy đang chạy / đang được điều khiển; nút «BLE?» ở trình dựng kịch bản hiện sức khoẻ; công cụ MCP/CLI `board_health` (`./farm health [máy]`, chỉ xem) và
 `board_recover` (`./farm recover [máy]`: board im → reset cứng bằng chân EN qua RTS; thiếu RAM / phân mảnh → reset mềm; rồi chờ iPhone nối lại BLE — bị từ chối khi máy đang chạy).
 Bộ chạy nhận đơn tự kiểm board **lúc rảnh** (đầu phiên, rồi mỗi 5 phút, và khi máy báo «chưa sẵn sàng»); **bộ chạy** không bao giờ chủ động reset giữa lúc đang xử lý đơn. (Firmware thì tự khởi động lại khi RAM < 24 KB và 30 s không nhận byte nào — có thể trúng lúc chờ OTP; reset chỉ làm rớt BLE vài giây, không gây thao tác nào lên iPhone.)
@@ -747,7 +753,7 @@ Yêu cầu của chủ dự án:
 Làm theo 3 phần, cả 3 đã xong: Telegram, ảnh mẫu + tạm dừng tại bước, AI xử lý màn hình lạ.
 
 ### Thông báo Telegram (`app/notify.py`)
-- Cài đặt: trang **«Thông báo & AI»** (menu bên trái; nút Telegram / AI ở trang «Nhóm & Kịch bản» cũng dẫn tới đây).
+- Cài đặt: trang **«Thông báo & AI»** (mục «Cài đặt» ở menu bên trái; nút Telegram / AI ở trang «Nhóm & Kịch bản» cũng dẫn tới đây).
   1. Nhắn @BotFather, `/newbot` → dán mã bot.
   2. Kéo bot vào nhóm admin (hoặc nhắn cho bot), nhắn một tin bất kỳ trong đó.
   3. Bấm **«Tìm chat»**: tool gọi `getUpdates` và liệt kê các người / nhóm / kênh vừa nói chuyện với bot (kể cả lúc VỪA KÉO bot vào nhóm),

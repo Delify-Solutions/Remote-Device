@@ -312,7 +312,7 @@ class Control:
     def list_devices(self):
         devs = self.host.devices()
         if not devs:
-            return Result("Chưa có máy nào. Mở app → trang Thiết bị để gán board với iPhone.", {"devices": []})
+            return Result("Chưa có máy nào. Mở app → mục «Máy & board» để gán board với iPhone.", {"devices": []})
         lines = []
         for d in devs:
             bt = {True: "Bluetooth đã nối", False: "Bluetooth CHƯA nối", None: "Bluetooth chưa rõ"}[d.get("bluetooth")]
@@ -761,7 +761,7 @@ class StandaloneHost:
     def eyes(self, name):
         udid = self.udid(name)
         if not udid:
-            raise ToolError("Máy «%s» chưa gán iPhone (mở app → Thiết bị để gán)." % name)
+            raise ToolError("Máy «%s» chưa gán iPhone (mở app → mục «Máy & board» để gán)." % name)
         return Eyes(udid)
 
     def session(self, name):
@@ -777,7 +777,7 @@ class StandaloneHost:
                     raise ToolError("Không thấy board «%s» đang cắm (hoặc cổng đang bị chương trình khác giữ)." % name)
                 udid = self.udid(name)
                 if not udid:
-                    raise ToolError("Máy «%s» chưa gán iPhone (mở app → Thiết bị để gán)." % name)
+                    raise ToolError("Máy «%s» chưa gán iPhone (mở app → mục «Máy & board» để gán)." % name)
                 from nav import Nav
                 try:
                     nav = Nav(port, udid)
@@ -988,7 +988,7 @@ class AppHost:
     def eyes(self, name):
         udid = self.mgr._udid(name)
         if not udid:
-            raise ToolError("Máy «%s» chưa gán iPhone (trang Thiết bị → gán UDID / Dò máy)." % name)
+            raise ToolError("Máy «%s» chưa gán iPhone (mục «Máy & board» → gán UDID / Dò máy)." % name)
         w = self.runner.status().get(name) or {}
         conflict = getattr(self.runner, "conflict", None)       # so theo MÁY THẬT (iPhone + cổng board ghi lúc bắt đầu chạy), không chỉ theo tên
         same_phone = conflict(name, udid, getattr(self.mgr, "board_map", {}).get(name)) if conflict else None

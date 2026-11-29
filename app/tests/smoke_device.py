@@ -40,7 +40,7 @@ def main():
     udid = next((d.get("udid") for d in store.get_devices() if d.get("name") == name), None)
     port = find_port(name)
     if not udid or not port:
-        print("Không tìm thấy máy «%s» (board: %s, iPhone đã gán: %s). Mở app → Thiết bị để kiểm tra." % (name, port or "không thấy", "có" if udid else "chưa"))
+        print("Không tìm thấy máy «%s» (board: %s, iPhone đã gán: %s). Mở app → mục «Máy & board» để kiểm tra." % (name, port or "không thấy", "có" if udid else "chưa"))
         return 2
     nav = Nav(port, udid)
     bad = []

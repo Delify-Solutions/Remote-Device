@@ -117,6 +117,8 @@
   justify-content: center; }
 
 /* ---- segmented sub-tabs (Tất cả / Board / iPhone) ---- */
+.subnav { flex-wrap: wrap; max-width: 100%; }           /* thẻ con của mục menu: khung hẹp thì xuống dòng, không tràn ngang */
+.subnav .badge { margin-left: 0 !important; font-weight: 500; }
 .seg { display: inline-flex; gap: 4px; padding: 4px; border-radius: 10px;
   background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); }
 .seg-btn { border: 0; background: transparent; color: var(--bs-body-color);

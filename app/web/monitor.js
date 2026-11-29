@@ -1,5 +1,5 @@
 // monitor.js — hai trang để XEM: «Theo dõi» (máy nào đang chạy bước nào + lịch sử theo máy / theo đơn; tự hỏi lại mỗi 2 giây khi đang mở)
-// và «Tổng quan» (hệ điều hành, thư viện Python, công cụ hệ thống — kèm nút cài cái còn thiếu).
+// và «Hệ thống» (hệ điều hành, thư viện Python, công cụ hệ thống — kèm nút cài cái còn thiếu).
 
 /* =========================================================
    THEO DÕI — máy nào đang chạy bước nào + lịch sử theo máy / theo đơn (dữ liệu từ app/history.py)
@@ -80,7 +80,18 @@ function monName(n) { const d = DEVICES.find(x => x.name === n); return d ? (d.l
 function renderMonLive() {
   const box = $("#mon-live");
   const names = [...new Set([...DEVICES.filter(d => d.board_online || d.udid).map(d => d.name), ...Object.keys(MON.live), ...Object.keys(RUN_STATUS)])];
-  if (!names.length) { box.innerHTML = `<div class="api-note">Chưa có máy nào.</div>`; return; }
+  if (!names.length) {
+    // Chưa biết thì không nói «không có»: phải nạp xong danh sách máy VÀ quét xong board (board chưa gán iPhone chỉ lộ ra sau khi quét).
+    // Nạp lỗi thì nói là lỗi. Chỉ vẽ lại khi trạng thái đổi (trang này vẽ 2 giây một lần — không để vòng quay giật lại từ đầu).
+    const state = DEVICES_ERROR ? "err:" + DEVICES_ERROR : (DEVICES_READY && !SCANNING) ? "none" : "wait";
+    if (box.dataset.empty !== state) {
+      box.dataset.empty = state;
+      box.innerHTML = DEVICES_ERROR ? `<div class="api-note text-danger">Không tải được danh sách máy: ${esc(DEVICES_ERROR)} — bấm «Nạp lại» ở thanh trên để thử lại.</div>`
+        : state === "none" ? `<div class="api-note">Chưa có máy nào.</div>` : `<div class="api-note"><span class="spinner"></span>&nbsp; Đang tìm máy…</div>`;
+    }
+    return;
+  }
+  box.dataset.empty = "";
   let busy = 0;
   box.innerHTML = names.map(n => {
     const st = RUN_STATUS[n] || {}, v = monLiveLine(MON.live[n]);
@@ -107,7 +118,7 @@ async function pollMonitor() {
     const [r, st] = await Promise.all([API().history_live(), API().run_status()]);
     if (st) RUN_STATUS = st;
     if (r && r.ok) { MON.live = r.live || {}; MON.now = r.now || Date.now() / 1000; }
-  } catch (e) { return; }
+  } catch (e) { renderMonLive(); return; }      // hỏi không được (máy chủ dừng / phiên web hết hạn): vẫn vẽ — danh sách máy nạp lỗi thì dòng báo lỗi phải hiện ra
   renderMonLive();
   // máy đang xem vừa có bước mới xong → nạp lại lịch sử của nó (không nạp lại mỗi nhịp: tránh làm trôi chỗ người dùng đang đọc)
   const v = MON.live[MON.machine], sig = v ? JSON.stringify([v.last && v.last.t, v.order && v.order.id, !!v.step]) : "";
@@ -158,14 +169,24 @@ function setMonTab(tab) {
   if (tab === "orders") loadMonOrders(); else loadMonMachine();
 }
 function startMonitor() {
-  if (!DEVICES.length) loadDevices();
+  if (!DEVICES_READY && !DEVICES_LOADING) loadDevices();
   pollMonitor();
   if (!MON.timer) MON.timer = setInterval(pollMonitor, 2000);
 }
 function stopMonitor() { if (MON.timer) { clearInterval(MON.timer); MON.timer = null; } }
+// «Nạp lại» ở thanh trên / tự đọc lại khi đang ở «Theo dõi»: QUÉT BOARD — trang này vẫn làm vậy từ trước (quét xong tự nạp lại danh sách máy).
+// Phải quét định kỳ vì trạng thái board / Bluetooth của máy đang NGHỈ chỉ được đọc lại ở lượt quét: không quét thì board mới cắm, Bluetooth
+// vừa nối lại không tự hiện ra, và lời báo cho gateway cứ dựa mãi vào lượt quét lúc mở app. Lượt quét bỏ qua máy đang chạy; đang quét dở thì
+// không quét chồng (cờ kẹt thì setScanning tự gỡ). Người dùng BẤM «Nạp lại» thì nạp lại thêm lịch sử đang xem; việc đang chạy thì trang tự hỏi 2 giây một lần.
+function refreshMonitor(manual) {
+  if (!SCANNING) espScan();
+  if (!manual) return;
+  MON.sig = null;                      // ép nạp lại lịch sử đang xem ở nhịp hỏi này
+  pollMonitor();
+}
 
 /* =========================================================
-   TỔNG QUAN — hệ thống, thư viện, công cụ
+   HỆ THỐNG (Cài đặt → Hệ thống) — hệ điều hành, thư viện, công cụ
    ========================================================= */
 function osIcon(os) {
   return os === "macOS" ? "tabler-brand-apple"
@@ -180,7 +201,16 @@ async function loadOverview() {
   try { r = await API().sys_overview(); }
   catch (e) { body.innerHTML = `<div class="text-danger p-3">Lỗi: ${esc(e)}</div>`; return; }
   if (!r || !r.ok) { body.innerHTML = `<div class="text-danger p-3">Lỗi: ${esc((r && r.error) || "không rõ")}</div>`; return; }
+  sysBadge(r);
   renderOverview(r);
+}
+
+// Huy hiệu «thiếu N» ở mục «Cài đặt» + thẻ «Hệ thống»: số thứ app BẮT BUỘC cần mà máy này chưa có (thư viện Python bắt buộc, Python quá cũ).
+// Kiểm ngay lúc mở app nên máy thiếu thư viện lộ ra từ màn hình đầu, không phải vào tận trang Hệ thống mới biết. Gói tuỳ chọn (sysinfo đánh dấu
+// `optional`) và công cụ hệ thống không tính — thiếu chúng app vẫn chạy đủ.
+function sysBadge(r) {
+  const n = (r.packages || []).filter(p => !p.ok && !p.optional).length + (r.system && r.system.python_ok === false ? 1 : 0);
+  ["#nav-sys-missing", "#nav-sys-tab"].forEach(sel => { const b = $(sel); if (b) { b.hidden = !n; b.textContent = n ? "thiếu " + n : ""; } });
 }
 
 function renderOverview(r) {
@@ -204,7 +234,7 @@ function renderOverview(r) {
   const pkgMissing = r.packages.filter(p => !p.ok);
   const pkgRows = r.packages.map(p => `
     <div class="ready-item">
-      <div class="ready-ico ${p.ok ? "ok" : "bad"}">${p.ok ? "✓" : "✕"}</div>
+      <div class="ready-ico ${p.ok ? "ok" : p.optional ? "" : "bad"}">${p.ok ? "✓" : p.optional ? "–" : "✕"}</div>
       <div class="ready-info"><div class="ready-title">${esc(p.name)} ${p.version ? `<span class="text-muted" style="font-weight:400;font-size:.78rem">v${esc(p.version)}</span>` : ""}</div>
         <div class="ready-desc">${esc(p.desc)}</div></div>
       <div class="ready-act">${p.ok ? `<span class="pill ok">đã cài</span>` : `<button class="btn btn-sm btn-primary" data-pip="${esc(p.name)}">Cài</button>`}</div>

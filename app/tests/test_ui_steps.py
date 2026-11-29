@@ -566,6 +566,318 @@ def main():
     undocumented = [t for t in stepexec.STEP_TYPES if not re.search(r"(?<![a-z_])%s%s" % (t, r"(?![a-z_])" if t == "home" else r" \{"), desc)]
     ok(undocumented == [], "lời mô tả công cụ run_steps cho AI nêu đủ mọi loại bước kèm tham số của nó (dạng «tên {…}»)", undocumented)
 
+    print("== 12. Menu 5 mục + thanh thẻ con: mọi trang đều tới được, đúng mục, đúng thẻ ==")
+    html = open(os.path.join(app_dir, "web", "index.html"), encoding="utf-8").read()
+    navs = [{"view": m.group(1), "views": m.group(2).split(), "label": m.group(3).replace("&amp;", "&")}
+            for m in re.finditer(r'<a class="menu-link app-nav" data-view="([a-z]+)" data-views="([a-z ]+)"[^>]*>.*?<div>([^<]+)</div>', html, re.S)]
+    subs = [{"page": m.group(1), "view": m.group(2), "label": m.group(3).strip().replace("&amp;", "&")}
+            for m in re.finditer(r'<button type="button" class="seg-btn app-sub" data-page="([a-z]+)" data-view="([a-z]+)">([^<]+)', html)]
+    sections = re.findall(r'<section class="view( active)?" id="view-([a-z]+)">', html)
+    views = [v for _, v in sections]
+    owned = [v for n in navs for v in n["views"]]
+    raw = lambda cls: len(re.findall(r"""class=(["'])(?:(?!\1).)*?(?<![\w-])%s(?![\w-])(?:(?!\1).)*?\1""" % cls, html))   # đếm THÔ theo tên lớp, bất kể thứ tự lớp / kiểu nháy / cách viết thẻ
+    ok([n["label"] for n in navs] == ["Theo dõi", "Máy & board", "Nhóm & Kịch bản", "Ví & Apple", "Cài đặt"] and raw("app-nav") == 5,
+       "menu trái có đúng 5 mục (không mục nào viết khác kiểu mà phép thử bỏ sót)", ([n["label"] for n in navs], raw("app-nav")))
+    ok(len(re.findall(r'\bid="view-', html)) == len(views) == raw("view") and raw("app-sub") == len(subs),
+       "mọi khối trang (id «view-…») và mọi thẻ con trong trang đều được phép thử nhìn thấy — không khối nào viết khác kiểu nằm ngoài menu",
+       (len(re.findall(r'\bid="view-', html)), len(views), raw("view"), raw("app-sub"), len(subs)))
+    ok(sorted(owned) == sorted(views) and len(owned) == len(set(owned)) and all(n["view"] == n["views"][0] for n in navs),
+       "mỗi trang (view) thuộc ĐÚNG một mục menu — không trang nào mồ côi, không trang nào ở hai mục; trang mở khi bấm mục là trang đầu của mục",
+       {"mồ côi": sorted(set(views) - set(owned)), "lạ": sorted(set(owned) - set(views))})
+    want_subs = [(n["view"], v) for n in navs if len(n["views"]) > 1 for v in n["views"]]
+    ok([(x["page"], x["view"]) for x in subs] == want_subs and all(x["label"] for x in subs) and html.count('id="subnav"') == 1,
+       "mục có nhiều trang thì có đủ thẻ con theo đúng thứ tự; mục một trang không có thẻ con", ([(x["page"], x["view"]) for x in subs], want_subs))
+    active = [v for a, v in sections if a]
+    active_item = re.search(r'<li class="menu-item active">\s*<a class="menu-link app-nav" data-view="([a-z]+)"', html)
+    ok(active == ["monitor"] and active_item and active_item.group(1) == "monitor" and html.count('<li class="menu-item active">') == 1
+       and 'id="page-title">Theo dõi<' in html, "lúc mở app: trang «Theo dõi» đang hiện, mục menu của nó được tô, tiêu đề khớp", active)
+    ids = ["nav-mon-count", "nav-dev-count", "nav-flow-count", "nav-esp-count", "nav-alerts-state", "nav-ai-state", "nav-sys-missing", "nav-sys-tab", "page-title", "subnav"]
+    ok(all(html.count('id="%s"' % i) == 1 for i in ids), "các huy hiệu / tiêu đề mà mã JS cập nhật đều có mặt đúng một lần", [i for i in ids if html.count('id="%s"' % i) != 1])
+    ok(test_html.replace('<script src="_mock.js"></script>\n', "", 1) == html, "trang thử (_test.html) = trang thật + đúng một thẻ nạp API giả")
+    init_src = function_source(js, "init")
+    ok('showView("monitor")' in init_src and '$$(".app-sub").forEach(b => b.onclick = () => showView(b.dataset.view))' in init_src
+       and '$$(".app-nav").forEach(b => b.onclick = () => showView(b.dataset.view))' in init_src and re.search(r'showView\("monitor"\);[^\n]*\n\s*loadOverview\(\);', init_src) and "loadDevices()" in init_src
+       and init_src.index("loadDevices()") < init_src.index('showView("monitor")'),
+       "lúc khởi động: nối cú bấm cho mục menu + thẻ con, nạp danh sách máy rồi mở «Theo dõi», và kiểm hệ thống ngay (huy hiệu «thiếu N»)")
+
+    scan_max = re.search(r"const SCAN_MAX_MS = (\d+);", js)
+    ok('$("#btn-mon-refresh").onclick = () => { MON.sig = null; pollMonitor(); };' in init_src and len(re.findall(r"\bSCANNING\s*=[^=]", js)) == 2
+       and "SCANNING = !!on;" in function_source(js, "setScanning") and "setScanning(true);" in init_src and scan_max and 20000 <= int(scan_max.group(1)) <= 120000,
+       "nút «Tải lại» của trang Theo dõi ép nạp lại lịch sử đang xem; cờ «đang quét» chỉ đổi qua setScanning (kể cả lúc khởi động) — có đồng hồ canh 20–120 giây",
+       re.findall(r"\bSCANNING\s*=[^=][^\n]{0,40}", js))
+
+    mock_src = open(os.path.join(app_dir, "web", "_mock.js"), encoding="utf-8").read()
+    api_used = set(re.findall(r'API\(\)\.([A-Za-z_0-9]+)\(', js))
+    api_fake = set(re.findall(r'(?:^|[\s,{])([A-Za-z_0-9]+)\s*:\s*(?:async\s*)?\(', mock_src))
+    ok(len(api_used) > 50 and not (api_used - api_fake) and {"history_live", "history_machine", "history_orders", "history_order", "sys_overview"} <= api_used,
+       "mọi lệnh API mà giao diện gọi đều có trong API giả của trang thử (trang mở đầu «Theo dõi» không gọi vào chỗ trống)", sorted(api_used - api_fake))
+
+    # hành vi: chạy hàm showView THẬT trên các phần tử dựng từ đúng đánh dấu của trang
+    loaders = ["loadOverview", "loadGroups", "loadGateway", "loadRunLog", "startStatusPoll", "stopStatusPoll", "startMonitor", "stopMonitor", "espScan",
+               "loadAI", "loadAlerts", "loadWallets", "backToList"]
+    harness = """
+const NAVS = %s, SUBS = %s, VIEWS = %s;
+const el = (extra) => { const e = Object.assign({ hidden: false, on: false, dataset: {} }, extra); e.classList = { toggle: (c, v) => { if (c === "active") e.on = !!v; } }; return e; };
+const navs = NAVS.map(n => { const item = el({}); const a = el({ dataset: { view: n.view, views: n.views.join(" ") }, label: n.label });
+  a.closest = () => item; a.querySelector = (sel) => ({ textContent: sel === "div" ? n.label : "SAI-PHAN-TU" }); a.item = item; return a; });
+const subs = SUBS.map(x => el({ dataset: { page: x.page, view: x.view }, label: x.label }));
+const views = VIEWS.map(v => el({ id: "view-" + v }));
+const bar = el({ hidden: true }), title = { textContent: "" };
+const $ = (sel) => sel === "#subnav" ? bar : sel === ".view.active" ? (views.find(v => v.on) || null) : null;
+const $$ = (sel) => sel === ".app-nav" ? navs : sel === ".app-sub" ? subs : sel === ".view" ? views : [];
+const document = { getElementById: (i) => i === "page-title" ? title : null };
+let GROUP_PAGE = "list", ESP_SCANNED = true; const called = [];
+%s
+%s
+const out = {};
+for (const v of VIEWS) { called.length = 0; showView(v);
+  out[v] = { menu: navs.filter(a => a.item.on).map(a => a.label), shown: views.filter(x => x.on).map(x => x.id), bar: !bar.hidden,
+             tabs: subs.filter(x => !x.hidden).map(x => x.label), tabOn: subs.filter(x => x.on && !x.hidden).map(x => x.dataset.view), title: title.textContent, called: called.slice() }; }
+process.stdout.write(JSON.stringify(out));
+""" % (json.dumps(navs, ensure_ascii=False), json.dumps(subs, ensure_ascii=False), json.dumps(views),
+       "\n".join("const %s = (...a) => { called.push(%s); return Promise.resolve(); };" % (n, json.dumps(n)) for n in loaders), function_source(js, "showView"))
+    node = shutil.which("node")
+    if node:
+        r = subprocess.run([node, "-e", harness], capture_output=True, text=True, timeout=30)
+        got = json.loads(r.stdout) if r.returncode == 0 and r.stdout else {}
+        bad = []
+        for n in navs:
+            mine = [x for x in subs if x["page"] == n["view"]]
+            for v in n["views"]:
+                g = got.get(v) or {}
+                want = {"menu": [n["label"]], "shown": ["view-" + v], "bar": len(mine) > 1, "tabs": [x["label"] for x in mine] if len(mine) > 1 else [],
+                        "tabOn": [v] if len(mine) > 1 else [], "title": n["label"]}
+                if any(g.get(k) != w for k, w in want.items()):
+                    bad.append((v, {k: g.get(k) for k in want}, want))
+        ok(len(got) == len(views) and bad == [], "showView(mọi trang): đúng MỘT trang hiện, mục menu chứa nó được tô, tiêu đề = tên mục, thanh thẻ chỉ hiện ở mục nhiều trang với đúng thẻ đang chọn",
+           (r.stderr[-300:] if r.returncode else bad[:2]))
+        ok(got.get("monitor", {}).get("called", [None])[-1:] != [None] and "startMonitor" in got["monitor"]["called"] and "stopMonitor" in got["devices"]["called"]
+           and "loadOverview" in got["overview"]["called"] and "loadAlerts" in got["alerts"]["called"] and "loadAI" in got["ai"]["called"] and "loadWallets" in got["wallets"]["called"],
+           "mở trang nào thì nạp dữ liệu của trang đó (kể cả khi vào qua thẻ con); rời «Theo dõi» thì dừng theo dõi", {k: v.get("called") for k, v in got.items()})
+        # huy hiệu «thiếu N», trang «Theo dõi» lúc chưa có máy, nạp danh sách máy một lần, «Nạp lại» — chạy các hàm THẬT
+        stubs = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "pollMonitor", "espScan", "renderOverview", "loadAI"]
+        real = [function_source(js, f) for f in ("sysBadge", "renderMonLive", "startMonitor", "refreshMonitor", "refreshCurrentView")]
+        real += ["async " + function_source(js, f) for f in ("loadOverview", "loadDevices")]
+        h2 = """
+const els = {};
+const $ = (sel) => (els[sel] = els[sel] || { hidden: true, textContent: "", innerHTML: "", value: "", dataset: {} });
+const $$ = () => [];
+const esc = (s) => String(s);
+let DEVICES = [], DEVICES_READY = false, DEVICES_LOADING = false, DEVICES_ERROR = "", IOS = [], IOS_LOADING = false, GROUP = null, RUN_STATUS = {}, SCANNING = false, PROBING = false;
+const MON = { timer: 1, live: {}, now: 0, machine: "", sig: "" };
+const calls = [], n = (name) => calls.filter(c => c === name).length;
+let failList = false, OVR = null;
+const monLiveLine = () => null, monName = (x) => x;
+const API = () => ({ list_devices: async () => { calls.push("list_devices"); await null; if (failList) throw new Error("mat ket noi"); return []; },
+                     ios_list: async () => [], sys_overview: async () => { calls.push("sys_overview"); return OVR; } });
+const tick = () => new Promise(r => setTimeout(r, 5));
+%s
+%s
+(async () => {
+  const out = {}, badge = () => [els["#nav-sys-missing"].hidden, els["#nav-sys-missing"].textContent, els["#nav-sys-tab"].hidden, els["#nav-sys-tab"].textContent];
+  // 1) huy hiệu «thiếu N»
+  sysBadge({ ok: true, system: { python_ok: true }, packages: [{ ok: true }, { ok: false }, { ok: false }, { ok: false, optional: true }] }); out.miss2 = badge();
+  sysBadge({ ok: true, system: { python_ok: false }, packages: [{ ok: true }] }); out.oldPython = badge();
+  sysBadge({ ok: true, system: { python_ok: true }, packages: [{ ok: true }, { ok: false, optional: true }], tools: [{ ok: false }] }); out.allOk = badge();
+  OVR = { ok: true, system: { python_ok: true }, packages: [{ ok: false }] }; await loadOverview(); out.viaLoad = [badge()[1], badge()[3], n("renderOverview")];
+  // 2) trang «Theo dõi» khi chưa có máy nào để hiện
+  renderMonLive(); out.beforeLoad = els["#mon-live"].innerHTML;
+  DEVICES_READY = true; SCANNING = true; renderMonLive(); out.scanning = els["#mon-live"].innerHTML;
+  SCANNING = false; renderMonLive(); out.none = els["#mon-live"].innerHTML;
+  els["#mon-live"].innerHTML = "GIU-NGUYEN"; renderMonLive(); out.noRedraw = els["#mon-live"].innerHTML;      // trạng thái không đổi → không vẽ lại
+  DEVICES = [{ name: "A", board_online: true }]; renderMonLive(); out.rows = [els["#mon-live"].innerHTML.includes("mon-live-row"), els["#mon-live"].dataset.empty];
+  DEVICES = []; renderMonLive(); out.emptyAgain = els["#mon-live"].innerHTML;                                  // có máy rồi lại hết máy → phải vẽ lại dòng «Chưa có máy nào»
+  DEVICES_ERROR = "mat ket noi"; renderMonLive(); out.failed = els["#mon-live"].innerHTML;
+  DEVICES_ERROR = ""; DEVICES_READY = false;
+  // 3) lúc khởi động: init gọi loadDevices() rồi mở «Theo dõi» (startMonitor) — danh sách máy chỉ được nạp MỘT lần
+  const p = loadDevices(); startMonitor(); await p; await tick();
+  out.boot = [n("list_devices"), DEVICES_READY, DEVICES_LOADING];
+  startMonitor(); await tick(); out.reopen = n("list_devices");
+  DEVICES_READY = false; startMonitor(); await tick(); out.cold = [n("list_devices"), DEVICES_READY];
+  failList = true; await loadDevices(); out.err = [DEVICES_ERROR, DEVICES_READY, DEVICES_LOADING];
+  failList = false; await loadDevices(); out.errCleared = DEVICES_ERROR;
+  // 4) đang ở «Theo dõi»: tự đọc lại = quét board như trước giờ (quét xong mới nạp lại danh sách máy), không đụng lịch sử đang xem;
+  //    bấm «Nạp lại» = quét + nạp lại lịch sử; đang quét dở thì không quét chồng
+  els[".view.active"] = { id: "view-monitor" };
+  calls.length = 0; MON.sig = "x"; refreshCurrentView(false); await tick(); out.auto = [n("espScan"), n("list_devices"), n("pollMonitor"), MON.sig];
+  calls.length = 0; MON.sig = "x"; refreshCurrentView(true); await tick(); out.manual = [n("espScan"), n("pollMonitor"), MON.sig];
+  calls.length = 0; SCANNING = true; refreshCurrentView(false); await tick(); out.autoWhileScan = calls.length;
+  calls.length = 0; MON.sig = "x"; refreshCurrentView(true); await tick(); out.manualWhileScan = [n("espScan"), n("pollMonitor"), MON.sig];
+  calls.length = 0; els[".view.active"] = { id: "view-wallets" }; refreshCurrentView(false); await tick(); out.otherPageWhileScan = calls.length;
+  els[".view.active"] = { id: "view-monitor" }; SCANNING = false;
+  // rào chung của «đọc lại»: đang dò máy thì thôi hẳn; đang mở hộp thoại thì chỉ lượt TỰ đọc lại bị bỏ
+  calls.length = 0; PROBING = true; refreshCurrentView(true); refreshCurrentView(false); await tick(); out.probing = calls.length; PROBING = false;
+  calls.length = 0; els["#modal"] = { hidden: false }; refreshCurrentView(false); await tick(); out.modalAuto = calls.length;
+  refreshCurrentView(true); await tick(); out.modalManual = n("espScan"); els["#modal"] = { hidden: true };
+  process.stdout.write(JSON.stringify(out));
+})();
+""" % ("\n".join("const %s = (...a) => { calls.push(%s); };" % (f, json.dumps(f)) for f in stubs), "\n".join(real))
+        r2 = subprocess.run([node, "-e", h2], capture_output=True, text=True, timeout=30)
+        g2 = json.loads(r2.stdout) if r2.returncode == 0 and r2.stdout else {}
+        why = g2 or r2.stderr[-400:]
+        ok(g2.get("miss2") == [False, "thiếu 2", False, "thiếu 2"] and g2.get("oldPython") == [False, "thiếu 1", False, "thiếu 1"] and g2.get("allOk") == [True, "", True, ""],
+           "huy hiệu «thiếu N» ở mục Cài đặt + thẻ Hệ thống: đếm thư viện BẮT BUỘC còn thiếu (và Python quá cũ); gói tuỳ chọn + công cụ thiếu không tính; đủ cả thì ẩn", why)
+        ok(g2.get("viaLoad") == ["thiếu 1", "thiếu 1", 1] and "async function loadOverview(" in js and "async function loadDevices(" in js,
+           "kiểm hệ thống (loadOverview) xong là huy hiệu được cập nhật — không cần mở trang Hệ thống", why)
+        ok(all("Đang tìm máy" in (g2.get(k) or "") and "Chưa có máy nào" not in (g2.get(k) or "") for k in ("beforeLoad", "scanning"))
+           and "Chưa có máy nào" in (g2.get("none") or "") and "Không tải được" in (g2.get("failed") or "") and "mat ket noi" in (g2.get("failed") or "")
+           and "Chưa có máy nào" not in (g2.get("failed") or ""),
+           "trang «Theo dõi»: chưa nạp xong danh sách máy / còn đang quét board thì «Đang tìm máy…»; xong cả hai mà không có máy mới nói «Chưa có máy nào»; nạp lỗi thì nói lỗi", why)
+        ok(g2.get("boot") == [1, True, False] and g2.get("reopen") == 1 and g2.get("cold") == [2, True]
+           and g2.get("err") == ["Error: mat ket noi", True, False] and g2.get("errCleared") == "",
+           "danh sách máy: lúc khởi động chỉ nạp MỘT lần (mở «Theo dõi» không nạp chồng), mở lại trang không nạp lại, chưa ai nạp thì trang tự nạp; nạp lỗi thì ghi lại lỗi", why)
+        ok(g2.get("noRedraw") == "GIU-NGUYEN" and g2.get("rows") == [True, ""] and "Chưa có máy nào" in (g2.get("emptyAgain") or "") and "mon-live-row" not in (g2.get("emptyAgain") or "x"),
+           "trang «Theo dõi»: dòng trạng thái chỉ vẽ lại khi trạng thái đổi (vòng quay không giật 2 giây một lần); có máy rồi lại hết máy thì không để lại dòng máy cũ", why)
+        ok(g2.get("auto") == [1, 0, 0, "x"] and g2.get("manual") == [1, 1, None] and g2.get("autoWhileScan") == 0 and g2.get("manualWhileScan") == [0, 1, None],
+           "đang ở «Theo dõi»: tự đọc lại vẫn quét board như trước (không đụng lịch sử đang xem); bấm «Nạp lại» = quét board + nạp lại lịch sử; đang quét dở thì không quét chồng", why)
+        ok(g2.get("probing") == 0 and g2.get("modalAuto") == 0 and g2.get("modalManual") == 1 and g2.get("otherPageWhileScan") == 0,
+           "đọc lại: đang dò máy thì bỏ qua hẳn; đang mở hộp thoại thì chỉ lượt TỰ đọc lại bị bỏ (bấm tay vẫn chạy); đang quét board thì lượt tự đọc lại ở trang nào cũng bị bỏ", why)
+
+        # cờ «đang quét board» từ đầu đến cuối — espScan / __scanDone / setScanning / loadDevices / pollMonitor THẬT, đồng hồ canh rút ngắn còn 120 ms
+        stubs4 = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "renderESP", "updateEspSummary", "busy", "loadOverview", "loadAI",
+                  "loadMonMachine", "loadMonOrders"]
+        real4 = [function_source(js, f) for f in ("setScanning", "renderMonLive", "refreshMonitor", "refreshCurrentView")]
+        real4 += ["async " + function_source(js, f) for f in ("espScan", "loadDevices", "pollMonitor")]
+        real4.append(re.search(r"window\.__scanDone = function \(\) \{.*?\n\};", js, re.S).group(0))
+        h4 = """
+const els = {};
+const $ = (sel) => (els[sel] = els[sel] || { hidden: true, textContent: "", innerHTML: "", value: "", dataset: {} });
+const $$ = () => [];
+const esc = (s) => String(s);
+const window = {};
+let DEVICES = [], DEVICES_READY = false, DEVICES_LOADING = false, DEVICES_ERROR = "", IOS = [], IOS_LOADING = false, GROUP = null, RUN_STATUS = {}, PROBING = false;
+let ESP = [], ESP_SCANNED = false, SCANNING = false, SCAN_WATCH = null; const SCAN_MAX_MS = 120;
+const MON = { timer: 1, live: {}, now: 0, machine: "", sig: "", tab: "machine" };
+const calls = [], n = (name) => calls.filter(c => c === name).length;
+let failScan = false, failLive = false, failList = false;
+const API = () => ({
+  esp_scan: async () => { calls.push("esp_scan"); if (failScan) throw new Error("hong cong"); return []; },
+  list_devices: async () => { calls.push("list_devices"); if (failList) throw new Error("mat ket noi"); return []; },
+  ios_list: async () => [],
+  history_live: async () => { if (failLive) throw new Error("mat ket noi"); return { ok: true, now: 1, live: {} }; },
+  run_status: async () => ({}),
+});
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const text = () => els["#mon-live"].innerHTML.replace(/<[^>]+>/g, "").replace("&nbsp;", "").trim();
+const monLiveLine = () => null, monName = (x) => x;
+%s
+%s
+(async () => {
+  const out = {};
+  els[".view.active"] = { id: "view-monitor" };
+  // A) lượt quét bình thường: đang quét → «Đang tìm máy…»; backend báo xong → cờ hạ, danh sách máy được nạp lại, trang nói «Chưa có máy nào»
+  await loadDevices(); calls.length = 0;
+  const p = espScan(); out.flagDuring = SCANNING; await p; await pollMonitor(); out.during = text();
+  window.__scanDone(); await sleep(5); await pollMonitor();
+  out.afterDone = [SCANNING, SCAN_WATCH === null, n("list_devices"), text()];
+  // B) MẤT tín hiệu «quét xong»: lúc đó bấm «Nạp lại» không quét chồng; quá hạn thì cờ tự hạ + danh sách máy được nạp lại → bấm «Nạp lại» lại quét được
+  calls.length = 0; await espScan(); refreshCurrentView(true); refreshCurrentView(false); await sleep(5);
+  out.lost = [SCANNING, n("esp_scan"), n("list_devices")];
+  await sleep(SCAN_MAX_MS + 40); await pollMonitor();
+  out.recovered = [SCANNING, n("esp_scan"), n("list_devices"), text()];
+  refreshCurrentView(true); await sleep(5); out.rescan = [n("esp_scan"), SCANNING];
+  window.__scanDone(); await sleep(5);
+  // C) lệnh quét báo lỗi → cờ hạ ngay, không còn đồng hồ canh treo
+  failScan = true; await espScan(); out.scanErr = [SCANNING, SCAN_WATCH === null]; failScan = false;
+  // D) backend báo xong đúng hạn thì đồng hồ canh không «báo xong» thêm lần nữa
+  calls.length = 0; await espScan(); window.__scanDone(); await sleep(SCAN_MAX_MS + 40); out.noDouble = n("list_devices");
+  // F) quét xong rồi quét lượt MỚI: hẹn giờ canh của lượt cũ phải bị HUỶ — tới hạn cũ không được «báo xong» giữa lượt mới
+  await espScan(); window.__scanDone(); await sleep(SCAN_MAX_MS * 0.6); calls.length = 0; await espScan(); await sleep(SCAN_MAX_MS * 0.6);
+  out.staleWatch = [SCANNING, n("list_devices")]; window.__scanDone(); await sleep(5);
+  // E) mọi lệnh hỏi đều lỗi (máy chủ dừng / phiên web hết hạn): trang vẫn vẽ — nói lỗi, không đứng ở «Đang tải…»
+  failLive = true; failList = true; els["#mon-live"].innerHTML = "Đang tải…"; els["#mon-live"].dataset.empty = "";
+  await loadDevices(); await pollMonitor(); out.allFail = text();
+  process.stdout.write(JSON.stringify(out)); process.exit(0);
+})();
+""" % ("\n".join("const %s = (...a) => { calls.push(%s); };" % (f, json.dumps(f)) for f in stubs4), "\n".join(real4))
+        r4 = subprocess.run([node, "-e", h4], capture_output=True, text=True, timeout=30)
+        g4 = json.loads(r4.stdout) if r4.returncode == 0 and r4.stdout else {}
+        why4 = g4 or r4.stderr[-400:]
+        ok(g4.get("flagDuring") is True and g4.get("during") == "Đang tìm máy…" and g4.get("afterDone") == [False, True, 1, "Chưa có máy nào."],
+           "quét board thật từ đầu đến cuối: đang quét thì «Đang tìm máy…»; backend báo xong (__scanDone) → cờ hạ, danh sách máy được nạp lại, trang nói «Chưa có máy nào»", why4)
+        ok(g4.get("lost") == [True, 1, 0] and g4.get("recovered") == [False, 1, 1, "Chưa có máy nào."] and g4.get("rescan") == [2, True],
+           "MẤT tín hiệu «quét xong»: không quét chồng lúc cờ còn bật; quá hạn thì cờ tự hạ + nạp lại danh sách máy (trang không đứng mãi ở «Đang tìm máy…»), bấm «Nạp lại» lại quét được", why4)
+        ok(g4.get("scanErr") == [False, True] and g4.get("noDouble") == 1 and g4.get("staleWatch") == [True, 0],
+           "lệnh quét báo lỗi → cờ hạ ngay, không còn đồng hồ canh; backend báo xong đúng hạn thì đồng hồ canh không báo thêm lần nữa — kể cả giữa lượt quét kế tiếp", why4)
+        ok("Không tải được danh sách máy" in (g4.get("allFail") or "") and "mat ket noi" in (g4.get("allFail") or ""),
+           "mọi lệnh hỏi đều lỗi (máy chủ dừng / phiên web hết hạn): trang «Theo dõi» vẫn vẽ và nói lỗi — không đứng ở «Đang tải…»", why4)
+
+        # API giả của trang thử: cùng DẠNG với bản thật — dựng dữ liệu thật bằng app/history.py rồi so từng khoá
+        mock_path = os.path.join(app_dir, "web", "_mock.js")
+        h3 = """
+globalThis.window = { dispatchEvent() {}, addEventListener() {} };
+require(%s);
+const api = window.pywebview.api;
+(async () => {
+  const out = { ov: await api.sys_overview(), liveIdle: await api.history_live(), runIdle: await api.run_status() };
+  await api.group_run("g2", null, "don"); await api.machine_run("g1", "iPhoneFarm-01", "k1", 0);
+  out.liveBusy = await api.history_live(); out.runBusy = await api.run_status();
+  out.machine = await api.history_machine("iPhoneFarm-01", 300, null); out.orders = await api.history_orders(200); out.order = await api.history_order("7");
+  await api.stop_all(true); out.liveStopped = await api.history_live(); out.runStopped = await api.run_status();
+  process.stdout.write(JSON.stringify(out)); process.exit(0);
+})();
+""" % json.dumps(mock_path)
+        r3 = subprocess.run([node, "-e", h3], capture_output=True, text=True, timeout=30)
+        m = json.loads(r3.stdout) if r3.returncode == 0 and r3.stdout else {}
+        import tempfile
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        import history, sysinfo
+        with tempfile.TemporaryDirectory() as td:
+            H = history.History(td)
+            tr = H.tracker("M")
+            tr.run_begin("nhận đơn", "G", "S", "api")
+            tr.order_begin({"id": 7, "ref": "R", "items": [{"code": "c", "name": "n", "qty": 1}]})
+            tr.phase("Đăng nhập", 2)
+            tr.step_begin("a", "tap_text"); tr.step_end(True)
+            tr.step_begin("b", "tap_text"); real_busy = H.live()["M"]; tr.step_end(False, "lỗi")
+            tr.order_end("done", "")
+            tr.run_end("xong")
+            lone = H.tracker("N"); lone.step_begin("c", "tap"); lone.step_end(True); real_idle = H.live()["N"]
+            real_ev = {}
+            for e in H.machine("M") + H.machine("N"):
+                real_ev.setdefault(e["ev"], set()).update(e)
+            real_row, real_order = set(H.orders()[0]), H.order(7)
+        real_oev = {}
+        for e in real_order["events"]:
+            real_oev.setdefault(e["ev"], set()).update(e)
+        exact = ("run_end", "order_begin", "order_end")          # dòng có dạng cố định: API giả phải mang ĐÚNG bộ khoá
+        bad = []
+        for where, evs, realk in (("máy", (m.get("machine") or {}).get("events") or [], real_ev), ("đơn", (m.get("order") or {}).get("events") or [], real_oev)):
+            for e in evs:
+                want = realk.get(e.get("ev"), set())
+                if not set(e) <= want or (e.get("ev") in exact and set(e) != want):
+                    bad.append((where, e.get("ev"), sorted(set(e) ^ want)))
+        mock_rows = ((m.get("orders") or {}).get("orders") or []) + ((m.get("order") or {}).get("runs") or [])
+        ok(m and not bad and len((m.get("machine") or {}).get("events") or []) >= 4 and {e["ev"] for e in m["order"]["events"]} >= {"order_begin", "step", "order_end"}
+           and len(mock_rows) == 2 and all(set(r) == real_row for r in mock_rows) and set(m["order"]) == set(real_order) | {"ok"},
+           "API giả: lịch sử theo máy / theo đơn mang đúng các khoá mà history.py ghi ra (không bịa khoá — vd «dur» ở dòng đơn, «ok» ở run_end)",
+           bad or (r3.stderr[-300:] if not m else [sorted(set(r) ^ real_row) for r in mock_rows]))
+        real_live = set(real_busy) | set(real_idle)
+        live_bad = []
+        for when in ("liveIdle", "liveBusy", "liveStopped"):
+            run = m.get(when.replace("live", "run")) or {}
+            for name, v in ((m.get(when) or {}).get("live") or {}).items():
+                if not set(v) <= real_live or ("step" in v and set(v["step"]) != set(real_busy["step"])) or ("order" in v and set(v["order"]) != set(real_busy["order"])) \
+                        or ("last" in v and set(v["last"]) != set(real_idle["last"])) or ("step" in v) != bool((run.get(name) or {}).get("running")):
+                    live_bad.append((when, name, sorted(v)))
+        gui_src = open(os.path.join(app_dir, "gui.py"), encoding="utf-8").read()
+        wrap = {f: set(re.findall(r'"(\w+)":', re.search(r'def %s\(self.*?return (\{[^\n]*\})' % f, gui_src, re.S).group(1))) for f in ("history_live", "history_machine", "history_orders")}
+        ok(m and not live_bad and len(m["liveBusy"]["live"]) >= 2 and sum(1 for v in (m.get("runBusy") or {}).values() if v.get("running")) >= 2
+           and not any(v.get("running") for v in (m.get("runStopped") or {}).values()) and {"step", "order"} <= set().union(*[set(v) for v in m["liveBusy"]["live"].values()])
+           and any("last" in v for v in m["liveIdle"]["live"].values())
+           and set(m["liveBusy"]) == wrap["history_live"] and set(m["machine"]) == wrap["history_machine"] and set(m["orders"]) == wrap["history_orders"],
+           "API giả: «đang làm» cùng dạng với history.live() và khớp run_status (máy đang chạy mới có bước đang chạy); vỏ kết quả khớp gui.Api.history_*",
+           live_bad or (r3.stderr[-300:] if not m else wrap))
+        real_pk = sysinfo.check_packages()
+        mock_pk = (m.get("ov") or {}).get("packages") or []
+        ok(all(isinstance(p.get("optional"), bool) for p in real_pk) and {p["name"] for p in real_pk if p["optional"]} == set(sysinfo.OPTIONAL_PACKAGES) == {"pytesseract"}
+           and mock_pk and all(set(p) <= set(real_pk[0]) for p in mock_pk) and {p["name"] for p in mock_pk if p.get("optional")} == set(sysinfo.OPTIONAL_PACKAGES),
+           "kiểm hệ thống: mỗi thư viện có cờ «optional» (chỉ pytesseract là tuỳ chọn — mọi gói khác thiếu là tính vào huy hiệu); API giả đánh dấu giống bản thật",
+           [(p["name"], p.get("optional")) for p in real_pk])
+    else:
+        print("  (máy không có node: bỏ qua các phép thử chạy mã giao diện thật — showView, huy hiệu «thiếu N», trang Theo dõi, API giả)")
+
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
 

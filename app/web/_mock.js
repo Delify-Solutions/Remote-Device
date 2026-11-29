@@ -95,7 +95,7 @@
       { name: "opencv-python", desc: "Nhận diện nút/con trỏ trên ảnh", ok: true, version: "4.10.0" },
       { name: "numpy", desc: "Xử lý ảnh", ok: true, version: "2.0.2" },
       { name: "pillow", desc: "Đọc/ghi ảnh", ok: true, version: "11.3.0" },
-      { name: "pytesseract", desc: "OCR đọc chữ trên màn", ok: false, version: null },
+      { name: "pytesseract", desc: "OCR dự phòng (cần cả tesseract) — tuỳ chọn", optional: true, ok: false, version: null },
       { name: "pywebview", desc: "Giao diện app desktop", ok: true, version: "6.2.1" },
       { name: "esptool", desc: "Nạp/xoá firmware ESP32", ok: true, version: "4.14.0" },
     ],
@@ -122,6 +122,9 @@
   });
   const TG = { token: "", chat: "", events: ["paused", "review", "failed", "link", "wallet"] };
   const AIS = { provider: "anthropic", enabled: true, p: { anthropic: { key: "", model: "", base_url: "" }, openai: { key: "", model: "", base_url: "" } } };
+  // một dòng tóm tắt đơn — đủ các khoá của dòng «order» trong app/history.py
+  const MOCK_ORDER = () => { const now = Date.now() / 1000; return { ev: "order", id: "7", ref: "DH-1001", machine: "iPhoneFarm-02", t: now - 900, end: now - 715, result: "done", msg: "",
+    items: [{ code: "coin_1050", name: "1050 eFootball Coins", qty: 1 }], steps: 2, failed: 0, resumed: false, run: "1764299000-1", group: "eFootball · nhận đơn", script: "Nhận đơn" }; };
   window.pywebview = { api: {
     sys_overview: () => P(OV),
     sys_install_pip: (n) => P({ ok: true, log: "Collecting pytesseract…\nSuccessfully installed pytesseract-0.3.13" }),
@@ -249,6 +252,31 @@
     gateway_sync: () => P({ configured: !!GWCFG.key, ok: GWCFG.key ? true : null, at: Date.now() / 1000, error: "", devices: 2, idle: 1, scripts: 1, sent: 1 }),
     gateway_pools: () => P(GWCFG.url && GWCFG.key ? { ok: true, pools: GWPOOLS } : { ok: false, error: "Chưa cấu hình", pools: [] }),
     gateway_pool: (code) => P(code === "efootball-ios" ? JSON.parse(JSON.stringify(GWPOOL)) : { ok: false, error: "Không có pool này." }),
+    // trang «Theo dõi»: máy nào đang ở bước nào + lịch sử theo máy / theo đơn. Từng dòng mang ĐÚNG các khoá mà app/history.py ghi ra
+    // (test_ui_steps mục 12 so khoá với bản thật). «Đang làm» đi theo run_status: máy nào đang chạy mới có bước đang chạy.
+    history_live: () => { const now = Date.now() / 1000, live = {};
+      Object.keys(RUN).forEach(n => { const r = RUN[n]; if (!r || !r.running) return;
+        live[n] = r.mode === "api"
+          ? { since: now - 200, kind: "nhận đơn", group: r.group_name, script: r.script_name, mode: "api", order: { id: "8", ref: r.job, since: now - 40, steps: 2 }, phase: "Đăng nhập",
+              step: { what: "Tap chữ «Đăng nhập»", type: "tap_text", i: 3, n: 17, phase: "Đăng nhập", since: now - 4 } }
+          : { since: now - 30, kind: "kịch bản", group: r.group_name, script: r.script_name, mode: r.mode, step: { what: "Chờ 2 giây", type: "wait", i: 2, n: 2, phase: null, since: now - 1 } }; });
+      // máy đang nghỉ nhưng vừa «Thử» một bước: còn hiện bước vừa xong thêm ít giây
+      if (!live["iPhoneFarm-01"]) live["iPhoneFarm-01"] = { since: null, last: { what: "Tap chữ «Shop»", ok: false, msg: "không thấy chữ «Shop» trên màn hình", t: now - 8, i: null, n: null, phase: null } };
+      return P({ ok: true, now, live }); },
+    history_machine: (name) => { const now = Date.now() / 1000; return P({ ok: true, name, events: name !== "iPhoneFarm-01" ? [] : [
+      { t: now - 60, ev: "run_begin", id: "1764300000-1", kind: "kịch bản", group: "iPhone 8 · 16.7", script: "Kịch bản 1", mode: "loop" },
+      { ev: "step", t: now - 50, dur: 6.2, what: "Mở app efootball", type: "open_app", ok: true, msg: "", i: 1, n: 2, run: "1764300000-1" },
+      { ev: "step", t: now - 40, dur: 15.1, what: "Chờ chữ «Shop»", type: "wait_text", ok: false, msg: "chờ 15 giây không thấy chữ «Shop»", i: 2, n: 2, run: "1764300000-1" },
+      { t: now - 24, ev: "run_end", run: "1764300000-1", status: "LỖI ở bước 2", dur: 36.0 },
+      { t: now - 9, ev: "run_begin", id: "1764300051-2", kind: "chạy thử một bước" },
+      { ev: "step", t: now - 9, dur: 1.1, what: "Tap chữ «Shop»", type: "tap_text", ok: false, msg: "không thấy chữ «Shop» trên màn hình", run: "1764300051-2" },
+      { t: now - 8, ev: "run_end", run: "1764300051-2", status: "", dur: 1.1 }] }); },
+    history_orders: () => P({ ok: true, orders: [MOCK_ORDER()] }),
+    history_order: (id) => { const o = MOCK_ORDER(), base = { run: o.run, order: o.id, machine: o.machine }; return P({ ok: true, id: String(id), runs: [o], events: [
+      { t: o.t, ev: "order_begin", ref: o.ref, items: o.items, resumed: false, ...base },
+      { ev: "step", t: o.t + 2, dur: 6.0, what: "Mở app efootball", type: "open_app", ok: true, msg: "", i: 1, n: 17, phase: "Đăng nhập", ...base },
+      { ev: "step", t: o.t + 9, dur: 4.2, what: "Tap chữ «Đăng nhập»", type: "tap_text", ok: true, msg: "", i: 2, n: 17, phase: "Đăng nhập", ...base },
+      { t: o.end, ev: "order_end", ref: o.ref, result: o.result, msg: o.msg, dur: 185.0, ...base }] }); },
   }};
   // báo giao diện API đã sẵn sàng
   setTimeout(() => window.dispatchEvent(new Event("pywebviewready")), 60);

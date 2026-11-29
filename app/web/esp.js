@@ -7,13 +7,13 @@
 async function espScan(btn) {
   if (PROBING) { if (btn) toast("Đang dò máy, thử lại sau khi xong", "warn"); return; }
   busy(btn, true);
-  SCANNING = true;
+  setScanning(true);
   $("#esp-summary").textContent = "Đang quét cổng USB…";
   renderDevices();                     // hiện "đang quét" ở bảng thiết bị
   try {
     ESP = await API().esp_scan() || []; // trả ngay các cổng (flashed=null) → hiện khung + spinner
     ESP_SCANNED = true;
-  } catch (e) { toast("Lỗi quét ESP: " + e, "bad"); ESP = []; SCANNING = false; }
+  } catch (e) { toast("Lỗi quét ESP: " + e, "bad"); ESP = []; setScanning(false); }
   renderESP();
   updateCounts();
   updateEspSummary();

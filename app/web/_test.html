@@ -54,60 +54,39 @@
       <div class="menu-inner-shadow"></div>
 
       <ul class="menu-inner py-1">
-        <li class="menu-header small"><span class="menu-header-text">Quản lý</span></li>
+        <!-- 5 mục. Mục gồm nhiều trang con (data-views) thì các trang con hiện thành thanh thẻ ở đầu trang (#subnav). -->
         <li class="menu-item active">
-          <a class="menu-link app-nav" data-view="overview" href="javascript:void(0)">
-            <i class="menu-icon icon-base ti tabler-layout-dashboard"></i>
-            <div>Tổng quan</div>
-          </a>
-        </li>
-        <li class="menu-item">
-          <a class="menu-link app-nav" data-view="devices" href="javascript:void(0)">
-            <i class="menu-icon icon-base ti tabler-device-mobile"></i>
-            <div>Thiết bị</div>
-            <span class="badge rounded-pill bg-primary ms-auto" id="nav-dev-count">0</span>
-          </a>
-        </li>
-        <li class="menu-item">
-          <a class="menu-link app-nav" data-view="esp" href="javascript:void(0)">
-            <i class="menu-icon icon-base ti tabler-cpu"></i>
-            <div>ESP32</div>
-            <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-esp-count">0</span>
-          </a>
-        </li>
-        <li class="menu-item">
-          <a class="menu-link app-nav" data-view="flows" href="javascript:void(0)">
-            <i class="menu-icon icon-base ti tabler-settings-automation"></i>
-            <div>Nhóm &amp; Kịch bản</div>
-            <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-flow-count">0</span>
-          </a>
-        </li>
-        <li class="menu-item">
-          <a class="menu-link app-nav" data-view="monitor" href="javascript:void(0)">
+          <a class="menu-link app-nav" data-view="monitor" data-views="monitor" href="javascript:void(0)">
             <i class="menu-icon icon-base ti tabler-activity"></i>
             <div>Theo dõi</div>
             <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-mon-count" hidden>0</span>
           </a>
         </li>
         <li class="menu-item">
-          <a class="menu-link app-nav" data-view="wallets" href="javascript:void(0)">
+          <a class="menu-link app-nav" data-view="devices" data-views="devices esp" href="javascript:void(0)">
+            <i class="menu-icon icon-base ti tabler-device-mobile"></i>
+            <div>Máy &amp; board</div>
+            <span class="badge rounded-pill bg-primary ms-auto" id="nav-dev-count">0</span>
+          </a>
+        </li>
+        <li class="menu-item">
+          <a class="menu-link app-nav" data-view="flows" data-views="flows" href="javascript:void(0)">
+            <i class="menu-icon icon-base ti tabler-settings-automation"></i>
+            <div>Nhóm &amp; Kịch bản</div>
+            <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-flow-count">0</span>
+          </a>
+        </li>
+        <li class="menu-item">
+          <a class="menu-link app-nav" data-view="wallets" data-views="wallets" href="javascript:void(0)">
             <i class="menu-icon icon-base ti tabler-wallet"></i>
             <div>Ví &amp; Apple</div>
           </a>
         </li>
-        <li class="menu-header small"><span class="menu-header-text">Tự động hoá</span></li>
         <li class="menu-item">
-          <a class="menu-link app-nav" data-view="alerts" href="javascript:void(0)">
-            <i class="menu-icon icon-base ti tabler-bell-cog"></i>
-            <div>Thông báo &amp; AI</div>
-            <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-alerts-state">—</span>
-          </a>
-        </li>
-        <li class="menu-item">
-          <a class="menu-link app-nav" data-view="ai" href="javascript:void(0)">
-            <i class="menu-icon icon-base ti tabler-robot"></i>
-            <div>Kết nối AI</div>
-            <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-ai-state">MCP</span>
+          <a class="menu-link app-nav" data-view="alerts" data-views="alerts ai overview" href="javascript:void(0)">
+            <i class="menu-icon icon-base ti tabler-settings"></i>
+            <div>Cài đặt</div>
+            <span class="badge rounded-pill bg-label-danger ms-auto" id="nav-sys-missing" title="Thư viện app cần mà máy này chưa có — xem Cài đặt → Hệ thống" hidden></span>
           </a>
         </li>
       </ul>
@@ -129,7 +108,7 @@
             <button class="btn btn-icon btn-sm btn-label-secondary" id="btn-menu" title="Ẩn / hiện menu bên trái" aria-label="Ẩn / hiện menu bên trái" aria-expanded="true">
               <i class="ti tabler-menu-2 icon-md"></i>
             </button>
-            <span class="fw-medium" id="page-title">Tổng quan</span>
+            <span class="fw-medium" id="page-title">Theo dõi</span>
           </div>
           <div class="d-flex align-items-center gap-2">
             <span class="d-flex align-items-center gap-2 me-1">
@@ -169,11 +148,20 @@
       <div class="content-wrapper">
         <div class="container-fluid flex-grow-1 container-p-y">
 
+          <!-- thẻ con của mục menu đang mở (chỉ hiện khi mục đó có từ 2 trang con); data-page = trang mặc định của mục -->
+          <div class="seg subnav mb-4" id="subnav" hidden>
+            <button type="button" class="seg-btn app-sub" data-page="devices" data-view="devices">Thiết bị</button>
+            <button type="button" class="seg-btn app-sub" data-page="devices" data-view="esp">Quản lý ESP32 <span class="seg-c" id="nav-esp-count">0</span></button>
+            <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="alerts">Thông báo &amp; AI <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-alerts-state">—</span></button>
+            <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="ai">Kết nối AI <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-ai-state">MCP</span></button>
+            <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="overview">Hệ thống <span class="badge rounded-pill bg-label-danger" id="nav-sys-tab" hidden></span></button>
+          </div>
+
           <!-- ---------- VIEW: OVERVIEW ---------- -->
-          <section class="view active" id="view-overview">
+          <section class="view" id="view-overview">
             <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
               <div>
-                <h4 class="mb-1">Tổng quan</h4>
+                <h4 class="mb-1">Hệ thống</h4>
                 <small class="text-muted">Hệ thống, thư viện &amp; công cụ cần cho app.</small>
               </div>
               <button class="btn btn-primary" id="btn-ov-refresh"><i class="ti tabler-refresh me-1"></i>Kiểm tra lại</button>
@@ -320,7 +308,7 @@
           </section>
 
           <!-- ---------- VIEW: THEO DÕI (máy nào đang chạy bước nào + lịch sử theo máy / theo đơn) ---------- -->
-          <section class="view" id="view-monitor">
+          <section class="view active" id="view-monitor">
             <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
               <div>
                 <h4 class="mb-1">Theo dõi</h4>

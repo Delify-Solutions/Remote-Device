@@ -6,10 +6,14 @@
    ========================================================= */
 async function loadDevices() {
   IOS_LOADING = true;
+  DEVICES_LOADING = true;
   renderIOS();                      // hiện spinner bảng iPhone
   try {
     DEVICES = await API().list_devices() || [];
-  } catch (e) { toast("Lỗi tải thiết bị: " + e, "bad"); DEVICES = []; }
+    DEVICES_ERROR = "";
+  } catch (e) { toast("Lỗi tải thiết bị: " + e, "bad"); DEVICES = []; DEVICES_ERROR = String(e); }
+  DEVICES_READY = true;
+  DEVICES_LOADING = false;
   renderDevices();
   renderDevicePicker();
   if (GROUP) { renderMembers(); renderGroupAddDev(); renderScriptMachines(); }   // (tên hiển thị của máy trong dải «Chạy» cũng lấy từ danh sách này)

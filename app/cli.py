@@ -159,7 +159,7 @@ def mcp_config(show_token: bool = False) -> str:
                   "     địa chỉ:  http://127.0.0.1:%d/mcp" % ep["port"],
                   "     tiêu đề:  Authorization: Bearer %s" % tk,
                   "     Claude Code:  claude mcp add --transport http iphone-farm-http http://127.0.0.1:%d/mcp --header \"Authorization: Bearer %s\"" % (ep["port"], tk),
-                  "" if show_token else "     (khoá: xem / copy ở mục «Kết nối AI» trong app, hoặc chạy  farm mcp-config --show-token)", ""]
+                  "" if show_token else "     (khoá: xem / copy ở «Cài đặt → Kết nối AI» trong app, hoặc chạy  farm mcp-config --show-token)", ""]
     else:
         lines += ["3) Nối thẳng qua HTTP: mở app iPhone Farm Manager rồi chạy lại lệnh này để xem địa chỉ + khoá.", ""]
     lines += ["Trạng thái: app %s." % ("ĐANG MỞ — lệnh của AI/CLI sẽ do app thực hiện" if live else "chưa mở — AI/CLI sẽ tự mở cổng của board"),
