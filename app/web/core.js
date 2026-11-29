@@ -39,13 +39,35 @@ let IOS_LOADING = false;               // đang tải danh sách iPhone qua USB
 /* =========================================================
    Toasts + modal prompt + log
    ========================================================= */
-function toast(msg, kind = "", ms = 3200) {
+// Thông báo nổi ở góc dưới. Cái nào cũng có nút × để đóng. LỖI ("bad") ở lại TOAST_BAD_MS (câu lỗi thường dài, phải đọc cho kịp — nhưng
+// không ở lại mãi: lỗi cũ nằm lì sau khi đã hết lỗi thì gây hiểu nhầm); loại khác tự tắt sau 3,2 giây. `ms` tự chọn; `ms = 0` = ở lại tới
+// khi đóng. Đang rê chuột vào thì chưa tắt (đang đọc / đang chép). Dòng ĐẦU của `msg` là câu chính; các dòng sau (vd nguyên văn lời của
+// công cụ) hiện nhỏ + nhạt hơn ở dưới. Cùng một câu đang hiện thì không chồng thêm cái nữa (chỉ tính lại giờ); nhiều hơn TOAST_MAX cái
+// thì đóng cái cũ nhất.
+const TOAST_MAX = 4, TOAST_BAD_MS = 30000;
+function toast(msg, kind = "", ms) {
   const icons = { ok: "✓", bad: "✕", warn: "!", "": "•" };
+  const box = $("#toasts"), text = String(msg == null ? "" : msg), key = kind + "|" + text;
+  const stay = ms === undefined ? (kind === "bad" ? TOAST_BAD_MS : 3200) : ms;
+  const [head, ...more] = text.split("\n");
+  const close = (t) => { clearTimeout(t._timer); t._timer = null; t.classList.add("out"); setTimeout(() => t.remove(), 260); };
+  const arm = (t) => { clearTimeout(t._timer); t._timer = stay > 0 ? setTimeout(() => close(t), stay) : null; };
+  const shown = () => [...box.children].filter(t => !t.classList.contains("out"));
+  const same = shown().find(t => t.dataset.key === key);
+  if (same) { arm(same); return same; }
   const t = document.createElement("div");
   t.className = "app-toast " + kind;
-  t.innerHTML = `<span class="ti">${icons[kind] || "•"}</span><span>${esc(msg)}</span>`;
-  $("#toasts").appendChild(t);
-  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 260); }, ms);
+  t.dataset.key = key;
+  t.setAttribute("role", kind === "bad" ? "alert" : "status");
+  t.innerHTML = `<span class="ti">${icons[kind] || "•"}</span><span class="toast-msg">${esc(head)}${more.length ? `<span class="toast-sub">${esc(more.join("\n"))}</span>` : ""}</span>`
+    + `<button type="button" class="toast-x" aria-label="Đóng thông báo" title="Đóng">×</button>`;
+  t.querySelector(".toast-x").onclick = () => close(t);
+  t.onmouseenter = () => { clearTimeout(t._timer); t._timer = null; };
+  t.onmouseleave = () => { if (!t.classList.contains("out")) arm(t); };
+  box.appendChild(t);
+  shown().slice(0, -TOAST_MAX).forEach(close);
+  arm(t);
+  return t;
 }
 
 // Modal prompt — fields: [{key,label,value,placeholder}]. Trả về object {key:value} hoặc null nếu huỷ.

@@ -81,23 +81,83 @@ def check(udid):
     }
 
 
+# ------------------------- LỜI BÁO -------------------------
+# pymobiledevice3 in lỗi dạng dòng nhật ký: «2026-11-29 10:31:59 ten-may.local pymobiledevice3.__main__[15499] ERROR <câu báo>», kèm một dòng
+# «Run again with -v for the full traceback…». Người vận hành chỉ cần <câu báo> — và với lỗi hay gặp thì cần biết PHẢI LÀM GÌ.
+_LOG_HEAD = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+.*?\S+\[\d+\]\s+(?:CRITICAL|ERROR|WARNING|INFO|DEBUG)\s+")
+_RERUN = re.compile(r"^Run again with -v\b", re.I)
+MAX_RAW = 600                                  # lời lạ của công cụ dài hơn thế này thì chỉ giữ phần cuối
+
+# (các đoạn chữ nhận ra lỗi — so theo chữ thường, lấy từ câu báo của pymobiledevice3; câu nói với người vận hành)
+_KNOWN = (
+    (("developer mode is disabled",),
+     "iPhone chưa bật Developer Mode. Bấm «Bật Dev» (trong hộp «Kiểm tra iPhone» là nút «Hiện mục») để hiện mục đó trong Cài đặt của iPhone, "
+     "tự bật trên máy, rồi làm lại."),
+    (("password protected", "unlock the device with its passcode"),
+     "iPhone đang khoá màn hình. Mở khoá máy (nhập mật mã) rồi làm lại."),
+    (("answer the trust dialog",),
+     "iPhone đang hỏi «Tin cậy máy tính này?». Bấm «Tin cậy» + nhập mật mã trên máy, rồi làm lại."),
+    (("refused to trust this computer",),
+     "Trên iPhone đã bấm «Không tin cậy». Rút cáp cắm lại, bấm «Ghép nối» rồi chọn «Tin cậy» trên máy."),
+    (("is not paired", "pairing record", "pairing with the device failed"),
+     "iPhone chưa tin cậy máy tính này. Bấm «Ghép nối», rồi bấm «Tin cậy» + nhập mật mã trên iPhone."),
+    (("device is not connected", "device not found"),
+     "Không thấy iPhone này qua cáp USB. Cắm lại cáp rồi bấm «Làm mới»."),
+    (("connect to usbmuxd",),
+     "Máy tính chưa nhận được iPhone qua USB (dịch vụ usbmuxd không chạy). Trên Windows: cài «Apple Devices» hoặc iTunes, rồi cắm lại cáp."),
+    (("could not find a developerdiskimage",),
+     "Không tìm được Developer Disk Image cho bản iOS của máy này (lần đầu cần có mạng để tải)."),
+    (("hết thời gian chờ",),
+     "iPhone không trả lời kịp (lần đầu tải Developer Disk Image thì có thể do mạng chậm). Mở khoá máy, kiểm tra cáp USB / mạng rồi làm lại."),
+)
+
+
+def plain(text):
+    """Lời của pymobiledevice3 bỏ phần đầu dòng nhật ký (ngày giờ, tên máy tính, tiến trình[pid], mức) và câu «Run again with -v…»."""
+    out = []
+    for line in str(text or "").splitlines():
+        line = _LOG_HEAD.sub("", line.strip()).strip()
+        if line and not _RERUN.search(line):
+            out.append(line)
+    return "\n".join(out)
+
+
+def explain(text):
+    """Câu báo lỗi cho NGƯỜI VẬN HÀNH. Lỗi hay gặp → câu tiếng Việt nói rõ phải làm gì, dòng dưới kèm CÂU ĐẦU trong lời của công cụ (để
+    tra — phần sau thường là gợi ý chạy lệnh mà app không dùng); lỗi lạ → nguyên văn đã bỏ phần rác, quá dài thì giữ phần CUỐI (vết lỗi
+    của Python kết thúc bằng câu báo). Không có gì để nói → chuỗi rỗng."""
+    said = plain(text)
+    low = said.lower()
+    for needles, vi in _KNOWN:
+        hit = next((n for n in needles if n in low), None)
+        if hit:
+            line = next(l for l in said.splitlines() if hit in l.lower())           # đúng dòng chứa câu báo đó
+            return vi + "\nCông cụ báo: " + re.split(r"(?<=[.!?])\s", line, 1)[0][:200]
+    return said if len(said) <= MAX_RAW else "…" + said[-MAX_RAW:]
+
+
+def _result(ok, out, err, done):
+    """Kết quả của một hành động: xong → lời của công cụ (hoặc câu `done` khi nó không nói gì); lỗi → câu báo đã làm rõ."""
+    text = (out + "\n" + err).strip()
+    return {"ok": bool(ok), "log": (plain(text) or done) if ok else (explain(text) or "Không rõ lỗi (công cụ không báo gì).")}
+
+
 # ------------------------- HÀNH ĐỘNG -------------------------
 def pair(udid):
     """Ghép nối (iPhone sẽ hiện hỏi 'Tin cậy máy tính này?' → bấm Tin cậy)."""
     rc, out, err = _run(["lockdown", "pair", "--udid", udid], timeout=40)
-    return {"ok": rc == 0, "log": (out + "\n" + err).strip() or "Đã gửi yêu cầu ghép nối."}
+    return _result(rc == 0, out, err, "Đã gửi yêu cầu ghép nối.")
 
 
 def reveal_dev_mode(udid):
     """Làm HIỆN mục Developer Mode trong Cài đặt → Quyền riêng tư & Bảo mật của iPhone. Bật thì người dùng tự bấm trên máy (máy khởi động
     lại rồi hỏi xác nhận + mật mã). App không bật từ xa: iOS từ chối khi máy có đặt mật mã."""
     rc, out, err = _run(["amfi", "reveal-developer-mode", "--udid", udid], timeout=20)
-    return {"ok": rc == 0, "log": (out + "\n" + err).strip() or "Đã hiện mục trong Cài đặt → Quyền riêng tư & Bảo mật (chưa thấy: tắt hẳn app Cài đặt rồi mở lại)."}
+    return _result(rc == 0, out, err, "Đã hiện mục trong Cài đặt → Quyền riêng tư & Bảo mật (chưa thấy: tắt hẳn app Cài đặt rồi mở lại).")
 
 
 def mount_ddi(udid):
     """Tải (nếu cần) & mount DeveloperDiskImage. Lần đầu cần mạng."""
     rc, out, err = _run(["mounter", "auto-mount", "--udid", udid], timeout=180)
-    log = (out + "\n" + err).strip()
-    ok = rc == 0 or "already mounted" in log.lower()
-    return {"ok": ok, "log": log or "Đã mount DDI."}
+    ok = rc == 0 or "already mounted" in (out + "\n" + err).lower()
+    return _result(ok, out, err, "Đã mount DDI.")

@@ -269,10 +269,10 @@
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---- toasts ---- */
-#toasts { position: fixed; right: 1.25rem; bottom: 1.25rem; display: flex; flex-direction: column;
+#toasts { position: fixed; right: 1.25rem; bottom: 1.25rem; display: flex; flex-direction: column; align-items: flex-end;
   gap: .55rem; z-index: 2000; }
 .app-toast {
-  display: flex; align-items: center; gap: .6rem; min-width: 240px; max-width: 380px;
+  display: flex; align-items: flex-start; gap: .6rem; min-width: 240px; max-width: min(380px, calc(100vw - 2.5rem));
   /* nền ĐẶC (không trong suốt), tương phản cao — mặc định theme sáng */
   background: #ffffff; color: #1e1e2d;
   border: 1px solid rgba(0, 0, 0, .10);
@@ -290,7 +290,15 @@
 .app-toast.ok   { border-left-color: var(--bs-success); }
 .app-toast.bad  { border-left-color: var(--bs-danger); }
 .app-toast.warn { border-left-color: var(--bs-warning); }
+.app-toast.bad  { max-width: min(460px, calc(100vw - 2.5rem)); }      /* câu lỗi dài hơn + có dòng «Công cụ báo» */
 .app-toast.out  { opacity: 0; transform: translateX(16px); transition: all .26s; }
+/* câu rất dài (vd công cụ in cả vết lỗi): khung không được cao quá màn hình — nút × phải luôn bấm được → phần chữ tự cuộn */
+.app-toast .toast-msg { flex: 1 1 auto; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.45; padding-top: .05rem;
+  max-height: min(11.6em, 34vh); overflow-y: auto; }
+.app-toast .toast-sub { display: block; margin-top: .35rem; font-size: .78rem; font-weight: 400; opacity: .72; white-space: pre-line; }
+.app-toast .toast-x { flex: 0 0 auto; width: 26px; height: 26px; margin: -.25rem -.4rem 0 0; border: 0; border-radius: 6px; background: transparent;
+  color: inherit; opacity: .6; font-size: 1.2rem; line-height: 1; cursor: pointer; }
+.app-toast .toast-x:hover, .app-toast .toast-x:focus-visible { opacity: 1; background: rgba(127, 127, 127, .2); }
 .app-toast .ti  { font-style: normal; font-weight: 800; width: 22px; height: 22px; flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
   background: var(--bs-secondary-bg); color: var(--bs-secondary-color); font-size: .8rem; }

@@ -899,8 +899,6 @@ const api = window.pywebview.api;
     ok(seen == [["amfi", "reveal-developer-mode", "--udid", "UDID-X"]] and r_ok["ok"] is True and "Cài đặt" in r_ok["log"]
        and r_bad == {"ok": False, "log": "thiết bị đang khoá"} and not hasattr(iosdev, "enable_dev_mode"),
        "backend: lệnh duy nhất gửi tới iPhone là «amfi reveal-developer-mode»; lỗi thì trả đúng lời của công cụ", (seen, r_ok, r_bad))
-    ok('function toast(msg, kind = "", ms = 3200)' in js and "setTimeout(() => t.remove(), 260); }, ms);" in js,
-       "thông báo nổi nhận thời gian hiện (câu hướng dẫn dài ở lại lâu hơn 3 giây)")
     node = shutil.which("node")
     if node:
         howto = re.search(r'const DEVMODE_HOWTO = "[^;]*;', js).group(0)
@@ -946,6 +944,97 @@ const busy = () => {}, openReadiness = () => {}, assignBoard = () => {}, recheck
            "hộp «Kiểm tra iPhone»: «Hiện mục» gọi đúng lệnh đó + hướng dẫn; hành động «bật» đời cũ không còn làm gì", why5)
     else:
         print("  (máy không có node: bỏ qua phép thử chạy mã thật của nút «Bật Dev»)")
+
+    print("== 14. Thông báo nổi: nút × để đóng, lỗi ở lại tới khi đóng; lỗi của công cụ iPhone nói rõ phải làm gì ==")
+    raw_err = ("2026-11-29 10:31:59 My-Mac.local pymobiledevice3.__main__[15499] ERROR Developer Mode is disabled. You can try to enable it using: "
+               "pymobiledevice3 amfi enable-developer-mode\n"
+               "2026-11-29 10:31:59 My-Mac.local pymobiledevice3.__main__[15499] INFO Run again with -v for the full traceback (include it when reporting an issue)")
+    said = iosdev.explain(raw_err)
+    ok(said.startswith("iPhone chưa bật Developer Mode.") and "«Bật Dev»" in said.split("\n")[0] and "«Hiện mục»" in said.split("\n")[0] and said.count("\n") == 1
+       and said.split("\n")[1] == "Công cụ báo: Developer Mode is disabled."
+       and not any(junk in said for junk in ("2026-11-29", "My-Mac", "[15499]", "ERROR", "Run again with -v", "enable-developer-mode")),
+       "lỗi «Developer Mode is disabled»: dòng đầu nói bằng tiếng Việt phải làm gì (gọi đúng tên nút ở cả hai chỗ), dòng dưới là câu đầu của công cụ — "
+       "không còn ngày giờ / tên máy / mã tiến trình / gợi ý chạy lệnh mà app không dùng", said)
+    cases = {"Device is password protected. Please unlock and retry.": "Mở khoá máy", "Waiting for the user to answer the Trust dialog on the device.": "«Tin cậy»",
+             "The user refused to trust this computer.": "Không tin cậy", "Device is not paired.": "«Ghép nối»", "Device is not connected.": "Cắm lại cáp",
+             "hết thời gian chờ": "không trả lời kịp"}
+    wrong = {k: iosdev.explain(k) for k, v in cases.items()
+             if v not in iosdev.explain(k).split("\n")[0] or ("Công cụ báo: " + k.split(". ")[0].rstrip(".")) not in iosdev.explain(k).split("\n")[1]}
+    trace = "Traceback (most recent call last):\n" + "\n".join("  File x.py, line %d, in f" % i for i in range(120)) + "\nValueError: câu báo nằm ở cuối"
+    long_said = iosdev.explain(trace)
+    ok(not wrong and iosdev.explain("lỗi lạ chưa ai gặp") == "lỗi lạ chưa ai gặp" and iosdev.explain("") == ""
+       and iosdev.plain("  2026-01-02 03:04:05 host name co dau cach app.mod[7] WARNING chỉ còn câu này  ") == "chỉ còn câu này"
+       and len(trace) > 2000 and len(long_said) == iosdev.MAX_RAW + 1 and long_said.startswith("…") and long_said.endswith("ValueError: câu báo nằm ở cuối"),
+       "các lỗi hay gặp khác (máy khoá, chưa tin cậy, từ chối tin cậy, chưa ghép nối, rút cáp, quá giờ) cũng được nói rõ; lỗi lạ giữ nguyên văn — quá dài thì giữ phần cuối (nơi có câu báo)",
+       wrong or long_said[:80])
+    real_run = iosdev._run
+    try:
+        iosdev._run = lambda args, timeout=30: (1, "", raw_err)
+        m_bad, p_bad = iosdev.mount_ddi("U"), iosdev.pair("U")
+        iosdev._run = lambda args, timeout=30: (1, "", "2026-11-29 10:31:59 My-Mac.local x.y[1] ERROR The image is already mounted.")
+        m_already = iosdev.mount_ddi("U")
+        iosdev._run = lambda args, timeout=30: (0, "", "")
+        m_ok, p_ok = iosdev.mount_ddi("U"), iosdev.pair("U")
+        iosdev._run = lambda args, timeout=30: (1, "", "")
+        p_silent = iosdev.pair("U")
+    finally:
+        iosdev._run = real_run
+    ok(m_bad == {"ok": False, "log": said} and p_bad == {"ok": False, "log": said} and m_already == {"ok": True, "log": "The image is already mounted."}
+       and m_ok == {"ok": True, "log": "Đã mount DDI."} and p_ok["ok"] is True and p_ok["log"] and p_silent["ok"] is False and p_silent["log"].startswith("Không rõ lỗi"),
+       "Mount / Ghép nối trả lời báo đã làm rõ; «đã mount sẵn» vẫn tính là xong; công cụ lỗi mà không nói gì thì báo «Không rõ lỗi»", (m_bad, m_already, p_silent))
+    css = open(os.path.join(app_dir, "web", "style.css"), encoding="utf-8").read()
+    ok(re.search(r"\.app-toast \.toast-msg \{[^}]*white-space: pre-line[^}]*max-height:[^;}]+;\s*overflow-y: auto", css) and re.search(r"\.app-toast \.toast-x \{[^}]*cursor: pointer", css)
+       and re.search(r"\.app-toast \{[^}]*align-items: flex-start", css) and re.search(r"\.app-toast \.toast-sub \{[^}]*display: block", css)
+       and re.search(r"#toasts \{[^}]*align-items: flex-end", css),
+       "kiểu dáng: câu báo giữ xuống dòng và tự cuộn khi quá dài (khung không cao quá màn hình, × luôn bấm được), biểu tượng + × nằm trên cùng, dòng phụ nằm riêng, canh theo mép phải")
+    if node:
+        h6 = """
+const timers = [];
+const fakeSet = (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; }, fakeClear = (t) => { if (t) t.on = false; };
+const run = (pred) => timers.filter(t => t.on && pred(t)).forEach(t => { t.on = false; t.fn(); });
+const mk = () => { const cls = new Set(); const e = { dataset: {}, attrs: {}, _html: "", parent: null,
+  classList: { add: (c) => cls.add(c), contains: (c) => cls.has(c) }, setAttribute: (k, v) => { e.attrs[k] = v; },
+  querySelector: (s) => s === ".toast-x" ? e.x : null, remove: () => { const i = box.children.indexOf(e); if (i >= 0) box.children.splice(i, 1); } };
+  Object.defineProperty(e, "className", { set: (v) => { cls.clear(); String(v).split(" ").filter(Boolean).forEach(c => cls.add(c)); }, get: () => [...cls].join(" ") });
+  Object.defineProperty(e, "innerHTML", { set: (v) => { e._html = v; e.x = /class="toast-x"/.test(v) ? { onclick: null } : null; }, get: () => e._html });
+  return e; };
+const box = { children: [], appendChild: (e) => { box.children.push(e); } };
+const toast = new Function("setTimeout", "clearTimeout", "$", "document", "esc", %s + "; return toast;")(
+  fakeSet, fakeClear, (s) => s === "#toasts" ? box : null, { createElement: mk }, (s) => String(s).replace(/</g, "&lt;"));
+const live = () => box.children.filter(e => !e.classList.contains("out")).map(e => e.dataset.key);
+const waits = () => timers.filter(t => t.on && t.ms !== 260).map(t => t.ms);
+const out = {};
+const a = toast("Đã lưu", "ok");
+out.ok = { html: a.innerHTML, role: a.attrs.role, waits: waits(), hasX: !!(a.x && a.x.onclick) };
+run(t => t.ms === 3200); out.okGone = [live().length, box.children.length]; run(t => t.ms === 260); out.okRemoved = box.children.length;
+const b = toast("Lỗi: dòng 1\\ndòng <2>", "bad");
+out.bad = { html: b.innerHTML, role: b.attrs.role, waits: waits(), cls: b.className };
+toast("Lỗi: dòng 1\\ndòng <2>", "bad"); out.dup = [live().length, waits()];
+b.onmouseenter(); out.hoverIn = waits(); b.onmouseleave(); out.hoverOut = waits();
+b.x.onclick(); out.closed = [live().length, b.classList.contains("out")]; run(t => t.ms === 260); out.closedRemoved = box.children.length;
+toast("hướng dẫn dài", "", 15000); out.custom = waits(); toast("ở lại", "warn", 0); out.sticky0 = waits();
+run(t => t.ms === 15000); run(t => t.ms === 260);
+for (let i = 1; i <= 6; i++) toast("lỗi " + i, "bad");
+out.cap = live();
+toast("ở lại", "warn", 0); out.dupOther = live().length;
+out.nul = [toast(null, "warn", 0).innerHTML.includes('<span class="toast-msg"></span>'), toast(undefined).innerHTML.includes("undefined")];
+process.stdout.write(JSON.stringify(out));
+""" % json.dumps(re.search(r"const TOAST_MAX = \d+, TOAST_BAD_MS = \d+;", js).group(0) + "\n" + function_source(js, "toast"))
+        r6 = subprocess.run([node, "-e", h6], capture_output=True, text=True, timeout=30)
+        g6 = json.loads(r6.stdout) if r6.returncode == 0 and r6.stdout else {}
+        why6 = g6 or r6.stderr[-400:]
+        t_ok, t_bad = g6.get("ok") or {}, g6.get("bad") or {}
+        ok('class="toast-x"' in (t_ok.get("html") or "") and "Đóng" in t_ok["html"] and '<span class="toast-msg">Đã lưu</span>' in t_ok["html"] and t_ok.get("hasX") and t_ok.get("role") == "status" and t_ok.get("waits") == [3200]
+           and g6.get("okGone") == [0, 1] and g6.get("okRemoved") == 0,
+           "thông báo thường: có nút × (nhãn «Đóng»), tự tắt sau 3,2 giây rồi được gỡ khỏi trang", why6)
+        ok(t_bad.get("waits") == [30000] and t_bad.get("role") == "alert" and "bad" in (t_bad.get("cls") or "") and '<span class="toast-msg">Lỗi: dòng 1<span class="toast-sub">dòng &lt;2></span></span>' in (t_bad.get("html") or "")
+           and g6.get("dup") == [1, [30000]] and g6.get("hoverIn") == [] and g6.get("hoverOut") == [30000] and g6.get("closed") == [0, True] and g6.get("closedRemoved") == 0,
+           "thông báo LỖI: ở lại 30 giây (rê chuột vào thì chưa tắt); dòng đầu là câu chính, dòng sau nằm riêng ở dưới; chữ lạ được thoát; cùng một câu không chồng thêm (chỉ tính lại giờ); bấm × là đóng", why6)
+        ok(g6.get("custom") == [15000] and g6.get("sticky0") == [15000] and g6.get("cap") == ["bad|lỗi 3", "bad|lỗi 4", "bad|lỗi 5", "bad|lỗi 6"] and g6.get("dupOther") == 4
+           and g6.get("nul") == [True, False],
+           "thời gian hiện tự chọn (15 giây cho hướng dẫn; 0 = ở lại tới khi đóng); nhiều hơn 4 cái thì cái cũ nhất bị đóng (thêm cái nữa vẫn chỉ 4)", why6)
+    else:
+        print("  (máy không có node: bỏ qua phép thử chạy hàm toast thật)")
 
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
