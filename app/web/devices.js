@@ -428,9 +428,10 @@ async function checkReady() {
   renderReady(r);
 }
 
+// ok: true = ✓ · false = ✕ (hỏng / thiếu) · null = «–» chưa kết luận được (vd iPhone chưa gán board nên chưa biết hỏi board nào)
 function readyRow(ok, title, desc, actionsHtml) {
   return `<div class="ready-item">
-    <div class="ready-ico ${ok ? "ok" : "bad"}">${ok ? "✓" : "✕"}</div>
+    <div class="ready-ico ${ok === true ? "ok" : ok === null ? "" : "bad"}">${ok === true ? "✓" : ok === null ? "–" : "✕"}</div>
     <div class="ready-info"><div class="ready-title">${esc(title)}</div><div class="ready-desc">${desc}</div></div>
     <div class="ready-act">${ok ? `<span class="pill ok">OK</span>` : actionsHtml}</div>
   </div>`;
@@ -442,12 +443,22 @@ function renderReady(r) {
   const shotBadge = r.ready
     ? `<span class="pill ok">✓ Chụp màn hình (USB): sẵn sàng</span>`
     : `<span class="pill warn">Chụp màn hình (USB): chưa sẵn sàng</span>`;
-  const bleBadge = ble === true ? `<span class="pill ok">✓ Điều khiển (Bluetooth): đã nối</span>`
+  // Trạng thái Bluetooth là của BOARD đã gán cho iPhone này. Chưa gán → app không biết hỏi board nào: nói đúng thế (kèm nút «Gán board»),
+  // KHÔNG báo «chưa nối» + bảo ghép lại — board có thể đã nối Bluetooth rồi (gặp thật: board «Bluetooth nối» mà hộp này báo ✕).
+  const noBoard = !READY_BOARD;
+  const free = DEVICES.filter(d => d.ble === true && !d.udid).map(d => d.name);   // board đang nối Bluetooth mà chưa gán iPhone nào
+  const bleBadge = noBoard ? `<span class="pill warn">Điều khiển (Bluetooth): chưa gán board</span>`
+                 : ble === true ? `<span class="pill ok">✓ Điều khiển (Bluetooth): đã nối</span>`
                  : ble === false ? `<span class="pill bad">✕ Điều khiển (Bluetooth): chưa nối</span>`
                  : `<span class="pill mut">Điều khiển (Bluetooth): ?</span>`;
-  const bleDesc = ble === true
-    ? "Board ESP32 đã nối Bluetooth với iPhone — bấm/gõ được."
-    : "Vào iPhone → Bluetooth → ghép lại board ESP32 (nếu vừa xoá/nạp thì “Quên thiết bị này” rồi ghép lại).";
+  const bleDesc = noBoard
+    ? "iPhone này chưa gán board nào nên app chưa biết board nào điều khiển nó (Bluetooth có thể đã nối). Bấm «Gán board» rồi chọn board đang "
+      + "nối Bluetooth với iPhone này" + (free.length === 1 ? ` — có vẻ là <b>${esc(free[0])}</b> (đang nối Bluetooth, chưa gán iPhone nào).`
+        : free.length ? ` (đang nối Bluetooth, chưa gán: ${free.map(esc).join(", ")}).` : ".")
+    : ble === true ? "Board ESP32 đã nối Bluetooth với iPhone — bấm/gõ được."
+    : ble === false ? "Vào iPhone → Bluetooth → ghép lại board ESP32 (nếu vừa xoá/nạp thì “Quên thiết bị này” rồi ghép lại)."
+    : `Chưa biết board ${esc(READY_BOARD)} có đang nối Bluetooth không — bấm «Dò lại» để hỏi board.`;
+  const bleOk = noBoard || (ble !== true && ble !== false) ? null : ble;
   body.innerHTML = `
     <div class="mb-3 d-flex flex-wrap gap-2">${shotBadge}${bleBadge}</div>
     <div class="ready-sec">Chụp màn hình — qua cáp USB</div>
@@ -458,8 +469,9 @@ function renderReady(r) {
     ${readyRow(r.ddi, "Developer Disk Image", "Mount để chụp màn (lần đầu cần mạng)",
       `<button class="btn btn-sm btn-primary" data-act="mount">Tải &amp; Mount</button>`)}
     <div class="ready-sec">Điều khiển chuột/phím — qua Bluetooth</div>
-    ${readyRow(ble === true, "Bluetooth (board ESP32 ↔ iPhone)", bleDesc,
-      `<button class="btn btn-sm btn-label-secondary" data-act="blerecheck">Dò lại</button>`)}`;
+    ${readyRow(bleOk, "Bluetooth (board ESP32 ↔ iPhone)", bleDesc, noBoard
+      ? `<button class="btn btn-sm btn-primary" data-act="assign">Gán board</button>`
+      : `<button class="btn btn-sm btn-label-secondary" data-act="blerecheck">Dò lại</button>`)}`;
   $$("[data-act]", body).forEach(b => b.onclick = () => readyAction(b.dataset.act, b));
 }
 
@@ -479,6 +491,12 @@ async function recheckBle(btn) {
 
 async function readyAction(act, btn) {
   if (act === "blerecheck") return recheckBle(btn);
+  if (act === "assign") {                              // gán board ngay trong hộp kiểm, rồi kiểm lại với board vừa gán
+    await assignBoard(READY_UDID, READY_NAME);
+    const dev = DEVICES.find(d => d.udid === READY_UDID);
+    READY_BOARD = dev ? dev.name : ""; READY_BLE = dev ? dev.ble : null;
+    return checkReady();
+  }
   const map = {
     pair:    { fn: "ios_pair",           confirm: null, note: "Nhìn iPhone và bấm “Tin cậy” + nhập passcode." },
     reveal:  { fn: "ios_reveal_devmode", confirm: null, note: DEVMODE_HOWTO + " Xong bấm “Kiểm tra lại”.", ms: 15000 },

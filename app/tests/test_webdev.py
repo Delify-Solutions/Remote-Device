@@ -456,12 +456,49 @@ def main():
                "chế độ web: «Đã kiểm tra xong», Dừng, Dừng nhóm, Dừng tất cả, XOÁ NHÓM — không cái nào gỡ được trạng thái giữ", (r_ack, r_stop, r_del))
             ok(gui.RUNNER.workers["M-API"]["stop"].is_set(), "…còn máy đang chạy thì vẫn dừng được")
 
+            # --- «Gỡ driver» không chạy khi có máy đang chạy (gỡ là mọi board mất cổng COM) ---
+            real_tu, real_busy = gui.sysinfo.tool_uninstall, gui._busy
+            tu_calls = []
+            try:
+                gui.sysinfo.tool_uninstall = lambda n: (tu_calls.append(n), {"ok": True, "log": "DA GO"})[1]
+                gui._busy = lambda name=None: "Đang có máy chạy (M-1) — dừng các máy đó trước."
+                r_un_busy = gui.Api().sys_uninstall_tool("esp-driver")
+                r_un_tess = gui.Api().sys_uninstall_tool("tesseract")
+                real_ti = gui.sysinfo.tool_install
+                gui.sysinfo.tool_install = lambda n: (tu_calls.append("cai:" + n), {"ok": True, "log": "DA CAI"})[1]
+                r_in_busy = gui.Api().sys_install_tool("esp-driver")
+                r_in_tess = gui.Api().sys_install_tool("tesseract")
+                gui.sysinfo.tool_install = real_ti
+                gui._busy = lambda name=None: None
+                r_un_free = gui.Api().sys_uninstall_tool("esp-driver")
+            finally:
+                gui.sysinfo.tool_uninstall, gui._busy = real_tu, real_busy
+            ok(r_un_busy["ok"] is False and r_un_busy.get("busy") is True and "Chưa gỡ: Đang có máy chạy (M-1)" in r_un_busy["log"]
+               and "MỌI board mất cổng COM" in r_un_busy["log"] and r_in_busy.get("busy") is True and "Chưa cài: Đang có máy chạy (M-1)" in r_in_busy["log"]
+               and r_in_tess == {"ok": True, "log": "DA CAI"}
+               and tu_calls == ["tesseract", "cai:tesseract", "esp-driver"] and r_un_tess == {"ok": True, "log": "DA GO"} and r_un_free == {"ok": True, "log": "DA GO"},
+               "«Gỡ driver» / «Cài driver» bị từ chối (báo «bận») khi đang có máy chạy / đang được điều khiển (không gọi tới phần gỡ / cài); rảnh thì "
+               "làm; mục khác (tesseract) không bị chặn", (r_un_busy, r_in_busy, tu_calls))
+
+            # --- đang cài / gỡ driver board → không chạy máy, không đụng cổng serial (cổng COM có thể mất giữa chừng) ---
+            real_cj = gui.sysinfo.current_job
+            try:
+                gui.sysinfo.current_job = lambda: {"kind": "uninstall", "name": "esp-driver", "label": "gỡ driver board ESP32"}
+                drv_run, drv_busy = gui.Api()._runnable({"scripts": [{"id": "k", "name": "K", "steps": [{"type": "home"}], "mode": "once"}]}), old_busy()          # khối này thay _busy bằng bản giả — gọi bản thật
+                gui.sysinfo.current_job = lambda: {"kind": "install", "name": "tesseract", "label": "cài tesseract"}
+                tess_run = gui.Api()._runnable({"scripts": [{"id": "k", "name": "K", "steps": [{"type": "home"}], "mode": "once"}]})
+            finally:
+                gui.sysinfo.current_job = real_cj
+            ok(drv_run and "Đang gỡ driver board ESP32" in drv_run and drv_busy == drv_run and tess_run is None,
+               "đang cài / gỡ driver board → chạy máy / thao tác cổng serial bị từ chối (nói rõ vì sao); cài mục khác (tesseract) không chặn chạy máy",
+               (drv_run, tess_run))
+
             # --- cổng chặn: khi có máy của khách, chỉ danh sách lệnh an toàn được gọi ---
             public = [n for n in dir(gui.Api) if not n.startswith("_") and callable(getattr(gui.Api, n))]
             blocked = [n for n in public if gui._web_gate(n)]
             must_block = {"set_udid", "delete_device", "esp_flash", "esp_erase", "esp_chip", "probe_match", "restart_app", "group_delete", "ios_pair",
                           "ios_reveal_devmode", "ios_mount", "ios_check", "board_restart", "board_disconnect_bt", "gateway_save", "ai_set_enabled", "ai_renew_token",
-                          "sys_install_pip", "sys_install_tool"}
+                          "sys_install_pip", "sys_install_tool", "sys_uninstall_tool"}
             ok(must_block <= set(blocked), "có máy của khách: đổi bảng gán / xoá máy / nạp-xoá board / dò máy / khởi động lại / xoá nhóm / đổi gateway-AI… đều bị khoá", sorted(must_block - set(blocked)))
             ok(set(public) - set(blocked) == set(gui.WEB_SAFE_WITH_CUSTOMERS) & set(public) and gui.WEB_SAFE_WITH_CUSTOMERS <= set(public),
                "mặc định là KHOÁ: mọi lệnh công khai ngoài danh sách an toàn đều bị từ chối (lệnh mới thêm sau này cũng vậy); danh sách an toàn không có tên lạ",

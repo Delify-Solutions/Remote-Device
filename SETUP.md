@@ -747,7 +747,24 @@ khi bỏ dấu; mô hình mặc định Trung + Anh đọc ra «Tiép tyc» — 
      `pnputil /add-driver … /install`, Windows hỏi quyền quản trị), không cần Windows Update. Dựng bộ cài riêng có kèm driver: đặt chúng vào
      `packaging/windows/drivers/` (không vào git) hoặc trỏ `IPF_DRIVERS_DIR` trước khi chạy `packaging/build.sh windows` — bộ cài sẽ có thêm
      ô «Cài driver cho board ESP32».
+   - **Nút «Gỡ»** (từ 2026-11-29): «Gỡ driver» (Windows, khi board chạy bằng gói driver CÀI THÊM — board chạy driver sẵn `usbser` của
+     Windows thì không có nút) và «Gỡ» tesseract (chỉ khi tesseract nằm đúng chỗ brew / winget cài: tệp thật trong `…/Cellar/tesseract/`,
+     hoặc `…\Tesseract-OCR\`). Bấm thì hỏi xác nhận trước. «Gỡ driver»: script nâng quyền (UAC) lấy gói `oemNN.inf` đang gắn với board —
+     lọc ĐÚNG cặp VID / PID của chip board (`sysinfo.board_id_pattern()`, không cả hãng: mạch nạp CH341A 1A86:5512 không bị đụng) — cùng các
+     bản khác của gói đó trong kho driver, rồi `pnputil /delete-driver <gói> /uninstall`. Gói còn gắn với thiết bị KHÁC (vd mạch gỡ lỗi
+     cùng hãng) thì bỏ qua và nói rõ (`/uninstall` gỡ gói khỏi mọi thiết bị dùng nó). Gỡ xong đọc lại board: còn gói nào thì không báo
+     xong. Không gỡ / không cài driver khi đang có máy chạy kịch bản hay đang được điều khiển (mọi board cùng loại mất cổng COM một lúc).
+     Đã chạy thử «khô» trên Windows 11 thật (dò đúng gói `oem66.inf` của board, không gỡ); gỡ thật CHƯA chạy trên máy thật.
+   - **Một việc cài / gỡ một lúc**: lỗi gặp trên máy thật — bấm «Cài driver» lần nữa khi lần trước chưa xong (trang tự vẽ lại mỗi 60 giây
+     tạo nút mới bấm được) → hai lần cài nâng quyền chạy song song. Giờ backend chỉ chạy một việc (`sysinfo._exclusive`; việc thứ hai trả
+     `busy`), trang khoá MỌI nút cài / gỡ trong lúc đó (kể cả sau khi tự vẽ lại), nút đang chạy hiện «Đang cài… / Đang gỡ…», đầu thẻ báo việc
+     đang chạy. App thôi chờ vì quá giờ mà Windows vẫn đang làm: script nào cũng ghi `IPF-PID` lúc đầu và `IPF-END` lúc cuối; thư mục tạm
+     chưa có `IPF-END` mà tiến trình đó còn sống (sinh trước lần ghi cuối, nhật ký không có từ trước lần khởi động máy) → vẫn coi là bận,
+     kể cả khi app vừa mở lại — trong lúc đó không chạy máy, không đụng cổng serial.
    - Bộ cài Windows thêm thư mục cài vào PATH của người dùng (gõ `farm` ở cửa sổ lệnh nào cũng được); gỡ cài thì gỡ lại.
+7. Hộp «Kiểm tra iPhone» (Máy & board → iPhone cắm USB → «Kiểm tra»): dòng Bluetooth là trạng thái của board ĐÃ GÁN cho iPhone đó. iPhone
+   chưa gán board nào → dòng ghi «chưa gán board» (không báo «chưa nối» / bảo ghép lại — board có thể đã nối Bluetooth rồi), gợi ý board
+   đang nối Bluetooth mà chưa gán iPhone nào, kèm nút «Gán board» ngay trong hộp; gán xong hộp kiểm lại với board vừa gán.
 
 ### Firmware dựng sẵn (từ 2026-11-29) — máy dùng app không cần arduino-cli
 

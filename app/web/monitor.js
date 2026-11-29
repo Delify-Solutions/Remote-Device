@@ -223,7 +223,7 @@ function loadOverview(fresh) {
     }
     try {
       sysBadge(r);
-      renderOverview(r);
+      renderOverview(r, true);
       OV_LAST = r;
     } catch (e) {                                      // dữ liệu lạ làm hỏng phần vẽ: báo rõ, không để lời hứa bị từ chối (không ai bắt)
       body.innerHTML = `<div class="text-danger p-3">${esc("Không vẽ được trang Hệ thống: " + e)}</div>`;
@@ -241,8 +241,21 @@ function sysBadge(r) {
   ["#nav-sys-missing", "#nav-sys-tab"].forEach(sel => { const b = $(sel); if (b) { b.hidden = !n; b.textContent = n ? "thiếu " + n : ""; } });
 }
 
-function renderOverview(r) {
+// Việc cài / gỡ đang chạy (null = rảnh): {kind: "install" | "uninstall", name, label}. Trong lúc đó MỌI nút cài / gỡ trên trang bị khoá —
+// kể cả khi trang tự vẽ lại (60 giây) — để không chạy hai việc cùng lúc (gặp trên máy Windows thật: bấm «Cài driver» lần nữa khi lần trước
+// chưa xong → hai lần cài song song, lần sau mở nhầm trang của hãng). Backend cũng từ chối việc thứ hai (r.busy) và báo việc đang chạy qua
+// sys_overview (r.job) — mở lại trang / app giữa chừng vẫn khoá đúng.
+let OV_JOB = null, OV_JOB_POLL = null;
+
+function renderOverview(r, fresh) {
   const s = r.system;
+  const job = OV_JOB || r.job || null;
+  const lock = job ? ` disabled title="${esc("Đang " + job.label + " — chờ xong rồi bấm")}"` : "";
+  const runs = (kind, name) => !!job && job.kind === kind && job.name === name;
+  const spin = (verb) => `<span class="spinner" style="width:14px;height:14px;border-width:2px"></span> Đang ${verb}…`;
+  const jobPill = job ? `<span class="pill warn ov-job" title="${esc(job.detail || "Các nút cài / gỡ tạm khoá tới khi xong")}"><span class="spinner" style="width:12px;height:12px;border-width:2px"></span>
+    Đang ${esc(job.label)}</span>` : "";
+  const pipJob = !!job && job.name === "pip";
   const pm = [s.has_brew ? "brew" : null, s.has_apt ? "apt" : null, s.has_winget ? "winget" : null].filter(Boolean).join(", ") || "—";
   const sysCard = `
     <div class="card mb-4"><div class="card-body">
@@ -265,19 +278,20 @@ function renderOverview(r) {
       <div class="ready-ico ${p.ok ? "ok" : p.optional ? "" : "bad"}">${p.ok ? "✓" : p.optional ? "–" : "✕"}</div>
       <div class="ready-info"><div class="ready-title">${esc(p.name)} ${p.version ? `<span class="text-muted" style="font-weight:400;font-size:.78rem">v${esc(p.version)}</span>` : ""}</div>
         <div class="ready-desc">${esc(p.desc)}</div></div>
-      <div class="ready-act">${p.ok ? `<span class="pill ok">đã cài</span>` : `<button class="btn btn-sm btn-primary" data-pip="${esc(p.name)}">Cài</button>`}</div>
+      <div class="ready-act">${p.ok ? `<span class="pill ok">đã cài</span>` : `<button class="btn btn-sm btn-primary" data-pip="${esc(p.name)}"${lock}>Cài</button>`}</div>
     </div>`).join("");
   const pkgCard = `
     <div class="card mb-4">
       <div class="card-header d-flex justify-content-between align-items-center">
         <h5 class="mb-0">Thư viện Python <span class="text-muted" style="font-size:.8rem">(${r.pkgs_ok}/${r.pkgs_total})</span></h5>
-        ${pkgMissing.length ? `<button class="btn btn-sm btn-primary" id="btn-pip-all">Cài tất cả thiếu (${pkgMissing.length})</button>` : `<span class="pill ok">Đủ</span>`}
+        ${pipJob ? jobPill : pkgMissing.length ? `<button class="btn btn-sm btn-primary" id="btn-pip-all"${lock}>Cài tất cả thiếu (${pkgMissing.length})</button>` : `<span class="pill ok">Đủ</span>`}
       </div>
       <div class="card-body">${pkgRows}</div>
     </div>`;
 
   // Mỗi mục tự mang tình trạng: ok true = sẵn sàng (✓) · false = thiếu (✕ nếu bắt buộc, «–» nếu tuỳ chọn) · null = chưa kết luận được (vd chưa
-  // cắm board nào). `note` nói rõ đang thế nào; `action` = chữ trên nút (không có thì không có nút); `cmd` = lệnh / địa chỉ để tự làm tay.
+  // cắm board nào). `note` nói rõ đang thế nào; `action` = chữ trên nút (không có thì không có nút); `cmd` = lệnh / địa chỉ để tự làm tay;
+  // `uninstall` = chữ trên nút GỠ khi đã cài (rỗng = app không gỡ được).
   const toolRows = r.tools.map(t => {
     const bad = t.ok === false && !t.optional;
     return `
@@ -286,8 +300,9 @@ function renderOverview(r) {
       <div class="ready-info"><div class="ready-title">${esc(t.title || t.name)}</div>
         <div class="ready-desc">${esc(t.desc)}${t.note ? `<div class="ov-note ${bad ? "bad" : ""}">${esc(t.note)}</div>` : ""}
           ${t.ok !== true && t.cmd ? `<div class="ov-cmd mono">${esc(t.cmd)}</div>` : ""}</div></div>
-      <div class="ready-act">${t.ok === true ? `<span class="pill ok">sẵn sàng</span>` :
-        `${t.action ? `<button class="btn btn-sm btn-primary" data-tool="${esc(t.name)}" data-title="${esc(t.title || t.name)}">${esc(t.action)}</button>` : ""}
+      <div class="ready-act">${t.ok === true ? `<span class="pill ok">sẵn sàng</span>${t.uninstall
+          ? ` <button class="btn btn-sm btn-label-danger" data-untool="${esc(t.name)}" data-title="${esc(t.title || t.name)}"${lock}>${runs("uninstall", t.name) ? spin("gỡ") : esc(t.uninstall)}</button>` : ""}` :
+        `${t.action ? `<button class="btn btn-sm btn-primary" data-tool="${esc(t.name)}" data-title="${esc(t.title || t.name)}"${lock}>${runs("install", t.name) ? spin("cài") : esc(t.action)}</button>` : ""}
          ${t.cmd ? `<button class="btn btn-sm btn-label-secondary" data-copy="${esc(t.cmd)}">Copy</button>` : ""}
          ${!t.action && !t.cmd ? `<span class="pill ${bad ? "bad" : "mut"}">${bad ? "thiếu" : t.optional ? "tuỳ chọn" : "chưa rõ"}</span>` : ""}`}</div>
     </div>`; }).join("");
@@ -296,16 +311,23 @@ function renderOverview(r) {
     <div class="card mb-4">
       <div class="card-header d-flex justify-content-between align-items-center">
         <h5 class="mb-0">Công cụ hệ thống</h5>
-        ${toolMissing ? `<span class="pill warn">thiếu ${toolMissing}</span>` : `<span class="pill ok">Đủ</span>`}
+        ${job && !pipJob ? jobPill : toolMissing ? `<span class="pill warn">thiếu ${toolMissing}</span>` : `<span class="pill ok">Đủ</span>`}
       </div>
       <div class="card-body">${toolRows}</div>
     </div>`;
 
   $("#ov-body").innerHTML = sysCard + pkgCard + toolCard;
+  // việc cài / gỡ do lần mở trước bấm (trang / app được mở lại giữa chừng, hay Windows vẫn đang làm sau khi app thôi chờ): hỏi lại vài
+  // giây một lần tới khi xong để mở khoá — chỉ khi đang xem trang này (rời trang thì thôi; mở lại trang là kiểm lại)
+  if (fresh) {                                         // chỉ sau kết quả MỚI — bản cũ vẽ lại lúc bắt đầu tải còn mang `job` cũ
+    clearTimeout(OV_JOB_POLL);
+    OV_JOB_POLL = r.job && !OV_JOB ? setTimeout(() => { if (($(".view.active") || {}).id === "view-overview") loadOverview(true); }, 5000) : null;
+  }
 
-  $$("[data-pip]", $("#ov-body")).forEach(b => b.onclick = () => installPip([b.dataset.pip], b));
-  const allBtn = $("#btn-pip-all"); if (allBtn) allBtn.onclick = () => installPip("all", allBtn);
-  $$("[data-tool]", $("#ov-body")).forEach(b => b.onclick = () => installTool(b.dataset.tool, b, b.dataset.title));
+  $$("[data-pip]", $("#ov-body")).forEach(b => b.onclick = () => installPip([b.dataset.pip]));
+  const allBtn = $("#btn-pip-all"); if (allBtn) allBtn.onclick = () => installPip("all");
+  $$("[data-tool]", $("#ov-body")).forEach(b => b.onclick = () => installTool(b.dataset.tool, b.dataset.title, b.textContent.trim()));
+  $$("[data-untool]", $("#ov-body")).forEach(b => b.onclick = () => uninstallTool(b.dataset.untool, b.dataset.title, b.textContent.trim()));
   $$("[data-copy]", $("#ov-body")).forEach(b => b.onclick = () => copyText(b.dataset.copy));
 }
 
@@ -314,29 +336,49 @@ function logOv(t) {
   c.hidden = false; l.textContent += (t + "\n"); l.scrollTop = l.scrollHeight;
 }
 
-async function installPip(names, btn) {
-  busy(btn, true);
-  logOv(`$ pip install ${names === "all" ? "(các gói thiếu)" : names.join(" ")}  — có thể mất 1–2 phút…`);
-  try {
-    const r = await API().sys_install_pip(names === "all" ? null : names);
-    logOv(r.log || "");
-    toast(r && r.ok ? "Cài thư viện xong" : "Cài thất bại — xem nhật ký", r && r.ok ? "ok" : "bad");
-  } catch (e) { logOv("Lỗi: " + e); toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
-  loadOverview(true);
+// Chạy MỘT việc cài / gỡ: khoá mọi nút ngay (vẽ lại trang với OV_JOB), chờ backend, ghi nhật ký, báo, rồi kiểm lại (mở khoá).
+async function runOvJob(job, line, call, report) {
+  if (OV_JOB) { toast("Đang " + OV_JOB.label + " — chờ xong rồi bấm", "warn"); return; }
+  OV_JOB = job;
+  if (OV_LAST) { try { renderOverview(OV_LAST); } catch (e) { /* vẽ lỗi thì nút cũ vẫn bị chặn bởi OV_JOB ở trên */ } }
+  let r;
+  try { logOv(line); r = (await call()) || {}; }
+  catch (e) { r = { ok: false, log: "Lỗi: " + e }; }
+  finally { OV_JOB = null; }
+  logOv(r.log || "");
+  if (r.busy) toast(r.log || "Đang có việc cài / gỡ khác — chờ xong rồi bấm", "warn");
+  else report(r);
+  return loadOverview(true);
 }
 
-async function installTool(name, btn, title) {
-  const what = (btn && btn.textContent.trim()) || "Cài";
-  busy(btn, true);
-  logOv(`— ${title || name}: ${what}…`);
-  try {
-    const r = await API().sys_install_tool(name);
-    logOv(r.log || "");
-    if (r && r.ok) toast("Cài xong", "ok");
-    else if (r && r.manual) toast("Còn bước làm tay — xem nhật ký bên dưới", "warn", 8000);
-    else toast("Chưa cài được — xem nhật ký bên dưới", "bad");
-  } catch (e) { logOv("Lỗi: " + e); toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
-  loadOverview(true);
+function installPip(names) {
+  return runOvJob({ kind: "install", name: "pip", label: "cài thư viện Python" },
+    `$ pip install ${names === "all" ? "(các gói thiếu)" : names.join(" ")}  — có thể mất 1–2 phút…`,
+    () => API().sys_install_pip(names === "all" ? null : names),
+    r => toast(r.ok ? "Cài thư viện xong" : "Cài thất bại — xem nhật ký", r.ok ? "ok" : "bad"));
+}
+
+function installTool(name, title, what) {
+  return runOvJob({ kind: "install", name, label: "cài «" + (title || name) + "»" }, `— ${title || name}: ${what || "Cài"}…`,
+    () => API().sys_install_tool(name),
+    r => {
+      if (r.ok) toast("Cài xong", "ok");
+      else if (r.manual) toast("Còn bước làm tay — xem nhật ký bên dưới", "warn", 8000);
+      else toast("Chưa cài được — xem nhật ký bên dưới", "bad");
+    });
+}
+
+function uninstallTool(name, title, what) {
+  if (OV_JOB) { toast("Đang " + OV_JOB.label + " — chờ xong rồi bấm", "warn"); return; }
+  const effect = name === "esp-driver"
+    ? "MỌI board ESP32 đang cắm sẽ mất cổng COM (app không điều khiển được iPhone) cho tới khi bấm «Cài driver» lại. Windows sẽ hỏi quyền quản trị."
+    : "Muốn dùng lại thì bấm nút cài trên trang này.";
+  if (!confirmBox(`${what || "Gỡ"}: ${title || name}\n\nGỡ khỏi máy này? ${effect}`)) return;
+  return runOvJob({ kind: "uninstall", name, label: "gỡ «" + (title || name) + "»" }, `— ${title || name}: ${what || "Gỡ"}…`,
+    () => API().sys_uninstall_tool(name),
+    r => {
+      if (r.ok) toast("Gỡ xong", "ok");
+      else if (r.manual) toast("Còn bước làm tay — xem nhật ký bên dưới", "warn", 8000);
+      else toast("Chưa gỡ được — xem nhật ký bên dưới", "bad");
+    });
 }

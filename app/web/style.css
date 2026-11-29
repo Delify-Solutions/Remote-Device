@@ -270,7 +270,7 @@
 
 /* ---- toasts ---- */
 #toasts { position: fixed; right: 1.25rem; bottom: 1.25rem; display: flex; flex-direction: column; align-items: flex-end;
-  gap: .55rem; z-index: 2000; }
+  gap: .55rem; z-index: 3200; }       /* trên mọi hộp thoại (3000 / 3100): báo kết quả của chính thao tác trong hộp */
 .app-toast {
   display: flex; align-items: flex-start; gap: .6rem; min-width: 240px; max-width: min(380px, calc(100vw - 2.5rem));
   /* nền ĐẶC (không trong suốt), tương phản cao — mặc định theme sáng */
@@ -312,6 +312,9 @@
   position: fixed; inset: 0; background: rgba(0, 0, 0, .62); backdrop-filter: blur(3px);
   display: flex; align-items: center; justify-content: center; z-index: 3000; padding: 1rem;
 }
+/* hộp nhập / chọn (askForm, askOne) có thể mở TỪ một hộp khác (vd «Gán board» trong «Kiểm tra iPhone») → luôn nằm trên */
+#modal.modal-overlay { z-index: 3100; }
+.pill.ov-job { white-space: normal; text-align: left; }   /* «Đang cài …» ở đầu thẻ: xuống dòng được ở khung hẹp */
 .modal-box {
   /* nền ĐẶC (không trong suốt) — mặc định theme sáng */
   background: #ffffff; color: #1e1e2d;

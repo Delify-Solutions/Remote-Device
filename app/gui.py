@@ -244,8 +244,19 @@ def _in_use():
     return set(RUNNER.running_names()) | set(CLAIMS.names())
 
 
+def _driver_job():
+    """Câu báo khi đang cài / gỡ driver board (cổng COM có thể mất giữa chừng), hoặc None."""
+    j = sysinfo.current_job()
+    if j and j.get("name") in ("esp-driver", "elevated"):
+        return "Đang %s — chờ xong rồi mới làm (cổng COM của board có thể mất giữa chừng)." % j.get("label")
+    return None
+
+
 def _busy(name=None):
     """Lý do KHÔNG được đụng cổng serial lúc này (None = được). name=None: xét mọi máy."""
+    drv = _driver_job()
+    if drv:
+        return drv
     running = RUNNER.running_names()
     held = CLAIMS.names()
     if name is None and running:
@@ -530,8 +541,22 @@ class Api:
             return {"ok": False, "log": str(e)}
 
     def sys_install_tool(self, name):
+        if name == "esp-driver":
+            why = _busy()
+            if why:
+                return {"ok": False, "busy": True, "log": "Chưa cài: %s Cài driver có thể làm các board cùng loại mất cổng COM một lúc." % why}
         try:
             return sysinfo.tool_install(name)
+        except Exception as e:
+            return {"ok": False, "log": str(e)}
+
+    def sys_uninstall_tool(self, name):
+        if name == "esp-driver":
+            why = _busy()
+            if why:
+                return {"ok": False, "busy": True, "log": "Chưa gỡ: %s Gỡ driver làm MỌI board mất cổng COM (đang chạy đơn là kẹt đơn)." % why}
+        try:
+            return sysinfo.tool_uninstall(name)
         except Exception as e:
             return {"ok": False, "log": str(e)}
 
@@ -1057,6 +1082,9 @@ class Api:
 
     def _runnable(self, g, script=None):
         """Nhóm (và kịch bản `script`) đủ điều kiện chạy chưa → None, hoặc câu báo thiếu gì."""
+        drv = _driver_job()
+        if drv:
+            return drv
         scripts = g.get("scripts") or []
         if not scripts:
             return "Nhóm chưa có kịch bản nào."

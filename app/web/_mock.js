@@ -102,14 +102,14 @@
     tools: [
       // (trang thử cho thấy đủ các tình trạng — hai mục giữa chỉ có trên Windows)
       { name: "firmware", title: "Firmware ESP32 (dựng sẵn)", desc: "Nạp vào board bằng esptool — không cần arduino-cli hay bộ biên dịch", ok: true, optional: false,
-        note: "Bản v4, kèm sẵn trong app.", action: "", cmd: "" },
+        note: "Bản v4, kèm sẵn trong app.", action: "", cmd: "", uninstall: "" },
       { name: "esp-driver", title: "Driver board ESP32 (USB-serial)", desc: "Driver CP210x / CH340 để Windows mở được cổng COM của board", ok: null, optional: false,
         note: "Windows KHÔNG thấy board ESP32 nào đang cắm. Đã cắm mà vẫn vậy: đổi cáp (cáp chỉ sạc không truyền dữ liệu) hoặc đổi cổng USB — lỗi này không phải do thiếu driver.",
-        action: "", cmd: "" },
+        action: "", cmd: "", uninstall: "" },
       { name: "apple-usb", title: "Apple Devices (nhận iPhone qua USB)", desc: "Phần mềm của Apple để Windows nói chuyện được với iPhone — thiếu thì app không thấy iPhone, không chụp được màn hình",
-        ok: true, optional: false, note: "Dịch vụ Apple Mobile Device đang chạy.", action: "", cmd: "" },
+        ok: true, optional: false, note: "Dịch vụ Apple Mobile Device đang chạy.", action: "", cmd: "", uninstall: "" },
       { name: "tesseract", title: "tesseract", desc: "Bộ đọc chữ dự phòng — tuỳ chọn (bộ đọc chính là Apple Vision / RapidOCR đã có sẵn)", ok: false, optional: true,
-        note: "Chưa cài — không sao, app vẫn đọc chữ bằng bộ đọc chính.", action: "Cài", cmd: "brew install tesseract tesseract-lang" },
+        note: "Chưa cài — không sao, app vẫn đọc chữ bằng bộ đọc chính.", action: "Cài", cmd: "brew install tesseract tesseract-lang", uninstall: "" },
     ],
     pkgs_ok: 7, pkgs_total: 8, tools_missing: 0,
   };
@@ -136,6 +136,7 @@
     sys_overview: () => P(OV),
     sys_install_pip: (n) => P({ ok: true, log: "Collecting pytesseract…\nSuccessfully installed pytesseract-0.3.13" }),
     sys_install_tool: (n) => P({ ok: true, log: "==> Pouring tesseract…\n🍺  tesseract installed" }),
+    sys_uninstall_tool: (n) => P({ ok: true, log: "Uninstalling tesseract… done" }),
     restart_app: () => P({ ok: true }),
     rescan: () => P({ ok: true, boards: { "iPhoneFarm-01": "/dev/cu.usbserial-0001" } }),
     list_devices: () => P(DEVICES),

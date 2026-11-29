@@ -12,7 +12,7 @@ hãng chip, «Apple Devices» của Apple — app dò tình trạng rồi mở �
 """
 from __future__ import annotations
 import importlib.util, importlib.metadata as md
-import glob, json, platform, re, shutil, subprocess, sys, os, tempfile, time
+import glob, json, platform, re, shutil, subprocess, sys, os, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fwimage
 
@@ -66,6 +66,12 @@ TESSERACT_CMD = {
     "Linux":   "sudo apt install -y tesseract-ocr tesseract-ocr-vie",
     "Windows": "winget install UB-Mannheim.TesseractOCR",
 }
+TESSERACT_UNINSTALL = {                              # chạy lần lượt; kết quả lấy theo lệnh CUỐI (macOS: tesseract-lang có thể chưa cài)
+    "Darwin":  ["brew uninstall tesseract-lang", "brew uninstall tesseract"],
+    "Linux":   ["sudo apt remove -y tesseract-ocr tesseract-ocr-vie"],
+    "Windows": ["winget uninstall --id UB-Mannheim.TesseractOCR -e --silent --accept-source-agreements"],
+}
+JOB_NAMES = {"esp-driver": "driver board ESP32", "apple-usb": "Apple Devices", "tesseract": "tesseract", "pip": "thư viện Python"}
 
 OS_NAME = {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}
 
@@ -116,8 +122,10 @@ def check_packages():
 #   ok      True = sẵn sàng · False = thiếu / hỏng · None = lúc này chưa kết luận được (vd chưa cắm board nào nên chưa biết driver có nhận không)
 #   optional  thiếu thì app vẫn chạy đủ — không tính vào «thiếu N»
 #   note    một câu nói rõ tình trạng (hiện dưới mô tả) · action = chữ trên nút (rỗng = không có gì để bấm) · cmd = lệnh / địa chỉ để tự làm tay
-def _row(name, title, desc, ok, note="", optional=False, action="", cmd=""):
-    return {"name": name, "title": title, "desc": desc, "ok": ok, "optional": bool(optional), "note": note, "action": action, "cmd": cmd}
+#   uninstall  chữ trên nút GỠ khi đã cài (rỗng = app không gỡ được mục này)
+def _row(name, title, desc, ok, note="", optional=False, action="", cmd="", uninstall=""):
+    return {"name": name, "title": title, "desc": desc, "ok": ok, "optional": bool(optional), "note": note, "action": action, "cmd": cmd,
+            "uninstall": uninstall}
 
 
 def _firmware_row():
@@ -133,13 +141,25 @@ def _firmware_row():
         return _row("firmware", "Firmware ESP32 (dựng sẵn)", "Nạp vào board bằng esptool — không cần arduino-cli hay bộ biên dịch", False, str(e))
 
 
+def _tesseract_removable(sysname, path):
+    """tesseract nằm đúng chỗ trình quản lý gói cài vào (brew trên macOS, winget / bộ cài UB-Mannheim trên Windows) → app gỡ được bằng chính
+    trình đó. Cài cách khác (tự biên dịch, MacPorts…) thì không đụng."""
+    p = str(path or "").replace("\\", "/").lower()
+    if sysname == "Darwin":                           # brew để lối tắt ở …/bin, tệp thật trong …/Cellar/tesseract/<bản>/bin
+        return bool(shutil.which("brew")) and "/cellar/tesseract/" in os.path.realpath(str(path or "")).replace("\\", "/").lower()
+    if sysname == "Windows":
+        return bool(shutil.which("winget")) and "/tesseract-ocr/" in p
+    return False
+
+
 def _tesseract_row(sysname):
     import ocr
     path = ocr.find_tesseract()
     can = (sysname == "Darwin" and shutil.which("brew")) or (sysname == "Windows" and shutil.which("winget"))
     return _row("tesseract", "tesseract", "Bộ đọc chữ dự phòng — tuỳ chọn (bộ đọc chính là Apple Vision / RapidOCR đã có sẵn)", path is not None,
                 path or "Chưa cài — không sao, app vẫn đọc chữ bằng bộ đọc chính.", optional=True,
-                action="" if path else ("Cài" if can else ""), cmd="" if path else TESSERACT_CMD.get(sysname, ""))
+                action="" if path else ("Cài" if can else ""), cmd="" if path else TESSERACT_CMD.get(sysname, ""),
+                uninstall="Gỡ" if path and _tesseract_removable(sysname, path) else "")
 
 
 def usbmuxd_listening() -> bool:
@@ -320,11 +340,18 @@ def bundled_drivers():
     return sorted(best.values())
 
 
+def removable_driver(devs):
+    """Có board đang chạy bằng gói driver CÀI THÊM (gỡ được) không — board chạy driver sẵn của Windows (dịch vụ «usbser», vd CH9102) thì
+    «Gỡ driver» không có gì để gỡ. Dữ liệu không có trường dịch vụ (None) → cứ cho bấm, script tự báo."""
+    return any(d.get("problem") == 0 and (d.get("service") is None or (d.get("service") or "").lower() not in ("", "usbser")) for d in devs or [])
+
+
 def _driver_row():
     devs = windows_usb_serial()
     ok, note = judge_esp_driver(devs)
-    if ok is not False:                      # đã có driver / chưa thấy board nào → không có gì để cài
-        return _row("esp-driver", "Driver board ESP32 (USB-serial)", "Driver CP210x / CH340 để Windows mở được cổng COM của board", ok, note)
+    if ok is not False:                      # đã có driver / chưa thấy board nào → không có gì để cài (có driver thì gỡ được)
+        return _row("esp-driver", "Driver board ESP32 (USB-serial)", "Driver CP210x / CH340 để Windows mở được cổng COM của board", ok, note,
+                    uninstall="Gỡ driver" if ok is True and removable_driver(devs) else "")
     if bundled_drivers():
         return _row("esp-driver", "Driver board ESP32 (USB-serial)", "Driver CP210x / CH340 để Windows mở được cổng COM của board", False,
                     note + " Thư mục «drivers» của bản cài đang có driver → bấm «Cài driver».", action="Cài driver")
@@ -353,10 +380,148 @@ def overview():
         "pkgs_ok": sum(1 for p in pkgs if p["ok"]),
         "pkgs_total": len(pkgs),
         "tools_missing": sum(1 for t in tools if t["ok"] is False and not t["optional"]),
+        "job": current_job(),                # việc cài / gỡ đang chạy → giao diện khoá mọi nút (kể cả khi trang được mở lại giữa chừng)
     }
 
 
 # ------------------------- CÀI ĐẶT -------------------------
+_JOB_LOCK = threading.Lock()
+_JOB = {}
+
+
+ORPHAN_MAX = 30 * 60                                 # việc nâng quyền bỏ dở (quá giờ) coi là còn chạy tối đa chừng này giây
+
+
+ORPHAN_PID_MAX = 2 * 3600                            # tiến trình nâng quyền còn sống mà quá chừng này (cài / gỡ driver không lâu thế) → thôi chờ
+
+
+def _boot_time():
+    """Windows: thời điểm máy khởi động (giây, như time.time()); máy khác / lỗi → None."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.GetTickCount64.restype = ctypes.c_ulonglong
+        return time.time() - k.GetTickCount64() / 1000.0
+    except Exception:
+        return None
+
+
+def _filetime_unix(high, low):
+    """FILETIME của Windows (số khoảng 100 ns kể từ 1601-01-01) → giây Unix."""
+    return ((int(high) << 32) | int(low)) / 1e7 - 11644473600
+
+
+def _pid_alive(pid, born_before=None):
+    """Tiến trình `pid` còn chạy không. `born_before` (Windows): tiến trình phải được tạo TRƯỚC thời điểm đó (lần ghi nhật ký cuối của nó)
+    — mã tiến trình được dùng lại cho một tiến trình mới sinh sau thì không tính. Windows: OpenProcess với quyền hỏi tối thiểu. App (quyền
+    thường) MỞ ĐƯỢC tiến trình nâng quyền của chính nó (đã thử trên Windows 11 thật: đọc được cả thời điểm tạo) → khi đang hỏi về việc của
+    app (`born_before`), bị từ chối truy cập = tiến trình của người khác / dịch vụ hệ thống đang mang mã đó → không phải việc của app. Không
+    có `born_before`: bị từ chối = tiến trình CÓ tồn tại. Lỗi bất ngờ → coi như không còn (không khoá cả trại máy)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.OpenProcess.restype, k.OpenProcess.argtypes = wintypes.HANDLE, (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+            k.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+            k.CloseHandle.argtypes = (wintypes.HANDLE,)
+            h = k.OpenProcess(0x1000, False, pid)           # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                if born_before is not None:
+                    return False                            # việc của app thì mở được — không mở được = tiến trình khác mang mã này
+                return ctypes.get_last_error() == 5         # ERROR_ACCESS_DENIED = có tiến trình, chỉ là không mở được
+            try:
+                code = wintypes.DWORD()
+                if not k.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:    # STILL_ACTIVE
+                    return False
+                if born_before is not None:
+                    ft = [wintypes.FILETIME() for _ in range(4)]
+                    if k.GetProcessTimes(h, *[ctypes.byref(f) for f in ft]):
+                        made = _filetime_unix(ft[0].dwHighDateTime, ft[0].dwLowDateTime)
+                        if made > born_before + 2:
+                            return False                    # sinh SAU lần ghi cuối của tiến trình cũ = mã tiến trình đã được dùng lại
+                return True
+            finally:
+                k.CloseHandle(h)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _orphan_job():
+    """(Windows) Việc nâng quyền của lần trước VẪN đang chạy sau khi app thôi chờ (quá giờ → thư mục tạm được để nguyên): thư mục ipf_drv_*
+    mà nhật ký chưa có dấu «IPF-END» (script nào cũng ghi khi kết thúc) và
+      • có «IPF-PID» → tiến trình đó còn chạy VÀ sinh trước lần ghi cuối (mã tiến trình dùng lại không tính), tối đa ORPHAN_PID_MAX —
+        không đoán theo giờ: tải lâu không ghi gì vẫn được tính, bị tắt thì hết bận ngay;
+      • nhật ký có từ trước lần khởi động máy này → không thể còn chạy;
+      • chưa có PID (hộp UAC còn mở, chưa khởi động, hay tệp .cmd của pnputil) → mới hơn ORPHAN_MAX.
+    Đồng hồ máy lùi (thời điểm sửa ở tương lai) → bỏ qua, không khoá mãi. Không cần nhớ gì trong app — mở lại app vẫn thấy. Thư mục của việc
+    ĐANG chạy bình thường cũng khớp, nhưng lúc đó _JOB đã có và khoá đang giữ."""
+    if platform.system() != "Windows":
+        return None
+    boot = _boot_time()
+    for d in glob.glob(os.path.join(glob.escape(tempfile.gettempdir()), "ipf_drv_*")):
+        log = os.path.join(d, "result.log")
+        try:
+            last = max(os.path.getmtime(d), os.path.getmtime(log))
+            with open(log, encoding="utf-8-sig", errors="replace") as f:
+                said = f.read()
+        except OSError:
+            continue
+        age = time.time() - last
+        if "IPF-END" in said or not 0 <= age <= ORPHAN_PID_MAX or (boot is not None and last < boot):
+            continue                                  # xong rồi · quá lâu / đồng hồ lùi · có từ TRƯỚC lần khởi động máy này (không thể còn chạy)
+        pid = re.search(r"IPF-PID=(\d+)", said)
+        if (_pid_alive(pid.group(1), born_before=last) if pid else age <= ORPHAN_MAX):
+            return {"kind": "install", "name": "elevated", "since": time.time() - age, "label": "chờ Windows làm xong việc trước",
+                    "detail": "App đã thôi chờ vì quá giờ nhưng Windows vẫn đang chạy việc cài / gỡ trước (hoặc hộp hỏi quyền còn mở). "
+                              "Chờ nó xong — các nút tự mở lại."}
+    return None
+
+
+def shown(said):
+    """Chữ nhật ký của script nâng quyền để HIỆN cho người dùng: bỏ các dòng đánh dấu nội bộ (IPF-END, IPF-PID, IPF-STEP)."""
+    return re.sub(r"(?m)^IPF-(END|PID=\d+|STEP=\w+)\s*$\n?", "", str(said or "")).strip()
+
+
+def current_job():
+    """Việc cài / gỡ đang chạy ({kind, name, label, since}) hoặc None — kể cả việc nâng quyền bỏ dở vẫn đang chạy (_orphan_job)."""
+    return dict(_JOB) or _orphan_job()
+
+
+def _exclusive(kind, name, fn):
+    """Chạy MỘT việc cài / gỡ một lúc. Việc thứ hai (bấm lại khi việc trước chưa xong, hay bấm nút khác) bị từ chối ngay — gặp trên máy
+    Windows thật: bấm «Cài driver» lần nữa khi lần trước chưa xong → hai lần cài chạy song song, lần sau mở nhầm trang của hãng."""
+    if not _JOB_LOCK.acquire(blocking=False):
+        j = current_job() or {}
+        return {"ok": False, "busy": True, "log": "Đang %s — chờ xong rồi bấm lại." % (j.get("label") or "cài / gỡ một mục khác")}
+    orphan = _orphan_job()
+    if orphan:
+        _JOB_LOCK.release()
+        return {"ok": False, "busy": True, "log": "Đang %s — chờ vài phút rồi bấm «Kiểm tra lại»." % orphan["label"]}
+    try:
+        _JOB.update(kind=kind, name=name, label=("cài " if kind == "install" else "gỡ ") + JOB_NAMES.get(name, name), since=time.time())
+        return fn()
+    finally:
+        _JOB.clear()
+        _JOB_LOCK.release()
+
+
 def _run(cmd_list, timeout=600):
     try:
         p = subprocess.run(cmd_list, capture_output=True, text=True, timeout=timeout)
@@ -368,7 +533,11 @@ def _run(cmd_list, timeout=600):
 
 
 def pip_install(names):
-    """Cài 1 hoặc nhiều gói pip vào venv. names = list hoặc 'all' (cài hết gói thiếu)."""
+    """Cài 1 hoặc nhiều gói pip vào venv. names = list hoặc 'all' (cài hết gói thiếu). Một việc cài / gỡ một lúc (_exclusive)."""
+    return _exclusive("install", "pip", lambda: _pip_install(names))
+
+
+def _pip_install(names):
     if names == "all" or not names:
         names = [p["name"] for p in check_packages() if not p["ok"]]
     if isinstance(names, str):
@@ -485,6 +654,7 @@ $log = %(log)s
 function W($m) { Add-Content -LiteralPath $log -Value $m -Encoding UTF8 }
 try {
   W 'IPF-STEP=start'
+  W ('IPF-PID=' + $PID)
   $want = @(%(want)s)
   $s = New-Object -ComObject Microsoft.Update.Session
   # ServerSelection 2 = máy chủ Windows Update của Microsoft, không hỏi WSUS nội bộ của máy công ty (WSUS thường không có driver).
@@ -513,7 +683,7 @@ try {
     $ur = $ir.GetUpdateResult($k); W ('IPF-UPD={0}|0x{1:X8}|{2}' -f [int]$ur.ResultCode, $ur.HResult, $pick.Item($k).Title)
   }
   W ('IPF-REBOOT=' + $ir.RebootRequired)
-} catch { W ('IPF-ERR=' + $_.Exception.Message) }
+} catch { W ('IPF-ERR=' + $_.Exception.Message) } finally { W 'IPF-END' }
 """
 
 
@@ -557,12 +727,12 @@ def install_drivers_wu(hwids):
     if not steps:
         # script nâng quyền không chạy tới dòng đầu (vd chính sách chỉ cho chạy script có chữ ký, hoặc PowerShell bị chặn)
         return {"ok": False, "failed": True, "log": "Không chạy được bước cài qua Windows Update trên máy này (có thể chính sách của máy chặn chạy script). "
-                                                 "Chi tiết: %s" % (said[-200:] or "không có")}
+                                                 "Chi tiết: %s" % (shown(said)[-200:] or "không có")}
     if last in ("start", "search") and picks:
         return {"ok": False, "log": "Windows Update đã tìm thấy driver (%s) nhưng dừng giữa chừng trước khi tải. Bấm «Cài driver» lại." % found}
     if last in ("start", "search"):
         # có chạy nhưng dừng trước khi biết có driver hay không (vd tiến trình bị tắt giữa chừng) — chưa tìm thấy gì để bấm lại cho
-        return {"ok": False, "failed": True, "log": "Windows Update dừng giữa chừng khi đang tìm driver. Chi tiết: %s" % said[-200:]}
+        return {"ok": False, "failed": True, "log": "Windows Update dừng giữa chừng khi đang tìm driver. Chi tiết: %s" % shown(said)[-200:]}
     dl = re.search(r"IPF-DL=(\d+)(?: (0x[0-9A-Fa-f]{8}))?", said)
     if dl and dl.group(1) not in ("2", "3"):
         return {"ok": False, "log": "Windows Update chưa tải được driver (%s, mã %s%s). Kiểm tra mạng rồi bấm «Cài driver» lại; vẫn lỗi thì tải "
@@ -576,12 +746,93 @@ def install_drivers_wu(hwids):
     reboot = "\n(Cần khởi động lại máy để hoàn tất.)" if "IPF-REBOOT=True" in said else ""
     late = "\n(Sau khi cài, Windows Update báo thêm lỗi: %s)" % wu_error_text(err.group(1)) if err else ""
     if not done or not good:
-        why = "mã %s%s" % (inst.group(1), _hresult(inst.group(2))) if inst else "không rõ kết quả: %s" % (said[-200:] or "trống")
+        why = "mã %s%s" % (inst.group(1), _hresult(inst.group(2))) if inst else "không rõ kết quả: %s" % (shown(said)[-200:] or "trống")
         return {"ok": False, "log": "Windows Update chưa cài được driver (%s). Bấm «Cài driver» lại sau ít phút, hoặc tải driver ở trang của hãng.%s%s"
                                    % ("; ".join([why] + bad), reboot, late)}
     part = "\n(Có driver chưa cài được: %s)" % "; ".join(bad) if bad else ""         # 3 = xong nhưng có cái hỏng (nhiều driver một lúc)
     return {"ok": True, "log": "Đã cài qua Windows Update: %s. Rút board ra cắm lại nếu chưa thấy cổng COM.%s%s%s"
                                % ("; ".join(good), part, reboot, late)}
+
+
+DRIVER_UNINSTALL_SCRIPT = r"""$ErrorActionPreference = 'Stop'
+$log = %(log)s
+function W($m) { Add-Content -LiteralPath $log -Value $m -Encoding UTF8 }
+function InfOf($d) { (Get-PnpDeviceProperty -InstanceId $d.PNPDeviceID -KeyName DEVPKEY_Device_DriverInfPath -ErrorAction SilentlyContinue).Data }
+try {
+  W 'IPF-STEP=start'
+  W ('IPF-PID=' + $PID)
+  # board USB-serial đang cắm (ĐÚNG cặp VID / PID của chip board) và gói driver CÀI THÊM (oemNN.inf) đang gắn với chúng
+  $boards = @(Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPDeviceID -match '(%(ids)s)' -and $_.Present -ne $false })
+  W ('IPF-DEVS=' + $boards.Count)
+  $infs = @($boards | ForEach-Object { InfOf $_ } | Where-Object { $_ -match '^oem\d+\.inf$' } | Sort-Object -Unique)
+  W ('IPF-ACTIVE=' + ($infs -join ','))
+  if ($infs.Count -eq 0) { W 'IPF-NONE'; exit 0 }
+  # cùng gói đó mà còn bản khác trong kho driver (vd bản của hãng + bản của Windows Update) → gỡ luôn, không thì Windows lấy bản kia gắn lại
+  $drv = @()
+  try { $drv = @(Get-WindowsDriver -Online) } catch { W ('IPF-NOTE=không đọc được kho driver (' + $_.Exception.Message + ') — chỉ gỡ gói đang gắn với board') }
+  $names = @($drv | Where-Object { $infs -contains $_.Driver } | ForEach-Object { [IO.Path]::GetFileName([string]$_.OriginalFileName).ToLower() } |
+    Where-Object { $_ } | Sort-Object -Unique)
+  $pk = @(@($drv | Where-Object { $names -contains [IO.Path]::GetFileName([string]$_.OriginalFileName).ToLower() } | ForEach-Object { $_.Driver }) + $infs |
+    Sort-Object -Unique)
+  # «/uninstall» gỡ gói khỏi MỌI thiết bị đang dùng nó → gói nào còn gắn với thiết bị KHÔNG phải board (vd mạch gỡ lỗi khác cùng hãng) thì bỏ qua
+  $bound = @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.InfName -and $pk -contains $_.InfName })
+  $ErrorActionPreference = 'Continue'
+  foreach ($p in $pk) {
+    $others = @($bound | Where-Object { $_.InfName -eq $p -and [string]$_.DeviceID -notmatch '(%(ids)s)' } | ForEach-Object { [string]$_.DeviceName + ' (' + [string]$_.DeviceID + ')' })
+    if ($others.Count -gt 0) { W ('IPF-SKIP={0}|{1}' -f $p, ($others -join '; ')); continue }
+    $out = (& pnputil.exe /delete-driver $p /uninstall 2>&1 | Out-String) -replace '\s+', ' '
+    W ('IPF-DEL={0}|{1}|{2}' -f $p, $LASTEXITCODE, $out.Trim())
+  }
+  # kiểm lại: board còn gắn gói cài thêm nào không (gói bị bỏ qua, hay Windows vừa gắn lại một bản khác)
+  Start-Sleep -Seconds 2
+  $now = @(Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPDeviceID -match '(%(ids)s)' -and $_.Present -ne $false })
+  W ('IPF-AFTER=' + (@($now | ForEach-Object { InfOf $_ } | Where-Object { $_ -match '^oem\d+\.inf$' } | Sort-Object -Unique) -join ','))
+} catch { W ('IPF-ERR=' + $_.Exception.Message) } finally { W 'IPF-END' }
+"""
+
+
+def board_id_pattern():
+    """Biểu thức PowerShell -match khớp ĐÚNG các cặp VID / PID của chip board (UART_CHIPS) — không cả hãng: máy có thể cắm thiết bị khác
+    của Silicon Labs / WCH / FTDI (vd mạch nạp CH341A 1A86:5512) mà driver của nó không được đụng. «[&+]»: thiết bị con của FTDI có dạng
+    FTDIBUS\\VID_0403+PID_6001."""
+    return "|".join("VID_%04X[&+]PID_%04X" % (v, p) for v, p in sorted(UART_CHIPS))
+
+
+def uninstall_drivers():
+    """Windows: gỡ driver của board — gói driver cài thêm (oemNN.inf) đang gắn với board USB-serial, cùng các bản khác của gói đó trong kho
+    driver — bằng `pnputil /delete-driver <gói> /uninstall`. Driver sẵn của Windows thì không đụng. Gói còn gắn với thiết bị KHÁC (không
+    phải board — vd mạch gỡ lỗi cùng hãng) thì bỏ qua và báo: «/uninstall» gỡ gói khỏi mọi thiết bị dùng nó. Gỡ xong kiểm lại board còn gói
+    nào không. Hỏi quyền quản trị một lần (UAC)."""
+    rc, said = _run_elevated(lambda log: DRIVER_UNINSTALL_SCRIPT % {"log": _ps_str(log), "ids": board_id_pattern()}, ".ps1", timeout=300)
+    if rc == 1223:
+        return {"ok": False, "log": "Chưa gỡ: bạn đã không cho quyền quản trị (hộp hỏi của Windows). Bấm «Gỡ driver» lại và chọn Yes."}
+    if rc == 124:
+        return {"ok": False, "log": "Gỡ driver quá 5 phút chưa xong (hoặc hộp hỏi quyền của Windows vẫn đang chờ bạn bấm). Chờ vài phút rồi bấm "
+                                   "«Kiểm tra lại»."}
+    err = re.search(r"IPF-ERR=(.+)", said)
+    if err:
+        return {"ok": False, "log": "Không gỡ được driver: %s" % err.group(1).strip()[:300]}
+    if "IPF-NONE" in said:
+        if re.search(r"IPF-DEVS=0\b", said):
+            return {"ok": False, "log": "Không thấy board nào đang cắm — cắm board rồi bấm «Kiểm tra lại»."}
+        return {"ok": False, "log": "Board đang dùng driver sẵn của Windows (không phải gói cài thêm) — không có gì để gỡ."}
+    dels = re.findall(r"IPF-DEL=([^|\r\n]+)\|(-?\d+)\|(.*)", said)
+    skips = re.findall(r"IPF-SKIP=([^|\r\n]+)\|(.*)", said)
+    after = (re.search(r"IPF-AFTER=(.*)", said) or [None, ""])[1].strip()
+    notes = [n.strip() for n in re.findall(r"IPF-NOTE=(.+)", said)]
+    if not dels and not skips:
+        return {"ok": False, "log": "Không rõ kết quả gỡ driver: %s" % (shown(said)[-300:] or "trống")}
+    # pnputil: 0 = xong · 3010 = xong, cần khởi động lại
+    lines = ["%s: %s" % (p, "đã gỡ" if c in ("0", "3010") else "lỗi (mã %s) — %s" % (c, t.strip()[:200])) for p, c, t in dels]
+    lines += ["%s: KHÔNG gỡ — gói này còn phục vụ thiết bị khác: %s" % (p, t.strip()[:300]) for p, t in skips]
+    lines += ["(%s)" % n[:300] for n in notes]
+    if after:
+        lines.append("Board VẪN đang dùng gói driver %s (gói bị bỏ qua ở trên, hoặc Windows vừa tự gắn lại một bản khác) — bấm «Kiểm tra lại»." % after)
+    reboot = "\n(Cần khởi động lại máy để hoàn tất.)" if any(c == "3010" for _p, c, _t in dels) else ""
+    text = "\n".join(lines) + reboot
+    if dels and all(c in ("0", "3010") for _p, c, _t in dels) and not skips and not after:
+        return {"ok": True, "log": "Đã gỡ driver của board:\n%s\nMuốn dùng lại: bấm «Cài driver»." % text}
+    return {"ok": False, "log": "Gỡ driver chưa xong:\n%s" % text}
 
 
 def _hresult(h):
@@ -624,6 +875,7 @@ def install_drivers():
         log = log_path.replace("%", "%%")                  # trong tệp .cmd «%» mở tên biến → «%%» mới là chữ «%»
         for inf in infs:
             lines += ['pnputil /add-driver "%s" /install >> "%s" 2>&1' % (inf.replace("%", "%%"), log), 'echo IPF-RC=%%errorlevel%% >> "%s"' % log]
+        lines.append('echo IPF-END >> "%s"' % log)          # dấu «đã xong» (xem _orphan_job)
         return "\n".join(lines) + "\n"
     rc, said = _run_elevated(body, ".cmd")
     if rc == 1223:
@@ -635,7 +887,7 @@ def install_drivers():
     codes = [int(c) for c in re.findall(r"IPF-RC=(-?\d+)", said)]
     ok = len(codes) == len(infs) and all(c in (0, 259, 3010) for c in codes)
     tail = "\n(Cần khởi động lại máy để hoàn tất.)" if 3010 in codes else ""
-    text = re.sub(r"IPF-RC=", "mã trả về: ", said)[-3000:]
+    text = re.sub(r"IPF-RC=", "mã trả về: ", shown(said))[-3000:]
     return {"ok": ok, "log": (text + tail) if ok else ("pnputil chưa cài được (mã %s):\n%s" % (codes or rc, text))}
 
 
@@ -644,7 +896,39 @@ def _open(url):
 
 
 def tool_install(name):
-    """Bấm nút ở một mục của «công cụ hệ thống». Trả {ok, log[, manual, cmd]}; manual = app đã mở chỗ cần làm / đưa lệnh, phần còn lại làm tay."""
+    """Bấm nút ở một mục của «công cụ hệ thống». Trả {ok, log[, manual, cmd, busy]}; manual = app đã mở chỗ cần làm / đưa lệnh, phần còn lại
+    làm tay; busy = đang có việc cài / gỡ khác (không chạy)."""
+    return _exclusive("install", name, lambda: _tool_install(name))
+
+
+def tool_uninstall(name):
+    """Bấm nút «Gỡ» ở một mục của «công cụ hệ thống». Trả như tool_install."""
+    return _exclusive("uninstall", name, lambda: _tool_uninstall(name))
+
+
+def _tool_uninstall(name):
+    sysname = platform.system()
+    if name == "esp-driver" and sysname == "Windows":
+        return uninstall_drivers()
+    if name == "tesseract":
+        import ocr
+        path = ocr.find_tesseract()
+        cmds = TESSERACT_UNINSTALL.get(sysname, [])
+        if not path:
+            return {"ok": False, "log": "tesseract chưa cài — không có gì để gỡ."}
+        if not _tesseract_removable(sysname, path):
+            return {"ok": False, "manual": True, "cmd": "; ".join(cmds),
+                    "log": "Không tự gỡ được từ app (%s không phải do trình quản lý gói cài, hoặc cần quyền sudo).%s"
+                           % (path, ("\nMở Terminal và chạy:\n  " + "; ".join(cmds)) if cmds else "")}
+        logs, rc = [], 1
+        for c in cmds:
+            rc, out = _run(c.split(), timeout=600)
+            logs.append("$ %s\n%s" % (c, out))
+        return {"ok": rc == 0, "log": "\n".join(logs)[-4000:]}
+    return {"ok": False, "log": "Mục này không gỡ được từ app."}
+
+
+def _tool_install(name):
     sysname = platform.system()
     if name == "esp-driver" and sysname == "Windows":
         if bundled_drivers():

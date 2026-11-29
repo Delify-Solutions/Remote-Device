@@ -944,6 +944,50 @@ const busy = () => {}, openReadiness = () => {}, assignBoard = () => {}, recheck
         ok(dlg.get("calls") == [["ios_reveal_devmode", "UDID-Y"]] and dlg.get("confirms") == 0 and len(dlg.get("toasts") or []) == 2
            and dlg["toasts"][1][0].startswith(how) and "Kiểm tra lại" in dlg["toasts"][1][0] and dlg["toasts"][1][2] == 15000 and g5.get("dlgOld") == 0,
            "hộp «Kiểm tra iPhone»: «Hiện mục» gọi đúng lệnh đó + hướng dẫn; hành động «bật» đời cũ không còn làm gì", why5)
+        # dòng Bluetooth của hộp «Kiểm tra iPhone» khi iPhone CHƯA gán board (gặp thật: board «Bluetooth nối» mà hộp báo ✕ «chưa nối»)
+        h6 = """
+const els = {}, calls = [];
+const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", textContent: "", hidden: true });
+const $$ = () => [];
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let DEVICES = [], READY_UDID = "UDID-Z", READY_NAME = "iPhone Z", READY_BOARD = "", READY_BLE = null;
+const toast = () => {}, busy = () => {}, recheckBle = () => {}, confirmBox = () => true, API = () => ({});
+const checkReady = () => { calls.push(["checkReady", READY_BOARD, READY_BLE]); };
+const assignBoard = async (udid, name) => { calls.push(["assign", udid, name]); DEVICES[0].udid = udid; };
+%s
+%s
+%s
+const R = { ready: true, trusted: true, dev_mode: true, ddi: true };
+const ble = (html) => html.slice(html.indexOf("Bluetooth (board ESP32"));
+const icoOf = (html) => { const pre = html.split("Bluetooth (board ESP32")[0]; return (pre.slice(pre.lastIndexOf("ready-ico")).match(/ready-ico ([a-z]*)">(.)/) || []).slice(1); };
+const look = (html) => { const b = ble(html); return { ico: icoOf(html),
+  assign: b.includes('data-act="assign"'), recheck: b.includes('data-act="blerecheck"'), badge: (html.match(/Điều khiển \\(Bluetooth\\): ([^<]*)</) || [])[1] || "",
+  repair: b.includes("ghép lại board"), named: b.includes("<b>iPhoneFarm-06</b>") }; };
+(async () => {
+  const out = {};
+  DEVICES = [{ name: "iPhoneFarm-06", ble: true, udid: "" }, { name: "B2", ble: false, udid: "" }];
+  renderReady(R); out.unassigned = look(els["#ready-body"].innerHTML);
+  DEVICES = [{ name: "B1", ble: true, udid: "" }, { name: "B2", ble: true, udid: "" }];
+  renderReady(R); out.twoFree = ble(els["#ready-body"].innerHTML).includes("chưa gán: B1, B2");
+  READY_BOARD = "B1"; READY_BLE = true; renderReady(R); out.on = look(els["#ready-body"].innerHTML);
+  READY_BLE = false; renderReady(R); out.off = look(els["#ready-body"].innerHTML);
+  READY_BLE = null; renderReady(R); out.unknown = look(els["#ready-body"].innerHTML);
+  READY_BOARD = ""; READY_BLE = null; DEVICES = [{ name: "iPhoneFarm-06", ble: true, udid: "" }];
+  await readyAction("assign", {}); out.calls = calls;
+  process.stdout.write(JSON.stringify(out)); process.exit(0);
+})();
+""" % (function_source(js, "readyRow"), function_source(js, "renderReady"), "async " + function_source(js, "readyAction"))
+        r6 = subprocess.run([node, "-e", h6], capture_output=True, text=True, timeout=30)
+        g6 = json.loads(r6.stdout) if r6.returncode == 0 and r6.stdout else {}
+        ok(g6.get("unassigned") == {"ico": ["", "–"], "assign": True, "recheck": False, "badge": "chưa gán board", "repair": False, "named": True}
+           and g6.get("twoFree") is True
+           and g6.get("on") == {"ico": ["ok", "✓"], "assign": False, "recheck": False, "badge": "đã nối", "repair": False, "named": False}
+           and g6.get("off") == {"ico": ["bad", "✕"], "assign": False, "recheck": True, "badge": "chưa nối", "repair": True, "named": False}
+           and g6.get("unknown") == {"ico": ["", "–"], "assign": False, "recheck": True, "badge": "?", "repair": False, "named": False}
+           and g6.get("calls") == [["assign", "UDID-Z", "iPhone Z"], ["checkReady", "iPhoneFarm-06", True]],
+           "hộp «Kiểm tra iPhone», dòng Bluetooth: iPhone CHƯA gán board → «–» + «chưa gán board» + nút «Gán board» (gợi ý đúng board đang nối "
+           "Bluetooth mà chưa gán iPhone nào), KHÔNG báo «chưa nối» / bảo ghép lại; gán xong kiểm lại với board vừa gán · đã gán: nối ✓ · rớt ✕ "
+           "+ ghép lại + «Dò lại» · chưa biết → «–» + «Dò lại»", g6 or r6.stderr[-400:])
     else:
         print("  (máy không có node: bỏ qua phép thử chạy mã thật của nút «Bật Dev»)")
 
@@ -1046,7 +1090,7 @@ process.stdout.write(JSON.stringify(out));
 
     print("== 15. «Hệ thống»: công cụ tự kiểm thật (không dựa vào PATH), cài từ thứ kèm sẵn trong bản cài ==")
     import sysinfo
-    KEYS = {"name", "title", "desc", "ok", "optional", "note", "action", "cmd"}
+    KEYS = {"name", "title", "desc", "ok", "optional", "note", "action", "cmd", "uninstall"}
     here = sysinfo.check_tools()
     ov = sysinfo.overview()
     ok(all(set(t) == KEYS for t in here) and here[0]["name"] == "firmware" and here[0]["ok"] is True and not here[0]["optional"] and here[-1]["name"] == "tesseract"
@@ -1278,6 +1322,192 @@ process.stdout.write(JSON.stringify(out));
            "khi thấy driver (điều khoản / tải / cài, kèm lời giải thích mã lỗi), chờ khởi động lại, từ chối quyền → nói rõ, bấm lại được (không mở "
            "trang) · quá giờ → để nguyên thư mục tạm cho Windows Update chạy nốt",
            [w.get("log", "")[:60] for w in wr])
+        # gỡ driver của board: script nâng quyền tìm gói cài thêm (oemNN.inf) của board + bản khác cùng gói, gỡ bằng pnputil
+        wu_scripts.clear()
+        DEL0 = "Driver package uninstalled. Driver package deleted successfully."
+        wu_plan[:] = [
+            (0, ["IPF-STEP=start", "IPF-ACTIVE=oem66.inf", "IPF-DEL=oem12.inf|0|" + DEL0, "IPF-DEL=oem66.inf|0|" + DEL0]),
+            (0, ["IPF-STEP=start", "IPF-ACTIVE=", "IPF-NONE"]),
+            (0, ["IPF-STEP=start", "IPF-ACTIVE=oem66.inf", "IPF-DEL=oem66.inf|3010|" + DEL0]),
+            (0, ["IPF-STEP=start", "IPF-ACTIVE=oem66.inf", "IPF-DEL=oem66.inf|5|Access is denied."]),
+            (1223, None), (0, ["IPF-STEP=start", "IPF-ERR=Get-WindowsDriver loi"]), (0, []), (124, None),
+            (0, ["IPF-STEP=start", "IPF-DEVS=2", "IPF-ACTIVE=oem66.inf,oem70.inf", "IPF-DEL=oem66.inf|0|" + DEL0,
+                 "IPF-SKIP=oem70.inf|ESP-Prog (USB\\VID_0403&PID_6010\\X)", "IPF-AFTER=oem70.inf", "IPF-END"]),
+            (0, ["IPF-STEP=start", "IPF-DEVS=1", "IPF-ACTIVE=oem66.inf", "IPF-NOTE=không đọc được kho driver (DISM bận) — chỉ gỡ gói đang gắn với board",
+                 "IPF-DEL=oem66.inf|0|" + DEL0, "IPF-AFTER=oem12.inf", "IPF-END"]),
+            (0, ["IPF-STEP=start", "IPF-DEVS=0", "IPF-ACTIVE=", "IPF-NONE", "IPF-END"])]
+        ur = [sysinfo.uninstall_drivers() for _ in range(11)]
+        for d in wu_dirs:
+            shutil.rmtree(d, ignore_errors=True)
+        ubody = wu_scripts[0][1] if wu_scripts else ""
+        pat = re.compile(sysinfo.board_id_pattern(), re.I)                 # PowerShell -match: không phân biệt hoa / thường
+        hit = [bool(pat.search(x)) for x in ("USB\\VID_10C4&PID_EA60\\0001", "FTDIBUS\\VID_0403+PID_6001+A50285BIA\\0000",
+                                             "usb\\vid_1a86&pid_7523\\5&1", "USB\\VID_1A86&PID_5512\\6&2", "USB\\VID_10C4&PID_EA70\\0001",
+                                             "USB\\VID_0403&PID_6010\\7")]
+        ok(ur[0]["ok"] is True and "oem12.inf: đã gỡ" in ur[0]["log"] and "oem66.inf: đã gỡ" in ur[0]["log"] and "bấm «Cài driver»" in ur[0]["log"]
+           and ur[1]["ok"] is False and "driver sẵn của Windows" in ur[1]["log"]
+           and ur[2]["ok"] is True and "khởi động lại" in ur[2]["log"]
+           and ur[3]["ok"] is False and "lỗi (mã 5)" in ur[3]["log"] and "Access is denied" in ur[3]["log"]
+           and ur[4]["ok"] is False and "không cho quyền quản trị" in ur[4]["log"] and "«Gỡ driver»" in ur[4]["log"]
+           and ur[5]["ok"] is False and "Get-WindowsDriver loi" in ur[5]["log"] and ur[6]["ok"] is False and "Không rõ kết quả" in ur[6]["log"]
+           and ur[7]["ok"] is False and "quá 5 phút" in ur[7]["log"] and len(wu_scripts) == 11
+           and ur[8]["ok"] is False and "oem66.inf: đã gỡ" in ur[8]["log"] and "oem70.inf: KHÔNG gỡ — gói này còn phục vụ thiết bị khác: ESP-Prog" in ur[8]["log"]
+           and "Board VẪN đang dùng gói driver oem70.inf" in ur[8]["log"]
+           and ur[9]["ok"] is False and "DISM bận" in ur[9]["log"] and "Board VẪN đang dùng gói driver oem12.inf" in ur[9]["log"]
+           and ur[10]["ok"] is False and "Không thấy board nào đang cắm" in ur[10]["log"]
+           and "IPF-END" not in "".join(u["log"] for u in ur)
+           and "$now = @(Get-CimInstance Win32_PnPEntity" in ubody and "($now | ForEach-Object { InfOf $_ }" in ubody
+           and "Get-CimInstance Win32_PnPSignedDriver" in ubody and "[string]$_.DeviceID -notmatch '(%s)'" % sysinfo.board_id_pattern() in ubody
+           and "W ('IPF-SKIP={0}|{1}' -f $p" in ubody and "W ('IPF-AFTER='" in ubody and "W ('IPF-DEVS=' + $boards.Count)" in ubody
+           and "-match '(%s)'" % sysinfo.board_id_pattern() in ubody and hit == [True, True, True, False, False, False]
+           and "DEVPKEY_Device_DriverInfPath" in ubody and "Where-Object { $_ -match '^oem\\d+\\.inf$' }" in ubody
+           and "try { $drv = @(Get-WindowsDriver -Online) } catch" in ubody and "[IO.Path]::GetFileName([string]$_.OriginalFileName)" in ubody
+           and "pnputil.exe /delete-driver $p /uninstall" in ubody and "/force" not in ubody
+           and "W 'IPF-NONE'; exit 0" in ubody and ubody.rstrip().endswith("finally { W 'IPF-END' }"),
+           "«Gỡ driver»: script nâng quyền chỉ lấy gói driver CÀI THÊM (oemNN.inf) đang gắn với board — ĐÚNG cặp VID / PID của chip board (kể cả thiết "
+           "bị con FTDIBUS\\…+PID_…), không cả hãng (mạch nạp CH341A 1A86:5512 không bị đụng); driver sẵn của Windows không đụng; gói còn phục vụ "
+           "thiết bị KHÁC (vd ESP-Prog cùng hãng) → bỏ qua + nói rõ; gỡ xong kiểm lại board còn gói nào không (còn → không báo xong); đọc kho driver "
+           "hỏng vẫn gỡ được gói đang gắn + nói rõ; không thấy board nào → nói đúng thế; luôn ghi dấu «IPF-END» khi xong; "
+           "gỡ cả bản khác của cùng gói trong kho (không thì Windows gắn lại), bằng pnputil /delete-driver … /uninstall (không /force) · 0 / 3010 = "
+           "xong (3010 nhắc khởi động lại) · lỗi từng gói / từ chối quyền / quá giờ / không rõ kết quả → nói rõ",
+           [u.get("log", "")[:60] for u in ur])
+        # việc nâng quyền bỏ dở (quá giờ) vẫn đang chạy: thư mục tạm chưa có «IPF-END» → coi là đang bận, kể cả khi app vừa mở lại
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        real_tmp = sysinfo.tempfile.gettempdir
+        with tempfile.TemporaryDirectory() as tdir:
+            od = os.path.join(tdir, "ipf_drv_abc")
+            lg = os.path.join(od, "result.log")
+
+            def put(text, age=0):
+                os.makedirs(od, exist_ok=True)
+                with open(lg, "w", encoding="utf-8") as f:
+                    f.write(text)
+                t = sysinfo.time.time() - age
+                os.utime(lg, (t, t))
+                os.utime(od, (t, t))
+                return sysinfo.current_job()
+            real_alive, real_boot = sysinfo._pid_alive, sysinfo._boot_time
+            alive_calls = []
+            try:
+                sysinfo.tempfile.gettempdir = lambda: tdir
+                sysinfo._boot_time = lambda: None
+                # tiến trình «còn sống» = đúng mã của bài thử; mã khác = đã tắt (ngữ nghĩa của _pid_alive thử riêng ở dưới)
+                sysinfo._pid_alive = lambda pid, born_before=None: (alive_calls.append((int(pid), born_before is not None)), int(pid) == os.getpid())[1]
+                none_yet = sysinfo.current_job()
+                live = put("IPF-STEP=start\nIPF-PID=%d\nIPF-STEP=search\n" % os.getpid(), age=sysinfo.ORPHAN_MAX + 60)   # tải lâu không ghi gì
+                blocked = sysinfo.tool_install("tesseract")
+                gone = put("IPF-STEP=start\nIPF-PID=%d\n" % dead.pid)                      # tiến trình đã tắt (bị diệt / máy khởi động lại)
+                nopid = put("")                                                            # hộp UAC còn mở / chưa khởi động
+                nopid_old = put("", age=sysinfo.ORPHAN_MAX + 60)
+                ended = put("IPF-STEP=start\nIPF-PID=%d\nIPF-WU=none\nIPF-END\n" % os.getpid())
+                future = put("", age=-3600)                                                # đồng hồ máy lùi: thời điểm ở tương lai
+                sysinfo._boot_time = lambda: sysinfo.time.time() - 30                      # máy vừa khởi động lại sau lần ghi nhật ký
+                rebooted = put("IPF-STEP=start\nIPF-PID=%d\n" % os.getpid(), age=120)
+                sysinfo._boot_time = lambda: sysinfo.time.time() - 3600
+                same_boot = put("IPF-STEP=start\nIPF-PID=%d\n" % os.getpid(), age=120)
+                sysinfo._boot_time = lambda: None
+                too_long = put("IPF-STEP=start\nIPF-PID=%d\n" % os.getpid(), age=sysinfo.ORPHAN_PID_MAX + 60)
+                sysinfo.platform.system = lambda: "Darwin"
+                not_win = put("")
+                sysinfo.platform.system = lambda: "Windows"
+            finally:
+                sysinfo.tempfile.gettempdir = real_tmp
+                sysinfo.platform.system = lambda: "Windows"
+                sysinfo._pid_alive, sysinfo._boot_time = real_alive, real_boot
+        ok(none_yet is None and live and live["name"] == "elevated" and live["label"] == "chờ Windows làm xong việc trước" and "Windows vẫn đang chạy" in live["detail"]
+           and blocked.get("busy") is True and "chờ vài phút" in blocked["log"] and gone is None and nopid and nopid["name"] == "elevated"
+           and nopid_old is None and ended is None and future is None and not_win is None and rebooted is None and same_boot and too_long is None
+           and alive_calls and all(bb for _p, bb in alive_calls)                     # luôn hỏi kèm «sinh trước lần ghi cuối»
+           and sysinfo._pid_alive(os.getpid()) and not sysinfo._pid_alive(dead.pid) and not sysinfo._pid_alive("x") and not sysinfo._pid_alive(0)
+           and sysinfo._filetime_unix(0, 0) == -11644473600 and sysinfo._filetime_unix(0x1DD7F94, 0x93A60000) == 1795910400
+           and 'echo IPF-END >> "%s"' in __import__("inspect").getsource(sysinfo.install_drivers)
+           and sysinfo.WU_SCRIPT.rstrip().endswith("finally { W 'IPF-END' }") and "W ('IPF-PID=' + $PID)" in sysinfo.WU_SCRIPT
+           and "W ('IPF-PID=' + $PID)" in sysinfo.DRIVER_UNINSTALL_SCRIPT
+           and sysinfo.shown("IPF-STEP=start\nIPF-PID=12\nDriver package added.\nIPF-RC=0\nIPF-END\n") == "Driver package added.\nIPF-RC=0",
+           "việc nâng quyền bỏ dở (app thôi chờ vì quá giờ): nhật ký chưa có «IPF-END» + tiến trình (IPF-PID) còn chạy → bận, kể cả tải lâu không "
+           "ghi gì và kể cả khi app vừa mở lại; tiến trình đã tắt → hết bận ngay; nhật ký có từ trước lần khởi động máy (mã tiến trình có thể đã "
+           "được dùng lại) → hết bận; quá 2 giờ → hết bận; chưa có PID (hộp UAC còn mở) → bận tối đa 30 phút; đồng hồ lùi "
+           "không khoá mãi; chỉ trên Windows; nhật ký hiện cho người dùng không có dòng đánh dấu nội bộ",
+           (none_yet, live, gone, nopid, nopid_old, ended, future))
+        # «Gỡ driver» chỉ hiện khi board dùng gói driver cài thêm
+        ok(sysinfo.removable_driver([{"problem": 0, "service": "silabser"}]) and not sysinfo.removable_driver([{"problem": 0, "service": "usbser"}])
+           and not sysinfo.removable_driver([{"problem": 28, "service": ""}]) and sysinfo.removable_driver([{"problem": 0, "service": None}])
+           and not sysinfo.removable_driver([]) and not sysinfo.removable_driver(None),
+           "nút «Gỡ driver» chỉ khi có board chạy bằng gói driver cài thêm (không phải driver sẵn «usbser» của Windows, vd CH9102)")
+        # một việc cài / gỡ một lúc (backend)
+        import threading as _th
+        gate, entered, bg = _th.Event(), _th.Event(), {}
+
+        def slow():
+            entered.set()
+            gate.wait(5)
+            return {"ok": True, "log": "XONG"}
+        th = _th.Thread(target=lambda: bg.update(r=sysinfo._exclusive("install", "esp-driver", slow)))
+        th.start()
+        entered.wait(5)
+        during_job = sysinfo.current_job()
+        others = [sysinfo.tool_install("tesseract"), sysinfo.tool_uninstall("esp-driver"), sysinfo.pip_install(["pyserial"])]
+        gate.set()
+        th.join(5)
+        try:
+            sysinfo._exclusive("uninstall", "tesseract", lambda: 1 / 0)
+            boom = False
+        except ZeroDivisionError:
+            boom = True
+        free_again = sysinfo._exclusive("install", "x", lambda: {"ok": True})
+        ok(bg.get("r") == {"ok": True, "log": "XONG"} and during_job and during_job["kind"] == "install" and during_job["name"] == "esp-driver"
+           and during_job["label"] == "cài driver board ESP32"
+           and all(o.get("busy") is True and o["ok"] is False and "Đang cài driver board ESP32 — chờ xong" in o["log"] for o in others)
+           and boom and free_again == {"ok": True} and sysinfo.current_job() is None
+           and '"job": current_job()' in __import__("inspect").getsource(sysinfo.overview),
+           "một việc cài / gỡ một lúc: đang cài thì cài / gỡ / cài thư viện khác bị từ chối ngay (busy, nói đang làm gì); lỗi giữa chừng vẫn mở khoá; "
+           "trang Hệ thống biết việc đang chạy (overview.job)", (during_job, others))
+        # gỡ tesseract: đúng trình quản lý gói đã cài nó; cài kiểu khác → đưa lệnh, không chạy
+        import ocr as _ocr
+        real_ft, real_rm, real_run2 = _ocr.find_tesseract, sysinfo._tesseract_removable, sysinfo._run
+        ran_t = []
+        try:
+            sysinfo._run = lambda cmd, timeout=0: (ran_t.append(" ".join(cmd)), (1 if "tesseract-lang" in " ".join(cmd) else 0, "out"))[1]
+            _ocr.find_tesseract = lambda: "/opt/homebrew/bin/tesseract"
+            sysinfo._tesseract_removable = lambda s, p: True
+            sysinfo.platform.system = lambda: "Darwin"
+            t_mac = sysinfo.tool_uninstall("tesseract")
+            sysinfo.platform.system = lambda: "Windows"
+            t_win = sysinfo.tool_uninstall("tesseract")
+            sysinfo._tesseract_removable = lambda s, p: False
+            t_manual = sysinfo.tool_uninstall("tesseract")
+            _ocr.find_tesseract = lambda: None
+            t_none = sysinfo.tool_uninstall("tesseract")
+            t_other = sysinfo.tool_uninstall("firmware")
+        finally:
+            _ocr.find_tesseract, sysinfo._tesseract_removable, sysinfo._run = real_ft, real_rm, real_run2
+            sysinfo.platform.system = lambda: "Windows"
+        real_which = sysinfo.shutil.which
+        with tempfile.TemporaryDirectory() as bdir:
+            cell = os.path.join(bdir, "Cellar", "tesseract", "5.5.1", "bin")
+            os.makedirs(cell)
+            os.makedirs(os.path.join(bdir, "bin"))
+            open(os.path.join(cell, "tesseract"), "w").close()
+            os.symlink(os.path.join(cell, "tesseract"), os.path.join(bdir, "bin", "tesseract"))
+            open(os.path.join(bdir, "bin", "tesseract-src"), "w").close()
+            try:
+                sysinfo.shutil.which = lambda n: "/x/" + n
+                rm = [sysinfo._tesseract_removable("Darwin", os.path.join(bdir, "bin", "tesseract")),
+                      sysinfo._tesseract_removable("Darwin", os.path.join(bdir, "bin", "tesseract-src")),
+                      sysinfo._tesseract_removable("Windows", "C:\\Program Files\\Tesseract-OCR\\tesseract.exe"),
+                      sysinfo._tesseract_removable("Linux", "/usr/bin/tesseract")]
+                sysinfo.shutil.which = lambda n: None
+                rm.append(sysinfo._tesseract_removable("Darwin", os.path.join(bdir, "bin", "tesseract")))
+            finally:
+                sysinfo.shutil.which = real_which
+        ok(t_mac["ok"] is True and ran_t[:2] == ["brew uninstall tesseract-lang", "brew uninstall tesseract"]
+           and t_win["ok"] is True and ran_t[2] == "winget uninstall --id UB-Mannheim.TesseractOCR -e --silent --accept-source-agreements" and len(ran_t) == 3
+           and t_manual.get("manual") is True and "winget uninstall" in t_manual["cmd"] and t_none["ok"] is False and "chưa cài" in t_none["log"]
+           and t_other["ok"] is False and rm == [True, False, True, False, False],
+           "«Gỡ» tesseract: macOS brew (tệp thật nằm trong Cellar; gỡ tesseract-lang trước — chưa cài cũng không sao, kết quả theo lệnh cuối), Windows "
+           "winget; tesseract không do "
+           "trình quản lý gói cài (hay Linux cần sudo) → đưa lệnh, không chạy; chưa cài / mục khác → từ chối", (ran_t, t_mac, t_manual, rm))
         # mã phần cứng chỉ lấy của board THIẾU driver
         two = sysinfo.parse_usb_serial(mixed)
         ok(sysinfo.hardware_ids(two) == ["usb\\vid_10c4&pid_ea60"] and sysinfo.hardware_ids(sysinfo.parse_usb_serial(one)) == []
@@ -1449,7 +1679,8 @@ const tick = () => new Promise(r => setTimeout(r, 5));
     tool_keys = set(re.findall(r"\bt\.([a-z_]+)\b", function_source(js, "renderOverview")))
     mock_tools = re.search(r"tools: \[\n(.*?)\n    \],", mock_src, re.S).group(1)
     ok(tool_keys <= KEYS and {"title", "note", "action", "optional"} <= tool_keys and all(k + ":" in mock_tools for k in KEYS)
-       and 'data-tool="${esc(t.name)}" data-title="${esc(t.title || t.name)}">${esc(t.action)}' in js and "tools_total" not in js and "tools_total" not in mock_src,
+       and 'data-tool="${esc(t.name)}" data-title="${esc(t.title || t.name)}"${lock}>${runs("install", t.name) ? spin("cài") : esc(t.action)}' in js
+       and "tools_total" not in js and "tools_total" not in mock_src,
        "trang Hệ thống + API giả dùng đúng các khoá backend trả; chữ trên nút lấy từ backend («Cài driver», «Mở Microsoft Store»…)", sorted(tool_keys - KEYS))
     if node:
         h7 = """
@@ -1457,6 +1688,8 @@ const els = {};
 const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", onclick: null });
 const $$ = () => [];
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let OV_JOB = null, OV_JOB_POLL = null, polls = 0;
+const loadOverview = () => {}, setTimeout = () => ++polls, clearTimeout = () => {};
 %s
 %s
 const sys = { os: "Windows", os_version: "11", arch: "AMD64", python: "3.12.7", python_ok: true, venv: "C:/x/.venv", has_winget: true, ocr: "RapidOCR" };
@@ -1467,6 +1700,23 @@ const html = draw([row("fw", true), row("drv", false, { action: "Cài driver" })
 const out = { missing: /thiếu 2/.test(html), full: /Đủ/.test(draw([row("fw", true), row("cable", null), row("tess", false, { optional: true })])) };
 for (const n of ["fw", "drv", "cable", "tess", "apple"]) { const p = part(html, n);
   out[n] = { ico: (p.match(/ready-ico ([a-z]*)">(.)/) || []).slice(1), btn: (p.match(/data-tool="([^"]*)" data-title="[^"]*">([^<]*)</) || []).slice(1), copy: /data-copy=/.test(p), note: p.includes("N-" + n), pill: (p.match(/class="pill [a-z]+">([^<]*)</) || [])[1] || "" }; }
+// nút «Gỡ» (mục đã cài có `uninstall`) + khoá mọi nút khi đang cài / gỡ
+const set = [row("fw", true), row("drv", true, { uninstall: "Gỡ driver" }), row("tess", false, { optional: true, action: "Cài", cmd: "winget install X" })];
+const idle = draw(set);
+out.idle = { un: (idle.match(/data-untool="([^"]*)" data-title="[^"]*">([^<]*)</) || []).slice(1), disabled: (idle.match(/ disabled/g) || []).length, bar: idle.includes("tạm khoá"), polls };
+OV_JOB = { kind: "install", name: "tess", label: "cài «Mục A»" };
+const inst = draw(set);
+out.installing = { disabled: (inst.match(/ disabled title="Đang cài «Mục A» — chờ xong rồi bấm"/g) || []).length, spin: part(inst, "tess").includes("Đang cài…"),
+  unSpin: part(inst, "drv").includes("Đang gỡ…"), bar: /Công cụ hệ thống<\/h5>\s*<span class="pill warn ov-job"[^>]*><span class="spinner"[^<]*<\/span>\s*Đang cài «Mục A»<\/span>/.test(inst), polls };
+OV_JOB = { kind: "uninstall", name: "drv", label: "gỡ «Mục B»" };
+const un = draw(set); out.uninstalling = { spin: part(un, "drv").includes("Đang gỡ…"), tessSpin: part(un, "tess").includes("Đang cài…"), disabled: (un.match(/ disabled/g) || []).length };
+OV_JOB = null;
+const RJ = { system: sys, packages: [{ name: "pyserial", desc: "x", ok: false }], tools: set, pkgs_ok: 0, pkgs_total: 1, tools_missing: 0,
+  job: { kind: "install", name: "pip", label: "cài thư viện Python", detail: "CHI TIET" } };
+renderOverview(RJ); const pollsStale = polls;                       // vẽ lại bản cũ (lúc bắt đầu tải) → không hẹn hỏi lại
+const ext = (() => { renderOverview(RJ, true); return els["#ov-body"].innerHTML; })();
+out.backendJob = { disabled: (ext.match(/ disabled/g) || []).length, bar: /Thư viện Python[^]*?<span class="pill warn ov-job"[^>]*>[^]*?Đang cài thư viện Python<\/span>/.test(ext.split("Công cụ hệ thống")[0]),
+  allBtn: ext.includes("btn-pip-all"), polls, pollsStale, pollSet: OV_JOB_POLL !== null, detail: ext.includes('title="CHI TIET"'), wrap: ext.includes("pill warn ov-job") };
 process.stdout.write(JSON.stringify(out));
 """ % (function_source(js, "osIcon"), function_source(js, "renderOverview"))
         r7 = subprocess.run([node, "-e", h7], capture_output=True, text=True, timeout=30)
@@ -1476,9 +1726,67 @@ process.stdout.write(JSON.stringify(out));
            and g7.get("cable") == {"ico": ["", "–"], "btn": [], "copy": False, "note": True, "pill": "chưa rõ"}
            and g7.get("tess") == {"ico": ["", "–"], "btn": ["tess", "Cài"], "copy": True, "note": True, "pill": ""}
            and g7.get("apple") == {"ico": ["bad", "✕"], "btn": ["apple", "Mở Microsoft Store"], "copy": True, "note": True, "pill": ""}
-           and g7.get("missing") is True and g7.get("full") is True,
-           "vẽ trang Hệ thống: ✓ sẵn sàng · ✕ thiếu thứ BẮT BUỘC (kèm nút đúng chữ) · «–» cho thứ tuỳ chọn / chưa kết luận được; câu tình trạng luôn hiện; đếm «thiếu N» chỉ tính thứ bắt buộc",
+           and g7.get("missing") is True and g7.get("full") is True
+           and g7.get("idle") == {"un": ["drv", "Gỡ driver"], "disabled": 0, "bar": False, "polls": 0}
+           and g7.get("installing") == {"disabled": 2, "spin": True, "unSpin": False, "bar": True, "polls": 0}
+           and g7.get("uninstalling") == {"spin": True, "tessSpin": False, "disabled": 2}
+           and g7.get("backendJob") == {"disabled": 3, "bar": True, "allBtn": False, "polls": 1, "pollsStale": 0, "pollSet": True, "detail": True, "wrap": True}
+           and "z-index: 3200;" in open(os.path.join(app_dir, "web", "style.css"), encoding="utf-8").read().split("#toasts {", 1)[1].split("}", 1)[0]
+           and '#modal.modal-overlay { z-index: 3100; }' in open(os.path.join(app_dir, "web", "style.css"), encoding="utf-8").read(),
+           "vẽ trang Hệ thống: ✓ sẵn sàng · ✕ thiếu thứ BẮT BUỘC (kèm nút đúng chữ) · «–» cho thứ tuỳ chọn / chưa kết luận được; câu tình trạng luôn hiện; đếm «thiếu N» chỉ tính thứ bắt buộc · "
+           "mục đã cài mà gỡ được → nút «Gỡ…» · đang cài / gỡ → MỌI nút cài / gỡ bị khoá, nút đang chạy hiện «Đang cài… / Đang gỡ…», đầu THẺ liên quan "
+           "báo việc đang chạy (không chèn dải đẩy trang xuống); việc do lần mở trước bấm (backend báo) cũng khoá + tự hỏi lại tới khi xong · hộp nhập "
+           "(askForm) nằm TRÊN các hộp khác (mở «Gán board» từ «Kiểm tra iPhone»)",
            g7 or r7.stderr[-400:])
+
+    if node:
+        h10 = """
+const els = {}, calls = [], toasts = [], confirms = [], logs = [];
+const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", textContent: "", hidden: true, scrollTop: 0, scrollHeight: 0 });
+let OV_JOB = null, OV_LAST = { tag: "cu" }, renders = [], loads = 0, answer = true, release = null, reply = { ok: true, log: "XONG" };
+const renderOverview = (r) => renders.push(OV_JOB ? OV_JOB.label : "-");
+const loadOverview = (fresh) => { loads++; return Promise.resolve(); };
+const toast = (m, k) => toasts.push([m, k || ""]);
+const confirmBox = (m) => { confirms.push(m); return answer; };
+const API = () => new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, ...a]); return new Promise(res => { release = () => res(reply); }); } });
+%s
+%s
+%s
+%s
+%s
+(async () => {
+  const out = {};
+  const p = installTool("esp-driver", "Driver board", "Cài driver");
+  out.during = [OV_JOB && OV_JOB.label, renders.slice()];
+  await installTool("tesseract", "tesseract", "Cài"); await uninstallTool("esp-driver", "Driver board", "Gỡ driver"); await installPip("all");
+  out.blocked = [calls.length, toasts.slice(), confirms.length];
+  release(); await p;
+  out.after = [OV_JOB, loads, toasts.slice(-1)[0], els["#ov-log"].textContent];
+  toasts.length = 0; calls.length = 0; answer = false;
+  await uninstallTool("esp-driver", "Driver board", "Gỡ driver"); out.cancel = [calls.length, confirms.length, OV_JOB];
+  answer = true; reply = { ok: true, log: "DA GO" };
+  const q = uninstallTool("esp-driver", "Driver board", "Gỡ driver"); out.unJob = OV_JOB && [OV_JOB.kind, OV_JOB.name]; release(); await q;
+  out.un = [calls.slice(), toasts.slice(-1)[0], confirms.slice(-1)[0]];
+  reply = { ok: false, busy: true, log: "Đang cài tesseract — chờ xong rồi bấm lại." }; toasts.length = 0;
+  const b = installTool("esp-driver", "Driver board", "Cài driver"); release(); await b; out.busy = toasts.slice();
+  reply = null; const n = installTool("esp-driver", "Driver board", "Cài driver"); release(); await n; out.nullReply = [OV_JOB, toasts.slice(-1)[0]];
+  process.stdout.write(JSON.stringify(out)); process.exit(0);
+})();
+""" % (function_source(js, "logOv"), "async " + function_source(js, "runOvJob"), function_source(js, "installPip"),
+       function_source(js, "installTool"), function_source(js, "uninstallTool"))
+        r10 = subprocess.run([node, "-e", h10], capture_output=True, text=True, timeout=30)
+        g10 = json.loads(r10.stdout) if r10.returncode == 0 and r10.stdout else {}
+        ok(g10.get("during") == ["cài «Driver board»", ["cài «Driver board»"]]
+           and g10.get("blocked") == [1, [["Đang cài «Driver board» — chờ xong rồi bấm", "warn"]] * 3, 0]
+           and g10.get("after") == [None, 1, ["Cài xong", "ok"], "— Driver board: Cài driver…\nXONG\n"]
+           and g10.get("cancel") == [0, 1, None] and g10.get("unJob") == ["uninstall", "esp-driver"]
+           and (g10.get("un") or [[]])[0] == [["sys_uninstall_tool", "esp-driver"]] and g10["un"][1] == ["Gỡ xong", "ok"]
+           and "Gỡ khỏi máy này?" in g10["un"][2] and "Driver board" in g10["un"][2] and "MỌI board ESP32 đang cắm sẽ mất cổng COM" in g10["un"][2]
+           and g10.get("busy") == [["Đang cài tesseract — chờ xong rồi bấm lại.", "warn"]]
+           and (g10.get("nullReply") or [1])[0] is None and g10["nullReply"][1] == ["Chưa cài được — xem nhật ký bên dưới", "bad"],
+           "trang Hệ thống, bấm cài / gỡ: khoá MỌI nút ngay (vẽ lại với việc đang chạy); bấm thêm (cài khác, gỡ, cài thư viện) khi chưa xong → chỉ báo "
+           "«Đang … — chờ xong», không gọi backend, không hỏi xác nhận; xong → mở khoá + kiểm lại + báo; «Gỡ» hỏi xác nhận trước (huỷ → không làm gì); "
+           "backend báo bận → báo vàng, không báo «chưa cài được»", g10 or r10.stderr[-400:])
 
     print("== 16. Lỗi gặp khi thử trên máy Windows thật ==")
     # (a) thư mục tạm dùng chung với tiến trình nâng quyền: mkdtemp (người khác không sửa được run.cmd) + tệp nhật ký TẠO SẴN bằng quyền thường
@@ -1650,7 +1958,8 @@ const tick = () => new Promise(r => setTimeout(r, 5));
            and "Lỗi kiểm hệ thống: hong" in (g9.get("failEmpty") or "")
            and g9.get("freshQueued") == [1, True, False] and g9.get("freshDone") == [2, "VE:MOI"] and g9.get("freshIdle") == 3
            and g9.get("renderFail") == [False, True, 1] and g9.get("afterFail") == [False, 2, "VE:SAU"]
-           and 'loadOverview(true);' in function_source(js, "installTool") and 'loadOverview(true);' in function_source(js, "installPip")
+           and 'return loadOverview(true);' in function_source(js, "runOvJob")
+           and all("runOvJob(" in function_source(js, f) for f in ("installTool", "installPip", "uninstallTool"))
            and '$("#btn-ov-refresh").onclick = () => loadOverview(true);' in js,
            "trang Hệ thống: lần đầu mới hiện vòng quay; sau đó vẽ NGAY kết quả gần nhất rồi đọc lại ngầm (trang không co lại / nhảy về đầu); "
            "đang kiểm dở thì không gọi chồng; lỗi khi đã có kết quả → giữ trang + thông báo; sau khi cài / bấm «Kiểm tra lại» thì kiểm MỚI "
