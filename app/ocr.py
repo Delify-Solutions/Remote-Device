@@ -221,8 +221,10 @@ def _observe_once(img, correct=False):
     phần lớn chữ nằm dọc thì đọc trên bản đã xoay thẳng (thử cả hai chiều, lấy chiều có nhiều chữ nằm ngang ĐỌC XUÔI nhất — xem _orient)
     rồi đổi hộp về ảnh GỐC — toạ độ trả ra vẫn là toạ độ của ảnh chụp như bên gọi thấy (con trỏ bấm theo đúng ảnh đó)."""
     rows = _raw_cached(img, correct)
-    if not rows or not _sideways(rows):
+    if not rows:
         return rows
+    if not _sideways(rows):
+        return _mixed(img, rows, correct)
     H, W = img.shape[:2]
 
     def score(rs):
@@ -240,9 +242,50 @@ def _observe_once(img, correct=False):
     for r in best:                  # bản SAO: các dòng đọc thô của ảnh xoay đang được nhớ chung — không sửa chúng
         r = dict(r)
         r["rot"], r["W"], r["H"] = best_rot, W, H
-        r["box"] = _unrotate_box(r["box"], best_rot, W, H)
+        r["rbox"], r["box"] = r["box"], _unrotate_box(r["box"], best_rot, W, H)
         out.append(r)
     return out                      # GIỮ thứ tự đọc của bản xoay thẳng (xếp lại theo toạ độ ảnh gốc là đọc theo cột → xáo dòng)
+
+
+def _tall(box) -> bool:
+    return (box[3] - box[1]) > 1.3 * (box[2] - box[0])
+
+
+def _good_chars(rs) -> float:
+    """Số ký tự đọc «chắc» (RapidOCR: độ tin ≥ 0,8 — chữ xoay sai nó đọc ra rác độ tin thấp; Vision không có độ tin theo kiểu đó → mọi dòng)."""
+    return float(sum(len((r.get("raw") or r["text"]).replace(" ", "")) for r in rs if r.get("cand") is not None or r.get("conf", 0) >= 0.8))
+
+
+def _mixed(img, rows, correct=False):
+    """Ảnh phần lớn chữ nằm NGANG nhưng có MỘT VÙNG chữ nằm dọc — đo thật trên iPhone 8 (Windows, RapidOCR): game đang ngang, hộp hệ thống
+    «"eFootball" muốn sử dụng "konami.net" để đăng nhập / Tiếp tục / Hủy» hiện XOAY DỌC trong ảnh chụp ngang → bộ đọc đọc vùng đó ra rác
+    («Dunp ns ugna…»), bước «nếu thấy … thì bấm Tiếp tục» không thấy hộp thoại và cả lần chạy dừng. _sideways chỉ xoay khi phần lớn chữ
+    nằm dọc nên bỏ sót trường hợp này. Chiều xoay ngược lại thì RapidOCR đọc được chữ dọc nhưng tách mỗi TỪ thành một dòng («Tiếp» / «tục»)
+    → tìm «Tiếp tục» vẫn hỏng. Có dòng dọc → đọc thêm hai bản xoay 90°, lấy bản đọc các dòng (ở ảnh gốc) nằm dọc ra nhiều ký tự «chắc»
+    nhất; đọc được ít nhất gần bằng cách đọc thẳng (chữ nằm thẳng là cách đọc đáng tin hơn, dòng không bị tách) thì THAY các dòng dọc của
+    lần đọc thẳng bằng các dòng đó (hộp đổi về ảnh gốc), giữ nguyên các dòng ngang. Không có dòng dọc nào (đa số màn hình) → không đọc thêm."""
+    tall = [r for r in rows if _tall(r["box"])]
+    if not any(len(r["text"].replace(" ", "")) >= 3 for r in tall):
+        return rows
+    H, W = img.shape[:2]
+    best, best_rot, best_n = None, None, 0.0
+    for rot, k in (("cw", 1), ("ccw", 3)):
+        rs = [r for r in _raw_cached(_rotate(img, k), correct) if _tall(_unrotate_box(r["box"], rot, W, H))]
+        n = _good_chars(rs)
+        if n > best_n:
+            best, best_rot, best_n = rs, rot, n
+    if best is None or best_n < 6 or best_n < 0.9 * _good_chars(tall):
+        return rows
+    new = []
+    for r in best:                  # bản SAO: dòng đọc thô của ảnh xoay đang được nhớ chung — không sửa chúng
+        r = dict(r)
+        r["rot"], r["W"], r["H"] = best_rot, W, H
+        r["rbox"], r["box"] = r["box"], _unrotate_box(r["box"], best_rot, W, H)
+        new.append(r)
+
+    def covered(b):                 # dòng dọc của lần đọc thẳng nằm trong vùng bản xoay đã đọc lại (một chữ số / biểu tượng lẻ ở chỗ khác giữ lại)
+        return any(min(b[2], n["box"][2]) > max(b[0], n["box"][0]) and min(b[3], n["box"][3]) > max(b[1], n["box"][1]) for n in new)
+    return [r for r in rows if not (_tall(r["box"]) and covered(r["box"]))] + new                     # dòng ngang theo thứ tự đọc của ảnh gốc, rồi tới vùng chữ dọc theo thứ tự đọc của bản xoay thẳng
 
 
 def _direction(r) -> int:
@@ -529,7 +572,9 @@ def _rapid_range(r, start, end):
         if not picked:
             return None
         return (min(b[0] for b in picked), min(b[1] for b in picked), max(b[2] for b in picked), max(b[3] for b in picked))
-    x0, y0, x1, y1 = r["box"]
+    # Dòng đọc trên bản XOAY: `box` đã đổi về ảnh gốc, còn hộp trả ra ở đây sẽ được _range_box đổi về ảnh gốc thêm lần nữa → chia trên hộp
+    # của chính bản xoay (`rbox`), không thì toạ độ ra ngoài màn hình (đo thật: «Tiếp tục» ra (166, 0, 315, -10)).
+    x0, y0, x1, y1 = r.get("rbox") or r["box"]
     n = max(1, len(raw))
     if (x1 - x0) >= (y1 - y0):
         return (int(x0 + (x1 - x0) * start / n), y0, int(x0 + (x1 - x0) * end / n), y1)

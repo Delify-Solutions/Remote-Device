@@ -400,6 +400,51 @@ def main():
                 p1, p2 = rp(b[0], b[1]), rp(b[2], b[3])
                 rb = (min(p1[0], p2[0]), min(p1[1], p2[1]), max(p1[0], p2[0]), max(p1[1], p2[1]))
                 ok(inside(ocr.find(side, "Tiếp tục"), rb, pad=12), "ảnh xoay %s 90°: vẫn tìm được «Tiếp tục», toạ độ theo ảnh xoay" % name, (ocr.find(side, "Tiếp tục"), rb))
+            # Ảnh NGANG có MỘT VÙNG chữ dọc (đo thật trên Windows: game ngang, hộp hệ thống «… "konami.net" để đăng nhập / Tiếp tục / Hủy» hiện
+            # xoay dọc trong ảnh chụp) → vẫn tìm được chữ trong hộp, toạ độ theo ảnh chụp; chữ ngang của nền vẫn còn.
+            bg, bgb = draw([(40, 60, "Data Transfer", (255, 255, 255)), (40, 160, "Transfer data linked to KONAMI ID", (255, 255, 255)),
+                            (40, 640, "Back", (255, 255, 255))], size=(1334, 750))
+            dlg, db = draw([(30, 40, '"konami.net" để đăng nhập', (20, 20, 20)), (30, 200, "Hủy", (40, 90, 230)), (330, 200, "Tiếp tục", (40, 90, 230))],
+                           size=(520, 280), bg=(225, 225, 225))
+            for code, name in ((cv2.ROTATE_90_COUNTERCLOCKWISE, "ngược"), (cv2.ROTATE_90_CLOCKWISE, "thuận")):
+                mixed = bg.copy()
+                side = cv2.rotate(dlg, code)
+                X0, Y0 = 700, 100
+                mixed[Y0:Y0 + side.shape[0], X0:X0 + side.shape[1]] = side
+                h0, w0 = dlg.shape[:2]
+                rp = (lambda x, y: (h0 - 1 - y, x)) if code == cv2.ROTATE_90_CLOCKWISE else (lambda x, y: (y, w0 - 1 - x))
+                b = db[2]
+                p1, p2 = rp(b[0], b[1]), rp(b[2], b[3])
+                rb = (X0 + min(p1[0], p2[0]), Y0 + min(p1[1], p2[1]), X0 + max(p1[0], p2[0]), Y0 + max(p1[1], p2[1]))
+                txt = ocr._norm(" ".join(r["text"] for r in ocr.lines(mixed)))
+                ok(inside(ocr.find(mixed, "Tiếp tục"), rb, pad=12) and "dang nhap" in txt and "data transfer" in txt and "back" in txt,
+                   "ảnh ngang có hộp thoại xoay %s 90°: đọc được chữ trong hộp, «Tiếp tục» đúng chỗ trên ảnh chụp, chữ ngang của nền vẫn còn" % name,
+                   (ocr.find(mixed, "Tiếp tục"), rb, txt))
+            ok(ocr._observe_once(pg) is ocr._raw_cached(pg), "ảnh không có chữ dọc → không đọc thêm bản xoay nào (giữ nguyên lần đọc thẳng)")
+            # Ghép dòng của bản xoay (bộ đọc giả, không phụ thuộc RapidOCR đọc tốt hay dở): dòng dọc NGOÀI vùng đọc lại (chữ số lẻ «1») vẫn giữ;
+            # dòng không có hộp từng ký tự thì hộp của phần chữ vẫn nằm trong ảnh, trong hộp của dòng (không đổi toạ độ hai lần).
+            H0, W0 = 750, 1334
+            fake = np.zeros((H0, W0, 3), np.uint8)
+            dlg_box, one_box = (760, 160, 820, 320), (1200, 600, 1215, 640)
+            rb = (H0 - 1 - dlg_box[3], dlg_box[0], H0 - 1 - dlg_box[1], dlg_box[2])        # hộp trên ảnh xoay thuận (gốc (x, y) → (H-1-y, x))
+            straight = [{"text": "Data Transfer", "raw": "Data Transfer", "conf": 0.98, "box": (60, 80, 400, 140)},
+                        {"text": "Tn dele", "raw": "Tn dele", "conf": 0.6, "box": dlg_box},
+                        {"text": "1", "raw": "1", "conf": 0.9, "box": one_box}]
+            turned = {1: [{"text": "Tiép tuc", "raw": "Tiép tuc", "conf": 0.98, "box": rb}], 3: []}
+            raw0, rot0 = ocr._raw_cached, ocr._rotate
+            ocr._rotate = lambda im, k: ("xoay", k) if k else im
+            ocr._raw_cached = lambda im, correct=False: turned[im[1]] if isinstance(im, tuple) else straight
+            try:
+                got = ocr._mixed(fake, straight)
+            finally:
+                ocr._raw_cached, ocr._rotate = raw0, rot0
+            texts = [r["text"] for r in got]
+            tt = next((r for r in got if r["text"] == "Tiép tuc"), None)
+            part = ocr._range_box(tt, 0, 4) if tt else None
+            ok(texts == ["Data Transfer", "1", "Tiép tuc"] and all(abs(a - b) <= 1 for a, b in zip(tt["box"], dlg_box)),
+               "ghép bản xoay: thay dòng dọc rác trong vùng hộp thoại, GIỮ chữ số lẻ ở chỗ khác", (texts, tt and tt["box"]))
+            ok(part is not None and dlg_box[0] - 1 <= part[0] <= part[2] <= dlg_box[2] + 1 and dlg_box[1] - 1 <= part[1] <= part[3] <= dlg_box[3] + 1,
+               "dòng của bản xoay không có hộp từng ký tự: hộp của phần chữ vẫn nằm trong hộp của dòng trên ảnh chụp", (part, dlg_box))
             got = [ocr.upright_turn(eyes.Eyes.rotate(ui, k)) for k in range(4)]
             ok(got == [0, 3, 2, 1], "nhận chiều ảnh đủ 4 hướng (lộn ngược: RapidOCR đọc ra rác — so với bản xoay 180° mới biết)", got)
             eyes.Eyes._turns.clear()
