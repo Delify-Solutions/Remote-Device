@@ -1063,7 +1063,7 @@ process.stdout.write(JSON.stringify(out));
     bare = '{"Name":"CP2102 USB to UART Bridge Controller","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0001","PNPClass":null,"ConfigManagerErrorCode":0,"Present":true,"Service":""}'
     bound = '{"Name":"Silicon Labs CP210x USB to UART Bridge (COM5)","PNPDeviceID":"USB\\\\VID_10C4&PID_EA60\\\\0001","PNPClass":"Ports","ConfigManagerErrorCode":0,"Present":true,"Service":"silabser"}'
     j = lambda text: sysinfo.judge_esp_driver(sysinfo.parse_usb_serial(text))
-    ok(j(one)[0] is True and "COM3" in j(one)[1] and j(mixed)[0] is False and "CP2102" in j(mixed)[1] and "CH340" not in j(mixed)[1] and "driver của hãng" in j(mixed)[1]
+    ok(j(one)[0] is True and "COM3" in j(one)[1] and j(mixed)[0] is False and "CP2102" in j(mixed)[1] and "CH340" not in j(mixed)[1] and "CHƯA có driver" in j(mixed)[1]
        and sysinfo.missing_driver_chips(sysinfo.parse_usb_serial(mixed)) == ["CP2102"]
        and len(sysinfo.parse_usb_serial(mixed)) == 2 and j("")[0] is None and "cáp" in j("")[1] and "không phải do thiếu driver" in j("")[1]
        and j("{sai json")[0] is None and sysinfo.judge_esp_driver(None)[0] is None
@@ -1079,7 +1079,17 @@ process.stdout.write(JSON.stringify(out));
     ok(set(sysinfo.UART_CHIPS) == set(_esp.UART_VIDPID) == set(_hands.UART_VIDPID) == set(_doctor.KNOWN_UART)
        and ps_vids == {"%04X" % v for v, _ in sysinfo.UART_CHIPS},
        "bảng chip USB-serial của board giống nhau ở mọi chỗ (quét cổng, dò driver trên Windows, doctor) — và lệnh hỏi Windows lọc đủ các hãng đó")
-    real = {k: getattr(sysinfo, k) for k in ("windows_usb_serial", "usbmuxd_listening", "bundled_drivers", "_run", "wheel_dir", "_open", "DRIVERS_DIR", "_powershell", "apple_installed")}
+    real = {k: getattr(sysinfo, k) for k in ("windows_usb_serial", "usbmuxd_listening", "bundled_drivers", "_run", "wheel_dir", "_open", "DRIVERS_DIR", "_powershell",
+                                             "apple_installed", "install_drivers_wu", "hardware_ids")}
+    real_mkdtemp = sysinfo.tempfile.mkdtemp
+
+    PSQ = "'\u2018\u2019\u201a\u201b"                  # bộ nháy đơn của PowerShell — viết riêng ở đây, không lấy từ sysinfo
+
+    def ps_arg(script, marker):
+        """Đọc chuỗi PowerShell trong nháy đơn đứng sau `marker` ĐÚNG như PowerShell đọc: nháy thẳng hay nháy cong đều mở / đóng chuỗi,
+        cặp nháy liền nhau (hai nháy bất kỳ) → giữ nháy thứ hai."""
+        m = re.search(re.escape(marker) + r"\s*[%s]((?:[^%s]|[%s]{2})*)[%s]" % ((PSQ,) * 4), script)
+        return re.sub(r"[%s]([%s])" % (PSQ, PSQ), r"\1", m.group(1)) if m else None
     real_sys = sysinfo.platform.system
     ran, opened = [], []
     try:
@@ -1106,7 +1116,8 @@ process.stdout.write(JSON.stringify(out));
         sysinfo.windows_usb_serial = lambda: []
         win_none = {t["name"]: t for t in sysinfo.check_tools()}
         why_cable = sysinfo.why_no_board()
-        ok(list(win) == ["firmware", "esp-driver", "apple-usb", "tesseract"] and win["esp-driver"]["ok"] is False and win["esp-driver"]["action"] == "Mở trang tải driver"
+        ok(list(win) == ["firmware", "esp-driver", "apple-usb", "tesseract"] and win["esp-driver"]["ok"] is False and win["esp-driver"]["action"] == "Cài driver"
+           and "Windows Update" in win["esp-driver"]["note"]
            and win["esp-driver"]["cmd"] == sysinfo.DRIVER_PAGES["CP2102"] and win_kit["esp-driver"]["action"] == "Cài driver" and "«Cài driver»" in win_kit["esp-driver"]["note"]
            and win["apple-usb"]["ok"] is False and win["apple-usb"]["action"] == "Mở Microsoft Store" and "apps.microsoft.com" in win["apple-usb"]["cmd"] and "iTunes" in win["apple-usb"]["note"]
            and win_ok["esp-driver"]["ok"] is True and win_ok["apple-usb"]["ok"] is True and not win_ok["esp-driver"]["action"] and not win_ok["apple-usb"]["action"]
@@ -1115,47 +1126,209 @@ process.stdout.write(JSON.stringify(out));
            and win_itunes["apple-usb"]["ok"] is None and not win_itunes["apple-usb"]["action"] and "Apple Mobile Device Service" in win_itunes["apple-usb"]["note"]
            and win_unknown["apple-usb"]["ok"] is None and "Không hỏi được" in win_unknown["apple-usb"]["note"]
            and all(set(t) == KEYS for t in win.values()) and set(sysinfo.DRIVER_PAGES) == set(sysinfo.UART_CHIPS.values()),
-           "Windows có thêm 2 mục BẮT BUỘC: driver board (thiếu → «Mở trang tải driver» của đúng hãng; thư mục drivers có sẵn driver → «Cài driver»; không thấy board → chỉ sang cáp) "
+           "Windows có thêm 2 mục BẮT BUỘC: driver board (thiếu → «Cài driver» — qua Windows Update, hoặc từ thư mục drivers nếu có; trang của hãng để tự làm "
+           "tay; không thấy board → chỉ sang cáp) "
            "+ Apple Devices (chưa cài → «Mở Microsoft Store», nhắc iTunes; đã cài bản Store mà phần nhận iPhone chưa chạy → nút «Bật dịch vụ Apple», "
            "không tính là thiếu; iTunes mà dịch vụ dừng → chỉ cách bật); đủ rồi thì không còn nút")
         ok("CP2102" in why_missing and "Cài đặt → Hệ thống" in why_missing and "cáp" in why_cable and "không phải do thiếu driver" in why_cable
            and "rút ra cắm lại" in why_port and "COM3" in why_port,
            "trang quét board trống trên Windows nói luôn vì sao: thiếu driver (chỉ sang trang Hệ thống) · Windows không thấy thiết bị nào (cáp / cổng) · có cổng COM mà app chưa mở được",
            (why_missing[:70], why_cable[:70], why_port[:70]))
-        # mở trang tải driver của hãng (bản cài công khai không kèm driver)
+        # không có thư mục drivers → «Cài driver» = Windows Update; Windows Update không có driver → mở trang của hãng
         sysinfo._open = lambda url: opened.append(url)
         sysinfo.bundled_drivers = lambda: []
         sysinfo.windows_usb_serial = lambda: sysinfo.parse_usb_serial(mixed)
+        wu_calls = []
+        sysinfo.install_drivers_wu = lambda hwids: (wu_calls.append(list(hwids)), {"ok": True, "log": "WU-XONG"})[1]
+        via_wu = sysinfo.tool_install("esp-driver")
+        sysinfo.install_drivers_wu = lambda hwids: (wu_calls.append(list(hwids)), {"ok": False, "none": True, "log": "khong co"})[1]
         page = sysinfo.tool_install("esp-driver")
+        sysinfo.install_drivers_wu = lambda hwids: (wu_calls.append(list(hwids)), {"ok": False, "failed": True, "log": "Windows Update không dùng được: dịch vụ tắt"})[1]
+        wu_off = sysinfo.tool_install("esp-driver")
+        sysinfo.install_drivers_wu = lambda hwids: (wu_calls.append(list(hwids)), {"ok": False, "log": "Chưa cài: bạn đã không cho quyền quản trị"})[1]
+        wu_denied = sysinfo.tool_install("esp-driver")
+        sysinfo.install_drivers_wu = lambda hwids: (wu_calls.append(list(hwids)), {"ok": False, "none": True, "log": "khong co"})[1]
+        sysinfo._open = lambda url: (_ for _ in ()).throw(OSError("không có trình duyệt"))
+        no_browser = sysinfo.tool_install("esp-driver")
+        sysinfo._open = lambda url: opened.append(url)
+        sysinfo.hardware_ids = lambda devs: []
+        no_hwid = sysinfo.tool_install("esp-driver")
+        sysinfo.hardware_ids = real["hardware_ids"]
+        sysinfo.windows_usb_serial = lambda: None
+        ps_failed = sysinfo.tool_install("esp-driver")
         sysinfo.windows_usb_serial = lambda: sysinfo.parse_usb_serial(one)
         nothing = sysinfo.tool_install("esp-driver")
-        ok(opened == [sysinfo.DRIVER_PAGES["CP2102"]] and page.get("manual") is True and page["ok"] is False and "CP2102" in page["log"] and nothing["ok"] is False and len(opened) == 1,
-           "«Mở trang tải driver»: mở đúng trang của hãng làm ra chip đang thiếu driver, báo còn bước làm tay; không board nào thiếu driver thì không mở gì")
+        sysinfo.install_drivers_wu = real["install_drivers_wu"]
+        ok(via_wu == {"ok": True, "log": "WU-XONG"} and wu_calls == [["usb\\vid_10c4&pid_ea60"]] * 5 and opened == [sysinfo.DRIVER_PAGES["CP2102"]] * 3
+           and page.get("manual") is True and page["ok"] is False and "Windows Update không có driver cho CP2102" in page["log"]
+           and wu_off.get("manual") is True and "dịch vụ tắt" in wu_off["log"] and "trang tải driver của hãng" in wu_off["log"]
+           and wu_denied == {"ok": False, "log": "Chưa cài: bạn đã không cho quyền quản trị"}
+           and no_browser.get("manual") is True and sysinfo.DRIVER_PAGES["CP2102"] in no_browser["log"] and "không có trình duyệt" in no_browser["log"]
+           and no_hwid.get("manual") is True and "mã phần cứng" in no_hwid["log"] and "trang tải driver của hãng" in no_hwid["log"]
+           and ps_failed["ok"] is False and "Không hỏi được Windows" in ps_failed["log"]
+           and nothing["ok"] is False and "Không có board nào" in nothing["log"] and len(wu_calls) == 5 and len(opened) == 3,
+           "«Cài driver» (không có thư mục drivers): hỏi Windows Update đúng mã phần cứng của board thiếu driver (chỉ board đó); Windows Update không có → "
+           "mở trang của hãng; Windows Update không dùng được trên máy (dịch vụ tắt, mạng, chính sách…) → cũng mở trang của hãng; từ chối quyền → báo, "
+           "KHÔNG mở trang (bấm lại có thể được); không mở được trình duyệt → đưa địa chỉ để mở tay; không đọc được mã phần cứng → trang của hãng (không gọi Windows "
+           "Update); không board nào thiếu driver thì không làm gì",
+           (via_wu, wu_calls, page, wu_off, opened))
+        # install_drivers_wu với PowerShell giả: script nâng quyền ghi kết quả vào tệp nhật ký tạo sẵn
+        wu_plan, wu_scripts, wu_timeouts, wu_dirs = [], [], [], []
+
+        def fake_wu(script, timeout=25):
+            rc, lines, *stderr = wu_plan.pop(0)
+            wu_timeouts.append(timeout)
+            arg = ps_arg(script, "'-File',") or ""          # PowerShell trao nguyên chuỗi (kể cả nháy kép) cho powershell.exe con
+            path = arg[1:-1] if len(arg) > 1 and arg[0] == arg[-1] == '"' else ""
+            if not os.path.isfile(path):                     # đọc sai đường dẫn = powershell.exe con không thấy script
+                wu_scripts.append((script, "", False))
+                return 1, "", ""
+            raw = open(path, "rb").read()
+            text = raw.decode("utf-8-sig")
+            wu_scripts.append((script, text, raw[:3] == b"\xef\xbb\xbf"))
+            wu_dirs.append(os.path.dirname(path))
+            log = ps_arg(text, "$log =") or ""
+            if lines is not None and os.path.isfile(log):
+                with open(log, "a", encoding="utf-8-sig") as f:
+                    f.write("".join(l + "\n" for l in lines))
+            return rc, "", (stderr[0] if stderr else "")
+        sysinfo._powershell = fake_wu
+        tricky = "ipf_O'Neil O\u2019Hara (Work) 50%_"            # tên người dùng có nháy thẳng + nháy cong, dấu cách, ngoặc, %
+        sysinfo.tempfile.mkdtemp = lambda *a, **k: real_mkdtemp(prefix=tricky)
+        S0, OK0 = ["IPF-STEP=start", "IPF-STEP=search"], "0x00000000"
+        SL = "Silicon Laboratories Inc. - Ports - 11.2.0.167"
+        DL = ["IPF-STEP=download", "IPF-DL=2 " + OK0, "IPF-STEP=install"]
+        wu_plan[:] = [
+            (0, S0 + ["IPF-PICK=" + SL] + DL + ["IPF-INST=2 " + OK0, "IPF-UPD=2|%s|%s" % (OK0, SL), "IPF-REBOOT=False"]),  # 0 xong
+            (0, S0 + ["IPF-WU=none"]),                                                                          # 1 không có driver
+            (0, S0 + ["IPF-ERR=0x8024402C mat mang"]),                                                          # 2 lỗi lúc tìm
+            (0, S0 + ["IPF-PICK=X"] + DL + ["IPF-INST=4 0x80240022", "IPF-UPD=4|0x8024200B|X", "IPF-REBOOT=False"]),  # 3 cài hỏng
+            (1223, None),                                                                                       # 4 từ chối quyền
+            (0, S0 + ["IPF-PICK=Y", "IPF-PICK=W", "IPF-PICK=V"] + DL + ["IPF-INST=3 " + OK0, "IPF-UPD=2|%s|Y" % OK0,
+                      "IPF-UPD=4|0x80240016|W", "IPF-UPD=3|%s|V" % OK0, "IPF-REBOOT=True"]),                    # 5 xong một phần
+            (0, ["IPF-STEP=start", "IPF-ERR=Exception from HRESULT: 0x80070422"]),                              # 6 dịch vụ tắt
+            (1, []),                                                                                            # 7 script không chạy
+            (0, S0 + ["IPF-PICK=Z"] + DL + ["IPF-ERR=Exception from HRESULT: 0x80240016"]),                     # 8 lỗi lúc cài
+            (0, S0 + ["IPF-PICK=Z", "IPF-STEP=download", "IPF-DL=4 0x80072EE2"]),                               # 9 tải hỏng
+            (124, None),                                                                                        # 10 quá giờ
+            (0, ["IPF-ERR=khong tao duoc COM"]),                                                                # 11 lỗi trước mọi bước
+            (0, S0 + ["IPF-PICK=Z", "IPF-STEP=download", "IPF-ERR=Exception from HRESULT: 0x80072EE2"]),        # 12 lỗi lúc tải
+            (0, S0),                                                                                            # 13 dừng giữa chừng lúc tìm
+            (0, S0 + ["IPF-PICK=Z", "IPF-STEP=download", "IPF-DL=3 " + OK0, "IPF-STEP=install", "IPF-NEEDREBOOT"]),  # 14 chờ khởi động lại
+            (0, S0 + ["IPF-PICK=Z"] + DL + ["IPF-INST=2 " + OK0, "IPF-ERR=loi doc ket qua"]),                   # 15 cài xong rồi mới lỗi
+            (0, S0 + ["IPF-PICK=Z", "IPF-ERR=Exception from HRESULT: 0x80070005"]),                             # 16 lỗi lúc chấp nhận điều khoản
+            (1, None, "#< CLIXML\r\n<Objs Version=\"1.1.0.1\"><S S=\"Error\">powershell bi chan_x000D__x000A_</S></Objs>"),  # 17 PowerShell lỗi
+            (0, ["IPF-STEP=start"]),                                                                            # 18 dừng ngay sau khi bắt đầu
+            (0, S0 + ["IPF-PICK=Z"]),                                                                           # 19 dừng sau khi thấy driver
+            (0, S0 + ["IPF-PICK=A", "IPF-PICK=B"] + DL + ["IPF-INST=3 " + OK0, "IPF-UPD=4|0x80240022|A",
+                      "IPF-UPD=5|0x00000000|B", "IPF-REBOOT=True"]),                                            # 20 «3» mà không cái nào cài được
+            (0, S0 + ["IPF-PICK=Z"] + DL + ["IPF-INST=3 " + OK0, "IPF-ERR=loi doc ket qua"]),                   # 21 «3» mà không biết từng cái
+        ]
+        n_wu = len(wu_plan)
+        wr = [sysinfo.install_drivers_wu(["usb\\vid_10c4&pid_ea60"]) for _ in range(n_wu)]
+        sysinfo.tempfile.mkdtemp = real_mkdtemp
+        kept = [d for d in wu_dirs if os.path.isdir(d)]
+        for d in kept:
+            shutil.rmtree(d, ignore_errors=True)
+        launch, body, bom = wu_scripts[0] if wu_scripts else ("", "", False)
+
+        def retry(r):
+            return r["ok"] is False and not (r.get("failed") or r.get("none"))
+        ok(wr[0]["ok"] is True and SL in wr[0]["log"] and "khởi động lại" not in wr[0]["log"] and "chưa cài được" not in wr[0]["log"]
+           and wr[1] == {"ok": False, "none": True, "log": "Windows Update không có driver cho board này."}
+           and wr[2].get("failed") is True and "mat mang" in wr[2]["log"] and "kiểm tra mạng" in wr[2]["log"] and not wr[2].get("none")
+           and retry(wr[3]) and "mã 4" in wr[3]["log"] and "0x80240022" in wr[3]["log"] and "X — 0x8024200B" in wr[3]["log"]
+           and retry(wr[4]) and "quyền quản trị" in wr[4]["log"]
+           and wr[5]["ok"] is True and "Đã cài qua Windows Update: Y; V." in wr[5]["log"] and "chưa cài được: W — " in wr[5]["log"] and "V — " not in wr[5]["log"]
+           and "chờ khởi động lại" in wr[5]["log"] and "Cần khởi động lại" in wr[5]["log"]
+           and wr[6].get("failed") is True and "dịch vụ Windows Update đang bị tắt" in wr[6]["log"]
+           and wr[7].get("failed") is True and "chính sách" in wr[7]["log"]
+           and retry(wr[8]) and "đang cài một bản cập nhật khác" in wr[8]["log"] and "cài bị lỗi" in wr[8]["log"] and "(Z)" in wr[8]["log"]
+           and retry(wr[9]) and "chưa tải được" in wr[9]["log"] and "mã 4" in wr[9]["log"] and "hết thời gian chờ" in wr[9]["log"]
+           and retry(wr[10]) and "quá 10 phút" in wr[10]["log"].lower() and "vẫn đang" in wr[10]["log"] and "hộp hỏi quyền" in wr[10]["log"]
+           and wr[11].get("failed") is True and "khong tao duoc COM" in wr[11]["log"]
+           and retry(wr[12]) and "tải bị lỗi" in wr[12]["log"] and "(Z)" in wr[12]["log"]
+           and wr[13].get("failed") is True and "giữa chừng" in wr[13]["log"]
+           and retry(wr[14]) and "KHỞI ĐỘNG LẠI MÁY" in wr[14]["log"]
+           and wr[15]["ok"] is True and "báo thêm lỗi: loi doc ket qua" in wr[15]["log"] and "Windows Update: Z." in wr[15]["log"]
+           and wr[18].get("failed") is True and "giữa chừng" in wr[18]["log"]
+           and retry(wr[19]) and "(Z)" in wr[19]["log"] and "dừng giữa chừng trước khi tải" in wr[19]["log"]
+           and retry(wr[20]) and "chưa cài được driver (mã 3" in wr[20]["log"] and "A — 0x80240022" in wr[20]["log"] and "B — mã 5" in wr[20]["log"]
+           and "Cần khởi động lại" in wr[20]["log"]
+           and retry(wr[21]) and "chưa cài được driver (mã 3" in wr[21]["log"] and "báo thêm lỗi: loi doc ket qua" in wr[21]["log"]
+           and retry(wr[16]) and "chuẩn bị tải bị lỗi" in wr[16]["log"] and "đã gặp khi chạy qua SSH" in wr[16]["log"]
+           and wr[17].get("failed") is True and "powershell bi chan" in wr[17]["log"] and "CLIXML" not in wr[17]["log"] and "_x000" not in wr[17]["log"]
+           and len(wu_scripts) == n_wu and all(tricky in (ps_arg(s, "'-File',") or "") for s, _b, _m in wu_scripts)
+           and set(wu_timeouts) == {620} and len(wu_dirs) == n_wu and kept == [wu_dirs[10]]
+           and "-Verb RunAs" in launch and "powershell.exe" in launch and "-File" in launch and bom
+           and "$q.ServerSelection = 2" in body and "if ($dr.ResultCode -ne 2 -and $dr.ResultCode -ne 3) { exit 0 }" in body
+           and "W 'IPF-WU=none'; exit 0" in body and "[int]$dr.ResultCode, $dr.HResult" in body and "[int]$ir.ResultCode, $ir.HResult" in body
+           and "$ir.GetUpdateResult($k)" in body and "if ($i.RebootRequiredBeforeInstallation) { W 'IPF-NEEDREBOOT'; exit 0 }" in body
+           and body.index("IPF-PICK=") < body.index("AcceptEula") and body.index("RebootRequiredBeforeInstallation") < body.index(".Install()")
+           and body.index("IPF-STEP=start") < body.index("New-Object -ComObject") < body.index("IPF-STEP=search") < body.index(".Search(")
+           and body.index("IPF-STEP=download") < body.index(".Download()") < body.index("IPF-STEP=install") < body.index(".Install()")
+           and "$want = @('usb\\vid_10c4&pid_ea60')" in body and "Type='Driver'" in body and "[void]$pick.Add($u)" in body
+           and "CreateUpdateDownloader" in body and "CreateUpdateInstaller" in body and "Add-Content -LiteralPath $log" in body
+           and "$h -eq $w -or $h.StartsWith($w + '&')" in body and sysinfo.install_drivers_wu([])["ok"] is False,
+           "cài qua Windows Update: script nâng quyền (UAC, .ps1 có BOM) hỏi thẳng máy chủ của Microsoft, tìm driver đúng mã phần cứng, chấp nhận "
+           "điều khoản, tải (tải hỏng thì không cài), máy chờ khởi động lại thì không cài, cài, ghi kết quả từng bước kèm mã HRESULT và kết quả "
+           "từng driver; đường dẫn tạm có nháy thẳng / nháy cong / dấu cách / ngoặc / % vẫn đúng · xong (2/3; 3 = chỉ kể driver đã cài, nói rõ cái "
+           "chưa cài được; nhắc khởi động lại khi cần; lỗi phụ sau khi cài vẫn tính là xong) · không có driver → «không có» · lỗi TRƯỚC khi thấy "
+           "driver (dịch vụ tắt, mạng, script không chạy, PowerShell lỗi, dừng giữa chừng) → «không dùng được» (để mở trang của hãng) · lỗi SAU "
+           "khi thấy driver (điều khoản / tải / cài, kèm lời giải thích mã lỗi), chờ khởi động lại, từ chối quyền → nói rõ, bấm lại được (không mở "
+           "trang) · quá giờ → để nguyên thư mục tạm cho Windows Update chạy nốt",
+           [w.get("log", "")[:60] for w in wr])
+        # mã phần cứng chỉ lấy của board THIẾU driver
+        two = sysinfo.parse_usb_serial(mixed)
+        ok(sysinfo.hardware_ids(two) == ["usb\\vid_10c4&pid_ea60"] and sysinfo.hardware_ids(sysinfo.parse_usb_serial(one)) == []
+           and sysinfo.hardware_ids([dict(d, id=str(d.get("id") or "").lower()) for d in two]) == ["usb\\vid_10c4&pid_ea60"]
+           and sysinfo.hardware_ids(two + two) == ["usb\\vid_10c4&pid_ea60"]
+           and sysinfo._ps_str("a'b") == "'a''b'" and sysinfo._ps_str("O\u2019Neil") == "'O\u2019\u2019Neil'",
+           "mã phần cứng gửi Windows Update: chỉ của board đang thiếu driver (board đã có driver không bị đụng); chuỗi PowerShell thoát nháy đúng",
+           sysinfo.hardware_ids(two))
         # cài driver từ thư mục drivers: pnputil chạy với quyền quản trị, TỪNG .inf một, đọc lại mã của từng lần
-        infs = [os.path.join(sysinfo.DRIVERS_DIR, "cp210x", "silabser.inf"), os.path.join(sysinfo.DRIVERS_DIR, "ch341", "CH341SER.INF")]
+        infs = [os.path.join(sysinfo.DRIVERS_DIR, "cp210x", "silabser.inf"), os.path.join(sysinfo.DRIVERS_DIR, "ch341 100%", "CH341SER.INF")]
         sysinfo.bundled_drivers = lambda: infs
-        plan = [(0, [0, 259]), (0, [3010, 0]), (1223, None), (0, [5, 0]), (0, [0])]
-        scripts = []
+        plan = [(0, [0, 259]), (0, [3010, 0]), (1223, None), (0, [5, 0]), (0, [0]), (124, None)]
+        scripts, pnp_dirs = [], []
+
+        def cmd_path(script):
+            """cmd /s /c <chuỗi>: bỏ cặp nháy ngoài cùng, phần còn lại là một đường dẫn trong nháy kép."""
+            arg = ps_arg(script, "'/s', '/c',")
+            return arg[2:-2] if arg and arg.startswith('""') and arg.endswith('""') else "KHONG-DOC-DUOC"
 
         def fake_ps(script, timeout=25):
             ran.append(script)
             rc, codes = plan.pop(0)
-            text = open(re.search(r'"([^"]+install\.cmd)"', script).group(1), encoding="utf-8").read()
+            if not os.path.isfile(cmd_path(script)):
+                scripts.append("")
+                return 1, "", ""
+            text = open(cmd_path(script), encoding="utf-8").read()
             scripts.append(text)
-            if codes is not None:
-                with open(re.search(r'>> "([^"]+pnputil\.log)"', text).group(1), "w", encoding="utf-8") as f:
+            pnp_dirs.append(os.path.dirname(cmd_path(script)))
+            m = re.search(r'>> "([^"]+result\.log)"', text)
+            if codes is not None and m:
+                with open(m.group(1).replace("%%", "%"), "w", encoding="utf-8") as f:
                     f.write("".join("Driver package added.\nIPF-RC=%d\n" % c for c in codes))
             return rc, "chữ của powershell", ""
         sysinfo._powershell = fake_ps
-        res = [sysinfo.tool_install("esp-driver") for _ in range(5)]
+        sysinfo.tempfile.mkdtemp = lambda *a, **k: real_mkdtemp(prefix=tricky)
+        res = [sysinfo.tool_install("esp-driver") for _ in range(6)]
+        sysinfo.tempfile.mkdtemp = real_mkdtemp
+        pnp_kept = [d for d in pnp_dirs if os.path.isdir(d)]
+        for d in pnp_kept:
+            shutil.rmtree(d, ignore_errors=True)
+        scripts += [""] * (1 - len(scripts))
         lines = [l for l in scripts[0].splitlines() if l.startswith("pnputil")]
-        ok([r["ok"] for r in res] == [True, True, False, False, False] and "khởi động lại" in res[1]["log"] and "quyền quản trị" in res[2]["log"] and "[5, 0]" in res[3]["log"]
+        ok([r["ok"] for r in res] == [True, True, False, False, False, False] and "quá 5 phút" in res[5]["log"] and pnp_kept == pnp_dirs[5:]
+           and len(pnp_dirs) == 6 and "khởi động lại" in res[1]["log"] and "quyền quản trị" in res[2]["log"] and "[5, 0]" in res[3]["log"]
            and "[0]" in res[4]["log"] and "-Verb RunAs" in ran[0] and len(lines) == 2 and scripts[0].splitlines()[:2] == ["@echo off", "chcp 65001 >nul"]
-           and all(l.startswith('pnputil /add-driver "%s" /install >> ' % p) for l, p in zip(lines, infs)) and "/subdirs" not in scripts[0] and "*.inf" not in scripts[0]
-           and "mã trả về: 0" in res[0]["log"],
-           "«Cài driver»: pnputil /add-driver <từng tệp .inf> /install với quyền quản trị (tệp lệnh đọc theo UTF-8 — tên người dùng có dấu không hỏng đường dẫn); "
+           and all(l.startswith('pnputil /add-driver "%s" /install >> ' % p.replace("%", "%%")) for l, p in zip(lines, infs)) and "/subdirs" not in scripts[0] and "*.inf" not in scripts[0]
+           and "mã trả về: 0" in res[0]["log"] and all(tricky in cmd_path(s) for s in ran) and tricky.replace("%", "%%") in scripts[0],
+           "«Cài driver»: pnputil /add-driver <từng tệp .inf> /install với quyền quản trị (tệp lệnh đọc theo UTF-8 — tên người dùng có dấu không hỏng đường dẫn; "
+           "đường dẫn có nháy / dấu cách + ngoặc / % vẫn đúng); "
            "mọi tệp trả 0 / 259 / 3010 = xong (3010 nhắc khởi động lại); từ chối quyền, "
-           "một tệp lỗi, hoặc thiếu kết quả của một tệp → không báo xong", [r["log"][:90] for r in res[2:]])
+           "một tệp lỗi, hoặc thiếu kết quả của một tệp → không báo xong; quá giờ → câu riêng, để nguyên thư mục tạm", [r["log"][:90] for r in res[2:]])
         ap = sysinfo.tool_install("apple-usb")
         ok(opened[-1] == sysinfo.APPLE_STORE and "ProductId=9NP83LWLPZ9K" in sysinfo.APPLE_STORE and ap.get("manual") is True and ap["ok"] is False and "Apple Devices" in ap["log"]
            and sysinfo.tool_install("firmware")["ok"] is False and sysinfo.tool_install("arduino-cli")["ok"] is False,
@@ -1199,6 +1372,7 @@ process.stdout.write(JSON.stringify(out));
            and p3["ok"] and len(ran) == 1 and "--no-index" not in ran[0],
            "«Cài» thư viện: lấy từ bộ wheel kèm bản cài trước (không cần mạng); bộ đó không có / không đủ thì mới tải từ mạng")
     finally:
+        sysinfo.tempfile.mkdtemp = real_mkdtemp
         for k, v in real.items():
             setattr(sysinfo, k, v)
         sysinfo.platform.system = real_sys
@@ -1307,13 +1481,16 @@ process.stdout.write(JSON.stringify(out));
            g7 or r7.stderr[-400:])
 
     print("== 16. Lỗi gặp khi thử trên máy Windows thật ==")
-    # (a) thư mục tạm dùng chung với tiến trình nâng quyền: mkdtemp (người khác không sửa được install.cmd) + tệp nhật ký TẠO SẴN bằng quyền thường
+    # (a) thư mục tạm dùng chung với tiến trình nâng quyền: mkdtemp (người khác không sửa được run.cmd) + tệp nhật ký TẠO SẴN bằng quyền thường
     seen_at_call, mk = {}, []
     real_ps2, real_bd, real_mkdtemp = sysinfo._powershell, sysinfo.bundled_drivers, sysinfo.tempfile.mkdtemp
 
     def spy_ps(script, timeout=25):
-        cmd = re.search(r'"([^"]+install\.cmd)"', script).group(1)
-        log = re.search(r'>> "([^"]+pnputil\.log)"', open(cmd, encoding="utf-8").read()).group(1)
+        m = re.search(r'""([^"]+run\.cmd)""', script)
+        m = m and re.search(r'>> "([^"]+result\.log)"', open(m.group(1), encoding="utf-8").read())
+        if not m:
+            return 1, "", ""
+        log = m.group(1)
         seen_at_call.update(exists=os.path.isfile(log), size=os.path.getsize(log) if os.path.isfile(log) else -1, dir=os.path.dirname(log))
         with open(log, "a", encoding="utf-8") as f:
             f.write("Driver package added successfully.\nIPF-RC=0\n")
@@ -1326,9 +1503,18 @@ process.stdout.write(JSON.stringify(out));
         sysinfo._powershell, sysinfo.bundled_drivers, sysinfo.tempfile.mkdtemp = real_ps2, real_bd, real_mkdtemp
     ok(mk == ["ipf_drv_"] and seen_at_call.get("exists") is True and seen_at_call.get("size") == 0 and res_a["ok"] is True
        and "mã trả về: 0" in res_a["log"] and not os.path.exists(seen_at_call.get("dir", "/khong-co")),
-       "«Cài driver»: thư mục tạm của Python (mkdtemp — người khác không sửa được install.cmd lúc hộp UAC đang mở); tệp nhật ký được app TẠO SẴN "
+       "«Cài driver»: thư mục tạm của Python (mkdtemp — người khác không sửa được run.cmd lúc hộp UAC đang mở); tệp nhật ký được app TẠO SẴN "
        "trước khi chạy tiến trình nâng quyền (chủ tệp là người dùng → đọc lại được — lỗi đã gặp trên máy Windows thật); dọn thư mục sau đó",
        (mk, seen_at_call, res_a.get("log", "")[:80]))
+    # thư mục tạm để lại sau lần quá giờ: lần chạy sau dọn cái cũ hơn 6 giờ, để nguyên cái mới (có thể vẫn đang dùng)
+    old_d, new_d = real_mkdtemp(prefix="ipf_drv_"), real_mkdtemp(prefix="ipf_drv_")
+    os.utime(old_d, (sysinfo.time.time() - sysinfo.STALE_SECS - 60,) * 2)
+    sysinfo._sweep_stale()
+    swept = (os.path.isdir(old_d), os.path.isdir(new_d))
+    shutil.rmtree(old_d, ignore_errors=True)
+    shutil.rmtree(new_d, ignore_errors=True)
+    ok(swept == (False, True) and "_sweep_stale()" in __import__("inspect").getsource(sysinfo._run_elevated),
+       "thư mục tạm để lại sau lần quá giờ được dọn ở lần chạy sau (chỉ cái cũ hơn 6 giờ)", swept)
     # nút «Bật dịch vụ Apple»: chạy tác vụ khởi động của gói Apple Devices rồi chờ tới khi cổng 27015 nghe
     real_listen, real_sleep = sysinfo.usbmuxd_listening, sysinfo.time.sleep
     launched, polls = [], []

@@ -716,14 +716,36 @@ khi bỏ dấu; mô hình mặc định Trung + Anh đọc ra «Tiép tyc» — 
 5. Nạp firmware cho board: KHÔNG cần cài gì thêm — app nạp firmware dựng sẵn bằng esptool (xem «Firmware dựng sẵn» bên dưới).
 6. Trang «Cài đặt → Hệ thống» trên Windows có thêm hai mục tự kiểm:
    - **Driver board ESP32**: hỏi thẳng Windows (`Win32_PnPEntity`) xem board đang cắm có driver chưa. Ba tình trạng: đã có driver (hiện tên cổng
-     COM) · Windows thấy board nhưng chưa có driver (mã lỗi 28) → nút «Mở trang tải driver» của đúng hãng · Windows KHÔNG thấy thiết bị nào →
-     lỗi cáp (cáp chỉ sạc) / cổng USB, không phải thiếu driver.
-   - **Apple Devices**: dịch vụ nhận iPhone qua USB của Apple có đang nghe ở 127.0.0.1:27015 không; nút «Mở Microsoft Store».
-   - **Bản cài công khai KHÔNG kèm driver**: giấy phép của Silicon Labs (CP210x) chỉ cho phát hành lại kèm tệp .inf đã sửa (sửa thì mất chữ ký);
-     WCH (CH340) không ghi điều khoản cho gói .zip. Máy có mạng thì Windows thường tự tải khi cắm board. Máy không mạng: giải nén gói driver của
-     hãng vào `<thư mục cài>\drivers\<tên>\` → trang Hệ thống hiện nút «Cài driver» (chạy `pnputil /add-driver … /install`, Windows hỏi quyền
-     quản trị). Dựng bộ cài riêng có kèm driver: đặt chúng vào `packaging/windows/drivers/` (không vào git) hoặc trỏ `IPF_DRIVERS_DIR` trước khi
-     chạy `packaging/build.sh windows` — bộ cài sẽ có thêm ô «Cài driver cho board ESP32».
+     COM) · Windows thấy board nhưng chưa có driver (mã lỗi 28, hoặc thiết bị không gắn dịch vụ nào) → nút «Cài driver» · Windows KHÔNG thấy
+     thiết bị nào → lỗi cáp (cáp chỉ sạc) / cổng USB, không phải thiếu driver.
+   - **Apple Devices**: dịch vụ nhận iPhone qua USB của Apple có đang nghe ở 127.0.0.1:27015 không; chưa cài → nút «Mở Microsoft Store»; đã cài
+     bản của Store nhưng dịch vụ chưa chạy (bản Store không có dịch vụ Windows, chỉ tự chạy khi đăng nhập) → nút «Bật dịch vụ Apple».
+   - **«Cài driver» bấm một cái là cài, bản cài vẫn công khai được**: bản cài KHÔNG kèm tệp driver (giấy phép của Silicon Labs (CP210x) chỉ
+     cho phát hành lại kèm tệp .inf đã sửa — sửa thì mất chữ ký; WCH (CH340) không ghi điều khoản cho gói .zip). Thay vào đó app hỏi **Windows
+     Update** đúng mã phần cứng của board đang thiếu driver (vd `usb\vid_10c4&pid_ea60`) rồi tải và cài bằng API Windows Update
+     (`Microsoft.Update.Session`). Máy thử không tự cài driver khi cắm board (máy khác có thể tự cài — khi đó trang Hệ thống báo đã có
+     driver, không cần bấm), nhưng hỏi đúng mã thì có — đã thấy với CP2102 (Silicon Labs) trên máy Windows 11 thật; CH340 / FT232 chưa hỏi
+     thử. App hỏi thẳng máy chủ của Microsoft (`ServerSelection = 2`), không hỏi máy chủ WSUS nội bộ của máy công ty (WSUS thường không có
+     driver) — chưa thử trên máy có WSUS. Windows hỏi quyền quản trị (UAC) một lần; cần mạng.
+     - Windows Update không có driver cho chip đó, hoặc không dùng được trên máy (lỗi TRƯỚC khi tìm thấy driver: dịch vụ Windows Update bị
+       tắt, mất mạng, chính sách máy công ty cấm kết nối thẳng tới Microsoft, script không chạy được, dừng giữa chừng) → app nói rõ lý do và
+       mở trang tải driver của đúng hãng để cài tay.
+     - Đã tìm thấy driver rồi mới lỗi (chấp nhận điều khoản / tải / cài — vd Windows đang cài bản cập nhật khác) hoặc dừng giữa chừng trước
+       khi tải, cài xong mà không driver nào cài được, máy đang chờ khởi động lại sau bản cập nhật trước (app nhắc khởi động lại, không
+       cài), hoặc từ chối hộp hỏi quyền → app báo, bấm lại sau ít phút có thể được
+       (không mở trang của hãng). Quá 10 phút (Windows Update chậm, hoặc hộp hỏi quyền chưa ai bấm) → app để nguyên thư mục tạm cho Windows
+       Update chạy nốt, nhắc bấm «Kiểm tra lại» sau vài phút; lần bấm sau dọn các thư mục tạm cũ hơn 6 giờ.
+     - Nhật ký ghi mã kết quả + mã HRESULT (0x…) của bước tải và bước cài, và (bước cài) kết quả của TỪNG driver; câu báo lỗi hiện mã kèm lời
+       giải thích (bảng `WU_ERRORS` trong `app/sysinfo.py`) — lần chạy thật đầu tiên mà hỏng thì biết vì sao. Cài nhiều driver một lúc mà có
+       cái hỏng → báo xong cho cái đã cài, nói rõ cái chưa cài được.
+     - **Đã thử trên Windows 11 thật** (qua SSH): cả chuỗi app → script nâng quyền → nhật ký → đọc kết quả, tới hết bước TÌM (máy đã có driver →
+       «không có»); cách trao đường dẫn với thư mục tạm có nháy thẳng / nháy cong / dấu cách / ngoặc / %. **Chưa thử**: bước CHỌN driver /
+       chấp nhận điều khoản / TẢI / CÀI — API này không cho tải / cài từ phiên đăng nhập từ xa (SSH báo E_ACCESSDENIED), phải bấm trong app
+       ngay trên máy.
+   - Máy không mạng: giải nén gói driver của hãng vào `<thư mục cài>\drivers\<tên>\` → «Cài driver» cài từ thư mục đó (chạy
+     `pnputil /add-driver … /install`, Windows hỏi quyền quản trị), không cần Windows Update. Dựng bộ cài riêng có kèm driver: đặt chúng vào
+     `packaging/windows/drivers/` (không vào git) hoặc trỏ `IPF_DRIVERS_DIR` trước khi chạy `packaging/build.sh windows` — bộ cài sẽ có thêm
+     ô «Cài driver cho board ESP32».
    - Bộ cài Windows thêm thư mục cài vào PATH của người dùng (gõ `farm` ở cửa sổ lệnh nào cũng được); gỡ cài thì gỡ lại.
 
 ### Firmware dựng sẵn (từ 2026-11-29) — máy dùng app không cần arduino-cli
