@@ -111,12 +111,32 @@ def upsert_device(name, udid, label=None):
     devs = get_devices()
     for d in devs:
         if d["name"] == name:
+            if d.get("udid") != udid:
+                d.pop("pointer_ring", None)          # viền con trỏ là cài đặt trên iPHONE: gán iPhone khác → chưa biết, chạy lại «Con trỏ»
             d["udid"] = udid
             if label is not None: d["label"] = label
             break
     else:
         devs.append({"name": name, "udid": udid, "label": label or name})
     return save_devices(devs)
+
+
+def device_flag(name, key):
+    """Một cờ cấu hình riêng của máy (vd «pointer_ring» — con trỏ có viền màu). Không có / lỗi đọc → None."""
+    try:
+        return next((d.get(key) for d in get_devices() if d.get("name") == name), None)
+    except Exception:
+        return None
+
+
+@_locked
+def set_device_flag(name, key, value):
+    devs = get_devices()
+    for d in devs:
+        if d.get("name") == name:
+            d[key] = value
+            return save_devices(devs)
+    return devs
 
 
 @_locked

@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import cv2
 import webview
 
-import store, engine, fleet, esp, fwimage, ios, iosdev, sysinfo, prober, jobflow, stepexec, control, boardhealth, presence, history, notify, aiscreen, wallets
+import store, engine, fleet, esp, fwimage, ios, iosdev, sysinfo, prober, jobflow, stepexec, control, boardhealth, presence, history, notify, aiscreen, wallets, pointerfix
 from nav import Nav
 from hands import Hands
 from eyes import Eyes
@@ -98,6 +98,7 @@ class Manager:
                 raise RuntimeError(f"Board '{name}' chưa gán iPhone (UDID)")
             nav = Nav(port, udid)
             nav.observer = HISTORY.tracker(name)        # mọi bước chạy trên máy này (kịch bản, đơn, chạy thử, AI) đều được ghi lại
+            pointerfix.apply_device(nav, store.device_flag(name, "pointer_ring"))      # máy đã bật viền màu cho con trỏ → nhận con trỏ có viền
             self.sessions[name] = nav
             return nav
 
@@ -645,12 +646,13 @@ class Api:
                 "port": MGR.board_map.get(d["name"]),
                 "ble": MGR.ble_map.get(d["name"]),
                 "configured": True,     # có trong store → cho phép Xoá
+                "pointer_ring": d.get("pointer_ring") or None, "win": sys.platform.startswith("win"),
             }))
         for name, port in MGR.board_map.items():
             if not any(o["name"] == name for o in out):
                 out.append(enrich({"name": name, "udid": None, "label": name,
                                    "board_online": True, "port": port,
-                                   "ble": MGR.ble_map.get(name), "configured": False}))
+                                   "ble": MGR.ble_map.get(name), "configured": False, "win": sys.platform.startswith("win")}))
         return out
 
     def set_udid(self, name, udid, label=None):
@@ -994,6 +996,44 @@ class Api:
             return {"ok": True, "msg": "Đã huỷ kết nối Bluetooth của board %s; %s." % (
                 name, ("sau %d giây iPhone sẽ tự nối lại" % int(hold)) if int(hold) > 0 else "iPhone sẽ tự nối lại ngay"), "health": boardhealth.view(st)}
         return self._board_op(name, run)
+
+    def pointer_fix(self, name, color="green"):
+        """Nút «Con trỏ» (trang Máy & board): tự vào Cài đặt iPhone → Trợ năng → Điều khiển con trỏ, bật Tăng độ tương phản, tắt Tự động ẩn,
+        chọn viền màu nổi — xem pointerfix.py. Mất 2–4 phút; máy phải rảnh (không chạy kịch bản, không bị AI / dòng lệnh điều khiển)."""
+        with _Using(name) as why:
+            if why:
+                return {"ok": False, "msg": why}
+            try:
+                nav = MGR.session(name)
+                if not nav.e.udid:
+                    return {"ok": False, "msg": "Board «%s» chưa gán iPhone" % name}
+                color = str(color or "green") if str(color or "green") in pointerfix.COLORS else "green"
+                r = pointerfix.make_visible(nav, color=color)
+                if r.get("ok"):
+                    store.set_device_flag(name, "pointer_ring", color)     # các phiên sau nhận con trỏ có viền màu này
+                return r
+            except stepexec.Aborted:
+                return {"ok": False, "msg": "đã dừng"}
+            except Exception as e:
+                return {"ok": False, "msg": "lỗi: %s" % e}
+
+    def _board_port(self, name):
+        with MGR.lock:
+            return MGR.board_map.get(name)
+
+    def board_reflash(self, name):
+        """«Nạp lại firmware» cho board của máy `name` — nạp đè bản firmware mới nhất, GIỮ tên (và ghép nối Bluetooth: iPhone tự nối lại)."""
+        port = self._board_port(name)
+        if not port:
+            return {"ok": False, "log": "Không thấy board «%s» đang cắm (bấm «Quét board»)." % name}
+        return self.esp_flash(port, name)
+
+    def board_erase(self, name):
+        """«Xoá firmware» của board máy `name` (xoá sạch flash — mất ghép nối Bluetooth, phải nạp lại + ghép lại trên iPhone)."""
+        port = self._board_port(name)
+        if not port:
+            return {"ok": False, "log": "Không thấy board «%s» đang cắm (bấm «Quét board»)." % name}
+        return self.esp_erase(port)
 
     # ---- điều khiển lẻ (dùng trong trình dựng bước) ----
     def run_step(self, name, step):

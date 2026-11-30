@@ -786,6 +786,8 @@ class StandaloneHost:
                     nav = Nav(port, udid)
                 except Exception as e:
                     raise ToolError("Không mở được cổng của máy «%s» (%s) — có chương trình khác đang điều khiển máy này?" % (name, e))
+                import pointerfix
+                pointerfix.apply_device(nav, store.device_flag(name, "pointer_ring"))      # con trỏ có viền màu (nút «Con trỏ»)
                 self.sessions[name] = nav
             self.inuse[name] = self.inuse.get(name, 0) + 1
             self.used[name] = time.time()

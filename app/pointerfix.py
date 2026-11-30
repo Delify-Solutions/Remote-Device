@@ -1,0 +1,252 @@
+"""
+pointerfix.py — LÀM RÕ CON TRỎ trên iPhone (nút «Con trỏ» ở trang Máy & board): tự vào Cài đặt → Trợ năng → Điều khiển con trỏ rồi
+  • bật «Tăng độ tương phản»,
+  • TẮT «Tự động ẩn con trỏ» (con trỏ ẩn đi lúc đứng yên → bộ dò mất dấu, cú bấm đầu tiên chỉ «đánh thức» con trỏ),
+  • chọn Màu viền nổi (mặc định Lục).
+
+Vì sao: máy đặt NẰM NGANG (để hộp thông báo của iOS nằm ngang theo game — đọc chữ nhanh + đúng hơn) thì iOS vẽ con trỏ thành chấm xám
+TỐI, chìm hẳn trên nền đen của game (đo thật, eFootball trên iPhone 8: bộ dò nhìn 34 lần không thấy, 3/3 lần bấm hỏng). Có viền màu
+thì con trỏ nổi trên cả nền tối của game lẫn nền trắng của Cài đặt (bộ dò nhận con trỏ có viền — xem Eyes.POINTER_MAX).
+
+Đi bằng chính các bước của kịch bản (stepexec) nên dùng được mọi thứ chúng đã có (chờ chữ, lướt tìm, bấm có kiểm). Tên mục ghi cả tiếng
+Việt lẫn tiếng Anh; RapidOCR hay đọc mất chữ «Đ» đầu dòng và dấu cuối («Điều khiển con trỏ» → «iéu khién con tr») nên có thêm cách viết
+cụt. Công tắc: đọc màu tại chỗ công tắc (xanh = bật) — chỉ bấm khi trạng thái khác mong muốn, rồi kiểm lại.
+"""
+from __future__ import annotations
+import time
+
+import stepexec
+
+SETTINGS_APP = ("Cài đặt", "Settings")
+ACCESSIBILITY = "Trợ năng|Accessibility"
+POINTER_PAGE = "Điều khiển con trỏ|iều khiển con tr|Pointer Control"
+CONTRAST = "Tăng độ tương phản|tương phản|Increase Contrast"      # đo thật: RapidOCR đọc «Táng á tuong phán»
+AUTO_HIDE = "Tự động ẩn con trỏ|ẩn con tr|Automatically Hide Pointer"
+BORDER_ROW = "Trắng|White"                       # có trên trang Màu
+SETTINGS_TITLE = "Cài đặt|Cai dat|Settings"
+COLOR_ROW = "Màu|Colour|Color"
+BACK = "Quay lại|Back"
+COLORS = {"green": "Lục|Green", "yellow": "Vàng|Yellow", "red": "Đỏ|Red", "orange": "Cam|Orange", "blue": "Lam|Blue"}     # (không có Trắng: bộ dò nhận con trỏ theo SẮC ĐỘ của viền — Eyes.RING_HUES)
+SWITCH_X = 0.847        # tâm công tắc theo bề ngang màn hình Cài đặt (iPhone 8: 635 / 750) — Cài đặt của iPhone luôn dọc
+SWITCH_DY = 26          # nửa chiều cao vùng xét màu công tắc (px ảnh ×2)
+
+
+class Failed(Exception):
+    pass
+
+
+def _step(nav, st, abort, what):
+    ok, why, _ = stepexec.exec_step(nav, st, {}, abort)
+    if not ok:
+        raise Failed("%s: %s" % (what, why))
+
+
+def switch_state(img, y, W=None):
+    """Công tắc ở hàng `y` đang BẬT (xanh lá)? True / False / None (không thấy công tắc). Xét vùng quanh tâm công tắc."""
+    H, W = img.shape[:2]
+    cx = int(SWITCH_X * W)
+    x0, x1 = max(0, cx - int(0.07 * W)), min(W, cx + int(0.07 * W))
+    y0, y1 = max(0, int(y) - SWITCH_DY), min(H, int(y) + SWITCH_DY)
+    patch = img[y0:y1, x0:x1].astype(int)
+    if patch.size == 0:
+        return None
+    b, g, r = patch[..., 0], patch[..., 1], patch[..., 2]
+    green = ((g > 150) & (r < 140) & (b < 150) & (g - r > 50)).mean()
+    if green > 0.25:
+        return True
+    gray = ((abs(r - g) < 14) & (abs(g - b) < 14) & (g > 200) & (g < 245)).mean()      # rãnh xám nhạt của công tắc tắt
+    return False if gray > 0.08 else None
+
+
+def _row_y(nav, alts, img):
+    for a in stepexec.alternatives(alts):
+        p = nav.e.find_text(a, img)
+        if p:
+            return p
+    return None
+
+
+def _open(nav, text, expect, abort, what, tries=3):
+    """Bấm dòng `text` (chưa thấy thì lướt tìm) rồi CHỜ thấy dòng `expect` của trang mới. Cú bấm có lúc không ăn (đo thật: báo đã bấm mà
+    trang không mở) → còn thấy `text` mà chưa thấy trang mới thì bấm lại, tối đa `tries` lần."""
+    for k in range(tries):
+        _step(nav, {"type": "tap_text", "text": text, "scroll": "up", "timeout": 3}, abort, "mở %s" % what)
+        _, pos = _find_row(nav, expect, abort, wait=8.0)
+        if pos:
+            return
+    raise Failed("bấm «%s» %d lần mà trang không mở" % (what, tries))
+
+
+def _title(nav, img) -> str:
+    """Tiêu đề trang Cài đặt đang mở (dòng chữ ở giữa thanh trên cùng)."""
+    H, W = img.shape[:2]
+    return " ".join(str(ln.get("text") or "") for ln in nav.e.text_lines(img) or []
+                    if 0.03 * H < ln["y"] < 0.09 * H and abs(ln["x"] - W / 2) < 0.22 * W)
+
+
+def _big_title(nav, img) -> bool:
+    """Trang GỐC của Cài đặt chưa cuộn: tiêu đề lớn «Cài đặt» nằm bên trái, dưới thanh trên cùng."""
+    H = img.shape[0]
+    return any(_is(str(ln.get("text") or ""), SETTINGS_TITLE) and ln["y"] < 0.2 * H for ln in nav.e.text_lines(img) or [])
+
+
+def _is(text, alts) -> bool:
+    t = stepexec.norm_text(text)
+    return bool(t) and any(stepexec.norm_text(a) and stepexec.norm_text(a) in t for a in stepexec.alternatives(alts))
+
+
+def goto_pointer_page(nav, abort=None, tries=6, log=print):
+    """Tới trang «Điều khiển con trỏ» từ trang Cài đặt BẤT KỲ: iOS mở lại Cài đặt ở trang dở dang lần trước (đo thật: tắt hẳn rồi mở lại
+    vẫn hiện thẳng trang Điều khiển con trỏ) → nhìn tiêu đề để biết đang ở đâu: trang gốc → bấm Trợ năng; trang Trợ năng → bấm Điều khiển
+    con trỏ; trang khác → nút quay lại ở góc trên-trái. Cú bấm không ăn thì vòng sau tự bấm lại."""
+    for _ in range(tries):
+        img, ys = _find_rows(nav, abort, wait=3.0)
+        if ys:
+            return
+        title = _title(nav, img)
+        log("Cài đặt đang ở trang «%s»" % (title or "?"))
+        if _is(title, POINTER_PAGE):
+            continue                                     # đã ở trang con trỏ, chữ chưa hiện xong → nhìn lại
+        if _is(title, ACCESSIBILITY):
+            _step(nav, {"type": "tap_text", "text": POINTER_PAGE, "scroll": "up", "timeout": 2}, abort, "mở Điều khiển con trỏ")
+        elif _is(title, SETTINGS_TITLE) or _big_title(nav, img):
+            _step(nav, {"type": "tap_text", "text": ACCESSIBILITY, "scroll": "up", "timeout": 2}, abort, "mở Trợ năng")
+        else:
+            # trang con khác (vd Cảm ứng, Màu): «‹ Trợ năng» / «‹ Quay lại» ở góc trên-trái đều đưa về gần trang cần tới
+            H, W = img.shape[:2]
+            back = _row_y(nav, ACCESSIBILITY, img)
+            x, y = back if back and back[1] < 0.1 * H else (int(0.08 * W), int(0.063 * H))
+            ok, why, _ = stepexec._tap(nav, int(x), int(y))
+            if not ok:
+                raise Failed("không quay lại được trang trước: %s" % why)
+            stepexec._sleep(1.0, abort)
+    raise Failed("không tới được trang Điều khiển con trỏ")
+
+
+def _find_row(nav, alts, abort=None, wait=10.0):
+    """Cất con trỏ ra góc (đừng che chữ) rồi tìm dòng `alts`; trang vừa mở có thể chưa hiện xong → nhìn lại tới `wait` giây.
+    Trả (ảnh, (x, y) | None)."""
+    end = time.time() + wait
+    stepexec.park(nav)
+    while True:
+        stepexec._sleep(0.6, abort)
+        img = nav.e.screenshot()
+        pos = _row_y(nav, alts, img)
+        if pos or time.time() >= end:
+            return img, pos
+
+
+ORDER = (CONTRAST, AUTO_HIDE, COLOR_ROW)        # ba dòng LIỀN NHAU, đúng thứ tự này, ở đầu trang Điều khiển con trỏ
+ROW_H = 87.5 / 750      # khoảng cách hai dòng theo bề ngang màn hình (đo thật iPhone 8: y = 271, 358, 446)
+
+
+def rows(nav, img):
+    """Toạ độ y của ba dòng (ORDER) trên trang Điều khiển con trỏ, hoặc None. Bộ đọc chữ đọc mỗi lần một kiểu («Táng á tuong phán», «Táng d
+    tung phán»…) → chỉ cần đọc ra MỘT dòng bất kỳ, hai dòng kia suy theo khoảng cách dòng cố định."""
+    H, W = img.shape[:2]
+    for k, alts in enumerate(ORDER):
+        pos = _row_y(nav, alts, img)
+        if pos and pos[1] > 0.1 * H:
+            return [pos[1] + (j - k) * ROW_H * W for j in range(len(ORDER))]
+    return None
+
+
+def _find_rows(nav, abort=None, wait=10.0):
+    end = time.time() + wait
+    stepexec.park(nav)
+    while True:
+        stepexec._sleep(0.6, abort)
+        img = nav.e.screenshot()
+        ys = rows(nav, img)
+        if ys or time.time() >= end:
+            return img, ys
+
+
+def ensure_switch(nav, k, want: bool, abort=None, log=print):
+    """Công tắc của dòng thứ `k` (trong ORDER) về trạng thái `want`. Trả True nếu đã phải bấm."""
+    label = stepexec.alternatives(ORDER[k])[0]
+    for attempt in range(3):
+        img, ys = _find_rows(nav, abort)
+        if not ys:
+            raise Failed("không thấy các dòng của trang Điều khiển con trỏ")
+        y = int(ys[k])
+        st = switch_state(img, y)
+        if st is None:
+            raise Failed("không nhận ra công tắc ở dòng «%s»" % label)
+        if st == want:
+            log("«%s»: %s" % (label, "bật" if want else "tắt"))
+            return attempt > 0
+        if attempt == 2:
+            break
+        ok, why, _ = stepexec._tap(nav, int(SWITCH_X * img.shape[1]), y)
+        if not ok:
+            raise Failed("bấm công tắc «%s» không được: %s" % (label, why))
+        time.sleep(0.8)
+    raise Failed("bấm công tắc «%s» mà nó không đổi" % label)
+
+
+def _color_now(nav, img, row):
+    """Chữ giá trị bên phải dòng «Màu» (vd «Lục», «Không có»)."""
+    W = img.shape[1]
+    vals = [ln for ln in nav.e.text_lines(img) or [] if abs(ln["y"] - row[1]) <= 25 and ln["x"] > 0.5 * W]
+    return " ".join(str(ln.get("text") or "") for ln in vals)
+
+
+def make_visible(nav, color="green", abort=None, log=print) -> dict:
+    """Chạy cả quy trình. Trả {"ok", "msg", "changed"}. Lỗi giữa chừng → ok False kèm lý do (máy để nguyên ở màn hình đang dở)."""
+    color = color if color in COLORS else "green"
+    want = COLORS[color]
+    changed = []
+    # Con trỏ có thể ĐÃ có viền (chỉnh tay / lần chạy trước dở dang), hoặc sắp có viền ngay giữa quy trình (bấm «Quay lại» sau khi chọn màu)
+    # → bộ dò nhận con trỏ cỡ có viền từ đầu.
+    saved = (nav.e.POINTER_MAX, nav.e.RING_HUE)
+    nav.e.POINTER_MAX, nav.e.RING_HUE = nav.e.RING_MAX, None      # trong Cài đặt: màu viền có thể đang là màu khác / đang đổi → chỉ nới cỡ
+    done = False
+    try:
+        last = None
+        for app in SETTINGS_APP:                         # tên app theo ngôn ngữ của iPhone
+            ok, why, _ = stepexec.exec_step(nav, {"type": "launch", "app": app, "fresh": True}, {}, abort)
+            if ok:
+                break
+            last = why
+        else:
+            raise Failed("không mở được Cài đặt: %s" % last)
+        goto_pointer_page(nav, abort, log=log)
+        if ensure_switch(nav, 0, True, abort, log):
+            changed.append("bật Tăng độ tương phản")
+        if ensure_switch(nav, 1, False, abort, log):
+            changed.append("tắt Tự động ẩn con trỏ")
+        img, ys = _find_rows(nav, abort)
+        if not ys:
+            raise Failed("không thấy dòng «Màu»")
+        row = (0, ys[2])
+        now = stepexec.norm_text(_color_now(nav, img, row))
+        if not any(stepexec.norm_text(a) and stepexec.norm_text(a) in now for a in stepexec.alternatives(want)):
+            _open(nav, COLOR_ROW, BORDER_ROW, abort, "Màu")
+            _step(nav, {"type": "tap_text", "text": want, "timeout": 6}, abort, "chọn màu")
+            changed.append("đổi viền sang màu %s" % stepexec.alternatives(want)[0])
+            _open(nav, BACK, COLOR_ROW, abort, "Quay lại")
+        else:
+            log("Màu viền: đã là %s" % stepexec.alternatives(want)[0])
+        stepexec.exec_step(nav, {"type": "home"}, {}, abort)
+        nav.e.use_ring(color)                    # từ giờ phiên này chỉ nhận con trỏ mang đúng màu viền
+        done = True
+        return {"ok": True, "changed": changed,
+                "msg": ("Đã " + ", ".join(changed)) if changed else "Con trỏ đã rõ sẵn (tương phản bật, không tự ẩn, có viền màu)"}
+    except Failed as e:
+        return {"ok": False, "changed": changed, "msg": "Chưa xong: %s" % e}
+    finally:
+        if not done:
+            # hỏng / bị dừng giữa chừng: KHÔNG để phiên này ở chế độ «nới cỡ, không chặn màu» (chế độ đó bấm sai chỗ 1/30 lần ở bài thử vật
+            # giả của test_nav) — trả lại đúng như trước khi chạy
+            nav.e.POINTER_MAX, nav.e.RING_HUE = saved
+
+
+def apply_device(nav, flag):
+    """Áp cờ «pointer_ring» của máy (store) vào phiên vừa mở — mọi nơi tạo Nav cho một máy đều gọi (app, cầu nối AI chạy riêng, fleet)."""
+    if flag:
+        try:
+            nav.e.use_ring(flag)
+        except Exception:
+            pass
+    return nav

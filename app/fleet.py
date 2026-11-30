@@ -57,7 +57,8 @@ def build_navs():
         port = m.get(d["name"])
         if not port:
             print(f"  ! bỏ qua {d['name']}: không thấy board"); continue
-        navs.append((d, Nav(port, d["udid"])))
+        import pointerfix
+        navs.append((d, pointerfix.apply_device(Nav(port, d["udid"]), d.get("pointer_ring"))))
     return navs
 
 

@@ -876,6 +876,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         moving = 0                                    # số lần thấy nút mà nó chưa đứng yên (xem IF_MOVING_MAX)
         last_at = None                                # chỗ của cú bấm gần nhất (để lưu bằng chứng khi bấm rồi mà hộp thoại không đóng)
         flips = 0                                     # số lần «thấy lại rồi lại không thấy» (chữ nhấp nháy / đọc lúc được lúc không)
+        cleared_pointer = False                       # đã cất con trỏ ra góc vì thấy hộp thoại mà chưa đọc ra chữ nút (xem dưới)
 
         def case_at(c, img):
             return next((p for p in (nav.e.find_text(a, img) for a in c["alts"]) if p), None)
@@ -916,6 +917,14 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                         regrace[i] = True
                         end = max(end, time.time() + IF_REAPPEAR_WAIT)
                 blocked = blocked or c                # thấy chữ mà không có nút để bấm: màn hình đang bị chắn
+            if k is None and blocked and not cleared_pointer:
+                # Thấy hộp thoại mà chưa đọc ra chữ nút: con trỏ có thể đang ĐÈ lên chữ nút (đo thật: con trỏ có viền màu to ~60px đứng ngay
+                # trên «Tiếp tục» của hộp «konami.net» sau bước trước → «thấy hộp mà không thấy chữ Tiếp tục», hỏng 1/4 vòng) → cất con trỏ
+                # ra góc một lần rồi nhìn lại.
+                park(nav)
+                cleared_pointer = True
+                _sleep(0.4, abort)
+                continue
             if k is None:
                 # «Sạch» = thấy chữ «until» mà không có trường hợp nào, LIÊN TỤC đủ UNTIL_STABLE giây (đo trên eFootball: tab «Shop» hiện
                 # thoáng qua vài giây TRƯỚC khi «Login Bonus» / «Sign Players» trượt vào — kết luận ở lần thấy đầu là quá sớm).

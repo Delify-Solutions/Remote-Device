@@ -187,18 +187,66 @@ function renderDevices() {
         <div class="row-actions-h">
           ${(d.board_online && d.ble === true) ? `<button class="btn btn-sm btn-primary" data-probe="${esc(d.name)}" title="Rung chuột để nhận diện iPhone đang nối board này">Dò máy</button>` : ""}
           ${d.udid ? `<button class="btn btn-sm btn-label-secondary" data-ready="${esc(d.udid)}" data-rname="${esc(d.label || d.name)}">Kiểm tra</button>` : ""}
+          ${(d.board_online && d.ble === true && d.udid && !d.running) ? `<button class="btn btn-sm btn-label-secondary" data-pointer="${esc(d.name)}" title="Tự vào Cài đặt iPhone: bật Tăng độ tương phản, tắt Tự động ẩn con trỏ, viền con trỏ màu xanh lá — con trỏ nổi trên nền game tối (2–4 phút)">Con trỏ</button>` : ""}
+          ${d.board_online ? `<button class="btn btn-sm btn-label-secondary" data-boardmenu="${esc(d.name)}" title="Nạp lại / xoá firmware của board, cài lại driver">Board ▾</button>` : ""}
           <button class="btn btn-sm btn-label-secondary" data-edit="${esc(d.name)}">Sửa</button>
           ${d.configured ? `<button class="btn btn-sm btn-label-danger" data-del="${esc(d.name)}">Xoá</button>` : ""}
-        </div></td>`;
+        </div>
+        ${d.board_online ? `<div class="row-actions-h board-menu" data-boardbox="${esc(d.name)}" hidden style="margin-top:6px">
+          <button class="btn btn-sm btn-label-warning" data-board="reflash" data-bname="${esc(d.name)}" title="Nạp đè firmware mới nhất, giữ tên — iPhone tự nối lại Bluetooth">Nạp lại firmware</button>
+          ${d.win ? `<button class="btn btn-sm btn-label-warning" data-board="driver" data-bname="${esc(d.name)}" title="Cài lại driver USB của board (Windows) — dùng khi board không nhận / sau khi cập nhật Windows">Cài lại driver</button>` : ""}
+          <button class="btn btn-sm btn-label-danger" data-board="erase" data-bname="${esc(d.name)}" title="Xoá sạch firmware — mất ghép nối Bluetooth">Xoá firmware</button>
+        </div>` : ""}</td>`;
     tb.appendChild(tr);
   });
   $$("[data-edit]", tb).forEach(b => b.onclick = () => editDevice(b.dataset.edit));
   $$("[data-ready]", tb).forEach(b => b.onclick = () => openReadiness(b.dataset.ready, b.dataset.rname));
   $$("[data-del]", tb).forEach(b => b.onclick = () => deleteDevice(b.dataset.del));
   $$("[data-probe]", tb).forEach(b => b.onclick = () => probeMatch(b.dataset.probe));
+  $$("[data-pointer]", tb).forEach(b => b.onclick = () => pointerFix(b.dataset.pointer, b));
+  $$("[data-boardmenu]", tb).forEach(b => b.onclick = () => {
+    const box = $(`[data-boardbox="${CSS.escape(b.dataset.boardmenu)}"]`, tb);
+    if (box) box.hidden = !box.hidden;
+  });
+  $$("[data-board]", tb).forEach(b => b.onclick = () => boardAction(b.dataset.board, b.dataset.bname, b));
   bindRunControls(tb);
   wireCopyUdid(tb);
   renderPager("dev-pager", list.length, DEV_PAGE, p => { DEV_PAGE = p; renderDevices(); });
+}
+
+async function pointerFix(name, btn) {
+  if (!confirmBox(`Làm rõ con trỏ trên iPhone của «${name}»?\n\nTool sẽ tự mở Cài đặt → Trợ năng → Điều khiển con trỏ: bật «Tăng độ tương phản», tắt «Tự động ẩn con trỏ», chọn viền màu xanh lá. Mất 2–4 phút — đừng động vào máy.`)) return;
+  busy(btn, true);
+  toast("Đang chỉnh con trỏ trên iPhone… (2–4 phút)", "", 8000);
+  try {
+    const r = await API().pointer_fix(name, "green");
+    toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", 10000);
+  } catch (e) { toast("Lỗi: " + e, "bad"); }
+  busy(btn, false);
+}
+
+async function boardAction(act, name, btn) {
+  if (act === "reflash") {
+    if (!confirmBox(`Nạp lại firmware cho board «${name}»?\n\nNạp đè bản mới nhất, giữ nguyên tên — ghép nối Bluetooth vẫn còn, iPhone tự nối lại. Khoảng 30 giây.`)) return;
+  } else if (act === "erase") {
+    if (!confirmBox(`XOÁ SẠCH firmware của board «${name}»?\n\n⚠️ Mất ghép nối Bluetooth: sau đó phải nạp lại firmware rồi vào iPhone → Bluetooth → «Quên thiết bị này» và ghép lại từ đầu.\n\nChỉ cần cập nhật? Dùng «Nạp lại firmware».`)) return;
+  } else if (act === "driver") {
+    if (!confirmBox("Cài lại driver USB của board? Windows sẽ hỏi quyền quản trị. Xong thì rút board ra cắm lại.")) return;
+  } else return;
+  busy(btn, true);
+  try {
+    const r = act === "reflash" ? await API().board_reflash(name)
+            : act === "erase" ? await API().board_erase(name)
+            : await API().sys_install_tool("esp-driver");
+    if (r && r.ok) toast(act === "reflash" ? "Đã nạp lại firmware" : act === "erase" ? "Đã xoá firmware" : "Đã cài driver — rút board ra cắm lại", "ok");
+    else {
+      const last = String((r && (r.log || r.error)) || "").split("\n").filter(Boolean).slice(-1)[0] || "";
+      toast((r && r.busy) ? "Đang có việc cài / gỡ khác — chờ xong rồi bấm lại"
+            : (act === "driver" ? "Chưa cài được driver" : act === "erase" ? "Xoá thất bại" : "Nạp thất bại") + (last ? ": " + last : ""), "bad", 10000);
+    }
+  } catch (e) { toast("Lỗi: " + e, "bad"); }
+  busy(btn, false);
+  if (act !== "driver") rescan();
 }
 
 async function deleteDevice(name) {

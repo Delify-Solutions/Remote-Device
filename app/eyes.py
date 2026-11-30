@@ -347,6 +347,35 @@ class Eyes:
             return 1.0
         return float(cv2.countNonZero(cv2.threshold(Eyes._diff_max(a, b), 14, 255, cv2.THRESH_BINARY)[1]) / (a.shape[0] * a.shape[1]))
 
+    # Con trỏ to nhất còn nhận (tính bằng số lần cỡ chuẩn D). Mặc định 1,5 như trước giờ. Máy đã bật VIỀN MÀU cho con trỏ (Trợ năng → Điều
+    # khiển con trỏ → Màu — để con trỏ nổi trên nền game tối; nút «Con trỏ», xem pointerfix.py) thì con trỏ to hơn: đo thật trên iPhone 8,
+    # viền Lục độ rộng mặc định → vệt ~56–62px ≈ 1,6·D → máy đó dùng RING_MAX. KHÔNG nới cho mọi máy: bài thử «8 vật nhấp nháy quanh
+    # đích» của test_nav có 1/30 lần bấm sai chỗ khi nhận cả vệt to tới 1,75·D.
+    POINTER_MAX = 1.5
+    RING_MAX = 1.75
+    # Máy có viền: SẮC ĐỘ (H của HSV, thang 0–180 của OpenCV) của viền. Vệt chỉ được coi là con trỏ khi có đủ điểm ảnh màu viền — nới cỡ mà
+    # không chặn màu thì bài thử «8 vật nhấp nháy quanh đích» (test_nav) có 1/30 lần bấm sai chỗ; vật giả, icon, vật nhấp nháy không mang
+    # đúng màu viền. Đo thật (iPhone 8, viền Lục): H ≈ 56, trên nền game tối lẫn nền trắng của Cài đặt.
+    RING_HUE = None
+    RING_HUES = {"green": 56, "yellow": 25, "orange": 14, "red": 0, "blue": 110}      # chỉ Lục đã đo trên máy thật; các màu khác là ước lượng
+    RING_MIN = 0.10         # phần diện tích vệt phải mang màu viền
+
+    def use_ring(self, color="green"):
+        """Máy này đã bật viền màu cho con trỏ (xem pointerfix): nhận con trỏ to hơn, NHƯNG chỉ vệt mang màu viền."""
+        hue = self.RING_HUES.get(str(color or "green").lower(), self.RING_HUES["green"]) if color is not True else self.RING_HUES["green"]
+        self.POINTER_MAX, self.RING_HUE = self.RING_MAX, hue
+
+    def _ring_ok(self, img, changed, x, y, w, h, area) -> bool:
+        """Vệt mang màu viền: đếm điểm ảnh ĐÃ ĐỔI (so với ảnh nền) có sắc độ viền — cảnh nền sẵn màu đó (sân cỏ, công tắc xanh) không tính."""
+        if self.RING_HUE is None:
+            return True
+        y0, x0 = max(0, y), max(0, x)
+        hsv = cv2.cvtColor(img[y0:y + h, x0:x + w], cv2.COLOR_BGR2HSV)
+        d = np.abs(hsv[..., 0].astype(np.int16) - self.RING_HUE)
+        d = np.minimum(d, 180 - d)                       # sắc độ vòng tròn (đỏ ở cả 0 lẫn 180)
+        hit = (d <= 12) & (hsv[..., 1] >= 80) & (hsv[..., 2] >= 80) & (changed[y0:y + h, x0:x + w] > 0)
+        return int(hit.sum()) >= self.RING_MIN * max(1, area)
+
     def pointer_blobs(self, ref, img, ignore=()):
         """Định vị con trỏ bằng cách SO `img` với `ref` — một ảnh cùng màn hình chụp lúc con trỏ
         KHÔNG nằm ở chỗ này (vd đang ghim ở góc). Con trỏ lộ ra thành một vệt thay đổi tròn đúng cỡ,
@@ -365,11 +394,19 @@ class Eyes:
 
         ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(0.45 * D) | 1,) * 2)
 
+        big = self.POINTER_MAX
+        # diện tích con trỏ dùng khi soi con trỏ LẪN trong một vệt to (nút hộp thoại đang được phủ sáng…): máy có viền màu thì con trỏ to
+        # hơn ~1,4 lần (đo thật: nút «Tiếp tục» của hộp «konami.net» sáng lên 270×89px, con trỏ viền Lục ~2600px² bên trong bị loại vì
+        # «phần đổi khác» vượt ngưỡng tính theo con trỏ thường)
+        pdisc = disc * (1.0 if big <= 1.5 else (big / 1.5) ** 2)
+
         def take(x, y, w, h, area, comp=None) -> bool:
-            if not (0.6 * D <= w <= 1.5 * D and 0.6 * D <= h <= 1.5 * D):
+            if not (0.6 * D <= w <= big * D and 0.6 * D <= h <= big * D):
                 return False                                # đồng hồ đổi phút, chữ nhấp nháy… không đúng cỡ
-            if not (0.4 * disc <= area <= 1.5 * disc):
+            if not (0.4 * disc <= area <= (1.5 if big <= 1.5 else big * big) * disc):     # máy có viền: = hình tròn đặc đường kính big·D
                 return False
+            if not self._ring_ok(img, raw, x, y, w, h, area):
+                return False                                # máy có viền: vệt không mang màu viền → không phải con trỏ
             if comp is not None and cv2.countNonZero(cv2.morphologyEx(comp, cv2.MORPH_OPEN, ker)) < 0.4 * disc:
                 # đúng cỡ nhưng là NÉT MẢNH (mẩu chữ đổi màu — vd chữ «Log» ở đầu một link đang :hover): con trỏ là khối tròn ĐẶC,
                 # bào bằng một hình tròn ~nửa con trỏ vẫn còn gần nguyên; nét chữ thì mất hết → không phải con trỏ
@@ -385,7 +422,7 @@ class Eyes:
                 continue
             if w < 0.6 * D or h < 0.6 * D or area < 0.4 * disc:
                 continue                                    # nhỏ hơn con trỏ → không thể chứa con trỏ
-            for sx, sy, sw, sh, sa in self._pointer_inside(ref, img, raw, lab, i, (x, y, w, h, area), D, disc):
+            for sx, sy, sw, sh, sa in self._pointer_inside(ref, img, raw, lab, i, (x, y, w, h, area), D, disc, pdisc):
                 take(x + sx, y + sy, sw, sh, sa)
         return out
 
@@ -393,7 +430,7 @@ class Eyes:
     BLOCK_TEXT = 0.08        # phần diện tích nút lớn được phép «đổi khác» ngoài con trỏ (chữ trên nút đổi màu theo)
 
     @staticmethod
-    def _pointer_inside(ref, img, raw, lab, i, box, D, disc):
+    def _pointer_inside(ref, img, raw, lab, i, box, D, disc, pdisc=None):
         """Con trỏ nằm LẪN trong một vệt thay đổi TO hơn nó. Hai kiểu đã gặp trên iPhone thật:
 
           • NÚT ĐƯỢC PHỦ SÁNG — con trỏ đi vào nút của hộp thoại hệ thống thì iOS tô sẫm CẢ nút. Chấm tròn vẫn
@@ -437,7 +474,8 @@ class Eyes:
             # «Đổi đều» = cả vùng đổi cùng một độ lệch, TRỪ một mảnh cỡ con trỏ và (với nút lớn) các nét chữ đổi màu theo nút.
             # Nút nhỏ tính theo diện tích tuyệt đối (nút 60×60 thì riêng con trỏ đã chiếm 1/3); nút lớn cho thêm phần chữ, tối
             # đa BLOCK_TEXT diện tích nút (đo thật: chữ «Login» đậm ≈ 1,5% nút). Nội dung lạ hiện ra thì đổi KHÁC ở phần lớn vùng.
-            if int((resid[core] > 10).sum()) > max(2.2 * disc, Eyes.BLOCK_TEXT * area) or int((resid[core] <= 10).sum()) < disc:
+            pd = pdisc or disc                              # diện tích con trỏ THẬT của máy (có viền thì to hơn)
+            if int((resid[core] > 10).sum()) > max(2.2 * pd, Eyes.BLOCK_TEXT * area) or int((resid[core] <= 10).sum()) < disc:
                 return []                                   # không «đổi đều» → không phải nút được phủ sáng
             m = ((resid > 14) & core).astype(np.uint8) * 255
             # Bỏ NÉT CHỮ đổi màu theo nút TRƯỚC khi lấp khe: nét chữ mảnh hơn con trỏ nhiều, nhưng lấp khe trước thì các chữ cái dính
