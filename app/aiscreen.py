@@ -33,7 +33,7 @@ DENY = ("buy", "mua", "purchase", "pay", "payment", "thanh toan", "confirm", "xa
         "get", "open", "mo ", "nap", "top up", "topup", "accept", "dong y", "agree", "sign in", "sign up", "log in", "login", "dang nhap",
         "store", "app store", "download", "tai ve", "upgrade", "claim", "redeem", "order", "dat hang", "checkout", "price", "gia ",
         "watch", "xem quang cao", "play", "choi")
-KINDS = ("ad", "popup", "loading", "expected", "other")
+KINDS = ("ad", "popup", "loading", "expected", "target", "other")     # "target": chỉ dùng khi CỨU BƯỚC HỎNG (xem rescue)
 _FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5")
 
 SCHEMA = {
@@ -72,6 +72,29 @@ pays, confirms a purchase, signs in, accepts an offer or opens a store / link. I
 - x, y: the CENTER of that control in Image 1 pixel coordinates (0,0 = top-left). Use -1, -1 when not giving a control.
 - confidence: 0.0-1.0, how sure you are about kind and control.
 - reason: one short sentence, in Vietnamese, describing what is on the screen.
+Reply with the JSON object only."""
+
+
+STEP_PROMPT = """You are helping an automation tool that drives a real iPhone (a mobile game / app) step by step.
+The tool just FAILED to do a step on the CURRENT screen (the image, {w}x{h} pixels).
+
+Step the tool tried: {step}
+Why it failed: {why}
+Button text(s) this step wants to tap: {targets}
+
+Decide what to do so the step can succeed:
+- "target": the button this step wants to tap IS visible and can be tapped now (the tool's text reader may have misread it, or the tap
+  did not register). Give that button.
+- "ad" / "popup": an advertisement, promotion, notice, reward, news, rating prompt or other overlay is covering the screen. Give the ONE
+  control that closes, skips or dismisses it WITHOUT accepting, buying, subscribing or opening anything ("X", "Close", "Skip", "Later",
+  "No thanks", "Đóng", "Bỏ qua", "Để sau"...).
+- "loading": a loading / transition / splash screen that will go away by itself.
+- "other": anything else (a different screen, an error, a login problem, a purchase / payment sheet, or you are unsure).
+Never choose a control that buys, pays, confirms a purchase, accepts an offer, gives consent, or opens a store / link.
+- close_label: the exact text written on the control you give, or "" if it is an icon without text (like an X).
+- x, y: the CENTER of that control in image pixel coordinates (0,0 = top-left). Use -1, -1 when not giving a control.
+- confidence: 0.0-1.0, how sure you are.
+- reason: one short sentence, in Vietnamese, describing what is on the screen and what you chose.
 Reply with the JSON object only."""
 
 
@@ -223,9 +246,19 @@ def _ask_openai(cfg, prompt, cur_b64, ref_b64):
 
 def ask(cfg, img, ref_img, step_text, why):
     """Hỏi AI một lần. Trả dict (xem parse) với x, y đã đổi về toạ độ ẢNH CHỤP gốc."""
+    return _ask(cfg, img, ref_img, lambda w, h: PROMPT.format(step=step_text, why=why, w=w, h=h))
+
+
+def ask_step(cfg, img, step_text, why, targets):
+    """Hỏi AI về một BƯỚC VỪA HỎNG (xem rescue) — chỉ gửi ảnh màn hình hiện tại. `targets`: chữ của nút bước muốn bấm ([] = bước không bấm)."""
+    tl = " | ".join("«%s»" % t for t in targets) if targets else "(this step does not tap anything — it only waits for / checks text)"
+    return _ask(cfg, img, None, lambda w, h: STEP_PROMPT.format(step=step_text, why=why, targets=tl, w=w, h=h))
+
+
+def _ask(cfg, img, ref_img, make_prompt):
     cur_b64, k, w, h = _jpeg(img)
     ref_b64 = _jpeg(ref_img, 640)[0] if ref_img is not None else ""
-    prompt = PROMPT.format(step=step_text, why=why, w=w, h=h)
+    prompt = make_prompt(w, h)
     text = (_ask_anthropic if cfg["provider"] == "anthropic" else _ask_openai)(cfg, prompt, cur_b64, ref_b64)
     d = parse(text)
     if d["x"] >= 0 and d["y"] >= 0 and k > 0:
@@ -255,14 +288,23 @@ def _lines(nav, img):
         return None
 
 
-def pick_target(nav, img, d):
+def same_label(a, b) -> bool:
+    """Hai nhãn nút là MỘT: so nguyên nhãn sau khi bỏ dấu / hoa thường / ký hiệu («Tiếp tục ›» ~ «tiep tuc»). KHÔNG cho «nằm trong nhau» —
+    «Đồng ý» nằm trong «Không đồng ý», «Allow» trong «Don't Allow»: AI bấm nút NGƯỢC lại mà vẫn qua được."""
+    x, y = (" ".join(re.sub(r"[^a-z0-9]+", " ", _norm(t)).split()) for t in (a, b))
+    return bool(x) and x == y
+
+
+def pick_target(nav, img, d, allow=()):
     """Chỗ bấm cho nút đóng AI chỉ: (x, y) hoặc (None, lý do).
     • Có toạ độ AI: đó là MỐC. Chữ của nút (bộ đọc chữ) chỉ được dùng để chỉnh cho trúng khi là NGUYÊN một dòng chữ đúng bằng nhãn AI nói và
       nằm sát mốc — không bao giờ nhảy sang một chữ giống ở chỗ khác (verify: nhãn «X» khớp chữ «x» trong «Extras» ở góc kia màn hình).
+    • `allow`: chữ nút KỊCH BẢN tự chọn bấm (cứu bước hỏng — xem rescue): nhãn / dòng chữ khớp nó thì không bị chặn bởi DENY.
     • Không có toạ độ: chỉ bấm khi nhãn là nguyên một dòng chữ và chỉ có ĐÚNG MỘT dòng như thế trên màn hình.
     • Nhãn, hay dòng chữ ngay tại chỗ bấm, là của nút mua / thanh toán / xác nhận / đăng nhập… → không bấm."""
     label = d["close_label"]
-    if label and denied(label):
+    allowed = lambda t: any(same_label(t, a) for a in allow)
+    if label and denied(label) and not allowed(label):
         return None, "AI chọn nút «%s» — nút kiểu này tool không bao giờ bấm tự động" % label
     lines = _lines(nav, img)
     if lines is None:
@@ -282,7 +324,8 @@ def pick_target(nav, img, d):
     else:
         return None, "AI không chỉ ra được chỗ nút đóng (không có toạ độ, chữ «%s» %s)" % (label or "?", "không thấy" if not same else "có nhiều chỗ")
     for ln in lines:                                     # dòng chữ NGAY TẠI chỗ bấm
-        if abs(ln["x"] - x) <= ln.get("w", 0) / 2 + 12 and abs(ln["y"] - y) <= ln.get("h", 0) / 2 + 12 and denied(ln.get("text")):
+        if abs(ln["x"] - x) <= ln.get("w", 0) / 2 + 12 and abs(ln["y"] - y) <= ln.get("h", 0) / 2 + 12 and denied(ln.get("text")) \
+                and not allowed(ln.get("text")):
             return None, "chỗ AI chỉ có chữ «%s» — nút kiểu này tool không bao giờ bấm tự động" % ln.get("text")
     return (x, y), ""
 
@@ -380,3 +423,67 @@ def handle(nav, step, why, img, cfg, matches, tap, say=lambda *a, **k: None, sle
         if good:
             return True, ""
     return False, "AI đã xử lý %d lần mà màn hình vẫn khác ảnh mẫu" % TRIES
+
+
+def rescue(nav, step, why, img, cfg, tap, targets, say=lambda *a, **k: None, sleep=time.sleep, asker=None, cancel=None):
+    """CỨU MỘT BƯỚC VỪA HỎNG bằng AI (một lần hỏi) — bước không thấy chữ / thấy mà bấm không ăn / hộp thoại không đóng.
+    `targets`: chữ của nút bước muốn bấm (stepexec.ai_targets) — AI chỉ được bấm THAY bước đúng nút có chữ đó; ngoài ra AI chỉ được bấm nút
+    ĐÓNG / BỎ QUA của quảng cáo / hộp thông báo đang che (luật chặn như handle: không bao giờ bấm mua / thanh toán / đồng ý…).
+    Trả ("target", lời) khi đã bấm nút của bước · ("cleared", lời) khi đã đóng thứ che / đã chờ màn hình tải xong (bên gọi làm lại bước) ·
+    ("unsure", lý do) khi cú bấm theo AI không chắc đã tới máy hay chưa · (None, lý do) khi không xử lý được. `tap(x, y, verify)` trả
+    (bấm được?, lý do[, có thể đã chạm]). «Dừng ngay» → ném stepexec.Aborted; bấm Dừng → (None, …)."""
+    import stepexec
+    asker = asker or ask_step
+    step_text = stepexec.observed_what(step, {})
+
+    def stopped():
+        c = cancel() if cancel else None
+        if c == "abort":
+            raise stepexec.Aborted()
+        return c == "stop"
+    if img is None:
+        return None, "AI không xem được màn hình (chụp lỗi)"
+    if stopped():
+        return None, "đã dừng theo yêu cầu"
+    try:
+        how, d = _call(lambda: asker(cfg, img, step_text, why, list(targets or [])), cancel)
+    except AIError as e:
+        return None, "không hỏi được AI: %s" % e
+    except Exception as e:
+        return None, "không hỏi được AI: %s" % (str(e)[:120] or type(e).__name__)
+    if how == "cancel" or stopped():
+        if d == "abort":
+            raise stepexec.Aborted()
+        return None, "đã dừng theo yêu cầu"
+    if not isinstance(d, dict) or d.get("kind") not in KINDS:
+        return None, "AI trả lời sai dạng"
+    say("AI xem bước hỏng: %s — %s (chắc %d%%)" % ({"ad": "quảng cáo", "popup": "hộp thông báo", "loading": "đang tải", "target": "thấy nút của bước",
+        "expected": "màn hình đúng", "other": "màn hình khác"}[d["kind"]], d["reason"] or "?", d["confidence"] * 100))
+    if d["kind"] == "loading":
+        sleep(LOADING_WAIT)
+        return "cleared", "AI: màn hình đang tải — đã chờ thêm"
+    if d["kind"] not in ("ad", "popup", "target") or d["confidence"] < MIN_CONF:
+        return None, "AI: %s" % (d["reason"] or "không nhận ra màn hình")
+    allow = ()
+    if d["kind"] == "target":
+        if not targets:
+            return None, "AI muốn bấm nút của bước nhưng bước này không bấm gì"
+        if not any(same_label(d["close_label"], t) for t in targets):
+            return None, "AI chỉ nút «%s» — không phải nút bước cần bấm" % (d["close_label"] or "?")
+        allow = tuple(targets)
+    pos, pwhy = pick_target(nav, img, d, allow=allow)
+    if pos is None:
+        return None, pwhy
+    if stopped():
+        return None, "đã dừng theo yêu cầu"
+    seen = img
+    x, y = int(pos[0]), int(pos[1])
+    res = tap(x, y, lambda now: patch_same(seen, now, x, y))
+    ok, twhy = res[0], res[1]
+    if not ok:
+        # board không phản hồi đủ: cú bấm CÓ THỂ đã tới máy → "unsure" (bên gọi tính là đã đụng vào máy, không làm lại bước)
+        return ("unsure" if len(res) > 2 and res[2] else None), "AI chỉ nút «%s» nhưng không bấm được (%s)" % (d["close_label"] or "X", twhy)
+    note = "đã bấm «%s» theo AI" % (d["close_label"] or "nút đóng")
+    say(note[0].upper() + note[1:])
+    sleep(AFTER_TAP)
+    return ("target" if d["kind"] == "target" else "cleared"), note

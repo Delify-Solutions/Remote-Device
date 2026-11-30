@@ -401,8 +401,154 @@ def main():
     finally:
         gui.store.get_settings, gui.store.save_settings, gui.WEBDEV = sg, ss, web
 
+    rescue_tests()
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
+
+
+def rescue_tests():
+    print("\n[cứu bước hỏng bằng AI — aiscreen.rescue + stepexec.ai_rescue]")
+    import stepexec
+
+    def go(answer, targets, labels=None, cancel=None, tap_ok=True):
+        taps, slept, asked = [], [], []
+
+        def asker(cfg, img, step_text, why, tg):
+            asked.append((step_text, why, list(tg)))
+            if isinstance(answer, Exception):
+                raise answer
+            return aiscreen.parse(json.dumps(answer))
+
+        def tap(x, y, verify=None):
+            taps.append((x, y))
+            if verify is not None and not verify(IMG):
+                return False, "màn hình đổi"
+            return (True, "") if tap_ok else (False, "con trỏ không tới")
+        r = aiscreen.rescue(Nav(labels), {"type": "tap_text", "text": "Tiếp tục"}, "không thấy chữ", IMG, CFG, tap, targets,
+                            sleep=lambda s: slept.append(s), asker=asker, cancel=cancel)
+        return r, taps, slept, asked
+
+    def A(kind, label, x, y, conf=0.9):
+        return {"kind": kind, "close_label": label, "x": x, "y": y, "confidence": conf, "reason": "r"}
+    r, taps, _, asked = go(A("target", "Tiếp tục", 705, 402), ["Tiếp tục"], {"Tiếp tục": (700, 400)})
+    ok(r[0] == "target" and taps == [(700, 400)] and asked[0][2] == ["Tiếp tục"], "AI thấy nút của bước → bấm đúng chữ đó (chỉnh theo dòng chữ sát mốc)", (r, taps))
+    r, taps, _, _ = go(A("target", "Buy", 705, 402), ["Tiếp tục"], {"Buy": (700, 400)})
+    ok(r[0] is None and not taps, "AI gọi «target» một nút KHÁC chữ của bước → không bấm", r)
+    r, taps, _, _ = go(A("target", "Tiếp tục", 705, 402), [])
+    ok(r[0] is None and not taps, "bước không bấm gì (chờ chữ) → AI không được bấm thay", r)
+    r, taps, _, _ = go(A("target", "Đăng nhập", 300, 300), ["Đăng nhập"], {"Đăng nhập": (300, 300)})
+    ok(r[0] == "target" and taps == [(300, 300)], "nút của bước do KỊCH BẢN chọn («Đăng nhập») không bị luật chặn DENY", r)
+    r, taps, _, _ = go(A("popup", "Close", 1200, 60), ["Tiếp tục"], {"Close": (1200, 60)})
+    ok(r[0] == "cleared" and taps == [(1200, 60)], "hộp thông báo che → bấm Close, bên gọi làm lại bước", r)
+    r, taps, _, _ = go(A("popup", "Accept", 600, 500), ["Tiếp tục"], {"Accept": (600, 500)})
+    ok(r[0] is None and not taps, "AI chọn «Accept» để đóng → chặn như cũ", r)
+    r, taps, _, _ = go(A("popup", "", 900, 300), ["Tiếp tục"], {"Buy now": (900, 300)})
+    ok(r[0] is None and not taps, "dòng chữ NGAY TẠI chỗ bấm là nút mua → không bấm", r)
+    r, taps, _, _ = go(A("popup", "", 900, 300), ["Tiếp tục"], {"Tiếp tục": (900, 300)})
+    ok(r[0] == "cleared" and taps == [(900, 300)], "chữ tại chỗ bấm là nút của bước → không bị chặn", r)
+    r, taps, slept, _ = go(A("loading", "", -1, -1), ["Tiếp tục"])
+    ok(r[0] == "cleared" and not taps and aiscreen.LOADING_WAIT in slept, "đang tải → chờ rồi làm lại bước", r)
+    r, taps, _, _ = go(A("popup", "Close", 1200, 60, 0.3), ["Tiếp tục"], {"Close": (1200, 60)})
+    ok(r[0] is None and not taps, "AI chưa chắc → không bấm", r)
+    r, taps, _, _ = go(A("other", "", -1, -1), ["Tiếp tục"])
+    ok(r[0] is None and "AI:" in r[1], "màn hình khác → không xử lý, nói lý do của AI", r)
+    r, taps, _, _ = go(aiscreen.AIError("API key của Anthropic không đúng"), ["Tiếp tục"])
+    ok(r[0] is None and "API key" in r[1], "AI lỗi → không xử lý, báo rõ", r)
+    r, taps, _, _ = go(A("target", "Tiếp tục", 705, 402), ["Tiếp tục"], {"Tiếp tục": (700, 400)}, tap_ok=False)
+    ok(r[0] is None and "không bấm được" in r[1], "bấm theo AI không được → báo", r)
+    try:
+        go(A("target", "Tiếp tục", 705, 402), ["Tiếp tục"], cancel=lambda: "abort")
+        ok(False, "«Dừng ngay» → Aborted")
+    except stepexec.Aborted:
+        ok(True, "«Dừng ngay» → Aborted")
+    r, taps, _, asked = go(A("target", "Tiếp tục", 705, 402), ["Tiếp tục"], cancel=lambda: "stop")
+    ok(r[0] is None and not taps and not asked, "đã bấm Dừng → không hỏi AI, không bấm", r)
+    ok(aiscreen.same_label("Tiếp tục ›", "tiep tuc") and not aiscreen.same_label("OK", "Book") and not aiscreen.same_label("", "x"),
+       "so nhãn nút: bỏ dấu, cho phép thừa ký hiệu")
+    ok(not any(aiscreen.same_label(a, b) for a, b in (("Đồng ý", "Không đồng ý"), ("Accept", "Do not accept"), ("Allow", "Don't Allow"),
+                                                       ("Sign in", "Sign in with Apple"), ("Mua", "Mua gói"))),
+       "nhãn NẰM TRONG nhãn khác không tính là một («Đồng ý» ≠ «Không đồng ý»)")
+    r, taps, _, _ = go(A("target", "Đồng ý", 600, 500), ["Không đồng ý"], {"Đồng ý": (600, 500), "Không đồng ý": (300, 500)})
+    ok(r[0] is None and not taps, "bước bấm «Không đồng ý» mà AI chỉ «Đồng ý» → không bấm (DENY vẫn chặn)", r)
+
+    def go_unsure():
+        return aiscreen.rescue(Nav({"Close": (1200, 60)}), {"type": "tap_text", "text": "x"}, "w", IMG, CFG,
+                               lambda x, y, v=None: (False, "board không phản hồi đủ", True), ["x"], sleep=lambda s: None,
+                               asker=lambda *a: aiscreen.parse(json.dumps(A("popup", "Close", 1200, 60))))
+    ok(go_unsure()[0] == "unsure", "board không phản hồi đủ khi bấm theo AI → «unsure» (có thể đã chạm)")
+    seen = {}
+    real = aiscreen._ask_anthropic
+    try:
+        aiscreen._ask_anthropic = lambda cfg, prompt, cur, ref: seen.update(prompt=prompt, ref=ref) or json.dumps(A("target", "Tiếp tục", 10, 10))
+        d = aiscreen.ask_step(CFG, IMG, "Bấm chữ «Tiếp tục»", "không thấy", ["Tiếp tục", "Continue"])
+        ok(d["kind"] == "target" and "«Tiếp tục» | «Continue»" in seen["prompt"] and "FAILED" in seen["prompt"] and not seen["ref"],
+           "câu hỏi cứu bước: nói bước, lý do hỏng, chữ nút; chỉ gửi ảnh hiện tại", seen.get("prompt", "")[:80])
+    finally:
+        aiscreen._ask_anthropic = real
+
+    # ---- stepexec.ai_rescue qua retry_with_rules ----
+    class SNav:
+        def __init__(self, answers):
+            self.answers, self.calls, self.rules, self.buying = list(answers), [], None, False
+
+        def step_helper(self, st, why, targets):
+            self.calls.append((st.get("type"), why, list(targets)))
+            return self.answers.pop(0) if self.answers else (None, "hết")
+    real_exec = stepexec.exec_step
+    runs, results = [], []
+
+    def fake_exec(nav, st, vars, abort=None):
+        runs.append(st.get("type"))
+        return results.pop(0) if results else (False, "vẫn hỏng", True)
+    stepexec.exec_step = fake_exec
+    try:
+        TAP = {"type": "tap_text", "text": "Tiếp tục"}
+        IF = {"type": "tap_if", "cases": [{"text": "konami.net", "tap": "Tiếp tục"}, {"text": "Save password", "key": "esc"}]}
+        n = SNav([("target", "đã bấm «Tiếp tục» theo AI")])
+        r = stepexec.retry_with_rules(n, TAP, {}, None, False, "không thấy chữ «Tiếp tục»", False)
+        ok(r[0] and r[3] and "AI bấm thay" in r[1] and not runs and n.calls[0][2] == ["Tiếp tục"],
+           "«bấm chữ» không thấy chữ → AI bấm thay đúng nút → bước xong, không làm lại", (r, runs, n.calls))
+        n = SNav([("cleared", "đã bấm «Close» theo AI")]); results[:] = [(True, "", True)]; runs.clear()
+        r = stepexec.retry_with_rules(n, IF, {}, None, False, "đã bấm 8 lần mà vẫn còn thấy «konami.net»", True)
+        ok(r[0] and runs == ["tap_if"] and n.calls[0][2] == ["Tiếp tục"],
+           "«nếu thấy … thì bấm» hỏng dù đã bấm → AI dọn rồi làm lại bước (lặp vô hại); phím esc không đưa cho AI", (r, runs, n.calls))
+        n = SNav([("cleared", "a"), ("cleared", "b"), ("cleared", "c")]); runs.clear()
+        r = stepexec.retry_with_rules(n, IF, {}, None, False, "x", True)
+        ok(not r[0] and len(n.calls) == stepexec.AI_STEP_TRIES and r[3], "AI xử lý mà bước vẫn hỏng → hỏi tối đa AI_STEP_TRIES lần rồi báo hỏng", (r, n.calls))
+        n = SNav([("target", "a")])
+        r = stepexec.retry_with_rules(n, TAP, {}, None, False, "board không phản hồi", True)
+        ok(not r[0] and not n.calls, "«bấm chữ» đã đụng vào máy (có thể đã bấm) → không hỏi AI (tránh bấm đôi)", n.calls)
+        n = SNav([("cleared", "a")]); results[:] = [(False, "board không phản hồi", True)]; runs.clear()
+        r = stepexec.retry_with_rules(n, TAP, {}, None, False, "không thấy", False)
+        ok(not r[0] and len(n.calls) == 1 and runs == ["tap_text"], "làm lại «bấm chữ» mà nó đã đụng vào máy → thôi, không hỏi AI tiếp", (r, n.calls))
+        n = SNav([("unsure", "board không phản hồi đủ")]); runs.clear()
+        r = stepexec.retry_with_rules(n, {"type": "wait_text", "text": "Shop"}, {}, None, False, "chờ không thấy", False)
+        ok(not r[0] and r[2] and r[3] and not runs, "cú bấm theo AI không chắc → tính là ĐÃ ĐỤNG vào máy, không làm lại bước", r)
+        ok(stepexec.ai_targets({"type": "tap_if", "cases": [{"text": "Gói", "tap": "{{package.name}}"}, {"text": "konami", "tap": "OK"}]},
+                               {"package.name": "100 coin"}) == ["OK"], "«nếu thấy … thì bấm {{biến}}» → chữ đó không đưa cho AI")
+        n = SNav([("target", "a")]); n.buying = True
+        r = stepexec.retry_with_rules(n, TAP, {}, None, False, "x", False)
+        ok(not r[0] and not n.calls, "đang MUA → không bao giờ hỏi AI", n.calls)
+        n = SNav([("target", "a")])
+        r = stepexec.retry_with_rules(n, dict(TAP, optional=True), {}, None, False, "x", False)
+        ok(not r[0] and not n.calls, "bước «bỏ qua nếu lỗi» → không tốn lượt hỏi AI", n.calls)
+        n = SNav([("target", "a")])
+        r = stepexec.ai_rescue(n, {"type": "type", "text": "{{password}}"}, {"password": "p"}, None, "x", False)
+        ok(not r[0] and not n.calls, "bước gõ chữ → không hỏi AI", n.calls)
+        n = SNav([(None, "AI: màn hình khác")])
+        r = stepexec.retry_with_rules(n, TAP, {}, None, False, "không thấy", False)
+        ok(not r[0] and not r[3] and r[1] == "không thấy", "AI không cứu được → giữ lý do hỏng cũ", r)
+        n = SNav([("cleared", "a")]); results[:] = [(True, "", False)]; runs.clear()
+        r = stepexec.retry_with_rules(n, {"type": "wait_text", "text": "Shop"}, {}, None, False, "chờ không thấy", False)
+        ok(r[0] and runs == ["wait_text"] and n.calls[0][2] == [], "bước chờ chữ: AI chỉ được dọn màn hình (không có nút để bấm thay) rồi làm lại", (r, n.calls))
+        ok(stepexec.ai_targets({"type": "tap_text", "text": "{{username}}"}, {"username": "ai-do"}) == [],
+           "chữ có {{biến}} (tên tài khoản…) không bao giờ đưa cho AI")
+        ok(stepexec.ai_targets({"type": "tap_text", "text": "1000 coin", "near": "Giá"}, {}) == [], "«bấm chữ trong ô» (ô gói) → AI không bấm thay")
+        ok(stepexec.ai_targets({"type": "tap_text", "text": "OK|Đóng"}, {}) == ["OK", "Đóng"], "nhiều chữ thay thế → đưa đủ cho AI")
+        r = stepexec.retry_with_rules(type("N", (), {"rules": None})(), TAP, {}, None, False, "không thấy", False)
+        ok(r == (False, "không thấy", False, False), "máy không có bộ cứu AI (chạy thử / dòng lệnh) → như cũ", r)
+    finally:
+        stepexec.exec_step = real_exec
 
 
 if __name__ == "__main__":

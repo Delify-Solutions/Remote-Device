@@ -169,6 +169,63 @@ class Runner:
             return True, ""
         return False, ai_why, latest["img"]
 
+    def _step_helper(self, name, w):
+        """Bộ CỨU BƯỚC HỎNG bằng AI của một lần chạy (stepexec.ai_rescue gọi khi một bước không thấy chữ / bấm không ăn / hộp thoại không
+        đóng mà luật luôn bật không cứu được): helper(bước, lý do, chữ_nút_của_bước) → ("target" | "cleared", lời) hoặc (None, lý do).
+        Không hỏi AI khi chưa cấu hình / đã tắt / đã bấm Dừng / đang MUA (như _ai_fix)."""
+        def helper(step, why, targets):
+            import aiscreen
+            stop, abort = w["stop"], w.get("abort")
+            if stop.is_set() or (abort is not None and abort.is_set()):
+                return None, ""
+            try:
+                cfg = aiscreen.config(store.get_settings())
+            except Exception:
+                return None, ""
+            nav = w.get("nav")
+            if not aiscreen.usable(cfg) or nav is None or getattr(nav, "buying", False):
+                return None, ""
+            aborted = (lambda: abort.is_set()) if abort is not None else None
+
+            def cancel():
+                if abort is not None and abort.is_set():
+                    return "abort"
+                return "stop" if stop.is_set() else None
+
+            def tap(x, y, verify=None):
+                return stepexec._tap(nav, x, y, verify=verify)      # (bấm được?, lý do, có thể đã chạm)
+            what = stepexec.observed_what(step, {})
+            try:
+                stepexec.park(nav)                       # con trỏ đừng che nút cho AI xem
+                img = nav.e.screenshot()
+            except stepexec.Aborted:
+                raise
+            except Exception:
+                img = None
+            if w.get("mode") == "api":
+                # Máy NHẬN ĐƠN: chỉ cứu trong đoạn AN TOÀN mà luật luôn bật được bật (stepexec.rules_on — chưa đụng tài khoản của khách) và
+                # rào chắn cho phép (màn hình không phải tài khoản đã đăng nhập). OTP / vào gói / sau khi mua / đăng xuất → không hỏi AI.
+                if getattr(nav, "rules", None) is None or img is None:
+                    return None, ""
+                try:
+                    lines = nav.e.text_lines(img) or []
+                except Exception:
+                    return None, ""
+                if stepexec._guard_ok(nav, img, stepexec.norm_text(" ".join(str(l.get("text") or "") for l in lines))) is not True:
+                    return None, ""
+            w_status = w.get("status")
+            w["status"] = "Bước «%s» hỏng — đang hỏi AI" % what
+            self._log(name, "Bước «%s» hỏng: %s — hỏi AI (%s)" % (what, why, cfg["model"]), "warn")
+            try:
+                kind, note = aiscreen.rescue(nav, step, why, img, cfg, tap, targets, say=lambda t, k="": self._log(name, t, k),
+                                             sleep=lambda sec: stepexec._sleep(sec, aborted), cancel=cancel)
+            finally:
+                w["status"] = w_status
+            if not kind:
+                self._log(name, "AI không cứu được bước «%s»: %s" % (what, note), "warn")
+            return kind, note
+        return helper
+
     def _admin_pause(self, name, w, step, why, img=None):
         what = stepexec.observed_what(step, {})
         stop, abort = w["stop"], w.get("abort")
@@ -336,6 +393,7 @@ class Runner:
         Đồng thời gắn bộ xử lý MÀN HÌNH LẠ của lần chạy này vào máy (xem _screen_helper); _guard gỡ ra khi lần chạy kết thúc."""
         try:
             nav.screen_helper = self._screen_helper(w.get("name") or "", w)
+            nav.step_helper = self._step_helper(w.get("name") or "", w)      # bước hỏng → hỏi AI cứu (khi AI đã cấu hình)
             # «luật luôn bật» của kịch bản đang chạy: bước nào không làm được mà màn hình khớp một luật → làm luật rồi làm lại bước
             compiled = stepexec.compile_rules(w.get("rules"))
             nav.rules_used, nav.rules_guard = 0, None
@@ -542,6 +600,11 @@ class Runner:
             if nav is not None and getattr(nav, "screen_helper", None) is not None:
                 try:
                     nav.screen_helper = None             # chạy thử / AI điều khiển máy sau đó: không có ai bấm «Tiếp tục» → không tạm dừng
+                except Exception:
+                    pass
+            if nav is not None and getattr(nav, "step_helper", None) is not None:
+                try:
+                    nav.step_helper = None
                 except Exception:
                     pass
             if nav is not None:

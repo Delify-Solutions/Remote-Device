@@ -1342,10 +1342,67 @@ def _guard_ok(nav, img, lines_text: str):
         return None
 
 
+AI_STEP_TYPES = ("tap_text", "tap_if", "wait_text", "assert_text", "hold_text")   # bước hỏng loại này mới hỏi AI cứu (xem ai_rescue)
+AI_REPEAT_SAFE = ("tap_if", "wait_text", "assert_text")   # bước làm lại được dù đã bấm (bấm lại hộp thoại / chỉ nhìn) — các bước khác chỉ khi CHƯA đụng
+AI_STEP_TRIES = 2          # một bước hỏng được hỏi AI tối đa chừng này lần (mỗi lần hỏi đều tốn tiền)
+
+
+def ai_targets(st: dict, vars: dict) -> list:
+    """Chữ của nút bước `st` muốn BẤM — AI được bấm thay bước đúng nút có chữ đó (aiscreen.rescue). [] = không cho AI bấm thay: bước chỉ
+    nhìn / chờ chữ, bấm GIỮ (cú chạm thường không thay được), «bấm chữ A trong ô có chữ B» (ô gói — bấm nhầm ô là nhầm gói).
+    Chữ có {{biến}} (tên tài khoản, mã…) không bao giờ được đưa cho AI — bỏ ra."""
+    t = st.get("type")
+    try:
+        if t == "tap_text" and not card_opts(st, vars) and not PLACEHOLDER.search(str(st.get("text") or "")):
+            return alternatives(str(st.get("text") or ""))
+        if t == "tap_if":
+            raw = st.get("cases") if isinstance(st.get("cases"), list) and st.get("cases") else [st]
+            return [a for c, r in zip(if_cases(st, vars), raw) if not c["key"] and not c["at"]
+                    and not PLACEHOLDER.search(str(r.get("tap") or "") or str(r.get("text") or "")) for a in c["tap_alts"]]
+    except Exception:
+        return []
+    return []
+
+
+def ai_rescue(nav, st: dict, vars: dict, abort, why, acted):
+    """Bước `st` vẫn HỎNG sau luật luôn bật: máy có `nav.step_helper` (bộ chạy gắn vào khi AI đã cấu hình — runner._step_helper) thì hỏi AI
+    xem màn hình: AI bấm thay đúng nút của bước («bấm chữ»: thế là xong bước), hoặc đóng quảng cáo / hộp thông báo đang che / chờ màn hình
+    tải — rồi kiểm màn hình và LÀM LẠI bước. Không bao giờ trong giai đoạn MUA (nav.buying), bước «bỏ qua nếu lỗi», bước gõ / bấm toạ độ.
+    Bước đã đụng vào máy chỉ làm lại khi lặp lại vô hại (AI_REPEAT_SAFE). Trả (ok, why, acted, đã_dùng_AI)."""
+    helper = getattr(nav, "step_helper", None)
+    t = st.get("type")
+    if helper is None or getattr(nav, "buying", False) or st.get("optional") or t not in AI_STEP_TYPES:
+        return False, why, acted, False
+    if acted and t not in AI_REPEAT_SAFE:
+        return False, why, acted, False
+    targets = ai_targets(st, vars)
+    used = False
+    for _ in range(AI_STEP_TRIES):
+        kind, note = helper(st, observed_why(st, why), targets)
+        if kind == "unsure":                          # cú bấm theo AI có thể đã tới máy → tính là đã đụng, không làm lại bước
+            return False, "%s (AI: %s)" % (why, note), True, True
+        if not kind:
+            if used:
+                why = "%s (AI: %s)" % (why, note) if note else why
+            break
+        used, acted = True, True
+        if kind == "target" and t == "tap_text":
+            return True, "AI bấm thay: %s" % note, True, True
+        seen, gwhy = screen_gate(nav, st, abort)
+        if not seen:
+            return False, gwhy, True, True
+        ok, why, acted2 = exec_step(nav, st, vars, abort)
+        if ok:
+            return True, ("%s (sau khi AI xử lý)" % why) if why else "làm lại được sau khi AI xử lý", True, True
+        if acted2 and t not in AI_REPEAT_SAFE:
+            break
+    return False, why, acted, used
+
+
 def retry_with_rules(nav, st: dict, vars: dict, abort, ok, why, acted, say=None):
     """Bước `st` vừa KHÔNG làm được: nếu nó CHƯA đụng gì vào máy (acted False — bước nhìn không thấy thứ cần tìm, chờ chữ hết giờ…) thì thử
     luật luôn bật; luật làm được → kiểm lại màn hình (ảnh mẫu) rồi làm lại bước. Bước có thể đã chạy (bấm / gõ dở) thì KHÔNG làm lại —
-    gửi lại có thể thành bấm đôi / gõ đôi mật khẩu. Trong ngân sách RULE_MAX của bước. `say(lời)`: ghi thêm (ngoài nhật ký máy).
+    gửi lại có thể thành bấm đôi / gõ đôi mật khẩu. Vẫn hỏng → hỏi AI cứu (ai_rescue — khi máy có nav.step_helper). Trong ngân sách RULE_MAX của bước. `say(lời)`: ghi thêm (ngoài nhật ký máy).
     Trả (ok, why, acted, đã_dùng_luật)."""
     used = False
     while not ok and not acted:
@@ -1362,6 +1419,9 @@ def retry_with_rules(nav, st: dict, vars: dict, abort, ok, why, acted, say=None)
         if not seen:
             return False, gwhy, acted, used
         ok, why, acted = exec_step(nav, st, vars, abort)
+    if not ok:                                        # luật không cứu được → hỏi AI (khi đã cấu hình — xem ai_rescue)
+        ok, why, acted, ai = ai_rescue(nav, st, vars, abort, why, acted)
+        used = used or ai
     return ok, why, acted, used
 
 
