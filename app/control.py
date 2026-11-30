@@ -498,6 +498,7 @@ class Control:
                 if abort():
                     out.append({"step": i + 1, "ok": False, "what": what(st), "why": "đã dừng theo yêu cầu huỷ"})
                     break
+                t0 = time.time()
                 try:
                     ok, why, _ = stepexec.exec_step(nav, st, values, abort)
                 except (stepexec.ConfigError, stepexec.InputError, ValueError) as e:
@@ -505,14 +506,16 @@ class Control:
                 except stepexec.Aborted:
                     ok, why = False, "đã dừng theo yêu cầu huỷ"
                 # bước có điều kiện xong theo HAI kiểu (đã bấm / không thấy nên bỏ qua) → người gọi phải biết kiểu nào; các bước khác xong thì không kèm lời
-                out.append({"step": i + 1, "ok": bool(ok), "what": what(st), "why": why if (not ok or st.get("type") == "tap_if") else ""})
+                out.append({"step": i + 1, "ok": bool(ok), "what": what(st), "why": why if (not ok or st.get("type") == "tap_if") else "",
+                            "sec": round(time.time() - t0, 1)})
                 if not ok and not st.get("optional"):
                     break
                 time.sleep(stepexec.STEP_GAP)
             return out
         name, results = self._act(device, run)
         done = all(r["ok"] or plan[r["step"] - 1].get("optional") for r in results) and len(results) == len(plan)
-        lines = ["%s %d. %s%s" % ("✓" if r["ok"] else "✗", r["step"], r["what"], (" — " + r["why"]) if r["why"] else "") for r in results]
+        lines = ["%s %d. %s%s%s" % ("✓" if r["ok"] else "✗", r["step"], r["what"], (" — " + r["why"]) if r["why"] else "",
+                                    " (%.1fs)" % r["sec"] if "sec" in r else "") for r in results]
         res = Result("Máy %s: %s\n%s" % (name, "chạy xong cả %d bước" % len(plan) if done else "DỪNG ở bước lỗi", "\n".join(lines)),
                      {"device": name, "completed": done, "results": results})
         if not done:

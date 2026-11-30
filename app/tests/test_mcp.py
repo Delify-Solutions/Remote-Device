@@ -331,7 +331,7 @@ def run_all(tmp, real_ocr):
     ok(r_old["result"]["isError"] is True and "value" in body(r_old) and r_bad["result"]["isError"] is True and "tap_image" in body(r_bad) and g.clicks == n_clicks,
        "run_steps: bước dạng {type, value} của gateway đời cũ / loại bước lạ → từ chối kèm chỉ dẫn, KHÔNG chạm vào máy (không bấm bừa ở 0,0)", (body(r_old), body(r_bad)))
     r = call(server, "run_steps", {"device": "iPhoneFarm-01", "steps": [{"type": "tap_text", "text": "Không có chữ này"}, {"type": "home"}]})
-    ok(r["result"]["isError"] is True and "✗ 1." in body(r) and "2." not in body(r), "run_steps dừng ở bước lỗi đầu tiên và nói rõ bước nào", body(r))
+    ok(r["result"]["isError"] is True and "✗ 1." in body(r) and " 2. " not in body(r), "run_steps dừng ở bước lỗi đầu tiên và nói rõ bước nào", body(r))
     ok(call(server, "run_steps", {"device": "iPhoneFarm-01", "steps": [{"type": "swipe", "dir": "cheo"}]})["result"]["isError"] is True
        and call(server, "run_steps", {"device": "iPhoneFarm-01", "steps": []})["result"]["isError"] is True, "bước sai cấu hình / danh sách rỗng → từ chối trước khi chạm vào máy")
     r = call(server, "run_steps", {"device": "iPhoneFarm-01", "steps": [{"type": "tap_if", "text": "Hộp thoại không có", "tap": "Hủy", "timeout": 0}, {"type": "home"}]})

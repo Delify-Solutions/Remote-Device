@@ -1222,7 +1222,7 @@ def main():
     r = h.burst(["down", "move -900 0", "up"], wait=0.2)
     ok(h.ser.writes == ["down\nmove -900 0\nup\n"] and r == ["OK down", "OK move", "OK up"], "burst: cả chuỗi lệnh đi trong MỘT lần ghi (nhấn-kéo-nhả không bị ngắt quãng)", h.ser.writes)
     h = board()
-    ok(h.click() == "OK click" and h.ser.writes == ["move 1 0\nmove -1 0\nclick\nmove 1 0\nmove -1 0\n"], "bấm: đánh thức con trỏ → bấm đúng MỘT lần", h.ser.writes)
+    ok(h.click() == "OK click" and h.ser.writes == ["click\nmove 1 0\nmove -1 0\n"], "bấm: KHÔNG nhích trước cú bấm (iOS bỏ qua cú bấm ngay sau khi con trỏ nhúc nhích) → bấm đúng MỘT lần, nhích-về sau khi nhả", h.ser.writes)
     h = board(drop={"click"})
     ok(not h.click().startswith("OK click") and len(h.ser.writes) == 1, "bấm mà mất phản hồi → KHÔNG tự bấm lại (tránh bấm đôi)", h.ser.writes)
     h = board()
@@ -1406,12 +1406,14 @@ def main():
         def __init__(self, scripts): self.h = self; self.scripts, self.calls = list(scripts), 0; self.WAKE = Hands.WAKE
         def burst(self, cmds, wait=1.0): self.calls += 1; return self.scripts.pop(0) if self.scripts else []
         def wait_connected(self, t): return True
-    full = ["OK move", "OK move", "OK click", "OK move", "OK move"]
+    full = ["OK click", "OK move", "OK move"]
     b = BurstNav([full]); ok(stepexec.click(b) == (True, "", True) and b.calls == 1, "stepexec.click: bấm được → đúng một lần gửi")
     b = BurstNav([["ERR not-connected"] * 5] * 3)
     r = stepexec.click(b); ok(r[0] is False and r[2] is False and b.calls == 3, "Bluetooth chưa nối (board từ chối CHÍNH lệnh bấm) → thử lại, báo chắc chắn chưa bấm", (r, b.calls))
-    b = BurstNav([["ERR not-connected", "OK move"], full])
-    r = stepexec.click(b); ok(r[0] is False and r[2] is True and b.calls == 1, "Bluetooth vừa nối lại giữa chừng, mất phản hồi của lệnh bấm → KHÔNG gửi lại (tránh bấm đôi), báo «không chắc»", (r, b.calls))
+    b = BurstNav([[], full])
+    r = stepexec.click(b); ok(r[0] is False and r[2] is True and b.calls == 1, "mất phản hồi của lệnh bấm → KHÔNG gửi lại (tránh bấm đôi), báo «không chắc»", (r, b.calls))
+    b = BurstNav([["ERR busy", "OK move", "OK move"], full])
+    r = stepexec.click(b); ok(r[0] is False and r[2] is True and b.calls == 1, "board trả lỗi khác cho lệnh bấm → không gửi lại, báo «không chắc»", (r, b.calls))
 
     class OneReply:
         def __init__(self, reply): self.h = self; self.reply = reply

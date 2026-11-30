@@ -234,8 +234,8 @@ def _tap(nav, x: int, y: int, verify=None):
 
 def click(nav):
     """Bấm tại chỗ con trỏ đang đứng, ĐÚNG MỘT LẦN (cùng quy ước trả về với hid()).
-    Board thật: đánh thức con trỏ rồi bấm trong một mạch (xem Hands.WAKE) — con trỏ iOS «ngủ» sau ~2 giây
-    đứng yên và cú bấm lúc đó có thể bị bỏ qua."""
+    Board thật: đứng yên CLICK_DWELL giây rồi gửi [bấm, nhích-về] trong một mạch — KHÔNG nhích trước cú bấm (iOS bỏ qua cú bấm ngay sau
+    khi con trỏ nhúc nhích — xem Hands.WAKE)."""
     if not hasattr(nav.h, "burst"):
         return hid(nav, "click")
     wake = list(getattr(nav.h, "WAKE", ()))
@@ -243,17 +243,17 @@ def click(nav):
     r = []
     for _ in range(3):
         nav._hid_sent = getattr(nav, "_hid_sent", 0) + 1       # đếm TRƯỚC khi gửi (xem hid)
-        r = [str(x) for x in (nav.h.burst([*wake, "click", *wake], wait=1.0) or [])]
+        r = [str(x) for x in (nav.h.burst(["click", *wake], wait=1.0) or [])]
         if any(x.startswith("OK click") for x in r):
             return True, "", True
-        # Chỉ gửi lại khi CHÍNH lệnh bấm (dòng thứ len(wake)+1) bị board từ chối vì chưa nối Bluetooth.
+        # Chỉ gửi lại khi CHÍNH lệnh bấm (dòng đầu) bị board từ chối vì chưa nối Bluetooth.
         # «not-connected» ở dòng khác (lệnh nhích) không nói gì về lệnh bấm: Bluetooth có thể vừa nối lại
         # đúng lúc đó, cú bấm đã chạy mà mất phản hồi — gửi lại sẽ thành bấm đôi.
-        if not (len(r) > len(wake) and "not-connected" in r[len(wake)]):
+        if not (r and "not-connected" in r[0]):
             break
         nav.h.wait_connected(8)
         time.sleep(0.2)
-    if len(r) > len(wake) and "not-connected" in r[len(wake)]:
+    if r and "not-connected" in r[0]:
         return False, "Bluetooth chưa nối với iPhone", False
     return False, "board không phản hồi đủ (không rõ lệnh bấm đã chạy hay chưa)", True
 

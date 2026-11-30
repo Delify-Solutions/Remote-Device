@@ -208,22 +208,23 @@ class Hands:
     def move(self, dx: int, dy: int):
         # firmware di ~1000 đơn vị/giây và chỉ trả lời khi di xong
         return self.do(f"move {dx} {dy}", wait=0.5 + max(abs(dx), abs(dy)) * 0.002)
-    # Con trỏ iOS «ngủ» sau ~2 giây đứng yên (mất trạng thái đang-trỏ-vào-nút); cú bấm lúc đó có thể bị BỎ QUA
-    # (gặp thật ở nút của hộp thoại hệ thống). Nhích 1 đơn vị rồi về chỗ cũ ngay trước khi bấm để đánh thức.
+    # Nhịp «nhích 1 đơn vị rồi về» — gửi SAU khi nhả nút (xem dưới). KHÔNG gửi ngay TRƯỚC cú bấm: con trỏ vừa nhúc nhích thì iOS chạy lại
+    # hiệu ứng «trỏ vào nút» và cú bấm tới đúng lúc đó bị hộp thoại hệ thống BỎ QUA. Đo thật (hộp «konami.net» của eFootball trên iPhone 8,
+    # lần bấm ĐẦU TIÊN có ăn không, 2 đợt): nhích rồi bấm liền 0/6 · bấm luôn không nhích (đứng yên 0,3–0,5 s) 7/8 · nhích, chờ 0,7 s rồi
+    # bấm 6/7 · nhấn-giữ-nhả 1/4. Nút của game (Data Transfer…) ăn với mọi cách. (Trước đây nhịp này được gửi trước cú bấm để «đánh thức»
+    # con trỏ đứng yên lâu — đo lại: con trỏ đứng yên ~4 s rồi bấm luôn vẫn ăn.) Bước «nếu thấy … thì bấm» bấm lại khi hộp chưa đóng.
     WAKE = ("move 1 0", "move -1 0")
-    # Con trỏ vừa dừng trên nút thì iOS còn đang chạy hiệu ứng «trỏ vào nút» (nút sáng lên); cú bấm tới NGAY lúc đó bị hộp thoại hệ thống
-    # BỎ QUA (đo thật, hộp «konami.net» của eFootball: bấm ngay khi con trỏ vừa tới → hụt 4/6 cú; con trỏ đứng yên trên nút vài giây rồi
-    # mới bấm → ăn 9/9). Nên đứng yên chừng này giây rồi mới bấm — vẫn dưới ~2 giây (lúc con trỏ «ngủ», xem WAKE).
-    CLICK_DWELL = 1.0
+    # Con trỏ vừa dừng trên nút → chờ chừng này giây cho hiệu ứng «trỏ vào nút» chạy xong rồi mới bấm (đợt đo 7/8 ở trên dùng 0,3–0,5 s).
+    CLICK_DWELL = 0.5
     # Mỗi gói «di chuột» gửi lên iPhone đều mang kèm trạng thái nút. Nhích 1 đơn vị rồi về chỗ cũ NGAY SAU khi
     # nhả = gửi lại trạng thái «đã nhả» thêm 2 lần, phòng gói «nhả» bị rớt (chuột kẹt ở trạng thái nhấn thì mọi
     # thao tác sau đó thành kéo-thả). KHÔNG rung sau khi NHẤN: đã thử trên máy thật — iOS khi đó không còn coi
     # cú kéo là vuốt (lật trang hỏng 7/8 lần).
     def click(self) -> str:
-        """Bấm chuột trái tại chỗ con trỏ đang đứng — đánh thức con trỏ rồi bấm, liền một mạch.
+        """Bấm chuột trái tại chỗ con trỏ đang đứng (đứng yên CLICK_DWELL giây rồi bấm, KHÔNG nhích trước — xem WAKE).
         Gửi ĐÚNG MỘT LẦN (không tự bấm lại khi mất phản hồi: bấm đôi còn tệ hơn không bấm)."""
         time.sleep(self.CLICK_DWELL)
-        r = self.burst([*self.WAKE, "click", *self.WAKE], wait=1.0)
+        r = self.burst(["click", *self.WAKE], wait=1.0)
         return next((x for x in r if "click" in x), r[-1] if r else "")
 
     def down(self):   return self.do("down")
