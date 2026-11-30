@@ -869,7 +869,139 @@ def rules_tests():
         stepexec.LOOK_SETTLE = real_settle
 
 
+def find_wait_tests():
+    print("== Bước «bấm chữ»: chỉ lấy vị trí khi chữ đã ĐỨNG YÊN (màn hình đang trượt vào) ==")
+    real_settle, real_sleep = stepexec.LOOK_SETTLE, stepexec._sleep
+    stepexec.LOOK_SETTLE, stepexec._sleep = 0, (lambda sec, abort=None: None)
+
+    class Seq:
+        """Mỗi lần chụp trả vị trí kế tiếp của chữ (None = chưa thấy); hết danh sách thì giữ vị trí cuối."""
+        def __init__(self, seq):
+            self.seq, self.n = list(seq), 0
+            self.e = self
+
+        def screenshot(self):
+            self.n += 1
+            return self.seq[min(self.n, len(self.seq)) - 1]
+
+        def find_text(self, needle, img):
+            return img
+    try:
+        s = Seq([(480, 353), (443, 431), (385, 432), (385, 432)])          # đo thật (Windows): màn «Data Transfer» đang trượt vào
+        ok(stepexec._find_wait(s, ["KONAMI ID"], 8) == (385, 432) and s.n == 4,
+           "chữ còn trượt ở lần nhìn đầu → nhìn lại tới khi hai lần liền nhau cùng chỗ (không lấy vị trí giữa chừng)", (s.n,))
+        s2 = Seq([(385, 432)])
+        ok(stepexec._find_wait(s2, ["KONAMI ID"], 0) == (385, 432) and s2.n == 2,
+           "không ghi thời gian chờ: vẫn nhìn 2 lần để chắc chữ đứng yên, rồi bấm", s2.n)
+        s3 = Seq([None])
+        ok(stepexec._find_wait(s3, ["KONAMI ID"], 0) is None and s3.n == 1, "không thấy chữ, không chờ → trả None ngay (như trước)", s3.n)
+        s4 = Seq([(100 + 50 * i, 300) for i in range(200)])
+        t0 = time.time()
+        ok(stepexec._find_wait(s4, ["x"], 0) == stepexec.MOVING and s4.n == 1 + stepexec.FIND_EXTRA and time.time() - t0 < 5,
+           "chữ trôi mãi không đứng yên → thôi sau FIND_EXTRA lần nhìn thêm, báo «chưa đứng yên» (không bấm vào chữ đang chạy)", s4.n)
+        ok("chưa đứng yên" in stepexec._not_still("Shop") and "không thấy" not in stepexec._not_still("Shop"),
+           "lý do báo ra phân biệt «chưa đứng yên» với «không thấy chữ»")
+
+        # Nhanh: lần nhìn lại / lần kiểm lúc con trỏ tới nơi chỉ so vùng ảnh quanh chữ — y hệt thì KHÔNG đọc chữ lại
+        class Img:
+            def __init__(self, frames):
+                self.frames, self.n, self.reads = frames, 0, 0
+                self.e = self
+
+            def screenshot(self):
+                self.n += 1
+                return self.frames[min(self.n, len(self.frames)) - 1]
+
+            def find_text(self, needle, img):
+                self.reads += 1
+                return (100, 100) if img[100, 100, 0] > 0 else None
+        a = np.zeros((300, 300, 3), np.uint8); a[80:120, 60:140] = 255
+        im = Img([a, a.copy()])
+        pos = stepexec._find_wait(im, ["Shop"], 0)
+        chk = stepexec._still_there(im, ["Shop"], pos)
+        r0 = im.reads
+        ok(pos == (100, 100) and r0 == 1 and chk(a.copy()) and im.reads == r0,
+           "màn hình đứng yên: đọc chữ MỘT lần; lần nhìn lại và lần kiểm trước khi bấm chỉ so vùng ảnh (nhanh)", (pos, r0, im.reads))
+        b = a.copy(); b[80:120, 60:140] = 0
+        ok(not chk(b) and im.reads > r0, "vùng quanh chữ đã đổi → đọc chữ lại để kiểm (chữ mất thì không bấm)", im.reads)
+
+        # Bước «nếu thấy chữ … thì bấm»: nút cũng phải đứng yên mới bấm; bấm rồi mà hộp thoại không đóng → lưu bằng chứng của ĐÚNG cú bấm đó
+        class Dlg:
+            def __init__(self, btns, closes=True):
+                self.btns, self.closes, self.n, self.open = list(btns), closes, 0, True
+                self.taps, self.kept, self.trace, self._seen = [], [], [], {}
+                self.e, self.h = self, self
+
+            def screenshot(self):
+                self.n += 1
+                return {"open": self.open, "btn": self.btns[min(self.n, len(self.btns)) - 1]}
+
+            def read_text(self, img=None, **kw):
+                return '"konami.net" để đăng nhập Tiếp tục' if img["open"] else "Data Transfer"
+
+            def find_text(self, needle, img=None, **kw):
+                return img["btn"] if img["open"] and "tiep" in norm_text(needle) else None
+
+            def tap_at(self, x, y, click=True, verify=None, **kw):
+                self.trace = ["tap %d" % (len(self.taps) + 1)]
+                self._seen = {"img": len(self.taps) + 1}
+                self.taps.append((x, y))
+                return True
+
+            def send(self, cmd, wait=0.5):
+                if cmd == "click" and self.closes:
+                    self.open = False
+                return "OK click"
+
+            def _keep_miss(self, x, y):
+                self.kept.append((x, y, self.miss, list(self.trace), dict(self._seen)))
+        step = {"type": "tap_if", "text": '"konami.net" để đăng nhập', "tap": "Tiếp tục", "timeout": 5}
+        d = Dlg([(500, 353), (385, 432)])
+        okk, why, acted = stepexec._exec_step(d, step, {})
+        ok(okk and d.taps == [(385, 432)], "hộp thoại còn trượt vào ở lần nhìn đầu → chỉ bấm khi nút đã đứng yên, đúng chỗ cuối", (okk, why, d.taps))
+        d2 = Dlg([(791, 238)], closes=False)
+        okk2, why2, _ = stepexec._exec_step(d2, step, {})
+        ok(not okk2 and "không đóng" in why2 and len(d2.taps) == stepexec.IF_REPEAT and len(d2.kept) == stepexec.IF_REPEAT
+           and d2.kept[0][:2] == (791, 238) and d2.kept[0][3] == ["tap 1"] and d2.kept[1][3] == ["tap 2"] and d2.kept[0][4].get("img") == 1 and "after-screen" in d2.kept[0][4]
+           and "board báo đã bấm" in d2.kept[0][2] and d2.trace == ["tap %d" % len(d2.taps)],
+           "bấm rồi mà hộp thoại không đóng → mỗi cú bấm không ăn được lưu nhật ký + ảnh của CHÍNH nó (kèm ảnh lúc thấy lại); xong trả nav về như cũ",
+           (why2, d2.taps, [(k[0], k[1], k[3], sorted(k[4])) for k in d2.kept], d2.trace))
+
+        class Stubborn(Dlg):                                # iOS bỏ qua 3 cú bấm đầu (đo thật: hộp «konami.net»), cú thứ 4 mới ăn
+            def send(self, cmd, wait=0.5):
+                if cmd == "click" and len(self.taps) >= 4:
+                    self.open = False
+                return "OK click"
+        d3 = Stubborn([(791, 238)])
+        okk3, why3, _ = stepexec._exec_step(d3, dict(step, repeat=8), {})
+        ok(okk3 and len(d3.taps) == 4, "bước có `repeat`: bấm lại liên tục tới khi hộp thoại đóng (ở đây cú thứ 4)", (okk3, why3, len(d3.taps)))
+        d4 = Dlg([(791, 238)], closes=False)
+        okk4, why4, _ = stepexec._exec_step(d4, dict(step, repeat=99), {})
+        ok(not okk4 and len(d4.taps) == stepexec.IF_REPEAT_MAX, "`repeat` có trần (IF_REPEAT_MAX) — không bấm mãi", len(d4.taps))
+        d5 = Dlg([(791, 238)], closes=False)
+        d5.buying = True
+        okk5, _, _ = stepexec._exec_step(d5, dict(step, repeat=8), {})
+        ok(not okk5 and len(d5.taps) == stepexec.IF_REPEAT, "đang MUA: `repeat` không có hiệu lực — bấm tối đa như cũ (tránh mua hai lần)", len(d5.taps))
+
+        import cv2
+        def price(t):
+            im = np.full((200, 300, 3), 255, np.uint8)
+            cv2.putText(im, t, (60, 110), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 2)
+            return im
+        ok(stepexec._patch_same(price("1.000"), price("1.000"), (120, 100)) and not stepexec._patch_same(price("1.000"), price("1.300"), (120, 100))
+           and not stepexec._patch_same(price("Mua 100"), price("Mua 900"), (120, 100)),
+           "so vùng ảnh bắt được việc đổi MỘT chữ số («1.000» → «1.300», «100» → «900») — không coi là «y như cũ»")
+        im2 = Img([a, a.copy()])
+        im2.buying = True
+        pos2 = stepexec._find_wait(im2, ["Shop"], 0)
+        ok(pos2 == (100, 100) and im2.reads == 2 and not stepexec._still_there(im2, ["Shop"], pos2)(b),
+           "đang MUA: không dùng đường tắt so ảnh — luôn đọc chữ lại", im2.reads)
+    finally:
+        stepexec.LOOK_SETTLE, stepexec._sleep = real_settle, real_sleep
+
+
 def main():
+    find_wait_tests()
     rules_tests()
     if not os.path.isdir(GATEWAY_DIR) or shutil.which("php") is None:
         print("BỎ QUA: cần thư mục Web-topup-gateway và lệnh php.")

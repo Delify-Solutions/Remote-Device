@@ -111,6 +111,10 @@ class World:
         img = self.base.copy()
         if self.clock:              # đồng hồ trên thanh trạng thái đổi theo thời gian (vệt thay đổi KHÔNG phải con trỏ)
             cv2.putText(img, "12:%02d" % (self.shots % 60), (330, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 2)
+        if self.label_until is not None and self.shots <= self.label_until:
+            # chữ cần bấm có mặt TRÊN ẢNH tới ảnh thứ `label_until` rồi biến mất — như màn hình thật đổi (bộ chạy so vùng ảnh quanh chỗ
+            # bấm trước khi đọc chữ lại: chữ chỉ «biến mất» ở bộ đọc chữ mà ảnh y nguyên thì không phải màn hình đã đổi)
+            cv2.putText(img, "Wi-Fi", (FakeEyes.LABEL_AT[0] - 45, FakeEyes.LABEL_AT[1] + 12), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 3)
         if self.popup and self.shots >= self.popup_from:
             cv2.circle(img, self.popup, R, (120, 120, 120), -1)
         if self.blinker and (self.shots // self.blink) % 2 == 0:
@@ -1139,15 +1143,19 @@ def main():
     w.clicks.clear()
     ok(n.tap_at(186, 831) is True and n._fr.rot == 0 and abs(w.clicks[0][0] - 186) <= 14 and abs(w.clicks[0][1] - 831) <= 14, "xoay ngang rồi về lại dọc: mỗi lần bấm tự xác định lại hướng", (n._fr.rot, w.clicks))
 
-    class Both(Landscape):                                  # ảnh gây nhầm: «con trỏ» hiện ở cả hai góc cùng lúc
-        def screenshot(self):
+    class Both(Landscape):                                  # ảnh gây nhầm: «con trỏ» hiện ở cả hai góc cùng lúc — ở MỌI lần xem hướng (kể cả lần
+        def screenshot(self):                               # xem lại): vệt giả nhấp nháy, có ở ảnh sau mà không có ở ảnh nền
             img = super().screenshot().copy()
-            if self.w.shots >= 2:
+            if self.w.shots % 2 == 0:
                 cv2.circle(img, (60, W - 60), R, (70, 70, 70), -1)
             return img
     n, w = lrig("ccw")
     n.e = Both(w, "ccw")
     ok(n.tap_at(600, 300) is False and w.clicks == [], "không phân định được hướng (dấu hiệu con trỏ ở hai góc) → KHÔNG bấm, không đoán", w.clicks)
+    n, w = lrig("ccw")
+    n.e = Both(w, "ccw")
+    n.tap_at(600, 300)
+    ok(any("xem hướng màn hình thêm một lần" in t for t in n.trace), "không phân định được hướng ở lần đầu → ghim góc lại, xem thêm MỘT lần rồi mới bỏ cuộc", n.trace[-3:])
 
     class Turning(Landscape):                               # ảnh chụp ĐỔI chiều giữa lúc đang đưa con trỏ (ngang → dọc) từ ảnh thứ `at`
         at = 5

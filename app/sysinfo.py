@@ -289,6 +289,88 @@ def parse_usb_serial(text):
     return out
 
 
+def windows_board_devices():
+    """Windows: MỌI thiết bị USB-serial của board ESP32 mà Windows từng ghi nhận — kể cả cái ĐÃ MẤT KẾT NỐI (Present = False, «PHANTOM»: dây
+    lỏng, board mất nguồn, cổng USB ngắt). Trả [{chip, name, port, present, problem, id}] hoặc None nếu không hỏi được."""
+    ps = ("Get-PnpDevice | Where-Object { $_.InstanceId -match 'VID_(10C4|1A86|0403)&PID_' } | "
+          "Select-Object FriendlyName, InstanceId, Present, Problem, Status | ConvertTo-Json -Compress")
+    rc, out, _err = _powershell(ps)
+    if rc != 0:
+        return None
+    return parse_board_devices(out)
+
+
+def parse_board_devices(text):
+    """Chữ JSON của windows_board_devices → [{chip, name, port, present, problem, status, id}]. `problem`: tên mã lỗi của Windows (vd
+    «CM_PROB_PHANTOM» = đã mất kết nối, «CM_PROB_FAILED_INSTALL» / mã 28 = thiếu driver), rỗng = chạy tốt."""
+    text = (text or "").strip()
+    start = min([i for i in (text.find("["), text.find("{")) if i >= 0], default=-1)
+    if start < 0:
+        return []
+    try:
+        data = json.loads(text[start:])
+    except ValueError:
+        return None
+    out = []
+    for d in data if isinstance(data, list) else [data]:
+        if not isinstance(d, dict):
+            continue
+        m = re.search(r"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", str(d.get("InstanceId") or ""))
+        chip = UART_CHIPS.get((int(m.group(1), 16), int(m.group(2), 16))) if m else None
+        if not chip:
+            continue
+        name = str(d.get("FriendlyName") or chip)
+        com = re.search(r"\((COM\d+)\)", name)
+        prob = d.get("Problem")
+        prob = "" if prob in (None, 0, "0", "CM_PROB_NONE") else str(prob)
+        out.append({"chip": chip, "name": name, "port": com.group(1) if com else "", "present": d.get("Present") is not False,
+                    "problem": prob, "status": str(d.get("Status") or ""), "id": str(d.get("InstanceId") or "")})
+    return out
+
+
+def missing_boards(known, found, last_port, devs):
+    """Các board ĐÃ BIẾT (tên máy trong danh sách thiết bị) mà lượt quét không thấy → [{name, port, state, note, driver}]:
+    `known`: tên các máy; `found`: {tên board: cổng} lượt quét vừa thấy; `last_port`: {tên: cổng lần cuối thấy}; `devs`: windows_board_devices()
+    (None = không phải Windows / không hỏi được). `state`: «gone» (Windows không thấy / đã mất kết nối) · «driver» (Windows thấy nhưng lỗi
+    driver) · «silent» (cổng có, board không trả lời) · «unknown». `driver` = cho nút «Cài lại driver»; `flash` = cho nút «Nạp lại firmware» (cổng còn mà board câm). Board MẤT KẾT NỐI thì cài driver / nạp
+    lại đều vô ích (Windows không còn thấy thiết bị) — chỉ có cắm lại."""
+    out = []
+    taken = set(found.values())                       # cổng lượt quét vừa thấy board KHÁC đang dùng — không bao giờ gán cho board mất
+    lost = [n for n in known if n not in found]
+    gone_devs = [d for d in devs or [] if d["port"] and d["port"] not in taken and (not d["present"] or d["problem"] in ("CM_PROB_PHANTOM", "45"))]
+    no_port_bad = [d for d in devs or [] if not d["port"] and d["present"] and d["problem"]]     # chip có mặt mà lỗi driver → chưa có cổng COM
+    for name in known:
+        if name in found:
+            continue
+        port = last_port.get(name, "")
+        if port in taken:                             # cổng cũ của nó giờ là của board khác (cùng khe USB, chip không số sê-ri)
+            port = ""
+        known_port = bool(port)
+        if not port and len(lost) == 1 and len(gone_devs) == 1:      # một board mất, Windows nhớ đúng một cổng ĐÃ MẤT KẾT NỐI không ai nhận → nó
+            port = gone_devs[0]["port"]
+        same = [d for d in devs or [] if port and d["port"] == port]
+        dev = next((d for d in same if d["present"]), None) or (same[0] if same else None)     # cùng cổng: bản ĐANG CẮM trước bản Windows còn nhớ
+        if dev is None and no_port_bad and len(lost) == 1 and len(no_port_bad) == 1:      # đúng một chip lỗi driver, đúng một board mất → nó
+            dev = dict(no_port_bad[0], port=port)
+        if devs is None:
+            state, note = "unknown", "Lượt quét không thấy board này trên USB. Kiểm tra dây / nguồn của board rồi bấm «Quét board»."
+        elif dev is None:
+            state, note = "gone", ("Windows không thấy board này (lần cuối ở %s). Board đã mất kết nối USB: dây lỏng, board mất nguồn hoặc cổng USB "
+                                   "ngắt — rút ra cắm lại (thử cổng / dây khác) rồi bấm «Quét board»." % port if port else
+                                   "Lượt quét không thấy board này trên USB. Rút ra cắm lại (thử cổng / dây khác) rồi bấm «Quét board».")
+        elif not dev["present"] or dev["problem"] in ("CM_PROB_PHANTOM", "45"):
+            state, note = "gone", ("Windows báo board ở %s ĐÃ MẤT KẾT NỐI (%s): dây lỏng, board mất nguồn hoặc cổng USB ngắt — phần mềm không tự "
+                                   "nối lại được. Rút ra cắm lại (thử cổng / dây khác) rồi bấm «Quét board»." % (port, dev["chip"]))
+        elif dev["problem"]:
+            state, note = "driver", ("Windows thấy board (%s%s) nhưng driver lỗi (mã %s). Bấm «Cài lại driver», xong rút ra cắm lại board."
+                                     % (dev["chip"], " ở " + port if port else "", dev["problem"]))
+        else:
+            state, note = "silent", ("Cổng %s vẫn có nhưng board không trả lời (chưa nạp firmware, đang kẹt, hoặc cổng đang bị chương trình khác giữ). "
+                                     "Nhấn nút RESET trên board hoặc rút ra cắm lại; vẫn vậy thì nạp lại firmware ở thẻ cổng %s." % (port, port))
+        out.append({"name": name, "port": port, "state": state, "note": note, "driver": state == "driver", "flash": state == "silent" and known_port})
+    return out
+
+
 def judge_esp_driver(devs):
     """(ok, câu nói rõ tình trạng) từ danh sách của windows_usb_serial(). Thế nào là «có driver»: xem missing_driver_chips."""
     if devs is None:

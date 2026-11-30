@@ -239,6 +239,7 @@ def click(nav):
     if not hasattr(nav.h, "burst"):
         return hid(nav, "click")
     wake = list(getattr(nav.h, "WAKE", ()))
+    time.sleep(float(getattr(nav.h, "CLICK_DWELL", 0) or 0))      # con trỏ đứng yên trên nút một chút rồi mới bấm (xem Hands.CLICK_DWELL)
     r = []
     for _ in range(3):
         nav._hid_sent = getattr(nav, "_hid_sent", 0) + 1       # đếm TRƯỚC khi gửi (xem hid)
@@ -275,9 +276,49 @@ def gesture(nav, label: str, fn):
     return False, "%s không trọn vẹn (board không phản hồi đủ — không rõ đã chạm vào máy hay chưa)" % label, True
 
 
+PATCH_R = 60             # px: nửa cạnh vùng ảnh quanh chỗ bấm dùng để so «màn hình có đổi không» (nhanh hơn đọc chữ lại hàng trăm lần)
+PATCH_DIFF = 40         # một điểm ảnh lệch sáng quá chừng này (0–255) = điểm đó ĐÃ ĐỔI
+PATCH_SAME = 0.002      # tỉ lệ điểm ảnh đã đổi trong vùng dưới mức này = vẫn y như cũ (đổi MỘT chữ số «1.000» → «1.300» là ~1–2% vùng —
+                        # lấy trung bình độ lệch thì lọt, đếm điểm đổi thì không)
+
+
+def _patch_same(a, b, pos, r: int = PATCH_R, limit: float = PATCH_SAME) -> bool:
+    """Vùng quanh `pos` của ảnh `b` còn giống ảnh `a`? Khác cỡ / lỗi → False (bên gọi đọc chữ lại cho chắc)."""
+    try:
+        if a is b:
+            return True
+        import cv2
+        if a is None or b is None or not hasattr(a, "shape") or a.shape != b.shape:
+            return False
+        H, W = a.shape[:2]
+        x, y = int(pos[0]), int(pos[1])
+        x0, y0, x1, y1 = max(0, x - r), max(0, y - r), min(W, x + r), min(H, y + r)
+        if x1 <= x0 or y1 <= y0:
+            return False
+        pa = cv2.cvtColor(a[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY).astype("int16")
+        pb = cv2.cvtColor(b[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY).astype("int16")
+        return float((abs(pa - pb) > PATCH_DIFF).mean()) < limit
+    except Exception:
+        return False
+
+
+def _remember(nav, img, pos):
+    """Nhớ ảnh mà chữ / nút được thấy ĐỨNG YÊN ở `pos` — để lúc con trỏ tới nơi chỉ cần so vùng ảnh quanh đó (_still_there), khỏi đọc chữ lại
+    cả màn hình (trên Windows, màn có hộp thoại xoay dọc: đọc lại mất ~5 giây mỗi cú bấm)."""
+    try:
+        nav._seen_at = (img, (int(pos[0]), int(pos[1])))
+    except Exception:
+        pass
+
+
 def _still_there(nav, alts: list, pos, tol: int = 45):
-    """Hàm kiểm cho bước «tap chữ»: chữ cần bấm còn nằm quanh vị trí cũ trên ảnh `img` không."""
+    """Hàm kiểm cho bước «tap chữ»: chữ cần bấm còn nằm quanh vị trí cũ trên ảnh `img` không.
+    Nhanh: vùng ảnh quanh chỗ bấm y hệt ảnh lúc thấy chữ đứng yên (_remember) → còn. Khác → đọc chữ lại như trước (chắc chắn)."""
+    seen = None if getattr(nav, "buying", False) else getattr(nav, "_seen_at", None)     # đang MUA: luôn đọc chữ lại (chắc hơn nhanh)
+
     def check(img) -> bool:
+        if seen and seen[1] == (int(pos[0]), int(pos[1])) and _patch_same(seen[0], img, pos):
+            return True
         for a in alts:
             p = nav.e.find_text(a, img)
             if p and abs(p[0] - pos[0]) <= tol and abs(p[1] - pos[1]) <= tol:
@@ -301,26 +342,53 @@ def _text_wait(tmpl: dict, what: str) -> float:
         raise ConfigError("bước «%s»: thời gian chờ chữ hiện ra phải là số giây" % what)
 
 
+FIND_EXTRA = 3          # hết thời gian chờ mà chữ vừa thấy chưa đứng yên: nhìn thêm tối đa chừng này lần
+FIND_STILL = 45         # px: chữ thấy ở hai lần nhìn liền nhau lệch không quá chừng này mới coi là đã đứng yên (= dung sai của _still_there:
+                        # tâm phần chữ khớp có thể xê dịch vài chục px giữa hai lần đọc của cùng một màn hình đứng yên)
+
+
+MOVING = "moving"       # _find_wait: có thấy chữ nhưng vị trí chưa đứng yên tới hết thời gian chờ
+
+
 def _find_wait(nav, alts: list, wait: float, abort=None):
     """Tìm một trong các cách viết `alts` trên màn hình; chưa thấy thì nhìn lại mỗi giây cho tới hết `wait` giây. Trả (x, y) hoặc None.
     Màn hình game chuyển cảnh mất 1–3 giây nên nhìn MỘT lần ngay sau bước trước thường hụt (đo trên eFootball: bấm «Data Transfer»
-    xong, 0,9 giây sau màn kế chưa vẽ xong). Thấy ở lần nhìn LẠI thì chữ có thể còn đang trượt vào → chờ màn hình đứng yên rồi lấy lại
-    vị trí (lần nhìn đầu thì bên gọi đã chờ đứng yên sẵn)."""
-    def look():
-        img = nav.e.screenshot()
+    xong, 0,9 giây sau màn kế chưa vẽ xong). Thấy chữ rồi thì nhìn LẠI sau LOOK_SETTLE: chỉ nhận vị trí khi hai lần nhìn liền nhau thấy chữ
+    ở CÙNG một chỗ — kể cả lần nhìn đầu (đo trên eFootball, Windows: màn «Data Transfer» còn đang trượt vào lúc nhìn lần đầu → lấy
+    vị trí giữa chừng, con trỏ tới nơi thì chữ đã ở chỗ khác → bước «bấm chữ» hỏng với lý do «màn hình đã đổi», 2/12 vòng).
+    Thấy chữ mà tới hết giờ (cộng FIND_EXTRA lần nhìn) nó vẫn chưa đứng yên → trả MOVING (bên gọi báo đúng lý do, không phải «không thấy")."""
+    shot = {}
+
+    def look(img=None):
+        img = nav.e.screenshot() if img is None else img
+        shot["img"] = img
         return next((p for p in (nav.e.find_text(a, img) for a in alts) if p), None)
     end = time.time() + wait
-    again = False
+    prev, extra = None, 0
     while True:
-        pos = look()
-        if pos and again:
-            _sleep(LOOK_SETTLE, abort)
+        if prev:
+            # Lần nhìn lại: vùng ảnh quanh chữ y hệt lần trước = đứng yên — khỏi đọc chữ lần nữa (nhanh). Khác thì mới đọc lại.
+            img = nav.e.screenshot()
+            if not getattr(nav, "buying", False) and _patch_same(shot.get("img"), img, prev):
+                _remember(nav, img, prev)
+                return prev
+            pos = look(img)
+        else:
             pos = look()
-        if pos:
+        if pos and prev and abs(pos[0] - prev[0]) <= FIND_STILL and abs(pos[1] - prev[1]) <= FIND_STILL:
+            _remember(nav, shot["img"], pos)
             return pos
+        if pos:
+            prev = pos                                 # thấy (lần đầu, hoặc ở chỗ khác lần trước) → nhìn lại ngay sau khi chờ đứng yên
+            _sleep(LOOK_SETTLE, abort)
+            if time.time() >= end:                     # hết giờ chờ mà chữ đang hiện: cho thêm tối đa FIND_EXTRA lần nhìn để nó đứng yên
+                extra += 1
+                if extra > FIND_EXTRA:
+                    return MOVING
+            continue
+        prev = None
         if time.time() >= end:
             return None
-        again = True
         _sleep(1.0, abort)
 
 
@@ -591,7 +659,8 @@ def step_image(tmpl: dict):
 
 def _find_image_wait(nav, pic, need: float, near, wait: float, abort=None):
     """Tìm ảnh mẫu trên màn hình; chưa thấy thì nhìn lại mỗi giây tới hết `wait` giây. Trả ((x, y) | None, điểm giống cao nhất đã gặp).
-    Thấy ở lần nhìn LẠI thì chờ màn hình đứng yên rồi lấy lại vị trí (như _find_wait)."""
+    Thấy ở lần nhìn LẠI thì chờ màn hình đứng yên rồi lấy lại vị trí (lần nhìn đầu thì bên gọi đã chờ LOOK_SETTLE; _find_wait của bước
+    «bấm chữ» chặt hơn: luôn đòi hai lần nhìn cùng chỗ)."""
     def look():
         return nav.e.find_image(pic, nav.e.screenshot(), need, near)
     end = time.time() + wait
@@ -621,6 +690,10 @@ def _image_still_there(nav, pic, need: float, pos, tol: int = 45):
 
 def _not_seen(label: str, wait: float) -> str:
     return ("chờ %gs không thấy chữ «%s» trên màn hình" % (wait, label)) if wait else "không thấy chữ «%s» trên màn hình" % label
+
+
+def _not_still(label: str) -> str:
+    return "thấy chữ «%s» nhưng nó chưa đứng yên (màn hình còn đang chuyển cảnh / trôi) — không bấm vào chỗ đang chạy" % label
 
 
 def observed_what(step: dict, vars: dict) -> str:
@@ -708,6 +781,7 @@ def _seconds(tmpl: dict, key: str, default: float, what: str) -> float:
 def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
     if abort and abort():
         raise Aborted()
+    nav._seen_at = None                               # ảnh «đã thấy đứng yên» chỉ dùng trong chính bước này (xem _remember)
     t = tmpl.get("type")
     if t == "tap":
         return _tap(nav, *_coords(tmpl, "Bấm tại toạ độ"))
@@ -718,9 +792,9 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         if not alts:
             raise ConfigError("bước dò chữ đang để trống chữ cần tìm")
         label = show(raw, vars)
-        if t != "wait_text":                    # bước chờ thì tự nhìn lại nhiều lần, không cần chờ trước
-            _sleep(LOOK_SETTLE, abort)
         card = card_opts(tmpl, vars) if t != "wait_text" else None
+        if t == "assert_text" or card:          # «bấm chữ» thường (_find_wait) tự nhìn hai lần để chắc màn hình đứng yên — không chờ trước
+            _sleep(LOOK_SETTLE, abort)
         if card:
             # «Bấm vào chữ A trong ô có chữ B» (vd số coin + giá của MỘT gói): tìm đúng ô, chưa thấy thì lướt danh sách để tìm
             wait = _text_wait(tmpl, "Bấm vào chữ")
@@ -735,6 +809,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         if t == "tap_text":
             wait = _text_wait(tmpl, "Bấm vào chữ")
             pos = _find_wait(nav, alts, wait, abort)
+            if pos == MOVING:
+                return False, _not_still(label), False
             if not pos:
                 return False, _not_seen(label, wait), False
             return _tap(nav, pos[0], pos[1], verify=_still_there(nav, alts, pos))
@@ -791,6 +867,14 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         # Chỗ chữ của từng trường hợp lúc được xử lý (where), đã từng mất đi sau đó chưa (gone), đã cho thêm thời gian chờ nút hiện chưa
         # (regrace) — để phân biệt «chữ còn ở CHỖ KHÁC sau khi hộp thoại đóng» với «hộp thoại HIỆN LẠI mà nút chưa kịp hiện».
         where, gone, regrace = [None] * len(cases), [False] * len(cases), [False] * len(cases)
+        try:                                          # `repeat`: bấm lại tối đa bao nhiêu lần khi bấm rồi mà hộp thoại vẫn còn (mặc định IF_REPEAT)
+            repeat = max(1, min(int(tmpl.get("repeat") or IF_REPEAT), IF_REPEAT_MAX))
+        except (TypeError, ValueError):
+            raise ConfigError("bước «Nếu thấy chữ … thì bấm»: số lần bấm lại phải là số")
+        if getattr(nav, "buying", False):             # đang MUA: không bấm lặp nhiều lần (tờ xác nhận còn mở lúc đang xử lý = có thể mua hai lần)
+            repeat = min(repeat, IF_REPEAT)
+        moving = 0                                    # số lần thấy nút mà nó chưa đứng yên (xem IF_MOVING_MAX)
+        last_at = None                                # chỗ của cú bấm gần nhất (để lưu bằng chứng khi bấm rồi mà hộp thoại không đóng)
         flips = 0                                     # số lần «thấy lại rồi lại không thấy» (chữ nhấp nháy / đọc lúc được lúc không)
 
         def case_at(c, img):
@@ -853,6 +937,25 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 _sleep(1.0, abort)
                 continue
             c = cases[k]
+            if not c["key"] and not c["at"]:
+                # Nút phải ĐỨNG YÊN mới bấm: nhìn lại sau LOOK_SETTLE, nút còn ở gần chỗ cũ mới lấy (hộp thoại đang trượt / phóng to vào thì
+                # vị trí ở lần nhìn đầu là vị trí giữa chừng — như bước «bấm chữ», xem _find_wait).
+                _sleep(LOOK_SETTLE, abort)
+                img2 = nav.e.screenshot()
+                if not getattr(nav, "buying", False) and _patch_same(img, img2, pos):   # vùng quanh nút y hệt → đứng yên, khỏi đọc lại
+                    p2 = pos
+                else:
+                    p2 = next((p for p in (nav.e.find_text(a, img2) for a in c["tap_alts"]) if p), None)
+                if not (p2 and abs(p2[0] - pos[0]) <= FIND_STILL and abs(p2[1] - pos[1]) <= FIND_STILL):
+                    if not p2 and not any(text_has(norm_text(nav.e.read_text(img2)), a) for a in c["alts"]):
+                        flips += 1                    # hộp thoại vừa đóng giữa hai lần nhìn → «thấy rồi không thấy», không phải «chưa đứng yên»
+                        continue
+                    moving += 1
+                    if moving > IF_MOVING_MAX:
+                        return False, _not_still(c["tap_label"]), acted_any
+                    continue
+                pos, img = p2, img2
+                _remember(nav, img, pos)
             if hits[k]:
                 # Đã xử lý trường hợp này rồi mà vẫn thấy: hộp thoại ĐÓNG CHẬM hay cú bấm không ăn? Chờ thêm rồi nhìn lại một lần nữa —
                 # vẫn còn mới làm lại (nhấn phím esc lần hai lúc hộp thoại đã tự đóng sẽ rơi vào màn hình bên dưới).
@@ -866,14 +969,15 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     if not pos:
                         flips += 1
                         continue
+                _keep_unclosed(nav, c, img, last_at[1:] if last_at and last_at[0] == k else None)
             if not c["at"]:
                 where[k] = case_at(c, img)            # nhớ chỗ chữ của hộp thoại lúc xử lý (xem `same_place` ở trên)
             gone[k] = regrace[k] = False
             hits[k] += 1
-            if hits[k] > IF_REPEAT:
-                return False, "đã %s %d lần mà vẫn còn thấy «%s» (hộp thoại không đóng)" % (c["act"], IF_REPEAT, c["label"]), acted_any
-            if len(done) >= IF_MAX_TAPS:
-                return False, "đã xử lý %d hộp thoại liên tiếp mà vẫn còn thấy «%s» — dừng lại (một bước xử lý tối đa %d lần)" % (len(done), c["label"], IF_MAX_TAPS), acted_any
+            if hits[k] > repeat:
+                return False, "đã %s %d lần mà vẫn còn thấy «%s» (hộp thoại không đóng)" % (c["act"], repeat, c["label"]), acted_any
+            if len(done) >= max(IF_MAX_TAPS, repeat):
+                return False, "đã xử lý %d hộp thoại liên tiếp mà vẫn còn thấy «%s» — dừng lại (một bước xử lý tối đa %d lần)" % (len(done), c["label"], max(IF_MAX_TAPS, repeat)), acted_any
             until_since = None
             if c["key"]:
                 ok, why, acted = _keyed(hid(nav, "key " + c["key"]), abort)
@@ -895,6 +999,11 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                         end = time.time() + (timeout if len(cases) > 1 else 0)
                         continue
                 return False, why, acted_any
+            # chỉ cú bấm ĐÃ chạy của chính trường hợp này — chụp lại nhật ký / ảnh của NÓ (lần bấm sau, kể cả hỏng, ghi đè nav.trace)
+            last_at = None
+            if acted and not c["key"]:
+                last_at = (k, c["at"] or pos, list(getattr(nav, "trace", None) or []), dict(getattr(nav, "_seen", None) or {}))
+            moving = 0                                # đếm «chưa đứng yên» cho từng hộp thoại, không cộng dồn qua các hộp thoại
             done.append("%s (thấy «%s»)" % (c["act"], c["label"]))
             _sleep(IF_AFTER_TAP, abort)               # cho hộp thoại vừa xử lý kịp đóng / hộp thoại kế kịp hiện
             end = time.time() + (timeout if len(cases) > 1 else 0)      # một trường hợp: chỉ nhìn lại xem hộp thoại đã đóng chưa
@@ -997,8 +1106,9 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             raise ConfigError("bước «Bấm giữ vào chữ» đang để trống chữ cần tìm")
         sec = max(0.2, min(_seconds(tmpl, "seconds", 1.0, "Bấm giữ vào chữ"), 10.0))
         wait = _text_wait(tmpl, "Bấm giữ vào chữ")
-        _sleep(LOOK_SETTLE, abort)
-        pos = _find_wait(nav, alts, wait, abort)
+        pos = _find_wait(nav, alts, wait, abort)              # tự nhìn hai lần (chắc màn hình đứng yên) — không chờ trước
+        if pos == MOVING:
+            return False, _not_still(show(raw, vars)), False
         if not pos:
             return False, _not_seen(show(raw, vars), wait), False
         return gesture(nav, "bấm giữ", lambda: nav.hold_at(pos[0], pos[1], sec, verify=_still_there(nav, alts, pos)))
@@ -1006,6 +1116,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
     raise ConfigError("loại bước lạ: %s" % t)
 
 
+IF_MOVING_MAX = 8        # bước «nếu … thì bấm»: thấy nút mà nó chưa đứng yên quá chừng này lần → dừng, báo lỗi (không nhìn mãi)
+IF_REPEAT_MAX = 10       # trường `repeat` của bước «nếu … thì bấm» (bấm liên tục tới khi hộp thoại đóng) không vượt quá chừng này lần
 IF_REPEAT = 2            # cùng một trường hợp của bước «nếu … thì bấm» được bấm tối đa chừng này lần (bấm rồi vẫn thấy mãi = hộp thoại không đóng)
 
 
@@ -1025,6 +1137,28 @@ IF_REAPPEAR_WAIT = 3.0   # hộp thoại VỪA xử lý hiện lại (chữ ở 
 
 
 IF_RECHECK = 1.5        # thấy lại một hộp thoại VỪA xử lý: chờ thêm chừng này rồi nhìn lần nữa, vẫn còn mới làm lại (hộp thoại đóng chậm ≠ cú bấm không ăn)
+
+
+def _keep_unclosed(nav, c, img, last):
+    """Cú bấm VỪA RỒI của trường hợp `c` đã chạy (con trỏ đo được ở đích, board báo đã bấm) mà hộp thoại vẫn còn: lưu nhật ký đưa con trỏ +
+    ảnh của CHÍNH cú bấm đó (`last` = (chỗ bấm, nhật ký, ảnh) chụp lại ngay sau khi bấm) cùng ảnh lúc này vào thư mục lỗi bấm (như lần đưa
+    con trỏ hỏng, xem Nav._keep_miss). Lỗi kiểu này lúc có lúc không (đo trên eFootball, Windows: «Tiếp tục» của hộp «konami.net» 3/12
+    vòng) — không có bằng chứng của chính lần hỏng thì không tìm được nguyên nhân. Chỉ ghi tệp, không đổi cách chạy."""
+    keep = getattr(nav, "_keep_miss", None)
+    if keep is None or not last or not last[1]:              # «nhấn phím» / chưa có cú bấm nào chạy → không có gì để lưu
+        return
+    at, trace, seen = last
+    old = (getattr(nav, "miss", None), getattr(nav, "trace", None), getattr(nav, "_seen", None))
+    try:
+        nav.miss = "đã bấm (con trỏ ở đích, board báo đã bấm) mà vẫn thấy «%s» — hộp thoại không đóng" % c["label"]
+        nav.trace, nav._seen = trace, dict(seen)
+        if img is not None:
+            nav._seen["after-screen"] = img           # ảnh lúc thấy lại hộp thoại — HỆ TRỤC CỦA ẢNH CHỤP (ref / img: hệ trục chuột)
+        keep(*at)
+    except Exception:
+        pass
+    finally:
+        nav.miss, nav.trace, nav._seen = old
 
 
 def if_cases(tmpl: dict, vars: dict) -> list:

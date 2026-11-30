@@ -156,6 +156,8 @@
     esp_chip: (p) => P({ ok: true, chip: "ESP32-D0WD-V3", mac: "b4:a6:4a:72:05:e0" }),
     esp_flash: (p, n) => P({ ok: true, name: n, log: "Nạp firmware v4 (tên: " + n + ") vào " + p + "…\n✓ Nạp xong. Chờ board khởi động…\nKiểm tra: OK, tên=" + n }),
     esp_erase: (p) => P({ ok: true, log: "Đã xoá sạch flash." }),
+    esp_missing: () => P({ ok: true, boards: [{ name: "iPhoneFarm-03", port: "COM10", state: "gone", driver: false, flash: false,
+      note: "Windows báo board ở COM10 ĐÃ MẤT KẾT NỐI (CP2102): dây lỏng, board mất nguồn hoặc cổng USB ngắt — phần mềm không tự nối lại được. Rút ra cắm lại (thử cổng / dây khác) rồi bấm «Quét board»." }] }),
     esp_why_empty: () => P({ ok: true, note: "Không thấy cổng USB-serial nào của board ESP32 (chip CH340 / CH9102 / CP2102 / FT232). Đã cắm mà vẫn vậy: đổi cáp (cáp chỉ sạc không truyền dữ liệu) hoặc đổi cổng USB." }),
     ios_list: () => P(IOS),
     ios_check: (u) => P({ ok: true, udid: u, trusted: true, dev_mode: false, ddi: false, ready: false }),

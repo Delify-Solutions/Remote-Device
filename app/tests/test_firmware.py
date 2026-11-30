@@ -188,6 +188,40 @@ def main():
                 ok(fresh["checksum_ok"] and fresh["hash_ok"] and fresh["name"] == info["name"] and abs(fresh["size"] - info["size"]) < 4096,
                    "bản vừa biên dịch cùng dạng với bộ dựng sẵn (có ô tên, đúng dấu kiểm, cỡ tương đương)", (fresh, info))
 
+    print("== Board đã biết mà quét không thấy: vẫn nói được tình trạng + việc nên làm ==")
+    import sysinfo
+    # Get-PnpDevice thật (Windows 11, board rút điện): Present=false, Problem=45 (CM_PROB_PHANTOM), Status=Unknown
+    gone = '{"FriendlyName":"Silicon Labs CP210x USB to UART Bridge (COM10)","InstanceId":"USB\\\\VID_10C4&PID_EA60\\\\0001","Present":false,"Problem":45,"Status":"Unknown"}'
+    devs = sysinfo.parse_board_devices(gone)
+    ok(devs == [{"chip": "CP2102", "name": "Silicon Labs CP210x USB to UART Bridge (COM10)", "port": "COM10", "present": False, "problem": "45",
+                 "status": "Unknown", "id": "USB\\VID_10C4&PID_EA60\\0001"}], "đọc được thiết bị đã mất kết nối (cổng, chip, mã lỗi)", devs)
+    m = sysinfo.missing_boards(["iPhoneFarm-06", "iPhoneFarm-01"], {"iPhoneFarm-01": "COM3"}, {}, devs)
+    ok(len(m) == 1 and m[0]["name"] == "iPhoneFarm-06" and m[0]["port"] == "COM10" and m[0]["state"] == "gone" and not m[0]["driver"]
+       and not m[0]["flash"] and "cắm lại" in m[0]["note"],
+       "board mất kết nối USB → thẻ «mất kết nối» (đoán đúng cổng lần cuối), bảo cắm lại; KHÔNG mời cài driver / nạp lại (vô ích)", m)
+    bad = sysinfo.parse_board_devices(gone.replace('"Present":false', '"Present":true').replace('"Problem":45', '"Problem":28'))
+    m2 = sysinfo.missing_boards(["iPhoneFarm-06"], {}, {"iPhoneFarm-06": "COM10"}, bad)
+    ok(m2[0]["state"] == "driver" and m2[0]["driver"], "Windows thấy board nhưng lỗi driver → nút «Cài lại driver»", m2)
+    fine = sysinfo.parse_board_devices(gone.replace('"Present":false', '"Present":true').replace('"Problem":45', '"Problem":0'))
+    m3 = sysinfo.missing_boards(["iPhoneFarm-06"], {}, {"iPhoneFarm-06": "COM10"}, fine)
+    ok(m3[0]["state"] == "silent" and m3[0]["flash"] and not m3[0]["driver"], "cổng còn mà board không trả lời → nút «Nạp lại firmware»", m3)
+    ok(sysinfo.missing_boards(["iPhoneFarm-01"], {"iPhoneFarm-01": "COM3"}, {}, devs) == [], "board quét thấy → không có thẻ «mất»")
+    swapped = sysinfo.parse_board_devices(gone.replace('"Present":false', '"Present":true').replace('"Problem":45', '"Problem":0').replace("COM10", "COM3"))
+    m4 = sysinfo.missing_boards(["A", "B"], {"B": "COM3"}, {"A": "COM3", "B": "COM3"}, swapped)
+    ok(m4[0]["name"] == "A" and m4[0]["port"] == "" and not m4[0]["flash"],
+       "cổng cũ của board mất giờ là của board KHÁC (cùng khe USB) → không gán cổng đó, KHÔNG mời nạp đè lên board kia", m4)
+    plugged = sysinfo.parse_board_devices(gone.replace('"Present":false', '"Present":true').replace('"Problem":45', '"Problem":0'))
+    m5 = sysinfo.missing_boards(["A"], {}, {}, plugged)
+    ok(m5[0]["port"] == "" and not m5[0]["flash"], "không đoán cổng từ thiết bị ĐANG CẮM (board mới chưa nạp) — chỉ đoán từ thiết bị đã mất kết nối", m5)
+    nodrv = sysinfo.parse_board_devices('{"FriendlyName":"CP2102 USB to UART Bridge Controller","InstanceId":"USB\\\\VID_10C4&PID_EA60\\\\0001","Present":true,"Problem":28,"Status":"Error"}')
+    m6 = sysinfo.missing_boards(["A"], {}, {"A": "COM10"}, nodrv)
+    m7 = sysinfo.missing_boards(["A", "B"], {}, {"A": "COM5", "B": "COM6"}, nodrv)
+    ok(all(x["state"] != "driver" for x in m7), "MỘT chip lỗi driver mà HAI board mất → không đổ cho cả hai (không biết là board nào)", m7)
+    both = sysinfo.parse_board_devices("[" + gone.replace("COM10", "COM7") + "," + gone.replace("COM10", "COM7").replace('"Present":false', '"Present":true').replace('"Problem":45', '"Problem":0') + "]")
+    m8 = sysinfo.missing_boards(["A"], {}, {"A": "COM7"}, both)
+    ok(m8[0]["state"] == "silent", "Windows nhớ cả bản đã rút lẫn bản đang cắm của cùng cổng → xét bản ĐANG CẮM", m8)
+    ok(m6[0]["state"] == "driver" and m6[0]["driver"], "thiếu driver (Windows chưa cấp cổng COM) → «lỗi driver» + nút «Cài lại driver», không phải «mất kết nối»", m6)
+
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
 

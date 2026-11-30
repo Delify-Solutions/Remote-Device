@@ -424,6 +424,18 @@ class Nav:
             if fr is None:
                 fr = self._frame(shot, verbose)
                 if fr is None:
+                    # Lần này không thấy con trỏ rời góc (đo thật, eFootball trên Windows: 1 lần / ~40 lần bấm, lúc hộp thoại hệ thống
+                    # vừa hiện) — ghim góc lại, chụp lại và xem thêm MỘT lần trước khi bỏ cuộc.
+                    note("     (không thấy con trỏ rời góc → ghim góc lại, xem hướng màn hình thêm một lần)")
+                    self.home()
+                    time.sleep(self.PRE_SETTLE)
+                    try:
+                        shot = self.e.screenshot()
+                    except Exception:
+                        shot = None
+                    self.h.move(50, 50)
+                    fr = self._frame(shot, verbose) if shot is not None else None
+                if fr is None:
                     self.miss = "không xác định được hướng màn hình (máy đang xoay ngang: không thấy con trỏ rời góc)"
                     return None
             elif shot.shape[:2] != (fr.h, fr.w):

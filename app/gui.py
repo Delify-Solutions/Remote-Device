@@ -29,6 +29,7 @@ class Manager:
     def __init__(self):
         self.board_map = {}     # tên board -> cổng serial
         self.ble_map = {}       # tên board -> True/False/None (đã nối Bluetooth iPhone?)
+        self.last_port = {}     # tên board -> cổng lần cuối thấy (board mất kết nối vẫn nói được nó từng ở cổng nào)
         self.sessions = {}      # tên board -> Nav
         self.lock = threading.Lock()
         self.scan_idle = threading.Event()      # set = không có lượt dò board nào đang mở cổng serial
@@ -48,6 +49,7 @@ class Manager:
     def rescan(self):
         self.close_all()
         self.board_map = fleet.discover()
+        self.last_port.update(self.board_map)
         # seed store nếu trống
         if not store.get_devices():
             for d in fleet.DEVICES:
@@ -172,7 +174,7 @@ def _web_hold(name):
 # iPhone, xoá máy, nạp / xoá board, dò máy, khởi động lại, xoá nhóm, đổi gateway / cầu nối AI, cài đặt… — bị từ chối cho tới khi xử lý xong,
 # vì chúng có thể làm mất dấu máy của khách hoặc gỡ trạng thái giữ. Lệnh mới thêm vào Api mặc định KHÔNG nằm trong danh sách này.
 WEB_SAFE_WITH_CUSTOMERS = frozenset((
-    "sys_overview", "reload_ui", "list_devices", "ios_list", "rescan", "esp_scan", "esp_why_empty",
+    "sys_overview", "reload_ui", "list_devices", "ios_list", "rescan", "esp_scan", "esp_why_empty", "esp_missing",
     "screenshot", "ble_status", "run_step", "test_flow", "test_api_steps",            # tự kiểm theo máy thật (_web_privacy / _web_hold)
     "groups_list", "group_save", "group_add_device", "group_remove_device",
     "group_run", "group_stop", "machine_run", "machine_pause", "machine_resume", "machine_stop", "machine_ack", "stop_all",
@@ -798,6 +800,7 @@ class Api:
             if name:
                 with MGR.lock:
                     MGR.board_map[name] = b["port"]
+                    MGR.last_port[name] = b["port"]
                     MGR.ble_map[name] = ble
             _push("window.__espUpdate(%s)" % json.dumps(dict(b, flashed=flashed, name=name, ble=ble, busy=locked, locked=locked, health=health)))
             _push("window.__devBoard(%s)" % json.dumps({"name": name, "port": b["port"], "ble": ble}))
@@ -871,6 +874,20 @@ class Api:
                 MGR.board_map.pop(n, None)
                 MGR.ble_map.pop(n, None)
         return r
+
+    def esp_missing(self):
+        """Board ĐÃ BIẾT (máy trong danh sách thiết bị) mà lượt quét vừa rồi không thấy: tên, cổng lần cuối, tình trạng theo Windows (mất kết nối /
+        lỗi driver / không trả lời) và nên làm gì — để trang ESP32 vẫn hiện thẻ của board đó thay vì biến mất."""
+        try:
+            if not MGR.scan_idle.is_set():            # lượt quét còn đang dò: danh sách board chưa đủ → chưa kết luận board nào «mất»
+                return {"ok": True, "boards": [], "scanning": True}
+            with MGR.lock:
+                found, last = dict(MGR.board_map), dict(MGR.last_port)
+            known = [d["name"] for d in store.get_devices() if d.get("name")]
+            devs = sysinfo.windows_board_devices() if sys.platform.startswith("win") else None
+            return {"ok": True, "boards": sysinfo.missing_boards(known, found, last, devs)}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "boards": []}
 
     def esp_why_empty(self):
         """Trang «Quản lý ESP32» quét không ra board nào: một câu nói rõ nên xem gì (Windows: thiếu driver hay Windows không thấy thiết bị)."""

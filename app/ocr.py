@@ -508,25 +508,70 @@ def find(img, needle: str):
     nd = _norm(needle).replace(" ", "")
     if not nd:
         return None
+    rows = _observe(img)
+    hit = _find_in(rows, lambda s: _at_spaced(s, s.replace(" ", "").find(nd), len(nd)), lambda s: whole_line(s.replace(" ", ""), nd))
+    pat = loose(_norm(needle)) if hit is None else None
+    if pat is not None:                               # không thấy bằng so khớp đúng → thử «o» khớp «0 / 6 / 8» (xem _VOWEL_DIGITS)
+        hit = _find_in(rows, lambda s: (lambda m: (m.start(), m.end() - m.start()) if m else None)(pat.search(s)),
+                       lambda s: bool(pat.fullmatch(s.strip())))
+    return hit
+
+
+def _at_spaced(s, pos, n):
+    """Vị trí (pos, độ dài) trong chuỗi BỎ khoảng trắng → (vị trí, độ dài) tương ứng trong chuỗi `s` còn khoảng trắng; pos < 0 → None."""
+    if pos < 0:
+        return None
+    idx = [i for i, ch in enumerate(s) if ch != " "]
+    a, b = idx[pos], idx[pos + n - 1]
+    return a, b - a + 1
+
+
+def _find_in(rows, search, whole):
+    """Phần chung của find(). Mỗi dòng được chuẩn hoá thành chuỗi GIỮ một khoảng trắng giữa các từ; `search(chuỗi)` → (vị trí, độ dài)
+    chỗ khớp trong chuỗi đó hoặc None; `whole(chuỗi)` → cả dòng đúng bằng chữ cần tìm."""
     first = None
-    for r in _observe(img):
+    for r in rows:
         raw = r["raw"]
         joined, owner = "", []                        # owner[k] = vị trí (trong `raw`) của ký tự sinh ra ký tự thứ k của `joined`
         for i, ch in enumerate(raw):
-            piece = _norm(ch).replace(" ", "")
+            piece = " " if ch.isspace() else _norm(ch).replace(" ", "")
+            if piece == " " and (not joined or joined.endswith(" ")):
+                continue
             joined += piece
             owner.extend([i] * len(piece))
-        pos = joined.find(nd)
-        if pos < 0:
+        m = search(joined)
+        if m is None:
             continue
-        a, b = owner[pos], owner[pos + len(nd) - 1]
+        pos, n = m
+        a, b = owner[pos], owner[pos + n - 1]
         box = _range_box(r, a, b + 1) or r["box"]     # không lấy được hộp của riêng phần khớp → dùng hộp cả dòng
         hit = ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
-        if whole_line(joined, nd):
+        if whole(joined):
             return hit
         if first is None:
             first = hit
     return first
+
+
+# RapidOCR (Windows / Linux) không có bộ chữ tiếng Việt: «ó / ơ / ờ / ở…» hay ra CHỮ SỐ (đo thật: «có» → «c6», «Lời nhắc» → «L8i nhác»,
+# «Không có dịch vụ» → «Ko c6 dich vu»). Lần so khớp THỨ HAI (chỉ khi so khớp đúng không thấy gì, chỉ với RapidOCR) cho chữ «o» của chữ cần
+# tìm khớp «0 / 6 / 8» ở cùng chỗ, với điều kiện chặt để không vớ nhầm số thật: chỗ khớp phải là TRỌN TỪ (không dính chữ / số ở hai đầu —
+# «OK» không khớp «2026 Konami» hay «100 kyats»), và từ có «o» phải có thêm ít nhất một chữ cái khác («o» đứng một mình không được nới).
+# Chữ cần tìm là số (giá, số coin) không có «o» nên không bao giờ bị nới.
+_VOWEL_DIGITS = {"o": "o068"}
+
+
+def loose(n: str, eng: str | None = None):
+    """Mẫu regex «nới» cho chữ cần tìm `n` (đã chuẩn hoá, GIỮ khoảng trắng), để dò trên chữ đã chuẩn hoá còn khoảng trắng; None = không nới
+    (không phải RapidOCR, hoặc không có từ nào có «o» kèm chữ cái khác)."""
+    import re
+    if (eng if eng is not None else engine()) != "rapid":
+        return None
+    words = n.split()
+    if not any(any(c in _VOWEL_DIGITS for c in w) and any(c.isalpha() and c not in _VOWEL_DIGITS for c in w) for w in words):
+        return None
+    body = r"\s?".join("".join("[%s]" % _VOWEL_DIGITS[c] if c in _VOWEL_DIGITS else re.escape(c) for c in w) for w in words)
+    return re.compile(r"(?<![^\W_])" + body + r"(?![^\W_])")
 
 
 def whole_line(line: str, needle: str) -> bool:

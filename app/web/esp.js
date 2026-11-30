@@ -39,10 +39,73 @@ async function explainNoBoard() {
   } catch (e) {}
 }
 
+// Board ĐÃ BIẾT (máy trong danh sách thiết bị) mà lượt quét không thấy — hỏi backend tình trạng theo Windows (mất kết nối USB / lỗi driver /
+// cổng còn mà board không trả lời) để thẻ của nó KHÔNG biến mất: người vận hành thấy ngay board nào mất, vì sao, và nút để làm tiếp.
+let ESP_MISSING = [];
+async function loadMissingBoards() {
+  try {
+    const r = await API().esp_missing();
+    ESP_MISSING = (r && r.ok && r.boards) || [];
+  } catch (e) { ESP_MISSING = []; }
+  renderESP();
+}
+
+function missingCard(m) {
+  const pill = m.state === "gone" ? `<span class="pill bad">mất kết nối USB</span>`
+    : m.state === "driver" ? `<span class="pill bad">lỗi driver</span>`
+    : m.state === "silent" ? `<span class="pill warn">không trả lời</span>` : `<span class="pill mut">không thấy</span>`;
+  return `
+      <div class="esp-top">
+        <div>
+          <div class="esp-port">${esc(m.port || "—")}</div>
+          <div class="esp-chip">${esc(m.name)}</div>
+        </div>
+        ${pill}
+      </div>
+      <div class="esp-meta">
+        <div class="row"><span>Tên BLE</span><span class="val esp-name-big">${esc(m.name)}</span></div>
+        <div class="row"><span>Cổng lần cuối</span><span class="val">${esc(m.port || "chưa biết")}</span></div>
+        <div class="esp-health warn">${esc(m.note)}</div>
+      </div>
+      <div class="esp-actions">
+        <button class="btn btn-sm btn-primary" data-miss="scan">Quét lại</button>
+        ${m.driver ? `<button class="btn btn-sm btn-label-warning" data-miss="driver">Cài lại driver</button>` : ""}
+        ${m.flash ? `<button class="btn btn-sm btn-label-warning" data-miss="flash" data-port="${esc(m.port)}" data-name="${esc(m.name)}">Nạp lại firmware</button>` : ""}
+      </div>
+      <div class="esp-logbox"></div>`;
+}
+
+async function handleMissing(action, btn) {
+  const card = btn.closest(".esp-card");
+  if (action === "scan") return espScan(btn);
+  if (action === "driver") {
+    espSpinner(card, "Đang cài lại driver… (Windows sẽ hỏi quyền quản trị)", true);
+    try {
+      const r = await API().sys_install_tool("esp-driver");
+      espSpinner(card, "", false);
+      toast(r && r.ok ? "Đã cài driver — rút board ra cắm lại rồi bấm «Quét lại»"
+        : r && r.busy ? "Đang có việc cài / gỡ khác — chờ xong rồi bấm lại"
+        : r && r.manual ? "Cần cài tay — xem nhật ký trong thẻ" : "Chưa cài được driver", r && r.ok ? "ok" : r && (r.busy || r.manual) ? "warn" : "bad");
+      showEspLog(card, (r && r.log) || "");
+    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+  } else if (action === "flash") {
+    if (!confirmBox(`Nạp lại firmware (tên «${btn.dataset.name}») vào ${btn.dataset.port}?\n\nNạp đè giữ nguyên ghép nối Bluetooth — iPhone tự nối lại.`)) return;
+    espSpinner(card, "Đang nạp firmware… (khoảng 30 giây)", true);
+    try {
+      const r = await API().esp_flash(btn.dataset.port, btn.dataset.name);
+      espSpinner(card, "", false);
+      if (r && r.ok) { toast(`Đã nạp firmware: ${r.name}`, "ok"); showEspLog(card, r.log); await espScan(); }
+      else { toast("Nạp thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
+    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+  }
+}
+
 function renderESP() {
   const grid = $("#esp-grid");
   grid.innerHTML = "";
-  $("#esp-empty").hidden = ESP.length > 0;
+  const known = new Set(ESP.map(b => b.name).filter(Boolean));
+  const missing = SCANNING ? [] : ESP_MISSING.filter(m => !known.has(m.name));
+  $("#esp-empty").hidden = ESP.length > 0 || missing.length > 0;
   ESP.forEach((b, idx) => {
     const card = document.createElement("div");
     card.className = "esp-card";
@@ -100,8 +163,18 @@ function renderESP() {
     grid.appendChild(card);
   });
 
+  missing.forEach(m => {
+    const card = document.createElement("div");
+    card.className = "esp-card esp-missing";
+    card.innerHTML = missingCard(m);
+    grid.appendChild(card);
+  });
+
   $$("[data-esp]", grid).forEach(btn => {
     btn.onclick = () => handleEsp(btn.dataset.esp, btn);
+  });
+  $$("[data-miss]", grid).forEach(btn => {
+    btn.onclick = () => handleMissing(btn.dataset.miss, btn);
   });
 }
 

@@ -211,6 +211,10 @@ class Hands:
     # Con trỏ iOS «ngủ» sau ~2 giây đứng yên (mất trạng thái đang-trỏ-vào-nút); cú bấm lúc đó có thể bị BỎ QUA
     # (gặp thật ở nút của hộp thoại hệ thống). Nhích 1 đơn vị rồi về chỗ cũ ngay trước khi bấm để đánh thức.
     WAKE = ("move 1 0", "move -1 0")
+    # Con trỏ vừa dừng trên nút thì iOS còn đang chạy hiệu ứng «trỏ vào nút» (nút sáng lên); cú bấm tới NGAY lúc đó bị hộp thoại hệ thống
+    # BỎ QUA (đo thật, hộp «konami.net» của eFootball: bấm ngay khi con trỏ vừa tới → hụt 4/6 cú; con trỏ đứng yên trên nút vài giây rồi
+    # mới bấm → ăn 9/9). Nên đứng yên chừng này giây rồi mới bấm — vẫn dưới ~2 giây (lúc con trỏ «ngủ», xem WAKE).
+    CLICK_DWELL = 1.0
     # Mỗi gói «di chuột» gửi lên iPhone đều mang kèm trạng thái nút. Nhích 1 đơn vị rồi về chỗ cũ NGAY SAU khi
     # nhả = gửi lại trạng thái «đã nhả» thêm 2 lần, phòng gói «nhả» bị rớt (chuột kẹt ở trạng thái nhấn thì mọi
     # thao tác sau đó thành kéo-thả). KHÔNG rung sau khi NHẤN: đã thử trên máy thật — iOS khi đó không còn coi
@@ -218,6 +222,7 @@ class Hands:
     def click(self) -> str:
         """Bấm chuột trái tại chỗ con trỏ đang đứng — đánh thức con trỏ rồi bấm, liền một mạch.
         Gửi ĐÚNG MỘT LẦN (không tự bấm lại khi mất phản hồi: bấm đôi còn tệ hơn không bấm)."""
+        time.sleep(self.CLICK_DWELL)
         r = self.burst([*self.WAKE, "click", *self.WAKE], wait=1.0)
         return next((x for x in r if "click" in x), r[-1] if r else "")
 

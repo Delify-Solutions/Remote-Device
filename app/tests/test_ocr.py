@@ -462,6 +462,30 @@ def main():
             else:
                 os.environ["IPF_OCR"] = env0
 
+    print("== 8. RapidOCR đọc «ó / ơ» tiếng Việt thành chữ số → vẫn tìm được; không vớ nhầm số / chữ khác ==")
+    from unittest import mock
+    L = lambda t, y: {"raw": t, "text": t, "box": (0, y, 10 * len(t), y + 20), "conf": 0.9}
+    fake = [L("Ko c6 dich vu", 0), L("L8i nhác", 100), L("1,500", 200), L("© 2026 KONAMI", 300), L("price 100 kyats", 400)]
+    with mock.patch.object(ocr, "engine", lambda: "rapid"):
+        with mock.patch.object(ocr, "_observe", lambda img: fake):
+            ok(ocr.find(None, "có") == (40, 10) and ocr.find(None, "Lời") == (15, 110) and ocr.find(None, "có dịch vụ") == (80, 10),
+               "«có» khớp «c6», «Lời» khớp «L8i» — đúng PHẦN chữ khớp", (ocr.find(None, "có"), ocr.find(None, "Lời"), ocr.find(None, "có dịch vụ")))
+            ok(ocr.find(None, "OK") is None, "«OK» KHÔNG khớp «2026 KONAMI» / «100 kyats» (chỉ khớp trọn từ, không nối qua khoảng trắng)", ocr.find(None, "OK"))
+            ok(ocr.find(None, "1,600") is None and ocr.find(None, "Mở") is None,
+               "chữ cần tìm là số / không có «o» kèm chữ cái khác thì không nới (giá «1,600» không khớp «1,500»)")
+        with mock.patch.object(ocr, "_observe", lambda img: fake[:2] + [L("Lời nhắc", 500)]):
+            ok(ocr.find(None, "Lời nhắc") == (40, 510), "có dòng đọc ĐÚNG thì lấy dòng đó, không lấy dòng đọc ra số ở phía trên", ocr.find(None, "Lời nhắc"))
+        n = eyes.norm_text
+        ok(eyes.text_has(n("Ko c6 dich vu"), "có dịch vụ") and eyes.text_has("l8i nhac", "Lời nhắc") and eyes.text_has(n("C6 gì m8i"), "Có gì mới")
+           and not eyes.text_has(n("Ko c6 dich vu"), "có dịch vụ 5"),
+           "eyes.text_has (bước «nếu thấy chữ…») cũng chấp nhận «6 / 8 / 0» ở chỗ chữ «o»")
+        ok(not eyes.text_has(n("© 2026 Konami Digital Entertainment"), "OK") and not eyes.text_has(n("price 100 kyats"), "OK")
+           and not eyes.text_has(n("1060 k"), "OK"),
+           "eyes.text_has: «OK» không khớp số dính chữ «k» («2026 Konami», «100 kyats») — luật / trạng thái đơn không bị vớ nhầm")
+    with mock.patch.object(ocr, "engine", lambda: "vision"), mock.patch.object(ocr, "_observe", lambda img: fake):
+        ok(ocr.find(None, "có") is None and not eyes.text_has(eyes.norm_text("Ko c6 dich vu"), "có dịch vụ"),
+           "Apple Vision (đọc được tiếng Việt) → không nới, so khớp đúng như trước")
+
     print("== 6. Tắt Vision (IPF_OCR=tesseract) → như trước ==")
     code = ("import sys; sys.path.insert(0, %r); import ocr, numpy as np; im = np.zeros((80, 80, 3), np.uint8); "
             "print(ocr.available(), ocr.lines(im), ocr.find(im, 'x'), repr(ocr.text(im)), ocr.why_unavailable())" % APP)

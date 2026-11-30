@@ -22,6 +22,7 @@ window.__devBoard = function (b) {
 window.__scanDone = function () {
   setScanning(false);
   renderESP(); updateEspSummary();
+  loadMissingBoards();   // board đã biết mà lượt quét không thấy → vẫn hiện thẻ + tình trạng + việc nên làm
   loadDevices();   // chốt lại: board không thấy = offline, đồng thời làm mới iPhone
 };
 window.__runLog = showRunLog;

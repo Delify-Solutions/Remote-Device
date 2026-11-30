@@ -41,7 +41,10 @@ def text_has(haystack_norm: str, needle) -> bool:
     n = norm_text(needle)
     if not n:
         return False
-    return n in haystack_norm or n.replace(" ", "") in haystack_norm.replace(" ", "")
+    if n in haystack_norm or n.replace(" ", "") in haystack_norm.replace(" ", ""):
+        return True
+    pat = ocr.loose(n)                                # RapidOCR đọc «ó / ơ» thành «6 / 8 / 0» (xem ocr._VOWEL_DIGITS) — chỉ khớp trọn từ
+    return bool(pat and pat.search(haystack_norm))
 
 import venvbin
 VENV_PMD = venvbin.tool("pymobiledevice3")      # trong .venv (Windows: .exe)
