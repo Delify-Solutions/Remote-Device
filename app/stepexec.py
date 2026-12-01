@@ -1013,6 +1013,11 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             if acted and not c["key"]:
                 last_at = (k, c["at"] or pos, list(getattr(nav, "trace", None) or []), dict(getattr(nav, "_seen", None) or {}))
             moving = 0                                # đếm «chưa đứng yên» cho từng hộp thoại, không cộng dồn qua các hộp thoại
+            if acted and not c["key"]:
+                # Bấm xong con trỏ đứng NGAY TRÊN chữ nút. Cú bấm không ăn (hộp thoại còn) thì lần nhìn sau đọc chữ nút hụt vì bị con trỏ che
+                # → cho cất con trỏ lại (đo thật: hộp «konami.net», bấm «Continue» không ăn, con trỏ che «ti» → «thấy hộp mà không thấy
+                # Continue» tới hết giờ, 2/2 vòng).
+                cleared_pointer = False
             done.append("%s (thấy «%s»)" % (c["act"], c["label"]))
             _sleep(IF_AFTER_TAP, abort)               # cho hộp thoại vừa xử lý kịp đóng / hộp thoại kế kịp hiện
             end = time.time() + (timeout if len(cases) > 1 else 0)      # một trường hợp: chỉ nhìn lại xem hộp thoại đã đóng chưa

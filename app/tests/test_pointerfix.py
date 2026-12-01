@@ -163,6 +163,26 @@ def main():
         n = CoverNav()
         r = stepexec.exec_step(n, {"type": "tap_if", "text": '"konami.net" để đăng nhập', "tap": "Tiếp tục", "timeout": 2, "repeat": 1}, {})
         ok(r[0] and n.parked and n.taps == [(803, 498)], "thấy hộp, chưa đọc ra nút → cất con trỏ → đọc ra «Tiếp tục» → bấm đúng chỗ", (r, n.taps))
+
+        def ignored_once(nav, x, y, verify=None):
+            # cú bấm đầu KHÔNG ăn (hộp còn), con trỏ đứng lại trên chữ nút (che nó); cú bấm sau mới đóng hộp
+            nav.taps.append((x, y)); nav.parked = False
+            nav.closed = len(nav.taps) >= 2
+            return True, "", True
+        stepexec._tap = ignored_once
+        n = CoverNav()
+        r = stepexec.exec_step(n, {"type": "tap_if", "text": '"konami.net" để đăng nhập', "tap": "Tiếp tục", "timeout": 2, "repeat": 3}, {})
+        ok(r[0] and n.taps == [(803, 498), (803, 498)],
+           "bấm không ăn, con trỏ che chữ nút → cất con trỏ LẦN NỮA → đọc ra nút → bấm lại → hộp đóng", (r, n.taps))
+
+        def never(nav, x, y, verify=None):
+            nav.taps.append((x, y)); nav.parked = False
+            return True, "", True
+        stepexec._tap = never
+        n = CoverNav()
+        r = stepexec.exec_step(n, {"type": "tap_if", "text": '"konami.net" để đăng nhập', "tap": "Tiếp tục", "timeout": 2, "repeat": 3}, {})
+        ok(r[0] is False and len(n.taps) == 3 and "hộp thoại không đóng" in r[1],
+           "bấm mãi không ăn → dừng sau đúng `repeat` lần, báo «hộp thoại không đóng» (không phải «không thấy nút»)", (r, n.taps))
     finally:
         stepexec._tap, stepexec._sleep = saved_tap, saved_sleep
 
