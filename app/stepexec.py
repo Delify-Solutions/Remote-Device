@@ -60,6 +60,7 @@ WAIT_TEXT_TIMEOUT = 15   # bước «chờ thấy chữ» không ghi thời gian
 
 
 FRESH_SETTLE = 2.0       # nghỉ sau khi «tắt hẳn rồi mở mới» một app, cho app kịp lên màn hình
+RELAUNCH_HOME = 1.0      # nghỉ sau khi về màn hình chính, TRƯỚC khi tắt hẳn app (cho app nhả bàn phím — xem bước «launch»)
 
 
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_.]+)\s*\}\}")
@@ -1072,6 +1073,17 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             # «Tắt hẳn rồi mở MỚI» qua USB (không gõ phím): mở bằng ô tìm kiếm chỉ đưa app ra trước, app đang chạy dở ở màn nào thì
             # vẫn ở màn đó — kịch bản chạy lại sau một lượt dở dang sẽ bắt đầu từ một màn hình bất kỳ. Không làm được thì HỎNG
             # (không lặng lẽ quay về cách mở cũ: người viết kịch bản đã yêu cầu «bắt đầu từ màn đầu»).
+            # VỀ MÀN HÌNH CHÍNH TRƯỚC rồi mới tắt hẳn: tắt app ngay lúc nó đang ở trước mặt và giữ BÀN PHÍM (một ô nhập đang được chọn) thì
+            # iOS vẫn giao bàn phím ngoài cho tiến trình đã chết — mọi chữ board gõ vào app mở lại sau đó đều MẤT (ô có vạch nhập mà gõ
+            # không ra chữ, phím Tab cũng không ăn) tới khi một app khác nhận bàn phím. Đo thật (Cài đặt iPhone 8, ô Tìm kiếm đang chọn):
+            # tắt ngay → gõ hỏng; về màn hình chính trước → 2/2 gõ được. Về màn hình chính không đụng gì vào app → không tính «đã làm».
+            # Gửi MỘT lần, không chờ nối lại khi Bluetooth rớt (bước mở mới đi qua USB — đừng để nó đứng chờ Bluetooth ~24 s); không về được
+            # màn hình chính thì vẫn mở mới như trước (các bước sau sẽ tự báo lỗi Bluetooth).
+            try:
+                nav.h.send("combo gui h")
+            except Exception:
+                pass
+            _sleep(RELAUNCH_HOME, abort)
             try:
                 nav.e.relaunch(app)
             except LookupError as e:                 # không chọn được app theo tên → chắc chắn chưa đụng gì vào máy

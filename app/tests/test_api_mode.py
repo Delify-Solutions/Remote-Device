@@ -2188,8 +2188,10 @@ def run_all(gw, rigs):
         f1_ = stepexec.exec_step(u1, fr, {})
         f2_ = stepexec.exec_step(u2, fr, {})
         f3_ = stepexec.exec_step(u3, {"type": "launch", "app": "efootball"}, {})
-        ok(f1_ == (True, "đã tắt hẳn rồi mở mới", True) and u1.opened == ["efootball"] and u1.sent == [], "«tắt hẳn rồi mở mới»: đi qua USB, KHÔNG gõ phím nào", (f1_, u1.opened, u1.sent))
-        ok(f2_[0] is False and f2_[2] is False and "không tắt hẳn / mở mới được app «efootball»: máy không có app nào tên" in f2_[1] and u2.sent == [],
+        ok(f1_ == (True, "đã tắt hẳn rồi mở mới", True) and u1.opened == ["efootball"] and u1.sent == ["combo gui h"],
+           "«tắt hẳn rồi mở mới»: VỀ MÀN HÌNH CHÍNH trước (app nhả bàn phím — tắt app đang giữ bàn phím thì chữ gõ sau đó mất hết) rồi đi qua USB, KHÔNG gõ chữ",
+           (f1_, u1.opened, u1.sent))
+        ok(f2_[0] is False and f2_[2] is False and "không tắt hẳn / mở mới được app «efootball»: máy không có app nào tên" in f2_[1] and u2.sent == ["combo gui h"],
            "…không làm được → bước HỎNG kèm lý do, KHÔNG lặng lẽ quay về cách mở cũ (app sẽ ở màn hình dở dang)", f2_)
         ok(f3_[0] is True and u3.opened == [] and any(c.startswith("type efootball") for c in u3.sent) and "combo gui space" in u3.sent, "không chọn «mở mới» → vẫn mở bằng ô tìm kiếm như trước", u3.sent)
         u5, u6, u7 = Usb([title], fail="hết giờ"), Usb([title]), Usb([title])
@@ -2197,7 +2199,7 @@ def run_all(gw, rigs):
         f6_ = stepexec.exec_step(u6, {"type": "launch", "app": "Cài đặt", "fresh": True}, {})
         f7_ = stepexec.exec_step(u7, {"type": "launch", "app": "efootball", "fresh": "false"}, {})
         ok(f5_[0] is False and f5_[2] is True and "hết giờ" in f5_[1], "mở mới hỏng GIỮA CHỪNG (hết giờ, rút cáp…) → app có thể đã bị tắt → báo là «đã đụng vào máy»; chỉ «không chọn được app» mới chắc chắn chưa đụng", f5_)
-        ok(f6_[0] is True and u6.opened == ["Cài đặt"] and u6.sent == [], "mở mới không gõ phím nên tên app CÓ DẤU vẫn dùng được", (f6_, u6.opened))
+        ok(f6_[0] is True and u6.opened == ["Cài đặt"] and u6.sent == ["combo gui h"], "mở mới không gõ tên app nên tên app CÓ DẤU vẫn dùng được", (f6_, u6.opened))
         ok(f7_[0] is True and u7.opened == [] and "combo gui space" in u7.sent, "cờ «mở mới» ghi sai kiểu (chuỗi \"false\") không bị hiểu thành bật", u7.sent)
         ok(stepexec.describe(fr) == "Mở app efootball (tắt hẳn rồi mở mới)" and [x["type"] for x in jobflow.open_prefix([fr, ti, {"type": "tap_text", "text": "x"}])] == ["launch", "tap_if"],
            "mô tả nói rõ kiểu mở; bước mở mới vẫn thuộc «đoạn mở game»")

@@ -9,11 +9,11 @@ iphonesetup.py — CHUẨN BỊ iPhone cho farm (nút «Setup» và «Proxy» �
      người vận hành tự khởi động lại máy (khởi động xong phải «Mount» lại).
 Vì sao English: RapidOCR đọc tiếng Việt có dấu rất kém (mất «Đ» đầu dòng, dấu cuối) — chữ tiếng Anh đọc đúng.
 
-«Proxy» (THỬ NGHIỆM — chưa lưu trọn vẹn được lần nào trên máy thật): Cài đặt → Wi-Fi → (i) của mạng đang nối → Định cấu hình proxy →
-Thủ công (máy chủ, cổng, xác thực) → Lưu; để trống = Tắt. iOS chỉ có proxy HTTP theo TỪNG mạng Wi-Fi (không có SOCKS) — đổi mạng Wi-Fi
-thì phải đặt lại. Đo thật 2026-12-01 (iPhone 8): đi tới trang proxy, chọn Thủ công, chọn ô đều được; nhưng chữ board gõ vào ô của
-Cài đặt lúc vào lúc không (Safari / Spotlight vẫn gõ được) — chưa rõ nguyên nhân. Vì vậy sau khi Lưu luôn mở lại trang proxy và ĐỌC
-máy chủ / cổng / tên đăng nhập đã lưu (check_saved): sai là báo hỏng, không bao giờ báo «xong» khi chưa đọc lại được.
+«Proxy»: Cài đặt → Wi-Fi → (i) của mạng đang nối → Định cấu hình proxy → Thủ công (máy chủ, cổng, xác thực) → Lưu; để trống = Tắt.
+iOS chỉ có proxy HTTP theo TỪNG mạng Wi-Fi (không có SOCKS) — đổi mạng Wi-Fi thì phải đặt lại. Sau khi Lưu luôn mở lại trang proxy và
+ĐỌC máy chủ / cổng / tên đăng nhập đã lưu (check_saved): sai là báo hỏng. MẬT KHẨU không kiểm được (ảnh chụp qua USB không thấy ô bảo
+mật). Đo thật 2026-12-01 (iPhone 8): đặt 1.2.3.4:8080 + tên → đọc lại đúng; tắt → «Tắt».
+(Lỗi «gõ vào ô của Cài đặt không ra chữ» trước đó là do bước «mở mới» tắt app khi nó đang giữ bàn phím — đã sửa ở stepexec «launch».)
 
 Đi bằng các bước của kịch bản (stepexec) + đọc chữ; tên mục ghi cả tiếng Việt lẫn tiếng Anh (máy có thể đang ở ngôn ngữ nào cũng được).
 Cài đặt của iPhone luôn DỌC. Nút AssistiveTouch không được nằm đè lên nút cần bấm (vd «Lưu» ở góc trên-phải): để nó ở góc dưới.
@@ -446,7 +446,7 @@ def _focused(nav, pos, abort=None):
     return False
 
 
-def _fill(nav, row_alts, value, abort, what, img):
+def _fill(nav, row_alts, value, abort, what, img, secure=False):
     """Bấm vào ô nhập của dòng `row_alts` (tới khi THẤY vạch nhập ở dòng đó), xoá chữ cũ (⌘A rồi xoá lùi), gõ `value`.
     Không đọc lại ngay: ô của Cài đặt KHÔNG VẼ LẠI chữ vừa gõ cho tới khi chuyển sang ô khác (đo thật: gõ «abc» vào ô Máy chủ, ảnh chụp
     vẫn trống; bấm sang ô Cổng thì «abc» hiện ra) → set_proxy kiểm giá trị SAU KHI LƯU (mở lại trang proxy, đọc Máy chủ / Cổng)."""
@@ -457,7 +457,9 @@ def _fill(nav, row_alts, value, abort, what, img):
     for _ in range(3):                                   # cú bấm vào ô có lúc không chọn được ô (đo thật: ô không có vạch nhập → gõ vào hư không)
         _tap(nav, int(FIELD_X * W), pos[1], "ô «%s»" % what)
         stepexec._sleep(0.6, abort)
-        if _focused(nav, pos, abort):
+        # ô MẬT KHẨU (bảo mật): ảnh chụp qua USB không thấy vạch nhập lẫn dấu chấm của nó (đo thật: luôn trắng, kể cả sau khi gõ) → không
+        # kiểm được, bấm một lần rồi gõ; set_proxy báo rõ là mật khẩu không kiểm được
+        if secure or _focused(nav, pos, abort):
             break
     else:
         raise Failed("bấm vào ô «%s» mà ô không được chọn (không thấy vạch nhập chữ)" % what)
@@ -526,7 +528,7 @@ def set_proxy(nav, proxy, abort=None, log=print) -> dict:
                     raise Failed("bật «Xác thực» mà không hiện ô Tên người dùng")
                 _fill(nav, USERNAME, proxy["user"], abort, "Tên người dùng", img)
                 img = _look(nav, abort)
-                _fill(nav, PASSWORD, proxy.get("password") or "", abort, "Mật khẩu", img)
+                _fill(nav, PASSWORD, proxy.get("password") or "", abort, "Mật khẩu", img, secure=True)
         img = _look(nav, abort)
         save = _top_button(nav, img, SAVE)
         if not save:
@@ -542,7 +544,7 @@ def set_proxy(nav, proxy, abort=None, log=print) -> dict:
         if proxy is not None:
             check_saved(nav, proxy, abort, log)
         stepexec.exec_step(nav, {"type": "home"}, {}, abort)
-        note = " (mật khẩu không đọc lại được — iOS chỉ hiện dấu chấm)" if proxy and proxy.get("password") else ""
+        note = " (mật khẩu KHÔNG kiểm được — ảnh chụp không thấy ô mật khẩu; proxy báo sai mật khẩu thì đặt lại)" if proxy and proxy.get("password") else ""
         return {"ok": True, "msg": "Đã %s proxy cho mạng Wi-Fi đang nối%s%s" % (
             "tắt" if proxy is None else "đặt", "" if proxy is None else ": " + show_proxy(proxy), note)}
     except Failed as e:

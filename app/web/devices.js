@@ -353,7 +353,7 @@ function renderIOS() {
           <button class="btn btn-sm btn-label-secondary"  data-iosact="devmode" data-u="${u}" title="Hiện mục Developer Mode trong Cài đặt của iPhone — rồi tự bật trên máy">Bật Dev</button>
           <button class="btn btn-sm btn-label-secondary"  data-iosact="mount"   data-u="${u}">Mount</button>
           ${dv ? `<button class="btn btn-sm btn-label-secondary" data-iosact="setup" data-u="${u}" data-b="${esc(dv.name)}" title="Con trỏ rõ + xoá bàn phím Tiếng Việt + đổi máy sang tiếng Anh">Setup</button>
-          <button class="btn btn-sm btn-label-secondary" data-iosact="proxy" data-u="${u}" data-b="${esc(dv.name)}" title="Thử nghiệm: đặt proxy HTTP cho mạng Wi-Fi đang nối của iPhone">Proxy ᵝ</button>` : ""}
+          <button class="btn btn-sm btn-label-secondary" data-iosact="proxy" data-u="${u}" data-b="${esc(dv.name)}" title="Đặt proxy HTTP cho mạng Wi-Fi đang nối của iPhone">Proxy</button>` : ""}
           ${isMapped ? "" : `<button class="btn btn-sm btn-label-secondary" data-iosact="assign" data-u="${u}" data-nm="${nm}">Gán board</button>`}
         </div></td>`;
     tb.appendChild(tr);
@@ -411,8 +411,8 @@ async function iphoneSetup(board, btn) {
 // «Proxy»: iOS chỉ có proxy HTTP theo TỪNG mạng Wi-Fi → đặt cho mạng đang nối. Để trống = tắt proxy.
 async function iphoneProxy(board, btn) {
   if (!board) return;
-  const r = await askForm("Proxy cho iPhone (thử nghiệm)", `Máy: ${board}\nĐặt proxy HTTP cho mạng Wi-Fi iPhone đang nối. Để trống «Máy chủ» = tắt proxy.\n`
-    + "Thử nghiệm: chữ gõ vào Cài đặt của iPhone có lúc không ăn — tool đọc lại sau khi lưu và báo nếu sai.", [
+  const r = await askForm("Proxy cho iPhone", `Máy: ${board}\nĐặt proxy HTTP cho mạng Wi-Fi iPhone đang nối. Để trống «Máy chủ» = tắt proxy.\n`
+    + "Tool đọc lại máy chủ / cổng / tên sau khi lưu; mật khẩu thì không kiểm được (ảnh chụp không thấy ô mật khẩu).", [
     { key: "host", label: "Máy chủ", value: "", placeholder: "vd 1.2.3.4 hoặc proxy.example.com" },
     { key: "port", label: "Cổng", value: "", placeholder: "vd 8080" },
     { key: "user", label: "Tên đăng nhập (nếu có)", value: "" },
