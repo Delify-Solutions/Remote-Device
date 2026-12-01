@@ -666,6 +666,44 @@ def main():
     w2 = World(clock=False); w2.gain = 1.4; n.h, n.e = FakeHands(w2), FakeEyes(w2)
     n.tap_at(462, 820)
     ok(1.25 <= n.gain <= 1.6 and w2.shots <= first + 1, "tool tự HỌC tỉ lệ của máy (%.2f) → lần bấm sau không tốn thêm ảnh (±1: hướng nhích thử chọn ngẫu nhiên)" % n.gain, (n.gain, first, w2.shots))
+    # Tỉ lệ ĐÃ CHẮC → lần nhìn đầu sau khi ghim góc đi luôn cả quãng (FAR_HOPS, chặn không tới mép) thay vì một nhịp → ít ảnh hơn
+    shots_far = {}
+    for sure in (None, 1.05):
+        n, w = rig(clock=False)
+        n.gain = n.gain_sure = sure
+        got = n.tap_at(462, 1240)
+        c = w.clicks[0] if w.clicks else None
+        shots_far[sure] = (got, c, w.shots)
+    ok(all(v[0] is True and v[1] and abs(v[1][0] - 462) <= 14 and abs(v[1][1] - 1240) <= 14 for v in shots_far.values())
+       and shots_far[1.05][2] < shots_far[None][2], "đã chắc tỉ lệ → lần đi đầu đi xa luôn, bấm đúng đích với ít ảnh hơn", shots_far)
+    # Nhịp quay về của phép thử «đi – về» = ĐÚNG lệnh «nhích đi» đảo dấu (tính lại theo tỉ lệ thì hay hụt ra ngoài ±tol → thêm một lần nhìn)
+    n, w = rig(clock=False)
+    seen_moves, real_move = [], n.h.move
+    n.h.move = lambda dx, dy: seen_moves.append((dx, dy)) or real_move(dx, dy)
+    got = n.tap_at(462, 820)
+    ok(got is True and len(seen_moves) >= 2 and seen_moves[-1] == (-seen_moves[-2][0], -seen_moves[-2][1]),
+       "nhịp quay về đích = lệnh «nhích đi» đảo dấu", seen_moves[-3:])
+    # Tỉ lệ đã học được NHỚ theo iPhone: phiên mới của cùng máy (phiên rảnh bị đóng, lượt sau mở lại) dùng luôn
+    import nav as navmod
+    n, w = rig(clock=False)
+    n.e.udid = "UDID-HOC"
+    n.tap_at(462, 820)
+    saved_cls = (navmod.Hands, navmod.Eyes)
+
+    class _H:
+        def __init__(self, port, reset=False): pass
+        def wait_connected(self, t): return True
+
+    class _E:
+        def __init__(self, udid): self.udid = udid
+    try:
+        navmod.Hands, navmod.Eyes = _H, _E
+        again, other = Nav(None, "UDID-HOC"), Nav(None, "UDID-KHAC")
+    finally:
+        navmod.Hands, navmod.Eyes = saved_cls
+        Nav._learned.pop("UDID-HOC", None)
+    ok(n.gain_sure is not None and (again.gain, again.gain_sure) == (n.gain, n.gain_sure) and other.gain is None and other.gain_sure is None,
+       "phiên mới của CÙNG iPhone dùng lại tỉ lệ đã học; iPhone khác thì không", ((again.gain, again.gain_sure), (n.gain, n.gain_sure), other.gain))
     # tỉ lệ đã học KHÔNG còn đúng (người dùng đổi «tốc độ con trỏ» trong Cài đặt, hoặc lần học rơi vào nhịp bị rớt lệnh) → phải tự quên rồi học lại
     for learned, real in ((2.4, 1.0), (0.45, 1.3), (1.0, 2.2)):
         n, w = rig(clock=False); w.gain = real; n.gain = n.gain_sure = learned     # «đã chắc» mà sai (người dùng đổi tốc độ con trỏ)
@@ -1142,6 +1180,28 @@ def main():
     n.e = FakeEyes(w)                                       # app trở lại màn hình dọc
     w.clicks.clear()
     ok(n.tap_at(186, 831) is True and n._fr.rot == 0 and abs(w.clicks[0][0] - 186) <= 14 and abs(w.clicks[0][1] - 831) <= 14, "xoay ngang rồi về lại dọc: mỗi lần bấm tự xác định lại hướng", (n._fr.rot, w.clicks))
+
+    class SlowShow(Landscape):
+        """Con trỏ hiện ra CHẬM sau khi rời góc (đo thật: lần đầu ở một màn mới) — ảnh xem hướng thứ nhất chưa thấy nó.
+        Ghi lại (số ảnh, số lệnh di) ở mỗi lần chụp."""
+        def __init__(self, world, rot, hidden):
+            super().__init__(world, rot)
+            self.hidden, self.log = hidden, []
+
+        def screenshot(self):
+            self.w.visible = self.w.shots + 1 not in self.hidden
+            self.log.append(self.w.moves)
+            return super().screenshot()
+    n, w = rig()
+    n.e = SlowShow(w, "ccw", {2})                           # ảnh 1 = ảnh nền, ảnh 2 = lần xem hướng đầu (con trỏ chưa hiện)
+    got = n.tap_at(*n.e.to_img(186, 831))
+    ok(got is True and w.homes == 2 and abs(w.clicks[0][0] - 186) <= 14 and abs(w.clicks[0][1] - 831) <= 14,
+       "máy ngang, con trỏ hiện chậm ở lần xem hướng đầu → NHÌN LẠI (không ghim góc lại từ đầu), vẫn bấm đúng chỗ", (got, w.homes, w.clicks))
+    n, w = rig()
+    n.e = SlowShow(w, "ccw", set())
+    n.tap_at(*n.e.to_img(186, 831))
+    ok(len(n.e.log) >= 3 and n.e.log[2] > n.e.log[1],
+       "máy ngang: ảnh xem hướng (con trỏ đã rời góc) dùng luôn làm lần nhìn đầu — ảnh kế tiếp chụp SAU lệnh di mới, không chụp lại tại chỗ", n.e.log[:4])
 
     class Both(Landscape):                                  # ảnh gây nhầm: «con trỏ» hiện ở cả hai góc cùng lúc — ở MỌI lần xem hướng (kể cả lần
         def screenshot(self):                               # xem lại): vệt giả nhấp nháy, có ở ảnh sau mà không có ở ảnh nền

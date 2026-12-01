@@ -389,16 +389,20 @@ class Eyes:
         D = self.pointer_size(img)
         disc = 3.1416 * (D / 2.0) ** 2
         raw, mask = self._changed(ref, img)
-        n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
-        out = []
-
-        ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(0.45 * D) | 1,) * 2)
-
         big = self.POINTER_MAX
         # diện tích con trỏ dùng khi soi con trỏ LẪN trong một vệt to (nút hộp thoại đang được phủ sáng…): máy có viền màu thì con trỏ to
         # hơn ~1,4 lần (đo thật: nút «Tiếp tục» của hộp «konami.net» sáng lên 270×89px, con trỏ viền Lục ~2600px² bên trong bị loại vì
         # «phần đổi khác» vượt ngưỡng tính theo con trỏ thường)
         pdisc = disc * (1.0 if big <= 1.5 else (big / 1.5) ** 2)
+        if self.RING_HUE is not None:
+            # Máy có viền: lõi con trỏ là xám TRONG — đè lên nền xám (dải nút của eFootball) thì lõi không «đổi» so với ảnh nền, vệt chỉ còn
+            # là cái VÒNG rỗng → bị loại như nét mảnh (đo thật: con trỏ hiện rõ trên dòng «Transfer data linked to…» mà bộ dò không thấy
+            # 3 lần nhìn liền). Lấp phần bị vòng bao kín (cỡ tối đa một con trỏ) — phần nằm trong viền cũng là con trỏ.
+            mask = self._fill_holes(mask, 1.2 * pdisc)
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+        out = []
+
+        ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(0.45 * D) | 1,) * 2)
 
         def take(x, y, w, h, area, comp=None) -> bool:
             if not (0.6 * D <= w <= big * D and 0.6 * D <= h <= big * D):
@@ -425,6 +429,20 @@ class Eyes:
             for sx, sy, sw, sh, sa in self._pointer_inside(ref, img, raw, lab, i, (x, y, w, h, area), D, disc, pdisc):
                 take(x + sx, y + sy, sw, sh, sa)
         return out
+
+    @staticmethod
+    def _fill_holes(mask, max_area):
+        """Lấp các LỖ của mask (vùng trống bị vùng đổi bao kín, không chạm mép ảnh) có diện tích ≤ max_area."""
+        n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.bitwise_not(mask), 4)
+        if n <= 1:
+            return mask
+        H, W = mask.shape[:2]
+        x, y, w, h, a = st[:, 0], st[:, 1], st[:, 2], st[:, 3], st[:, 4]
+        sel = (a <= max_area) & (x > 0) & (y > 0) & (x + w < W) & (y + h < H)
+        sel[0] = False                                      # nhãn 0 = chính các điểm ĐÃ đổi
+        if not sel.any():
+            return mask
+        return cv2.bitwise_or(mask, sel[lab].astype(np.uint8) * 255)
 
     BLOCK_MAX = 140          # nút «được phủ sáng» lớn nhất còn soi tìm con trỏ bên trong, tính bằng số lần diện tích con trỏ
     BLOCK_TEXT = 0.08        # phần diện tích nút lớn được phép «đổi khác» ngoài con trỏ (chữ trên nút đổi màu theo)

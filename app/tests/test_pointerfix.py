@@ -90,6 +90,21 @@ def main():
     cv2.circle(decoy, (600, 400), 31, (110, 110, 110), -1)
     ok(ring.pointer_blobs(pitch, decoy) == [], "máy có viền: vật giả xám trên nền XANH SẴN CÓ → không nhận (chỉ tính điểm ảnh đã đổi)")
 
+    # Lõi con trỏ là xám TRONG: đè lên dải nền xám (dòng «Transfer data linked to…» của eFootball) thì lõi KHÔNG đổi so với ảnh nền,
+    # chỉ còn cái vòng — đo thật: con trỏ hiện rõ mà bộ dò không thấy 3 lần nhìn liền (trước khi lấp lỗ)
+    panel = np.full((750, 1334, 3), 10, np.uint8)
+    cv2.rectangle(panel, (0, 317), (1334, 474), (32, 30, 30), -1)
+    hollow = panel.copy()
+    cv2.circle(hollow, (416, 382), 27, (60, 160, 60), 7)                  # ~61px như đo thật; chỉ có viền, lõi = đúng màu nền
+    found = ring.pointer_blobs(panel, hollow)
+    ok(len(found) == 1 and abs(found[0][0] - 416) <= 2 and abs(found[0][1] - 382) <= 2, "máy có viền: con trỏ RỖNG lõi (lõi trùng màu nền) → vẫn nhận", found)
+    ring_decoy = panel.copy()
+    cv2.circle(ring_decoy, (416, 382), 27, (110, 110, 110), 7)            # vòng XÁM rỗng (icon, vật nhấp nháy) — không mang màu viền
+    ok(ring.pointer_blobs(panel, ring_decoy) == [], "vòng rỗng màu XÁM → vẫn không nhận (lấp lỗ không nới phép chặn màu)")
+    big_ring = panel.copy()
+    cv2.rectangle(big_ring, (300, 330), (700, 460), (60, 160, 60), 6)    # khung màu viền bao một vùng to (nút sáng viền) → không lấp thành khối
+    ok(ring.pointer_blobs(panel, big_ring) == [], "khung màu viền bao vùng to hơn con trỏ → không lấp, không nhận")
+
     print("\n[nút «Con trỏ» hỏng giữa chừng → trả bộ dò về như cũ]")
     import stepexec
 
