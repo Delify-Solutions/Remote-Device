@@ -16,7 +16,8 @@ mật). Đo thật 2026-12-01 (iPhone 8): đặt 1.2.3.4:8080 + tên → đọc 
 (Lỗi «gõ vào ô của Cài đặt không ra chữ» trước đó là do bước «mở mới» tắt app khi nó đang giữ bàn phím — đã sửa ở stepexec «launch».)
 
 Đi bằng các bước của kịch bản (stepexec) + đọc chữ; tên mục ghi cả tiếng Việt lẫn tiếng Anh (máy có thể đang ở ngôn ngữ nào cũng được).
-Cài đặt của iPhone luôn DỌC. Nút AssistiveTouch không được nằm đè lên nút cần bấm (vd «Lưu» ở góc trên-phải): để nó ở góc dưới.
+Cài đặt của iPhone luôn DỌC. Nút AssistiveTouch không được nằm đè lên nút cần bấm: để nó ở GIỮA MÉP PHẢI — góc trên-phải che «Lưu»
+của Cài đặt, góc dưới-phải che nút menu ≡ của eFootball khi nằm ngang (đo thật: bước 4 tìm ảnh chỉ giống 71%, hỏng 3/3).
 """
 from __future__ import annotations
 import difflib
