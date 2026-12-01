@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import cv2
 import webview
 
-import store, engine, fleet, esp, fwimage, ios, iosdev, sysinfo, prober, jobflow, stepexec, control, boardhealth, presence, history, notify, aiscreen, wallets, pointerfix
+import store, engine, fleet, esp, fwimage, ios, iosdev, sysinfo, prober, jobflow, stepexec, control, boardhealth, presence, history, notify, aiscreen, wallets, pointerfix, iphonesetup
 from nav import Nav
 from hands import Hands
 from eyes import Eyes
@@ -1012,6 +1012,44 @@ class Api:
                 if r.get("ok"):
                     store.set_device_flag(name, "pointer_ring", color)     # các phiên sau nhận con trỏ có viền màu này
                 return r
+            except stepexec.Aborted:
+                return {"ok": False, "msg": "đã dừng"}
+            except Exception as e:
+                return {"ok": False, "msg": "lỗi: %s" % e}
+
+    def iphone_setup(self, name):
+        """Nút «Setup» (bảng iPhone cắm USB): con trỏ rõ + chỉ bàn phím English + ngôn ngữ English (đổi qua USB, phải khởi động lại máy) —
+        xem iphonesetup.py. Mất 4–8 phút; máy phải rảnh."""
+        with _Using(name) as why:
+            if why:
+                return {"ok": False, "msg": why}
+            try:
+                nav = MGR.session(name)
+                if not nav.e.udid:
+                    return {"ok": False, "msg": "Board «%s» chưa gán iPhone" % name}
+                r = iphonesetup.setup(nav, nav.e.udid)
+                if r.get("pointer"):
+                    store.set_device_flag(name, "pointer_ring", r["pointer"])     # con trỏ đã có viền màu → các phiên sau nhận con trỏ có viền
+                return r
+            except stepexec.Aborted:
+                return {"ok": False, "msg": "đã dừng"}
+            except Exception as e:
+                return {"ok": False, "msg": "lỗi: %s" % e}
+
+    def iphone_proxy(self, name, text=""):
+        """Nút «Proxy»: đặt proxy HTTP cho mạng Wi-Fi đang nối của iPhone (`text` trống = tắt proxy) — xem iphonesetup.set_proxy."""
+        try:
+            proxy = iphonesetup.parse_proxy(text)
+        except ValueError as e:
+            return {"ok": False, "msg": str(e)}
+        with _Using(name) as why:
+            if why:
+                return {"ok": False, "msg": why}
+            try:
+                nav = MGR.session(name)
+                if not nav.e.udid:
+                    return {"ok": False, "msg": "Board «%s» chưa gán iPhone" % name}
+                return iphonesetup.set_proxy(nav, proxy)
             except stepexec.Aborted:
                 return {"ok": False, "msg": "đã dừng"}
             except Exception as e:

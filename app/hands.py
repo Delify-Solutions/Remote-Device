@@ -113,12 +113,23 @@ class Hands:
     def _is_reply(line: str) -> bool:
         return line.startswith(("OK", "ERR", "pong", "NAME "))
 
+    # Sau khi NHẢ nút chuột (bấm, nhả sau vuốt / giữ): chờ ít nhất chừng này giây rồi mới cho con trỏ DI XA (ghim về góc «home», «move»).
+    # Đo thật (Cài đặt iPhone 8, bấm dòng «Wi-Fi» ngay sau khi mở lại app, rồi cất con trỏ về góc như mọi lần đọc màn hình): di liền sau cú
+    # bấm → iOS hiểu cú bấm thành cú KÉO VĂNG (trang trôi tuột xuống cuối, trang mới không mở) 0/2 lần bấm đầu ăn; nghỉ 0,5 s → 2/2.
+    AFTER_RELEASE = 0.5
+    _released_at = 0.0
+
     def _begin(self, data: str, urgent: bool = False):
-        if any(c.split(" ", 1)[0] in ("click", "rclick", "down") for c in data.split("\n")):
+        words = [c.split(" ", 1)[0] for c in data.split("\n") if c.strip()]
+        if any(w in ("click", "rclick", "down") for w in words):
             self.presses += 1               # đếm TRƯỚC khi ghi: ghi xong mà cổng lỗi thì lệnh vẫn có thể đã tới iPhone
         gap = self.MIN_GAP - (time.time() - self._sent_at)
+        if words and words[0] in ("home", "move") and not urgent:
+            gap = max(gap, self.AFTER_RELEASE - (time.time() - self._released_at))
         if gap > 0 and not urgent:          # lệnh NHẢ chuột thì gửi ngay, không chờ nhịp (không để điều gì chen vào trước nó)
             time.sleep(gap)
+        if not urgent and any(w in ("click", "rclick", "up") for w in words):    # (lệnh nhả GỬI LẠI — urgent — không tính: không làm chậm thêm)
+            self._released_at = time.time() + 0.05 * len(words)      # (ước lúc board chạy tới lệnh nhả trong mạch lệnh)
         if self._owed and not urgent:
             # Lệnh trước chưa trả lời: chờ board im hẳn (tối đa 1,5s) để câu trả lời muộn của nó tới và bị bỏ đi
             # TRƯỚC khi gửi lệnh mới — nếu không nó sẽ bị đọc thành câu trả lời của lệnh mới.

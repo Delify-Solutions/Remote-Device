@@ -1367,6 +1367,24 @@ def main():
     handsmod.time.sleep = lambda s: real.append(round(s, 3))
     h.send("move 1 0"); handsmod.time.sleep = lambda s: None
     ok(len(real) == 1 and 0 < real[0] <= Hands.MIN_GAP, "hai lệnh liền nhau được giãn ra một nhịp nhỏ (không dồn sự kiện sát nhau)", real)
+    # --- vừa NHẢ nút (bấm) thì chưa cho con trỏ di xa ngay: cú bấm thành cú kéo văng (đo thật: trang Cài đặt trôi tuột, 0/2 lần bấm ăn) ---
+    for after, label in (("home", "ghim con trỏ về góc"), ("move 300 0", "di chuột")):
+        h = board(); naps = []
+        handsmod.time.sleep = lambda s: naps.append(s)
+        h.click(); naps.clear(); h.send(after)
+        handsmod.time.sleep = lambda s: None
+        ok(len(naps) == 1 and Hands.AFTER_RELEASE - 0.1 <= naps[0] <= Hands.AFTER_RELEASE + 0.2,
+           "%s NGAY sau cú bấm → chờ ~%.1fs cho iOS nhận xong cú nhả" % (label, Hands.AFTER_RELEASE), naps)
+    h = board(); naps = []
+    handsmod.time.sleep = lambda s: naps.append(s)
+    h.click(); naps.clear(); h.send("key enter")
+    handsmod.time.sleep = lambda s: None
+    ok(all(s <= Hands.MIN_GAP for s in naps), "phím bấm sau cú bấm chuột: không phải chờ thêm (chỉ nhịp giãn thường)", naps)
+    h = board(); naps = []
+    handsmod.time.sleep = lambda s: naps.append(s)
+    h.send("move 5 0"); naps.clear(); h.send("move 5 0")
+    handsmod.time.sleep = lambda s: None
+    ok(all(s <= Hands.MIN_GAP for s in naps), "di chuột liên tiếp (không có cú bấm xen giữa) → không chậm đi", naps)
     # --- không cho thứ lạ lọt xuống board (verify vòng 5, W-4) ---
     h = board()
     bad = 0

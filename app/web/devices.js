@@ -352,6 +352,8 @@ function renderIOS() {
           <button class="btn btn-sm btn-label-secondary"  data-iosact="pair"    data-u="${u}">Ghép nối</button>
           <button class="btn btn-sm btn-label-secondary"  data-iosact="devmode" data-u="${u}" title="Hiện mục Developer Mode trong Cài đặt của iPhone — rồi tự bật trên máy">Bật Dev</button>
           <button class="btn btn-sm btn-label-secondary"  data-iosact="mount"   data-u="${u}">Mount</button>
+          ${dv ? `<button class="btn btn-sm btn-label-secondary" data-iosact="setup" data-u="${u}" data-b="${esc(dv.name)}" title="Con trỏ rõ + xoá bàn phím Tiếng Việt + đổi máy sang tiếng Anh">Setup</button>
+          <button class="btn btn-sm btn-label-secondary" data-iosact="proxy" data-u="${u}" data-b="${esc(dv.name)}" title="Thử nghiệm: đặt proxy HTTP cho mạng Wi-Fi đang nối của iPhone">Proxy ᵝ</button>` : ""}
           ${isMapped ? "" : `<button class="btn btn-sm btn-label-secondary" data-iosact="assign" data-u="${u}" data-nm="${nm}">Gán board</button>`}
         </div></td>`;
     tb.appendChild(tr);
@@ -373,6 +375,8 @@ async function iosRowAction(act, btn) {
   if (!u) { toast("iPhone này chưa đọc được UDID", "warn"); return; }
   if (act === "check")  return openReadiness(u, btn.dataset.nm || "");
   if (act === "assign") return assignBoard(u, btn.dataset.nm || "");
+  if (act === "setup")  return iphoneSetup(btn.dataset.b, btn);
+  if (act === "proxy")  return iphoneProxy(btn.dataset.b, btn);
   const map = {
     pair:    { note: "Nhìn iPhone → bấm “Tin cậy” + nhập passcode." },
     devmode: { note: DEVMODE_HOWTO, ms: 15000 },
@@ -385,6 +389,43 @@ async function iosRowAction(act, btn) {
     const r = await API()[fn](u);
     if (r && r.ok) { toast("Xong", "ok"); if (map.note) toast(map.note, "", map.ms); }
     else toast("Lỗi: " + ((r && (r.log || r.error)) || "không rõ"), "bad");
+  } catch (e) { toast("Lỗi: " + e, "bad"); }
+  busy(btn, false);
+}
+
+// «Setup»: chuẩn bị máy cho farm — xem iphonesetup.py. Đổi ngôn ngữ đi qua cáp USB; iOS chỉ đổi chữ sau khi khởi động lại.
+async function iphoneSetup(board, btn) {
+  if (!board) return;
+  if (!confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• đổi ngôn ngữ máy sang English\n\nMất 4–8 phút — đừng động vào máy. Xong phải khởi động lại iPhone để đổi ngôn ngữ.`)) return;
+  busy(btn, true);
+  toast("Đang setup iPhone… (4–8 phút)", "", 8000);
+  try {
+    const r = await API().iphone_setup(board);
+    toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? (r.restart ? "warn" : "ok") : "bad", r && r.restart ? 30000 : 12000);
+    if (r && r.ok && r.restart) window.alert(
+      "Đã đặt ngôn ngữ English — KHỞI ĐỘNG LẠI iPhone để đổi ngôn ngữ (tắt hẳn rồi bật lại).\n\nBật lại xong: mở khoá máy, rồi bấm «Mount» ở hàng iPhone này (khởi động lại làm mất DDI — không mount thì không chụp được màn hình).");
+  } catch (e) { toast("Lỗi: " + e, "bad"); }
+  busy(btn, false);
+}
+
+// «Proxy»: iOS chỉ có proxy HTTP theo TỪNG mạng Wi-Fi → đặt cho mạng đang nối. Để trống = tắt proxy.
+async function iphoneProxy(board, btn) {
+  if (!board) return;
+  const r = await askForm("Proxy cho iPhone (thử nghiệm)", `Máy: ${board}\nĐặt proxy HTTP cho mạng Wi-Fi iPhone đang nối. Để trống «Máy chủ» = tắt proxy.\n`
+    + "Thử nghiệm: chữ gõ vào Cài đặt của iPhone có lúc không ăn — tool đọc lại sau khi lưu và báo nếu sai.", [
+    { key: "host", label: "Máy chủ", value: "", placeholder: "vd 1.2.3.4 hoặc proxy.example.com" },
+    { key: "port", label: "Cổng", value: "", placeholder: "vd 8080" },
+    { key: "user", label: "Tên đăng nhập (nếu có)", value: "" },
+    { key: "pass", label: "Mật khẩu (nếu có)", type: "password", value: "" },
+  ]);
+  if (!r) return;
+  const host = (r.host || "").trim();
+  const text = host ? [host, (r.port || "").trim()].concat((r.user || "").trim() ? [(r.user || "").trim(), r.pass || ""] : []).join(":") : "";
+  busy(btn, true);
+  toast("Đang đặt proxy trên iPhone… (2–4 phút)", "", 8000);
+  try {
+    const res = await API().iphone_proxy(board, text);
+    toast((res && res.msg) || "Không rõ kết quả", res && res.ok ? "ok" : "bad", 12000);
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
 }

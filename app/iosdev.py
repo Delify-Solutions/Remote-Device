@@ -164,6 +164,32 @@ def reveal_dev_mode(udid):
     return _result(rc == 0, out, err, "Đã hiện mục trong Cài đặt → Quyền riêng tư & Bảo mật (chưa thấy: tắt hẳn app Cài đặt rồi mở lại).")
 
 
+def get_language(udid):
+    """Ngôn ngữ của iPhone (vd «en-VN», «vi-VN») hoặc "" nếu không đọc được."""
+    rc, out, err = _run(["lockdown", "language", "--udid", udid], timeout=20)
+    if rc != 0:
+        return ""
+    v = _first_json(out) if out.lstrip().startswith(("{", "[")) else None
+    return str(v if v is not None else out).strip().strip('"')
+
+
+def set_language(udid, lang="en"):
+    """Đổi ngôn ngữ iPhone qua cáp USB (lockdown, khoá «Language» của com.apple.international). iOS chỉ đổi chữ sau khi KHỞI ĐỘNG LẠI.
+    Đã đúng ngôn ngữ (cùng mã gốc: «en-VN» là English) thì không làm gì. Trả {"ok", "log", "changed", "before", "after"}.
+    Không đổi trong Cài đặt: bảng «Áp dụng cài đặt này sẽ khởi động lại iPhone» bỏ qua cú bấm của con trỏ (đo thật, iPhone 8 iOS 16)."""
+    before = get_language(udid)
+    if not before:
+        return {"ok": False, "changed": False, "before": "", "after": "", "log": "Không đọc được ngôn ngữ của iPhone (máy đã tin cậy máy tính này chưa?)"}
+    if before.split("-")[0].split("_")[0].lower() == lang.split("-")[0].lower():
+        return {"ok": True, "changed": False, "before": before, "after": before, "log": "Ngôn ngữ đã là %s" % before}
+    rc, out, err = _run(["lockdown", "language", lang, "--udid", udid], timeout=20)
+    after = get_language(udid)
+    if rc != 0 or after.split("-")[0].lower() != lang.split("-")[0].lower():
+        r = _result(False, out, err, "")
+        return {"ok": False, "changed": False, "before": before, "after": after, "log": r["log"]}
+    return {"ok": True, "changed": True, "before": before, "after": after, "log": "Đã đổi ngôn ngữ %s → %s (khởi động lại iPhone để áp dụng)" % (before, after)}
+
+
 def mount_ddi(udid):
     """Tải (nếu cần) & mount DeveloperDiskImage. Lần đầu cần mạng."""
     rc, out, err = _run(["mounter", "auto-mount", "--udid", udid], timeout=180)
