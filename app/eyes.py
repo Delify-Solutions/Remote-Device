@@ -177,11 +177,25 @@ class Eyes:
     # Cách quay được NHỚ theo từng máy và chỉ xét lại khi: cỡ ảnh chụp đổi; màn hình đổi nhiều (≥ TURN_CHANGE) sau ít nhất TURN_GAP giây;
     # lần xét trước chưa chắc (ít chữ); hoặc đã TURN_AGE giây. Trong lúc đang đưa con trỏ (steady) KHÔNG xét lại — đổi chiều giữa chừng
     # là toạ độ đích sai.
+    # Đoán hướng bằng chữ tốn 1,5–5,5 giây mỗi lần (đọc chữ cả ảnh, có khi cả 4 hướng) và màn hình game đổi liên tục → đo trên eFootball:
+    # ~25 lần / vòng, ~40 giây, lần nào cũng ra đúng cách quay cũ. Nên trước khi đọc chữ, HỎI iPhone đang xoay giao diện hướng nào
+    # (fastshot.orientation, ~0,002 giây): cặp (cỡ ảnh chụp, hướng giao diện) đã từng được đoán CHẮC bằng chữ → dùng lại cách quay đó,
+    # khỏi đọc. Chỉ đọc chữ khi gặp cặp mới (máy xoay, cỡ ảnh đổi — gồm cả trường hợp khung dọc nội dung nghiêng ở trên), hoặc không hỏi
+    # được máy (khi đó làm y như trước). Mỗi cặp ứng với đúng một cách quay: cùng hướng giao diện + cùng khung ảnh thì nội dung nằm như nhau.
     UPRIGHT = True
+    ORIENT = True
+    ORIENT_RETRY = 30.0           # hỏi hướng xoay bị lỗi → chừng này giây sau mới hỏi lại (trong lúc đó đoán bằng chữ như trước)
+    # Chỉ nhớ theo cặp khi máy báo NGANG (3 / 4 — game): giao diện dọc gồm cả màn hình chính lẫn trường hợp «khung dọc, nội dung nghiêng»
+    # sau khi mở trang web từ game, chưa đo được máy báo gì lúc đó → có thể trùng cặp mà cần cách quay khác → màn dọc vẫn đọc chữ như trước.
+    ORIENT_LANDSCAPE = (3, 4)
+    PAIR_RECHECK = 120.0          # cặp đã nhớ vẫn được đọc chữ kiểm lại sau chừng này giây (tự sửa nếu lần ghi trước sai)
+    AMBIGUOUS = "ambiguous"       # cặp từng cho hai cách quay khác nhau → bỏ, luôn đọc chữ
     TURN_GAP = 2.0
     TURN_AGE = 30.0
     TURN_CHANGE = 0.25
     _turns = {}                   # udid -> {"k": số lần quay 90° theo chiều kim đồng hồ, "shape", "t", "thumb", "sure"}
+    _pairs = {}                   # udid -> {(cỡ ảnh chụp, hướng giao diện): {"k", "t"} | AMBIGUOUS} — chỉ ghi khi đoán bằng chữ CHẮC CHẮN
+    _orient_off = {}              # udid -> lúc hỏi hướng xoay bị lỗi gần nhất
     _steady = {}                  # udid -> số khối steady đang mở
     _turn_lock = threading.Lock()
 
@@ -227,6 +241,14 @@ class Eyes:
                                             or float(np.mean(cv2.absdiff(thumb, st["thumb"]) > 20)) >= self.TURN_CHANGE)
             if steady or not due:
                 return self.rotate(raw, st["k"])
+        pair, known = None, None
+        o = self._orientation()
+        if o in self.ORIENT_LANDSCAPE:
+            pair = (raw.shape, o)
+            with Eyes._turn_lock:
+                known = Eyes._pairs.get(self.udid, {}).get(pair)
+            if isinstance(known, dict) and now - known["t"] < self.PAIR_RECHECK:
+                return self._keep(raw, known["k"], True, now, thumb)        # cặp đã biết chắc → khỏi đọc chữ
         k0 = st["k"] if same else 0
         try:
             k = ocr.upright_turn(self.rotate(raw, k0))
@@ -234,6 +256,17 @@ class Eyes:
             k = None
         sure = k is not None
         k = k0 if k is None else (k0 + k) % 4          # chưa biết → giữ cách quay cũ (cỡ ảnh đổi thì: không quay)
+        if sure and pair is not None and known != self.AMBIGUOUS and self._orientation() == o:
+            # chỉ ghi khi máy báo CÙNG hướng trước và sau lần đọc chữ (không ghi ảnh chụp giữa lúc đang xoay / đổi app); lần kiểm lại
+            # định kỳ đoán CHẮC mà ra khác điều đã nhớ → cặp này không đáng tin, từ nay luôn đọc chữ như trước
+            with Eyes._turn_lock:
+                cur = Eyes._pairs.setdefault(self.udid, {}).get(pair)     # đọc LẠI trong khoá: luồng khác của cùng máy có thể vừa ghi
+                if cur != self.AMBIGUOUS:
+                    Eyes._pairs[self.udid][pair] = (self.AMBIGUOUS if isinstance(cur, dict) and cur["k"] != k else {"k": k, "t": now})
+        return self._keep(raw, k, sure, now, thumb)
+
+    def _keep(self, raw, k, sure, now, thumb):
+        """Ghi nhớ cách quay vừa xét cho máy này rồi trả ảnh đã quay."""
         with Eyes._turn_lock:
             cur = Eyes._turns.get(self.udid)
             if Eyes._steady.get(self.udid, 0) > 0 and cur is not None and cur["shape"] == raw.shape:
@@ -241,6 +274,25 @@ class Eyes:
                 return self.rotate(raw, cur["k"])
             Eyes._turns[self.udid] = {"k": k, "shape": raw.shape, "t": now, "thumb": thumb, "sure": sure}
         return self.rotate(raw, k)
+
+    def device_orientation(self):
+        """Hướng xoay giao diện iPhone đang dùng (số), lỗi thì ném ngoại lệ. Tách riêng để bộ test thay được."""
+        return fastshot.orientation(self.udid)
+
+    def _orientation(self):
+        """Hướng xoay giao diện, hoặc None khi không hỏi được (tắt ORIENT / thư viện không hỗ trợ / vừa lỗi trong ORIENT_RETRY giây)."""
+        if not self.ORIENT or not getattr(self, "udid", None):
+            return None
+        bad = Eyes._orient_off.get(self.udid)
+        if bad is not None and time.time() - bad < self.ORIENT_RETRY:
+            return None
+        for attempt in range(2):          # lỗi lần đầu (kết nối cũ chết sau khi rút / cắm lại cáp) → kết nối đã được bỏ, hỏi lại ngay một lần
+            try:
+                return int(self.device_orientation())
+            except Exception:
+                pass
+        Eyes._orient_off[self.udid] = time.time()
+        return None
 
     def screenshot(self):
         """Trả về ảnh numpy BGR (OpenCV), đã quay THẲNG theo giao diện (xem `upright`)."""
@@ -341,11 +393,42 @@ class Eyes:
         return raw, cv2.morphologyEx(raw, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
 
     @staticmethod
-    def changed_fraction(a, b) -> float:
-        """Tỉ lệ điểm ảnh KHÁC nhau giữa hai ảnh (0…1). Khác cỡ / thiếu ảnh → 1.0 (coi như khác hẳn)."""
+    def changed_fraction(a, b, hover=(), pointer=None, margin=0) -> float:
+        """Tỉ lệ điểm ảnh KHÁC nhau giữa hai ảnh (0…1). Khác cỡ / thiếu ảnh → 1.0 (coi như khác hẳn).
+        `hover`: các điểm mà con trỏ ĐANG ĐƯỢC ĐƯA TỚI (điểm cần bấm). Vùng khác nhau (liền một mảng) chứa điểm đó và chỉ cỡ một nút
+        (khung bao ≤ HOVER_MAX diện tích ảnh) không được tính: đó là hiệu ứng rê chuột của iOS — nút đổi màu khi con trỏ tới nằm trên nó
+        (đo thật: nút «Login» đỏ của KONAMI thành nền trắng = 8,6% màn hình → bị coi là «màn hình đã đổi», chụp lại ảnh nền 3 lần, mất ~7s).
+        `pointer` (nếu có): chỗ con trỏ đo được / đang được đưa tới — mảng chỉ được bỏ qua khi một chỗ như thế nằm trong khung bao của nó
+        (nới `margin` px): con trỏ không nằm trên mảng thì mảng đổi màu không phải do rê chuột (vd hộp thoại bật lên đè lên đích).
+        Không tách được con trỏ khỏi mảng (nó nằm lọt trong mảng nút đổi màu) nên dùng điểm bấm + chỗ con trỏ ước lượng như vậy."""
         if a is None or b is None or a.shape != b.shape:
             return 1.0
-        return float(cv2.countNonZero(cv2.threshold(Eyes._diff_max(a, b), 14, 255, cv2.THRESH_BINARY)[1]) / (a.shape[0] * a.shape[1]))
+        mask = cv2.threshold(Eyes._diff_max(a, b), 14, 255, cv2.THRESH_BINARY)[1]
+        total = cv2.countNonZero(mask)
+        area = a.shape[0] * a.shape[1]
+        if hover and total:
+            n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+            h, w = mask.shape[:2]
+            drop = set()
+            for x, y in hover:
+                x, y = int(x), int(y)
+                # chỗ con trỏ chính là vệt khác nhau — nhìn quanh nó một ô nhỏ để bắt được mảng của nút bên dưới
+                for yy in range(max(0, y - 6), min(h, y + 7), 3):
+                    for xx in range(max(0, x - 6), min(w, x + 7), 3):
+                        c = int(lab[yy, xx])
+                        if not c or c in drop:
+                            continue
+                        x0, y0, cw, ch = (int(stats[c, k]) for k in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
+                        if cw * ch > Eyes.HOVER_MAX * area:
+                            continue
+                        if pointer is not None and not any(x0 - margin <= q[0] <= x0 + cw + margin and y0 - margin <= q[1] <= y0 + ch + margin
+                                                           for q in pointer):
+                            continue
+                        drop.add(c)
+            total -= sum(int(stats[c, cv2.CC_STAT_AREA]) for c in drop)
+        return float(total) / area
+
+    HOVER_MAX = 0.2               # mảng «rê chuột» lớn nhất còn được bỏ qua (khung bao, tỉ lệ diện tích ảnh) — một nút to, không phải cả trang
 
     # Con trỏ to nhất còn nhận (tính bằng số lần cỡ chuẩn D). Mặc định 1,5 như trước giờ. Máy đã bật VIỀN MÀU cho con trỏ (Trợ năng → Điều
     # khiển con trỏ → Màu — để con trỏ nổi trên nền game tối; nút «Con trỏ», xem pointerfix.py) thì con trỏ to hơn: đo thật trên iPhone 8,

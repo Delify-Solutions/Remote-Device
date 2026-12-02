@@ -629,7 +629,10 @@ class Nav:
             # Ảnh nền hết dùng được khi: (a) màn hình ĐỔI NHIỀU so với nó (chuyển trang chưa xong lúc chụp nền, nội
             # dung tải muộn, hộp thoại vừa bật…); (b) có vệt ĐỨNG YÊN qua một lệnh di = một thứ mới thêm vào màn hình.
             still = [c for c in vis if moved and any(_dist(c, q) <= self.SAME for q in before)]
-            changed = self.e.changed_fraction(ref, img)
+            # nút ĐANG CẦN BẤM sáng lên / đổi màu khi con trỏ nằm trên nó (hiệu ứng rê chuột của iOS) không phải «màn hình đã đổi» —
+            # chỉ bỏ qua khi con trỏ (chỗ đo được lần trước / chỗ đang được đưa tới) nằm TRONG chính mảng đổi màu đó: con trỏ ở chỗ
+            # khác thì nút không thể đang sáng vì nó, một mảng đổi chứa đích lúc đó (hộp thoại bật lên đè lên nút…) vẫn tính như trước
+            changed = self.e.changed_fraction(ref, img, hover=[(px, py)], pointer=[q for q in (pos, expect) if q is not None], margin=D)
             stale = changed > self.STALE_REF
             if still:
                 statics.extend(still)

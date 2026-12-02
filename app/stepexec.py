@@ -204,6 +204,38 @@ def hid(nav, cmd: str, wait: float = 0.5):
 KEY_SETTLE = 0.4        # nghỉ sau mỗi lệnh bàn phím (gõ / phím / tổ hợp) cho app kịp xử lý rồi mới làm bước kế
 
 
+UNSURE = ("board không phản hồi", "board trả lời lạ")      # lý do của hid() khi KHÔNG rõ lệnh đã chạy hay chưa
+
+
+def _type_once(nav, text: str, gap: float, clear: bool, abort=None):
+    """Một lượt của bước «gõ chữ»: (xoá ô nếu `clear`) rồi gõ `text`. Trả (ok, lý do, acted) như hid()."""
+    acted = False
+    if clear:
+        # Xoá chữ CŨ trong ô trước khi gõ (Cmd+A rồi Xoá — như ô tìm kiếm của bước «Mở app»): ô email của KONAMI nhớ sẵn tài khoản
+        # lần trước, con trỏ gõ lại đứng ở ĐẦU ô → gõ thêm vào thành «email-mới+email-cũ» (gặp trên máy thật).
+        for cmd, pause in (("combo cmd a", CLEAR_PAUSE), ("key back", CLEAR_PAUSE)):
+            ok, why, a = hid(nav, cmd, wait=0.5)
+            acted = acted or a
+            if not ok:
+                return False, why, acted
+            _sleep(pause, abort)
+    if text == "":                                   # không có gì để gõ (ô đã được xoá nếu bước yêu cầu — đơn để trống tài khoản thì ô cũng trống)
+        return True, "", acted
+    if gap <= 0:
+        ok, why, a = _keyed(hid(nav, "type " + text, wait=0.8 + 0.08 * len(text)), abort)
+        return ok, why, acted or a
+    # Gõ TỪNG ký tự, nghỉ `gap` giây sau mỗi ký tự: ô mã «mỗi số một ô» tự nhảy sang ô kế bằng mã của trang, gõ liền một mạch thì
+    # các phím tới trong lúc trang đang chuyển ô bị rơi (đo trên trang mã xác minh của KONAMI: gõ liền 6 số chỉ vào được 2 số).
+    for ch in text:
+        ok, why, a = hid(nav, "key space" if ch == " " else "type " + ch, wait=0.8)
+        acted = acted or a
+        if not ok:
+            return False, why, acted
+        _sleep(gap, abort)
+    _sleep(max(0.0, KEY_SETTLE - gap), abort)        # sau ký tự cuối vẫn nghỉ đủ nhịp bàn phím như mọi lệnh gõ khác
+    return True, "", True
+
+
 def _truthy(v) -> bool:
     """Trường bật/tắt của một bước (true / 1 / "1" / "true" / "yes")."""
     return v is True or v == 1 or (isinstance(v, str) and v.strip().lower() in ("1", "true", "yes"))
@@ -1035,31 +1067,17 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             gap = max(0.0, min(float(tmpl.get("gap") or 0), TYPE_GAP_MAX))
         except (TypeError, ValueError):
             raise ConfigError("bước «Gõ chữ»: quãng nghỉ giữa các ký tự phải là số giây")
+        clear = _truthy(tmpl.get("clear"))
         acted = False
-        if _truthy(tmpl.get("clear")):
-            # Xoá chữ CŨ trong ô trước khi gõ (Cmd+A rồi Xoá — như ô tìm kiếm của bước «Mở app»): ô email của KONAMI nhớ sẵn tài khoản
-            # lần trước, con trỏ gõ lại đứng ở ĐẦU ô → gõ thêm vào thành «email-mới+email-cũ» (gặp trên máy thật).
-            for cmd, pause in (("combo cmd a", CLEAR_PAUSE), ("key back", CLEAR_PAUSE)):
-                ok, why, a = hid(nav, cmd, wait=0.5)
-                acted = acted or a
-                if not ok:
-                    return False, why, acted
-                _sleep(pause, abort)
-        if text == "":                                   # không có gì để gõ (ô đã được xoá nếu bước yêu cầu — đơn để trống tài khoản thì ô cũng trống)
-            return True, "", acted
-        if gap <= 0:
-            ok, why, a = _keyed(hid(nav, "type " + text, wait=0.8 + 0.08 * len(text)), abort)
-            return ok, why, acted or a
-        # Gõ TỪNG ký tự, nghỉ `gap` giây sau mỗi ký tự: ô mã «mỗi số một ô» tự nhảy sang ô kế bằng mã của trang, gõ liền một mạch thì
-        # các phím tới trong lúc trang đang chuyển ô bị rơi (đo trên trang mã xác minh của KONAMI: gõ liền 6 số chỉ vào được 2 số).
-        for ch in text:
-            ok, why, a = hid(nav, "key space" if ch == " " else "type " + ch, wait=0.8)
+        for attempt in range(2 if clear and gap <= 0 else 1):
+            ok, why, a = _type_once(nav, text, gap, clear, abort)
             acted = acted or a
-            if not ok:
-                return False, why, acted
-            _sleep(gap, abort)
-        _sleep(max(0.0, KEY_SETTLE - gap), abort)        # sau ký tự cuối vẫn nghỉ đủ nhịp bàn phím như mọi lệnh gõ khác
-        return True, "", True
+            if ok or not (a and why.startswith(UNSURE)):
+                return ok, why, acted
+            # Board im lặng / trả lời lạ giữa chừng (không rõ đã gõ tới đâu — đo thật: 1/25 vòng): ô CÓ xoá trước nên làm lại cả
+            # «xoá + gõ» là an toàn (không thành gõ đôi). Ô không xoá thì không làm lại được — dừng như trước. Gõ TỪNG ký tự (ô mã mỗi số
+            # một ô) cũng không làm lại: Cmd+A ở đó có thể chỉ chọn ô đang đứng, làm lại sẽ lẫn số cũ với số mới.
+        return ok, why, acted
 
     if t == "key":
         name = str(tmpl.get("name") or "").strip().lower()

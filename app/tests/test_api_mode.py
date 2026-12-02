@@ -2185,8 +2185,26 @@ def run_all(gw, rigs):
                 return "OK" if len(self.sent) < 2 else ""
         t5 = StopEarly([title])
         h5 = stepexec.exec_step(t5, {"type": "type", "text": "abc", "clear": True}, {})
-        ok(h5[0] is False and h5[2] is True and t5.sent == ["combo cmd a", "key back"],
-           "board ngừng trả lời lúc đang xoá ô → dừng, KHÔNG gõ chữ vào ô chưa xoá xong", (h5, t5.sent))
+        ok(h5[0] is False and h5[2] is True and t5.sent == ["combo cmd a", "key back", "combo cmd a"],
+           "board ngừng trả lời lúc đang xoá ô → KHÔNG gõ chữ vào ô chưa xoá xong; thử lại (xoá lại) một lần, vẫn im → dừng", (h5, t5.sent))
+
+        class DropOnce(Popup):                       # board làm xong nhưng MẤT câu trả lời của lệnh gõ đúng một lần (đo thật: 1/25 vòng)
+            def __init__(self, shots):
+                super().__init__(shots); self.dropped = False
+
+            def send(self, cmd, wait=0.5):
+                self.sent.append(cmd)
+                if cmd.startswith("type ") and not self.dropped:
+                    self.dropped = True
+                    return ""
+                return "OK"
+        t8, t9 = DropOnce([title]), DropOnce([title])
+        h8 = stepexec.exec_step(t8, {"type": "type", "text": "{{username}}", "clear": True}, {"username": "a@example.com"})
+        h9 = stepexec.exec_step(t9, {"type": "type", "text": "{{username}}"}, {"username": "a@example.com"})
+        ok(h8 == (True, "", True) and t8.sent == ["combo cmd a", "key back", "type a@example.com"] * 2
+           and h9[0] is False and t9.sent == ["type a@example.com"],
+           "mất câu trả lời của lệnh gõ: ô có xoá trước → làm lại «xoá + gõ» (an toàn, không gõ đôi) rồi đạt; ô không xoá → không gõ lại, dừng như trước",
+           (h8, t8.sent, h9, t9.sent))
         c6, c7 = Popup([title]), Popup([title])
         h6 = stepexec.exec_step(c6, {"type": "type", "text": "{{username}}", "clear": True}, {"username": ""})
         h7 = stepexec.exec_step(c7, {"type": "type", "text": "ab", "clear": "false"}, {})

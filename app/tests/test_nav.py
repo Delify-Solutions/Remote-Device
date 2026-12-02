@@ -504,6 +504,19 @@ def main():
     ok(_unpoint(shot, None, (250, 831), 38) is shot and _unpoint(shot, base[:-1], (250, 831), 38) is shot
        and (edge[0:44, 0:44] == base[0:44, 0:44]).all() and (edge[100:120, 100:140] == shot[100:120, 100:140]).all(),
        "vá con trỏ: thiếu ảnh nền / khác cỡ → giữ nguyên ảnh; con trỏ sát mép → vá phần trong ảnh, không lỗi", None)
+    hov = base.copy()
+    hov[800:892, 60:700] = (30, 30, 190)                            # nút đích (to cỡ nút «Login») đổi màu khi con trỏ rê lên
+    whole = base.copy(); whole[:] = (30, 30, 30)                     # cả màn hình đổi hẳn (chuyển trang)
+    f0, f1, f2 = Eyes.changed_fraction(base, hov), Eyes.changed_fraction(base, hov, hover=[(380, 846)]), Eyes.changed_fraction(base, hov, hover=[(380, 300)])
+    f3 = Eyes.changed_fraction(base, whole, hover=[(380, 846)])
+    f4 = Eyes.changed_fraction(base, hov, hover=[(380, 846)], pointer=[(600, 830)], margin=38)       # con trỏ trên nút, chưa tới sát đích
+    f5 = Eyes.changed_fraction(base, hov, hover=[(380, 846)], pointer=[(380, 300)], margin=38)       # con trỏ ở chỗ khác: mảng đổi không do nó
+    f6 = Eyes.changed_fraction(base, hov, hover=[(380, 846)], pointer=[], margin=38)
+    ok(f4 < 0.01 and f5 == f0 and f6 == f0,
+       "chỉ bỏ qua mảng đổi màu chứa đích khi con trỏ nằm TRÊN mảng đó (kể cả chưa tới sát đích); con trỏ ở chỗ khác / chưa biết ở đâu → vẫn tính (hộp thoại đè lên đích)",
+       (f4, f5, f6))
+    ok(f0 > 0.04 and f1 < 0.01 and f2 == f0 and f3 > 0.5,
+       "nút ĐANG CẦN BẤM đổi màu khi con trỏ rê lên → không tính là «màn hình đã đổi»; đổi ở chỗ khác hay đổi cả màn hình thì vẫn tính", (f0, f1, f2, f3))
     n, w = rig()
     before = set(os.listdir(Nav.MISS_DIR)) if os.path.isdir(Nav.MISS_DIR) else set()
     ok(n.tap_at(186, 831, verify=lambda img: False) is False and w.clicks == [] and abs(w.x - 186) <= 14 and abs(w.y - 831) <= 14,

@@ -13,7 +13,7 @@ Thư viện pymobiledevice3 đời mới chạy bất đồng bộ (asyncio) →
 hàm grab() gọi được từ bất kỳ luồng nào (mỗi máy một worker vẫn dùng chung vòng lặp này).
 """
 from __future__ import annotations
-import asyncio, atexit, contextlib, threading
+import asyncio, atexit, contextlib, inspect, threading
 
 try:
     from pymobiledevice3.lockdown import create_using_usbmux
@@ -22,6 +22,10 @@ try:
     AVAILABLE = True
 except Exception:                       # thư viện thiếu / đời khác → không có đường nhanh, dùng cách cũ
     AVAILABLE = False
+try:
+    from pymobiledevice3.services.springboard import SpringBoardServicesService
+except Exception:
+    SpringBoardServicesService = None
 
 OPEN_TIMEOUT = 12.0
 SHOT_TIMEOUT = 8.0
@@ -29,6 +33,8 @@ SHOT_TIMEOUT = 8.0
 _loop = None
 _loop_lock = threading.Lock()
 _sessions = {}                          # udid -> _Session (chỉ đụng tới từ luồng của vòng lặp)
+_boards = {}                            # udid -> (lockdown, SpringBoardServicesService) — hỏi hướng xoay giao diện
+ORIENT_TIMEOUT = 3.0
 
 
 class _Session:
@@ -110,6 +116,49 @@ def grab(udid: str) -> bytes:
         raise
 
 
+async def _close_board(sb):
+    with contextlib.suppress(Exception):
+        r = sb[1].close()                 # kênh SpringBoard trước, rồi tới lockdown (như _Session.close)
+        if inspect.isawaitable(r):
+            await r
+    with contextlib.suppress(Exception):
+        await sb[0].close()
+
+
+async def _orientation(udid: str):
+    sb = _boards.get(udid)
+    if sb is None:
+        ld = await asyncio.wait_for(create_using_usbmux(serial=udid), OPEN_TIMEOUT)
+        new = (ld, SpringBoardServicesService(ld))
+        sb = _boards.get(udid)
+        if sb is None:
+            sb = _boards[udid] = new
+        else:                             # luồng khác vừa mở xong trước → dùng cái đó, đóng cái thừa
+            await _close_board(new)
+    try:
+        r = sb[1].get_interface_orientation()
+        r = await asyncio.wait_for(r, ORIENT_TIMEOUT) if inspect.isawaitable(r) else r
+    except BaseException:
+        if _boards.get(udid) is sb:
+            _boards.pop(udid, None)
+            await _close_board(sb)
+        raise
+    return int(r)
+
+
+def orientation(udid: str) -> int:
+    """Hướng xoay GIAO DIỆN mà iPhone đang dùng (SpringBoard: 1 dọc, 2 dọc lộn ngược, 3 / 4 hai hướng ngang) — hỏi qua kết nối giữ mở,
+    ~0,002 giây/lần (lần đầu ~0,1 giây). Lỗi → ném ngoại lệ (bên gọi quay về đoán hướng bằng chữ trên ảnh)."""
+    if not AVAILABLE or SpringBoardServicesService is None:
+        raise RuntimeError("pymobiledevice3 đời này không hỏi được hướng xoay")
+    fut = asyncio.run_coroutine_threadsafe(_orientation(udid), _get_loop())
+    try:
+        return fut.result(OPEN_TIMEOUT + ORIENT_TIMEOUT + 2)
+    except BaseException:
+        fut.cancel()
+        raise
+
+
 def close(udid: str | None = None):
     """Đóng kết nối của một máy (hoặc tất cả). Gọi khi rút máy / đổi máy / thoát chương trình."""
     loop = _loop
@@ -119,6 +168,10 @@ def close(udid: str | None = None):
     async def run():
         for u in ([udid] if udid else list(_sessions)):
             await _drop(u)
+        for u in ([udid] if udid else list(_boards)):
+            sb = _boards.pop(u, None)
+            if sb is not None:
+                await _close_board(sb)
     with contextlib.suppress(Exception):
         asyncio.run_coroutine_threadsafe(run(), loop).result(6)
 
