@@ -31,7 +31,7 @@ import nav as navmod
 import stepexec
 from eyes import Eyes
 from hands import Hands
-from nav import Nav
+from nav import Nav, _unpoint
 
 navmod.time.sleep = lambda s: None          # bỏ các quãng nghỉ dành cho máy thật
 stepexec.time.sleep = lambda s: None
@@ -491,6 +491,19 @@ def main():
     seen = w.seen_by_verify
     ok(got is True and len(seen) == 1 and all(abs(b[0] - 186) > 28 or abs(b[1] - 831) > 28 for b in seen[0]),
        "hàm kiểm được gọi ĐÚNG MỘT lần, trên ảnh mà con trỏ chưa che thứ cần bấm", seen)
+    base = make_screen()
+    shot = base.copy()
+    cv2.circle(shot, (250, 831), 24, (60, 200, 60), 5)              # con trỏ (cả viền) cách đích 64px, đè lên nhãn chữ
+    shot[100:120, 100:140] = (0, 0, 255)                             # chỗ màn hình ĐÃ ĐỔI, xa con trỏ
+    fixed = _unpoint(shot, base, (250, 831), 38)
+    ok((fixed[831 - 38:831 + 39, 250 - 38:250 + 39] == base[831 - 38:831 + 39, 250 - 38:250 + 39]).all()
+       and (fixed[100:120, 100:140] == shot[100:120, 100:140]).all() and (shot[831, 226] != base[831, 226]).any(),
+       "vá con trỏ bằng ảnh nền: hết vệt con trỏ, phần màn hình mới đổi ở chỗ khác vẫn giữ nguyên",
+       None)
+    edge = _unpoint(shot, base, (5, 5), 38)
+    ok(_unpoint(shot, None, (250, 831), 38) is shot and _unpoint(shot, base[:-1], (250, 831), 38) is shot
+       and (edge[0:44, 0:44] == base[0:44, 0:44]).all() and (edge[100:120, 100:140] == shot[100:120, 100:140]).all(),
+       "vá con trỏ: thiếu ảnh nền / khác cỡ → giữ nguyên ảnh; con trỏ sát mép → vá phần trong ảnh, không lỗi", None)
     n, w = rig()
     before = set(os.listdir(Nav.MISS_DIR)) if os.path.isdir(Nav.MISS_DIR) else set()
     ok(n.tap_at(186, 831, verify=lambda img: False) is False and w.clicks == [] and abs(w.x - 186) <= 14 and abs(w.y - 831) <= 14,

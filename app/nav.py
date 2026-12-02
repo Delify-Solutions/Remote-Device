@@ -25,6 +25,19 @@ def _dist(a, b) -> float:
     return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
 
 
+def _unpoint(img, ref, p, d):
+    """Bản sao của `img` với ô vuông cạnh 2·d quanh con trỏ (tâm p) lấy từ ảnh nền `ref` (chụp lúc con trỏ ghim ở góc).
+    Con trỏ trên ảnh (cả viền) rộng ~1.5·d → ô 2·d phủ hết. Cùng hệ trục, cùng cỡ ảnh; khác cỡ thì trả nguyên `img`."""
+    if ref is None or ref.shape != img.shape:
+        return img
+    h, w = img.shape[:2]
+    x0, y0 = max(0, int(p[0] - d)), max(0, int(p[1] - d))
+    x1, y1 = min(w, int(p[0] + d) + 1), min(h, int(p[1] + d) + 1)
+    out = img.copy()
+    out[y0:y1, x0:x1] = ref[y0:y1, x0:x1]
+    return out
+
+
 def _seg_dist(p, a, b) -> float:
     """Khoảng cách từ điểm p tới ĐOẠN THẲNG a–b."""
     vx, vy = b[0] - a[0], b[1] - a[1]
@@ -730,7 +743,10 @@ class Nav:
                 if click: self.h.click()
                 return True
             if _dist(p, (px, py)) > 1.5 * D:
-                clear = img                # con trỏ còn xa đích → ảnh này thấy rõ thứ cần bấm
+                # Con trỏ còn xa ĐIỂM bấm — nhưng nhãn chữ rộng hơn con trỏ nhiều («Data Transfer» ~200px, con trỏ cách đích 65px vẫn
+                # đè lên «sfer» → verify đọc hụt chữ, báo nhầm «màn hình đã đổi»: đo thật 3/5 lần trên eFootball). Vá chỗ con trỏ
+                # bằng đúng vùng đó của ảnh NỀN: phần còn lại vẫn là ảnh MỚI (thấy được màn hình đổi), chỉ bỏ cái con trỏ che chữ.
+                clear = _unpoint(img, ref, p, D)
             sources, before = [p], list(now)
             if back is not None:
                 # Quay về bằng ĐÚNG lệnh vừa «nhích đi», đảo dấu: con trỏ về lại chỗ nó đứng trước khi nhích (đã ở trong ±tol của đích) bất kể tỉ
