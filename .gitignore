@@ -24,3 +24,5 @@ app/defaults/
 # gói nén tự tạo ở thư mục gốc (vd nén thư mục gateway kèm .env + CSDL để chép đi) — KHÔNG bao giờ vào repo public
 /*.zip
 .DS_Store
+# Tệp «._tên» do macOS sinh ra khi chép thư mục sang ổ / máy khác (không phải mã)
+._*
