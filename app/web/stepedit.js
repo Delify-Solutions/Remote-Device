@@ -120,8 +120,12 @@ async function stepPrompt(type, cur, list) {
     const vars = orderVars(list);                         // kịch bản nhận đơn: tài khoản, mật khẩu… của từng đơn
     const r = await askForm(T + "Gõ chữ", vars && vars.items.length ? "Gõ chữ cố định, hoặc bấm một ô «Lấy từ đơn» để gõ dữ liệu của từng đơn (mỗi đơn một khác)." : "",
       [{ key: "v", label: "Nội dung cần gõ", value: c.text ?? "", placeholder: "Nội dung…", vars },
-       { key: "gap", label: "Nghỉ giữa các ký tự (giây) — 0 = gõ liền một mạch; ô mã «mỗi số một ô» nên để 0.4", value: String(Number(c.gap) > 0 ? Number(c.gap) : 0) }]);
+       { key: "gap", label: "Nghỉ giữa các ký tự (giây) — 0 = gõ liền một mạch; ô mã «mỗi số một ô» nên để 0.4", value: String(Number(c.gap) > 0 ? Number(c.gap) : 0) },
+       { key: "clear", type: "select", label: "Ô đang có sẵn chữ", value: (cur ? isOn(c.clear) : true) ? "1" : "0", options: [
+         { value: "1", label: "Xoá hết chữ cũ rồi mới gõ (ô tài khoản / mật khẩu nhớ sẵn lần trước)" },
+         { value: "0", label: "Giữ nguyên, gõ tiếp vào (ô mã «mỗi số một ô»)" }] }]);
     if (!r) return null; s.text = r.v;
+    if (r.clear === "1") s.clear = true; else delete s.clear;
     const gap = Math.min(2, Math.max(0, parseFloat(r.gap) || 0));
     if (gap > 0) s.gap = gap; else delete s.gap;
   } else if (type === "tap_text") {
@@ -174,7 +178,7 @@ async function stepPrompt(type, cur, list) {
   } else if (type === "launch") {
     const r = await askForm(T + "Mở app", "", [
       { key: "app", label: "Tên app cần mở (không dấu)", value: c.app ?? "", placeholder: "VD: efootball" },
-      { key: "fresh", type: "select", label: "Nếu app đang chạy dở", value: (cur ? c.fresh : true) ? "1" : "0", options: [
+      { key: "fresh", type: "select", label: "Nếu app đang chạy dở", value: (cur ? isOn(c.fresh) : true) ? "1" : "0", options: [
         { value: "1", label: "Tắt hẳn rồi mở mới — luôn bắt đầu từ màn đầu (qua USB)" },
         { value: "0", label: "Chỉ đưa ra trước — giữ nguyên màn hình đang dở" }] },
     ]);

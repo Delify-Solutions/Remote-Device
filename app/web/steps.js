@@ -14,7 +14,7 @@ function stepText(s) {
     case "type": return `“${s.text}”`;
     case "key": return s.name;
     case "combo": return s.keys;
-    case "launch": return s.app + (s.fresh ? " (mở mới)" : "");
+    case "launch": return s.app + (isOn(s.fresh) ? " (mở mới)" : "");
     case "home": return "màn hình chính";
     case "wait": return s.seconds + "s";
     case "wait_text": return `“${s.text}” (${s.timeout || 15}s)`;
@@ -45,6 +45,10 @@ function stepKind(type) {                    // (hasOwnProperty: loại bước 
   return Object.prototype.hasOwnProperty.call(STEP_KIND, type) ? STEP_KIND[type] : ["", "tabler-point"];
 }
 // Phần do người dùng nhập của một bước: in đậm; {{biến}} thành nhãn riêng để thấy ngay chỗ nào lấy dữ liệu.
+// Trường bật/tắt của bước (clear, fresh…) — CÙNG luật với stepexec._truthy: true / 1 / "1" / "true" / "yes" là bật, còn lại (kể cả "false", "0") là tắt
+function isOn(v) {
+  return v === true || v === 1 || (typeof v === "string" && ["1", "true", "yes"].includes(v.trim().toLowerCase()));
+}
 function stepVal(v) {
   return `<b>${esc(String(v ?? "")).replace(/\{\{\s*([A-Za-z0-9_.]+)\s*\}\}/g, "<code>{{$1}}</code>")}</b>`;
 }
@@ -75,10 +79,10 @@ function stepSentence(s) {
         : ifAt(k) ? `bấm tại ${stepVal(`(${ifAt(k)[0]}, ${ifAt(k)[1]})`)}` : `bấm ${stepVal(`«${k.tap || k.text}»`)}`)).join("<br>")
         + dim((ifCases(s).length > 1 ? "không thấy gì thì bỏ qua · " : "") + (Number(s.timeout) > 0 ? `chờ tối đa ${s.timeout} giây` : "xem một lần")
               + (s.until ? ` · xong khi thấy «${s.until}»` : ""));
-    case "type": return `Gõ ${stepVal(`«${s.text}»`)}` + (Number(s.gap) > 0 ? dim(`từng ký tự, cách nhau ${Number(s.gap)} giây`) : "");   // có ngoặc: thấy được cả chữ rỗng / khoảng trắng ở đầu, cuối
+    case "type": return (isOn(s.clear) ? "Xoá ô rồi gõ " : "Gõ ") + stepVal(`«${s.text}»`) + (Number(s.gap) > 0 ? dim(`từng ký tự, cách nhau ${Number(s.gap)} giây`) : "");   // có ngoặc: thấy được cả chữ rỗng / khoảng trắng ở đầu, cuối
     case "key": return `Nhấn phím ${stepVal(s.name)}`;
     case "combo": return `Nhấn tổ hợp ${stepVal(s.keys)}`;
-    case "launch": return `Mở app ${stepVal(s.app)}` + (s.fresh ? dim("tắt hẳn rồi mở mới") : "");
+    case "launch": return `Mở app ${stepVal(s.app)}` + (isOn(s.fresh) ? dim("tắt hẳn rồi mở mới") : "");
     case "home": return "Về màn hình chính";
     case "wait": return `Chờ ${stepVal(`${s.seconds} giây`)}`;
     case "wait_text": return `Chờ thấy chữ ${stepVal(`«${s.text}»`)}${dim(`tối đa ${s.timeout || 15} giây`)}`;

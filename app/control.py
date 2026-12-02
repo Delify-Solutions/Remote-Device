@@ -696,7 +696,7 @@ def build_tools(c: Control) -> list:
              "hold {x,y,seconds}, hold_text {text,seconds,timeout}, swipe {dir} or {x1,y1,x2,y2}, type {text}, key {name}, combo {keys}, "
              "launch {app,fresh} (`fresh`: true = force-quit the app and start it again over USB so it always begins at its first screen; "
              "without it a running app just comes to the front in whatever screen it was), home, wait {seconds}, wait_text {text,timeout}, "
-             "assert_text {text}, type also takes `gap` (seconds between characters — use ~0.4 for one-digit-per-box code inputs), "
+             "assert_text {text}, type also takes `gap` (seconds between characters — use ~0.4 for one-digit-per-box code inputs) and `clear` (true = select-all + delete whatever is already in the focused field before typing, e.g. a login field that remembers the last account), "
              "tap_if {text,tap|key,timeout} (if `text` shows up within `timeout` seconds tap the text `tap` — or press the key `key`, e.g. esc — "
              "and check it went away; else do nothing and continue. For dialogs that only sometimes appear). "
              "Add \"optional\": true to skip a step on failure.",

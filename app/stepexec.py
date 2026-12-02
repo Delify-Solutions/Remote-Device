@@ -142,7 +142,7 @@ def _describe(step: dict, vars: dict) -> str:
             out += " (xong khi thấy «%s»)" % show(str(step.get("until")), vars)
         return out
     if t == "type":
-        return f"Gõ «{show(str(step.get('text') or ''), vars)}»"
+        return ("Xoá ô rồi gõ" if _truthy(step.get("clear")) else "Gõ") + f" «{show(str(step.get('text') or ''), vars)}»"
     if t == "key":
         return f"Phím {step.get('name')}"
     if t == "combo":
@@ -202,6 +202,11 @@ def hid(nav, cmd: str, wait: float = 0.5):
 
 
 KEY_SETTLE = 0.4        # nghỉ sau mỗi lệnh bàn phím (gõ / phím / tổ hợp) cho app kịp xử lý rồi mới làm bước kế
+
+
+def _truthy(v) -> bool:
+    """Trường bật/tắt của một bước (true / 1 / "1" / "true" / "yes")."""
+    return v is True or v == 1 or (isinstance(v, str) and v.strip().lower() in ("1", "true", "yes"))
 
 
 def _keyed(result, abort=None):
@@ -631,6 +636,7 @@ def _card_still_there(nav, alts, card, pos, tol: int = 45):
 
 
 TYPE_GAP_MAX = 2.0       # quãng nghỉ dài nhất giữa hai ký tự của bước «gõ chữ» (trường `gap`)
+CLEAR_PAUSE = 0.6        # bước «gõ chữ» có `clear`: nghỉ sau Cmd+A và sau phím Xoá cho ô kịp chọn hết / xoá hết
 
 
 IMAGE_MIN = 0.9          # độ giống tối thiểu mặc định của bước «bấm vào vùng ảnh» (xem eyes.locate_image)
@@ -1025,17 +1031,27 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
 
     if t == "type":
         text = typable(str(tmpl.get("text") or ""), vars)
-        if text == "":
-            return True, "", False
         try:
             gap = max(0.0, min(float(tmpl.get("gap") or 0), TYPE_GAP_MAX))
         except (TypeError, ValueError):
             raise ConfigError("bước «Gõ chữ»: quãng nghỉ giữa các ký tự phải là số giây")
+        acted = False
+        if _truthy(tmpl.get("clear")):
+            # Xoá chữ CŨ trong ô trước khi gõ (Cmd+A rồi Xoá — như ô tìm kiếm của bước «Mở app»): ô email của KONAMI nhớ sẵn tài khoản
+            # lần trước, con trỏ gõ lại đứng ở ĐẦU ô → gõ thêm vào thành «email-mới+email-cũ» (gặp trên máy thật).
+            for cmd, pause in (("combo cmd a", CLEAR_PAUSE), ("key back", CLEAR_PAUSE)):
+                ok, why, a = hid(nav, cmd, wait=0.5)
+                acted = acted or a
+                if not ok:
+                    return False, why, acted
+                _sleep(pause, abort)
+        if text == "":                                   # không có gì để gõ (ô đã được xoá nếu bước yêu cầu — đơn để trống tài khoản thì ô cũng trống)
+            return True, "", acted
         if gap <= 0:
-            return _keyed(hid(nav, "type " + text, wait=0.8 + 0.08 * len(text)), abort)
+            ok, why, a = _keyed(hid(nav, "type " + text, wait=0.8 + 0.08 * len(text)), abort)
+            return ok, why, acted or a
         # Gõ TỪNG ký tự, nghỉ `gap` giây sau mỗi ký tự: ô mã «mỗi số một ô» tự nhảy sang ô kế bằng mã của trang, gõ liền một mạch thì
         # các phím tới trong lúc trang đang chuyển ô bị rơi (đo trên trang mã xác minh của KONAMI: gõ liền 6 số chỉ vào được 2 số).
-        acted = False
         for ch in text:
             ok, why, a = hid(nav, "key space" if ch == " " else "type " + ch, wait=0.8)
             acted = acted or a
@@ -1065,8 +1081,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         app = subst(str(tmpl.get("app") or ""), vars).strip()
         if not app:
             raise ConfigError("bước «Mở app» đang để trống tên app")
-        fresh = tmpl.get("fresh")
-        fresh = fresh is True or fresh == 1 or (isinstance(fresh, str) and fresh.strip().lower() in ("1", "true", "yes"))
+        fresh = _truthy(tmpl.get("fresh"))
         if not fresh and any(not (32 <= ord(c) <= 126) for c in app):
             raise ConfigError("tên app ở bước «Mở app» chỉ gõ được chữ không dấu (vd «Settings», «eFootball») — «%s» có ký tự không gõ được" % app)
         if fresh:

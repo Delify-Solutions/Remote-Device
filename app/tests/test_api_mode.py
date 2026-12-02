@@ -2172,6 +2172,27 @@ def run_all(gw, rigs):
         t4 = Stop([title])
         g4_ = stepexec.exec_step(t4, {"type": "type", "text": "123456", "gap": 0.4}, {})
         ok(g4_[0] is False and g4_[2] is True and len(t4.sent) == 3, "đang gõ từng ký tự mà board không trả lời → DỪNG ngay (không gõ tiếp các ký tự sau), báo là đã có gõ dở", (g4_, t4.sent))
+        c1, c2, c3 = Popup([title]), Popup([title]), Popup([title])
+        h1 = stepexec.exec_step(c1, {"type": "type", "text": "{{username}}", "clear": True}, {"username": "a@example.com"})
+        h2 = stepexec.exec_step(c2, {"type": "type", "text": "12", "gap": 0.4, "clear": "1"}, {})
+        h3 = stepexec.exec_step(c3, {"type": "type", "text": "ab", "clear": False}, {})
+        ok(h1 == (True, "", True) and c1.sent == ["combo cmd a", "key back", "type a@example.com"] and c2.sent == ["combo cmd a", "key back", "type 1", "type 2"]
+           and c3.sent == ["type ab"],
+           "«Gõ chữ» có `clear` → chọn hết + xoá chữ cũ trong ô RỒI mới gõ (ô email nhớ tài khoản cũ); không bật → gõ thẳng như trước", (c1.sent, c2.sent, c3.sent))
+        class StopEarly(Popup):                      # board ngừng trả lời ngay ở phím Xoá (lệnh thứ 2)
+            def send(self, cmd, wait=0.5):
+                self.sent.append(cmd)
+                return "OK" if len(self.sent) < 2 else ""
+        t5 = StopEarly([title])
+        h5 = stepexec.exec_step(t5, {"type": "type", "text": "abc", "clear": True}, {})
+        ok(h5[0] is False and h5[2] is True and t5.sent == ["combo cmd a", "key back"],
+           "board ngừng trả lời lúc đang xoá ô → dừng, KHÔNG gõ chữ vào ô chưa xoá xong", (h5, t5.sent))
+        c6, c7 = Popup([title]), Popup([title])
+        h6 = stepexec.exec_step(c6, {"type": "type", "text": "{{username}}", "clear": True}, {"username": ""})
+        h7 = stepexec.exec_step(c7, {"type": "type", "text": "ab", "clear": "false"}, {})
+        ok(h6 == (True, "", True) and c6.sent == ["combo cmd a", "key back"] and c7.sent == ["type ab"]
+           and stepexec.describe({"type": "type", "text": "{{username}}", "clear": True}, {}).startswith("Xoá ô rồi gõ"),
+           "xoá ô + giá trị rỗng → ô vẫn được xoá (không để sót tài khoản cũ); clear: \"false\" là tắt; nhật ký ghi rõ «Xoá ô rồi gõ»", (h6, c6.sent, c7.sent))
 
         import iosapp
 

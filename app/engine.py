@@ -5,7 +5,7 @@ engine.py — chạy flow (danh sách bước) trên 1 thiết bị (Nav).
 Mỗi bước là dict JSON, ví dụ:
   {"type":"tap","x":300,"y":400}
   {"type":"tap_text","text":"Mua"}                      # thêm "timeout":5 = chữ chưa hiện thì chờ tối đa 5 giây (không ghi = nhìn một lần)
-  {"type":"type","text":"hello"}                        # thêm "gap":0.4 = gõ TỪNG ký tự, nghỉ 0,4 giây (ô mã mỗi số một ô)
+  {"type":"type","text":"hello"}                        # thêm "gap":0.4 = gõ TỪNG ký tự, nghỉ 0,4 giây (ô mã mỗi số một ô); "clear":true = Cmd+A + Xoá chữ cũ trong ô trước
   {"type":"key","name":"enter"}
   {"type":"combo","keys":"gui h"}
   {"type":"home"}

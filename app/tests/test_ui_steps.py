@@ -224,6 +224,7 @@ out.keySentence = [stepSentence({ type: "tap_if", text: "lưu mật khẩu này"
 out.keyCases = [ifCases({ type: "tap_if", text: "A", key: "esc" }), ifKey({ key: " ESC " }), ifKey({ key: X }), ifKey(null)];
 out.fresh = [stepSentence({ type: "launch", app: "efootball", fresh: true }), stepSentence({ type: "launch", app: "efootball" }), stepText({ type: "launch", app: "efootball", fresh: true }), stepText({ type: "launch", app: "efootball" })];
 out.gap = [stepSentence({ type: "type", text: "{{otp}}", gap: 0.4 }), stepSentence({ type: "type", text: "abc" }), stepSentence({ type: "type", text: "abc", gap: X })];
+out.clearType = [stepSentence({ type: "type", text: "{{username}}", clear: true }), stepSentence({ type: "type", text: "abc" }), stepSentence({ type: "type", text: "abc", clear: "false" })];
 const G = { id: "g1" }, S = { id: "s1", mode: "orders" };
 out.rerun = [canRerunHeld({ hold: "đơn cần đối soát", group_id: "g1", script_id: "s1" }, G, S), canRerunHeld({ hold: "x", group_id: "g1", script_id: "khac" }, G, S),
              canRerunHeld({ hold: "x", group_id: "khac", script_id: "s1" }, G, S), canRerunHeld({ hold: "x", group_id: "g1", script_id: "s1", running: true }, G, S),
@@ -265,7 +266,7 @@ def main():
     parts = [esc_line] + [const_source(src, n) for n in ("SWIPE_DIR", "STEP_LABEL", "STEP_KIND", "API_PHASES", "ORDER_LABEL", "REQUIRED_PHASES", "TEXT_WAIT_NEW", "REGION_DRAG", "IF_KEYS",
                                                          "NEAR_DIR_LABEL", "SCROLL_LABEL")]
     parts += [function_source(src, n) for n in ("monDur", "monClock", "monResult", "monItems", "monLiveLine", "monGroup", "monEventHtml", "monBlocksHtml")]
-    parts += [function_source(src, n) for n in ("ifCases", "parseIfCases", "stepText", "stepKind", "stepVal", "stepSentence", "normApi", "scriptStepCount", "setScriptMode", "addPicked",
+    parts += [function_source(src, n) for n in ("ifCases", "parseIfCases", "stepText", "stepKind", "isOn", "stepVal", "stepSentence", "normApi", "scriptStepCount", "setScriptMode", "addPicked",
                                                 "orderVars", "varChips", "insertAtCursor", "textWaitField", "setTextWait", "imageSrc", "dragRegion",
                                                 "ifKey", "ifAt", "ifCaseLine", "canRerunHeld", "parseImageMin", "flatPixels",
                                                 "cardText", "setCard", "cardFields", "flowLists", "ordersMissing", "adoptedText")]
@@ -426,6 +427,7 @@ def main():
     ok(o["keyCases"] == [[{"text": "A", "key": "esc"}], "esc", "", ""], "bước một trường hợp ghi gọn `text` + `key`; tên phím được chuẩn hoá, phím lạ → rỗng", o["keyCases"])
     ok(o["fresh"] == ['Mở app <b>efootball</b> <span class="flow-dim">tắt hẳn rồi mở mới</span>', "Mở app <b>efootball</b>", "efootball (mở mới)", "efootball"], "câu của «Mở app» nói rõ khi chọn tắt hẳn rồi mở mới", o["fresh"])
     ok("từng ký tự, cách nhau 0.4 giây" in o["gap"][0] and "từng ký tự" not in o["gap"][1] and "từng ký tự" not in o["gap"][2] and "<img" not in o["gap"][2], "câu của «Gõ chữ» nói rõ khi gõ từng ký tự; giá trị lạ không được in ra", o["gap"])
+    ok(o["clearType"][0].startswith("Xoá ô rồi gõ ") and o["clearType"][1].startswith("Gõ ") and o["clearType"][2].startswith("Gõ "), "câu của «Gõ chữ» nói rõ khi xoá chữ cũ trong ô trước; clear: \"false\" là TẮT (cùng luật với bên chạy)", o["clearType"])
     ok(o["rerun"] == [True, False, False, False, False, False, False],
        "«Chạy lại» chỉ hiện cho máy đang DỪNG CHỜ KIỂM TRA sau đơn của CHÍNH nhóm + kịch bản nhận đơn đang mở (không phải kịch bản khác, nhóm khác, máy đang chạy, máy không giữ, kịch bản thường)", o["rerun"])
 
