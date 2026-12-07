@@ -153,7 +153,7 @@
             <button type="button" class="seg-btn app-sub" data-page="devices" data-view="devices">Thiết bị</button>
             <button type="button" class="seg-btn app-sub" data-page="devices" data-view="esp">Quản lý ESP32 <span class="seg-c" id="nav-esp-count">0</span></button>
             <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="alerts">Thông báo &amp; AI <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-alerts-state">—</span></button>
-            <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="gateway">Gateway <span class="gw-dot" id="gw-dot-tab"></span></button>
+            <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="gateway">Web nạp <span class="gw-dot" id="gw-dot-tab"></span></button>
             <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="ai">Kết nối AI <span class="badge rounded-pill bg-label-secondary ms-auto" id="nav-ai-state">MCP</span></button>
             <button type="button" class="seg-btn app-sub" data-page="alerts" data-view="overview">Hệ thống <span class="badge rounded-pill bg-label-danger" id="nav-sys-tab" hidden></span></button>
           </div>
@@ -281,24 +281,24 @@
             <div id="ai-body"><div class="api-note">Đang tải…</div></div>
           </section>
 
-          <!-- ---------- VIEW: VÍ & TÀI KHOẢN APPLE của từng máy (tool quản lý, gateway giữ bản sao) ---------- -->
+          <!-- ---------- VIEW: VÍ & TÀI KHOẢN APPLE của từng máy (tool quản lý, web nạp giữ bản sao) ---------- -->
           <section class="view" id="view-wallets">
             <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
               <div>
                 <h4 class="mb-1">Ví &amp; tài khoản Apple</h4>
-                <small class="text-muted">Mỗi máy trả tiền bằng một tài khoản Apple, một loại tiền. Máy có ví chỉ nhận đơn mà ví đủ tiền; tiền của từng đơn gateway tính rồi gửi về tự trừ vào sổ.</small>
+                <small class="text-muted">Mỗi máy trả tiền bằng một tài khoản Apple, một loại tiền. Máy có ví chỉ nhận đơn mà ví đủ tiền; tiền của từng đơn web nạp tính rồi gửi về tự trừ vào sổ.</small>
               </div>
               <button class="btn btn-label-secondary" id="btn-wal-refresh"><i class="ti tabler-refresh me-1"></i>Tải lại</button>
             </div>
             <div class="card"><div class="card-body" id="wal-body"><div class="api-note">Đang tải…</div></div></div>
           </section>
 
-          <!-- ---------- VIEW: GATEWAY (địa chỉ + khoá Topup Gateway; nút «Gateway» ở trang Nhóm & Kịch bản dẫn tới đây) ---------- -->
+          <!-- ---------- VIEW: GATEWAY (địa chỉ + khoá web nạp; nút «Web nạp» ở trang Nhóm & Kịch bản dẫn tới đây) ---------- -->
           <section class="view" id="view-gateway">
             <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
               <div>
-                <h4 class="mb-1">Gateway</h4>
-                <small class="text-muted">Topup Gateway giao đơn của khách cho kịch bản nhận đơn. Địa chỉ + khoá Tool chỉ lưu trên máy này.</small>
+                <h4 class="mb-1">Web nạp</h4>
+                <small class="text-muted">Web nạp giao đơn của khách cho kịch bản nhận đơn. Địa chỉ + khoá Tool chỉ lưu trên máy này.</small>
               </div>
               <button class="btn btn-label-secondary" id="btn-gwcfg-check"><i class="ti tabler-refresh me-1"></i>Kiểm tra lại</button>
             </div>
@@ -364,12 +364,12 @@
                 </div>
                 <div class="d-flex gap-2 align-items-center flex-wrap">
                   <button class="btn btn-sm btn-primary" id="btn-group-new"><i class="ti tabler-plus me-1"></i>Tạo nhóm</button>
-                  <button class="btn btn-sm btn-label-secondary" id="btn-gw-settings" title="Địa chỉ + khoá của Topup Gateway (để kịch bản nhận đơn lấy đơn của khách)"><i class="ti tabler-plug-connected me-1"></i>Gateway <span class="gw-dot" id="gw-dot"></span></button>
+                  <button class="btn btn-sm btn-label-secondary" id="btn-gw-settings" title="Địa chỉ + khoá của web nạp (để kịch bản nhận đơn lấy đơn của khách)"><i class="ti tabler-plug-connected me-1"></i>Web nạp <span class="gw-dot" id="gw-dot"></span></button>
                   <button class="btn btn-sm btn-label-secondary" id="btn-tg-settings" title="Bắn thông báo Telegram cho admin khi máy dừng / lỗi / cần đối soát / mất kết nối"><i class="ti tabler-brand-telegram me-1"></i>Telegram <span class="gw-dot" id="tg-dot"></span></button>
                   <button class="btn btn-sm btn-label-secondary" id="btn-ai-screen" title="AI xem màn hình lạ (quảng cáo / hộp thông báo) và bấm đóng / bỏ qua trước khi tạm dừng máy"><i class="ti tabler-sparkles me-1"></i>AI màn hình lạ <span class="gw-dot" id="ai-dot"></span></button>
                 </div>
               </div>
-              <!-- tool tự báo cho gateway: máy nào rảnh ở kịch bản nào + danh mục kịch bản (gateway không gọi được vào tool) -->
+              <!-- tool tự báo cho web nạp: máy nào rảnh ở kịch bản nào + danh mục kịch bản (web nạp không gọi được vào tool) -->
               <div class="api-note mb-3" id="gw-sync" hidden></div>
 
               <div id="group-empty" class="card" hidden><div class="card-body text-center text-muted py-5">
@@ -453,7 +453,7 @@
                     <select id="script-mode" class="form-select form-select-sm ed-run-mode" aria-label="Cách chạy">
                       <option value="once">1 lần</option>
                       <option value="loop">lặp lại</option>
-                      <option value="orders">nhận đơn từ gateway</option>
+                      <option value="orders">nhận đơn từ web nạp</option>
                     </select>
                     <span class="ed-run-loops" id="script-loops-wrap" hidden>
                       <input id="script-loops" type="number" min="0" max="100000" value="0" class="form-control form-control-sm" aria-label="Số vòng (0 = lặp vô hạn)" title="Số vòng — 0 là lặp vô hạn">

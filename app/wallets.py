@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-wallets.py — VÍ của từng máy nạp, do TOOL quản lý (nguồn gốc; gateway chỉ giữ bản sao).
+wallets.py — VÍ của từng máy nạp, do TOOL quản lý (nguồn gốc; web nạp chỉ giữ bản sao).
 
 Mỗi máy (tên máy trong tool) trả tiền mua gói bằng MỘT tài khoản Apple đăng nhập trên máy, ở MỘT loại tiền (vùng App Store):
-  - wallets.json        : {"wallets": {máy: {apple_account, currency, active, note, pw}}, "applied": [id sự kiện gateway đã áp], "acks": [id chờ báo]}
+  - wallets.json        : {"wallets": {máy: {apple_account, currency, active, note, pw}}, "applied": [id sự kiện web nạp đã áp], "acks": [id chờ báo]}
                            `pw` = mật khẩu Apple ID ĐÃ MÃ HOÁ (Fernet, khoá ở secret.key cạnh đó) — chỉ để gõ vào bảng mua của App Store.
   - wallet-ledger.jsonl : SỔ CHỈ GHI THÊM, mỗi dòng một việc: {t, machine, kind, currency, d_balance, d_held, note, job, event, actor}
                            số dư = tổng d_balance, đang tạm giữ = tổng d_held (×100, số nguyên), theo đúng loại tiền của dòng.
-Tiền của từng ĐƠN (mua / tạm giữ / admin chốt / hoàn) do gateway tính và gửi về thành sự kiện qua /api/tool/sync (`wallet_events`):
+Tiền của từng ĐƠN (mua / tạm giữ / admin chốt / hoàn) do web nạp tính và gửi về thành sự kiện qua /api/tool/farm/sync (`wallet_events`):
 tool áp MỖI id MỘT lần (nhớ trong `applied`), rồi báo lại trong `wallet_acks` ở lần đồng bộ sau. Nạp tiền / chỉnh số dư thì làm ở tool.
-Khi xin đơn, tool gửi «loại tiền + còn dùng được» (claim_info) — gateway tự trừ thêm các khoản tool chưa kịp nhận.
+Khi xin đơn, tool gửi «loại tiền + còn dùng được» (claim_info) — web nạp tự trừ thêm các khoản tool chưa kịp nhận.
 
-Mật khẩu Apple ID KHÔNG BAO GIỜ ra khỏi máy tính này: không gửi gateway / Telegram / AI, không trả về giao diện (chỉ «có / chưa có»).
+Mật khẩu Apple ID KHÔNG BAO GIỜ ra khỏi máy tính này: không gửi web nạp / Telegram / AI, không trả về giao diện (chỉ «có / chưa có»).
 """
 from __future__ import annotations
 import contextlib, json, os, re, threading, time, unicodedata
@@ -109,7 +109,7 @@ def label(cur) -> str:
 
 
 def parse_money(raw, cur: str, signed: bool = False) -> int | None:
-    """Chữ người nhập → số tiền ×100 (đúng luật của gateway, Money::parse): «1500», «1.500», «1,500.50», «1.500,50», «63,5»…
+    """Chữ người nhập → số tiền ×100 (đúng luật của web nạp, Money::parse): «1500», «1.500», «1,500.50», «1.500,50», «63,5»…
     Một dấu chấm / phẩy kèm 1–2 chữ số sau = phần lẻ; nhóm đúng 3 chữ số = dấu nghìn; tiền không phần lẻ (JPY…) mà có lẻ → sai."""
     s = str(raw if raw is not None else "").strip()
     for ch in (" ", " ", " ", "'", "_"):
@@ -147,7 +147,7 @@ def parse_money(raw, cur: str, signed: bool = False) -> int | None:
 
 
 def fmt(x100, cur) -> str:
-    """40000000 JPY → «400.000 JPY», 80 CHF → «0,80 CHF» (giống thông báo của tool / gateway)."""
+    """40000000 JPY → «400.000 JPY», 80 CHF → «0,80 CHF» (giống thông báo của tool / web nạp)."""
     try:
         v = int(x100)
     except (TypeError, ValueError):
@@ -321,8 +321,8 @@ def ledger(machine: str, limit: int = 200) -> list:
 
 def claim_info(machine: str) -> dict | None:
     """Gửi kèm khi máy xin đơn: {currency, available, applied} — máy chưa có ví đang dùng → None (nhận đơn không kiểm tiền).
-    `available` tính ĐỦ mọi dòng sổ; `applied` = id các sự kiện tiền của đơn tool ĐÃ áp vào sổ (gần nhất) → gateway chỉ cộng thêm các sự kiện
-    tool CHƯA áp. Không phụ thuộc lời «đã áp» đã tới gateway hay chưa (mất phản hồi đồng bộ, lưu tệp hỏng giữa chừng): không khoản nào bị
+    `available` tính ĐỦ mọi dòng sổ; `applied` = id các sự kiện tiền của đơn tool ĐÃ áp vào sổ (gần nhất) → web nạp chỉ cộng thêm các sự kiện
+    tool CHƯA áp. Không phụ thuộc lời «đã áp» đã tới web nạp hay chưa (mất phản hồi đồng bộ, lưu tệp hỏng giữa chừng): không khoản nào bị
     tính hai lần hay bỏ sót."""
     with _lock:
         d = _load()
@@ -357,7 +357,7 @@ def apple(machine: str) -> dict:
 
 
 def report() -> list:
-    """Bản sao ví gửi gateway (sync). KHÔNG có mật khẩu."""
+    """Bản sao ví gửi web nạp (sync). KHÔNG có mật khẩu."""
     return [{"device": w["machine"], "apple_account": w["apple_account"], "currency": w["currency"], "balance": w["balance"],
              "held": w["held"], "active": w["active"], "note": w["note"]} for w in all_wallets()]
 
@@ -382,7 +382,7 @@ def save(machine: str, apple_account: str, cur: str, note: str = "", active: boo
         if old and old["currency"] != c:
             pend = set(int(x) for x in d["acks"] if isinstance(x, int))
             if any(e.get("machine") == machine and e.get("event") in pend for e in _ledger()):
-                raise WalletError("Ví vừa nhận tiền của đơn mà gateway chưa xác nhận — chờ vài giây (đồng bộ xong) rồi mới đổi loại tiền.")
+                raise WalletError("Ví vừa nhận tiền của đơn mà web nạp chưa xác nhận — chờ vài giây (đồng bộ xong) rồi mới đổi loại tiền.")
             bal, held = _totals(_ledger(), machine, old["currency"])
             if bal or held:
                 raise WalletError("Ví còn %s (tạm giữ %s) theo %s — chỉnh số dư về 0 trước rồi mới đổi loại tiền."
@@ -475,7 +475,7 @@ def adjust(machine: str, raw_amount, note: str, actor: str = "tool") -> dict:
 
 # ---------- sự kiện tiền của đơn (từ gateway) ----------
 def apply_events(events) -> int:
-    """Áp các sự kiện gateway gửi (mỗi id MỘT lần — gửi lại / trùng thì bỏ qua). Mọi id hợp lệ đều được đưa vào hàng «chờ báo đã nhận».
+    """Áp các sự kiện web nạp gửi (mỗi id MỘT lần — gửi lại / trùng thì bỏ qua). Mọi id hợp lệ đều được đưa vào hàng «chờ báo đã nhận».
     Trả số sự kiện vừa áp mới."""
     if not isinstance(events, list):
         return 0
@@ -518,7 +518,7 @@ def pending_acks() -> list:
 
 
 def acked(ids) -> None:
-    """Gateway đã nhận lời «đã áp» cho các id này → bỏ khỏi hàng chờ báo."""
+    """Web nạp đã nhận lời «đã áp» cho các id này → bỏ khỏi hàng chờ báo."""
     done = set(int(x) for x in ids or [] if isinstance(x, int))
     if not done:
         return

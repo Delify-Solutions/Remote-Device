@@ -148,7 +148,7 @@ function init() {
   $("#btn-rule-add").onclick = addRule;
   $("#btn-script-stop").onclick = (e) => stopScript(e.currentTarget);
   $("#btn-group-del").onclick = delGroup;
-  $("#btn-gw-settings").onclick = () => showView("gateway");        // cấu hình ở trang «Cài đặt → Gateway» (như Telegram / AI)
+  $("#btn-gw-settings").onclick = () => showView("gateway");        // cấu hình ở trang «Cài đặt → Web nạp» (như Telegram / AI)
   $("#btn-gwcfg-check").onclick = async (e) => { const b = e.currentTarget; busy(b, true); try { await loadGateway(); } finally { busy(b, false); } };
   $("#btn-tg-settings").onclick = () => showView("alerts");          // cấu hình ở trang «Thông báo & AI»
   $("#btn-ai-screen").onclick = () => showView("alerts");
@@ -156,7 +156,7 @@ function init() {
   loadAiScreen();
   loadTelegram();
   alertsBadge();                                     // nhãn ở thẻ «Thông báo & AI» (mục Cài đặt): đã cài Telegram / AI chưa
-  loadGateway();                                     // chấm màu ở thẻ «Gateway» + nút ở trang nhóm đúng ngay từ đầu
+  loadGateway();                                     // chấm màu ở thẻ «Web nạp» + nút ở trang nhóm đúng ngay từ đầu
   setInterval(() => { loadTelegram(); loadAiScreen(); alertsBadge(); }, 30000);   // lần gửi Telegram gần nhất lỗi thì chấm đỏ
   $("#group-add-dev").onchange = (e) => { const v = e.target.value; if (v) { addMember(v); e.target.value = ""; } };
 

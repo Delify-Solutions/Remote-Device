@@ -9,7 +9,7 @@ Cách chạy nằm trong từng KỊCH BẢN của nhóm (nhóm không tự ch�
   "once"    chạy kịch bản 1 lần                     ─┘
   "orders"  NHẬN ĐƠN TỪ GATEWAY (trong worker gọi là chế độ «api»): máy trống tự xin việc → đăng nhập → OTP → mua gói → chụp bill
             → báo kết quả → đăng xuất → xin việc tiếp. Bước của từng giai đoạn soạn trong kịch bản (`script.orders.steps`) — tool là nơi
-            DUY NHẤT soạn bước; pool trên gateway cho luật nhận diện màn hình, gói và giá.
+            DUY NHẤT soạn bước; pool trên web nạp cho luật nhận diện màn hình, gói và giá.
 
 Dừng khi đang nhận đơn:
   * Dừng thường  = KHÔNG nhận đơn mới; đơn đang làm vẫn làm cho xong (an toàn tiền).
@@ -84,13 +84,13 @@ class Runner:
 
     @staticmethod
     def _wallet_why(short, machine=None):
-        """Câu báo «ví không đủ» từ `wallet_short` của gateway (không chứa dữ liệu khách). Tài khoản Apple lấy từ ví của máy ở tool (đã che)."""
+        """Câu báo «ví không đủ» từ `wallet_short` của web nạp (không chứa dữ liệu khách). Tài khoản Apple lấy từ ví của máy ở tool (đã che)."""
         import notify, wallets
         mine = wallets.get(machine) if machine else None
         acc, cur = (wallets.mask(mine["apple_account"]) if mine else "?"), short.get("currency") or ""
         codes = ", ".join(str(c) for c in (short.get("package_codes") or [])[:5])
         if short.get("reason") == "no_price":
-            return "gói %s chưa có giá / chữ giá theo loại tiền %s của ví tài khoản Apple %s (khai giá ở trang Pool của gateway)" % (codes or "?", cur or "?", acc)
+            return "gói %s chưa có giá / chữ giá theo loại tiền %s của ví tài khoản Apple %s (khai giá ở form gói của game trên web nạp)" % (codes or "?", cur or "?", acc)
         return "ví tài khoản Apple %s còn %s, không đủ cho đơn cần %s%s" % (
             acc, notify.money(short.get("available"), cur), notify.money(short.get("need"), cur), (" (gói %s)" % codes) if codes else "")
 
@@ -454,7 +454,7 @@ class Runner:
 
     # ====================== điều khiển ======================
     def start_machine(self, name, group, script=None, start_at=0):
-        """Cho máy `name` chạy KỊCH BẢN `script` của nhóm — cách chạy nằm trong kịch bản: 1 lần / lặp N vòng / NHẬN ĐƠN từ gateway (`orders`).
+        """Cho máy `name` chạy KỊCH BẢN `script` của nhóm — cách chạy nằm trong kịch bản: 1 lần / lặp N vòng / NHẬN ĐƠN từ web nạp (`orders`).
         Nhóm không tự chạy được: không nêu kịch bản → False. Máy đang chạy việc gì (kể cả của nhóm / kịch bản khác) → False: một máy chỉ
         chạy MỘT kịch bản một lúc.
         start_at: (chỉ kịch bản 1 lần / lặp) vòng ĐẦU bắt đầu từ bước thứ start_at (0 = đầu) — «chạy tiếp từ bước N» sau khi máy dừng vì
@@ -723,8 +723,8 @@ class Runner:
 
     # ====================== chế độ api (nhận đơn từ gateway) ======================
     def _adopt_gateway_steps(self, w, api, pool, say):
-        """MỘT LẦN cho mỗi kịch bản nhận đơn: chép các bước đời cũ còn lưu ở pool trên gateway vào những giai đoạn kịch bản đang TRỐNG
-        (trước đây giai đoạn trống thì máy chạy bước của gateway; giờ bước chỉ soạn ở tool). Ghi vào kịch bản đã lưu lẫn cấu hình của lần
+        """MỘT LẦN cho mỗi kịch bản nhận đơn: chép các bước đời cũ còn lưu ở pool trên web nạp vào những giai đoạn kịch bản đang TRỐNG
+        (trước đây giai đoạn trống thì máy chạy bước của web nạp; giờ bước chỉ soạn ở tool). Ghi vào kịch bản đã lưu lẫn cấu hình của lần
         chạy này, rồi đánh dấu đã chép — không bao giờ chép lại. Trả None, hoặc LỜI BÁO khi không chép được (bước đời cũ sai dạng ở giai
         đoạn kịch bản đang trống) — khi đó máy không được chạy thiếu giai đoạn."""
         legacy, bad = jobflow.legacy_gateway_steps(pool)
@@ -749,7 +749,7 @@ class Runner:
                 copied[ph] = len(steps)
         api["gw_steps_copied"] = True
         if copied:
-            say("Đã chép %d bước cũ từ gateway vào kịch bản (%s) — từ giờ sửa bước ngay trong kịch bản này"
+            say("Đã chép %d bước cũ từ web nạp vào kịch bản (%s) — từ giờ sửa bước ngay trong kịch bản này"
                 % (sum(copied.values()), ", ".join("%s: %d" % (jobflow.PHASE_LABEL[p], n) for p, n in copied.items())))
         return None
 
@@ -775,7 +775,7 @@ class Runner:
             self._alert(name, "review" if hold else ("link" if notify.link_trouble(text) else "failed"), text, w)
 
         if not pool_code:
-            return halt("kịch bản nhận đơn chưa chọn pool của gateway")
+            return halt("kịch bản nhận đơn chưa chọn pool của web nạp")
         try:
             gw = self._gateway()
         except Exception as e:
@@ -834,7 +834,7 @@ class Runner:
                     pool_at = time.time()
                 except GatewayError as e:
                     if e.status == 404:
-                        return halt("gateway không có pool «%s»" % pool_code)
+                        return halt("web nạp không có pool «%s»" % pool_code)
                     if e.status == 401:
                         return halt(e.vi())
                     status(e.vi())
@@ -847,7 +847,7 @@ class Runner:
                 steps = jobflow.order_steps(api["steps"])
                 missing = jobflow.validate(pool, steps)
                 if missing:
-                    return halt("chưa đủ cấu hình để máy tự chạy đơn của pool «%s»: %s — luật thì thêm ở trang quản trị gateway (Pool), "
+                    return halt("chưa đủ cấu hình để máy tự chạy đơn của pool «%s»: %s — luật thì thêm ở tab «Tool nạp tự động» của game trên web nạp, "
                                 "bước thì thêm trong kịch bản nhận đơn ở tool" % (pool_code, "; ".join(missing)))
 
             # --- máy có sẵn sàng không? (không nhận đơn khi máy đang hỏng) ---
@@ -972,7 +972,7 @@ class Runner:
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             if r.get("paused"):
-                status("Pool đang tạm dừng trên gateway")
+                status("Pool đang tạm dừng trên web nạp")
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             job = r.get("job")
@@ -987,7 +987,7 @@ class Runner:
                     if w.get("wallet_short") != sig:
                         w["wallet_short"] = sig
                         say("Không nhận đơn: " + why, "warn")
-                        self._alert(name, "wallet", why + " — đơn để máy khác nhận; nạp thêm tiền vào ví của máy (trang «Ví & Apple» của app tool) hoặc khai giá gói ở gateway", w)
+                        self._alert(name, "wallet", why + " — đơn để máy khác nhận; nạp thêm tiền vào ví của máy (trang «Ví & Apple» của app tool) hoặc khai giá gói ở web nạp", w)
                 else:
                     w["wallet_short"] = None
                     status("Chờ đơn")
@@ -1128,7 +1128,7 @@ class Runner:
                     j.set(name, job=jid, ref=ref, phase="claimed", outcome=None, delivered=False)
             else:
                 out = Outcome("review", "Tool không còn dữ liệu về đơn đang giữ — cần đối soát")
-                say("Đơn %s: gateway nói máy đang giữ nhưng tool không có ghi chép → chuyển đối soát" % ref, "bad")
+                say("Đơn %s: web nạp nói máy đang giữ nhưng tool không có ghi chép → chuyển đối soát" % ref, "bad")
                 if j:
                     j.set(name, job=jid, ref=ref, phase="finished", outcome=out.to_dict(), delivered=False)
                     j.record(device=name, job=jid, ref=ref, **out.to_dict())
@@ -1159,7 +1159,7 @@ class Runner:
         return out
 
     def _deliver(self, gw, name, jid, ref, out, say):
-        """Gửi kết quả về gateway (idempotent). Trả True khi không cần gửi lại nữa."""
+        """Gửi kết quả về web nạp (idempotent). Trả True khi không cần gửi lại nữa."""
         def done():
             if self.journal:
                 self.journal.set(name, delivered=True)
@@ -1173,7 +1173,7 @@ class Runner:
                            tries=self.RESULT_TRIES, base=self.RESULT_BASE)
         except GatewayError as e:
             if e.status in (404, 409):      # gateway đã chốt trạng thái khác → không gửi lại
-                say("Đơn %s: tool báo %s nhưng gateway đã chốt «%s»" % (ref, out.result, e.body.get("status") or e.error), "bad")
+                say("Đơn %s: tool báo %s nhưng web nạp đã chốt «%s»" % (ref, out.result, e.body.get("status") or e.error), "bad")
                 return done()
             say("Đơn %s: CHƯA gửi được kết quả (%s) — sẽ tự gửi lại" % (ref, e.vi()), "bad")
             return False

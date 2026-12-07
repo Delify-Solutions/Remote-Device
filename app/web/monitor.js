@@ -20,7 +20,7 @@ function monClock(t, withDay) {               // giờ địa phương HH:MM:SS 
 }
 // Kết quả của một đơn → [chữ, kiểu nhãn]
 function monResult(r) {
-  return ({ done: ["Hoàn tất", "ok"], failed: ["Thất bại", "bad"], review: ["Chờ đối soát", "warn"], error: ["Bộ chạy lỗi giữa chừng", "bad"] })[r] || ["Gateway đã đóng đơn", "mut"];
+  return ({ done: ["Hoàn tất", "ok"], failed: ["Thất bại", "bad"], review: ["Chờ đối soát", "warn"], error: ["Bộ chạy lỗi giữa chừng", "bad"] })[r] || ["Web nạp đã đóng đơn", "mut"];
 }
 function monItems(items) {                    // «1050 Coins ×2, Gói khởi đầu ×1»
   return (Array.isArray(items) ? items : []).map(it => `${(it && (it.name || it.code)) || "?"} ×${(it && it.qty) || 1}`).join(", ");
@@ -176,7 +176,7 @@ function startMonitor() {
 function stopMonitor() { if (MON.timer) { clearInterval(MON.timer); MON.timer = null; } }
 // «Nạp lại» ở thanh trên / tự đọc lại khi đang ở «Theo dõi»: QUÉT BOARD — trang này vẫn làm vậy từ trước (quét xong tự nạp lại danh sách máy).
 // Phải quét định kỳ vì trạng thái board / Bluetooth của máy đang NGHỈ chỉ được đọc lại ở lượt quét: không quét thì board mới cắm, Bluetooth
-// vừa nối lại không tự hiện ra, và lời báo cho gateway cứ dựa mãi vào lượt quét lúc mở app. Lượt quét bỏ qua máy đang chạy; đang quét dở thì
+// vừa nối lại không tự hiện ra, và lời báo cho web nạp cứ dựa mãi vào lượt quét lúc mở app. Lượt quét bỏ qua máy đang chạy; đang quét dở thì
 // không quét chồng (cờ kẹt thì setScanning tự gỡ). Người dùng BẤM «Nạp lại» thì nạp lại thêm lịch sử đang xem; việc đang chạy thì trang tự hỏi 2 giây một lần.
 function refreshMonitor(manual) {
   if (!SCANNING) espScan();

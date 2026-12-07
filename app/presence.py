@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-presence.py — tool TỰ BÁO cho Topup Gateway: máy nào đang RẢNH ở kịch bản nào + danh mục kịch bản.
+presence.py — tool TỰ BÁO cho web nạp: máy nào đang RẢNH ở kịch bản nào + danh mục kịch bản.
 
-Gateway nằm ngoài Internet còn tool nằm trong mạng nội bộ → gateway không gọi được vào tool. Vì vậy tool tự gọi
-`POST /api/tool/sync` mỗi ~20 giây và ngay khi có thay đổi (máy bắt đầu / xong việc, bị dừng, sửa kịch bản…):
+Web nạp nằm ngoài Internet còn tool nằm trong mạng nội bộ → web nạp không gọi được vào tool. Vì vậy tool tự gọi
+`POST /api/tool/farm/sync` mỗi ~20 giây và ngay khi có thay đổi (máy bắt đầu / xong việc, bị dừng, sửa kịch bản…):
 
   devices : ảnh chụp TOÀN BỘ máy lúc này — trạng thái từng máy + máy đó chạy được những kịch bản nào
   scripts : danh mục kịch bản (soạn ở «Nhóm & Kịch bản») — CHỈ gửi khi đổi: tool luôn gửi mã băm `scripts_rev`,
-            gateway trả `need_scripts` nếu bản nó đang giữ khác.
+            web nạp trả `need_scripts` nếu bản nó đang giữ khác.
 
-Những gì KHÔNG rời khỏi máy này: nội dung gõ, toạ độ, tên app trong các bước (gateway chỉ nhận DÀN Ý: loại bước + ghi chú
+Những gì KHÔNG rời khỏi máy này: nội dung gõ, toạ độ, tên app trong các bước (web nạp chỉ nhận DÀN Ý: loại bước + ghi chú
 + tên các {{biến}} kịch bản cần dữ liệu), UDID của iPhone, cổng serial, lý do «dừng chờ kiểm tra» (có thể chứa mã đơn).
 
 Luồng này chỉ BÁO TIN. Nó không nhận đơn, không đụng tới đơn đang chạy (việc đó của runner: claim / heartbeat / result).
@@ -34,7 +34,7 @@ IDLE, RUNNING, ORDERS, PAUSED, HOLD, MANUAL, OFFLINE = "idle", "running", "order
 
 
 def script_uid(group_id, script_id):
-    """«mã nhóm:mã kịch bản» — định danh một kịch bản trên gateway; None nếu mã có ký tự gateway không nhận."""
+    """«mã nhóm:mã kịch bản» — định danh một kịch bản trên web nạp; None nếu mã có ký tự web nạp không nhận."""
     gid, sid = str(group_id or ""), str(script_id or "")
     return "%s:%s" % (gid, sid) if ID_OK.fullmatch(gid) and ID_OK.fullmatch(sid) else None
 
@@ -183,7 +183,7 @@ def build(devices, groups, tool=None) -> tuple:
 
 def signature(body) -> str:
     """Dấu để biết «có gì ĐÁNG báo ngay không». Số vòng đang chạy (`iter`) cố ý không tính: kịch bản lặp đổi số vòng liên tục, tính vào
-    thì mỗi vài giây lại báo một lần; số vòng mới vẫn tới gateway theo nhịp đều."""
+    thì mỗi vài giây lại báo một lần; số vòng mới vẫn tới web nạp theo nhịp đều."""
     devs = []
     for d in body.get("devices") or []:
         if isinstance(d.get("running"), dict) and "iter" in d["running"]:
@@ -223,7 +223,7 @@ class Reporter:
 
     # ---------- điều khiển ----------
     def disable(self, reason: str):
-        """Tiến trình này KHÔNG báo cho gateway (vd một tiến trình khác của app đang báo) — ghi lý do để giao diện nói rõ."""
+        """Tiến trình này KHÔNG báo cho web nạp (vd một tiến trình khác của app đang báo) — ghi lý do để giao diện nói rõ."""
         self._off = str(reason or "không báo")
         self._set(configured=True, ok=False, error=self._off)
 
@@ -240,7 +240,7 @@ class Reporter:
         self._wake.set()
 
     def kick(self):
-        """Báo ngay ở nhịp kế tiếp (bỏ qua thời gian đang lùi sau lỗi) — dùng khi người vận hành vừa đổi cấu hình gateway / bấm «Báo ngay»."""
+        """Báo ngay ở nhịp kế tiếp (bỏ qua thời gian đang lùi sau lỗi) — dùng khi người vận hành vừa đổi cấu hình web nạp / bấm «Báo ngay»."""
         with self._lock:
             self._not_before = 0.0
             self._last_sig = None
@@ -253,7 +253,7 @@ class Reporter:
 
     # ---------- một nhịp ----------
     def once(self) -> float:
-        """Soát và (nếu cần) gửi một lời báo. Trả số giây nên chờ tới nhịp kế tiếp. Không ném lỗi của gateway ra ngoài."""
+        """Soát và (nếu cần) gửi một lời báo. Trả số giây nên chờ tới nhịp kế tiếp. Không ném lỗi của web nạp ra ngoài."""
         now = self._clock()
         if self._off:
             return self.IDLE_WAIT
@@ -297,7 +297,7 @@ class Reporter:
             return self.MIN_GAP - (now - self._last_try)
         if len(_blob(dict(body, scripts=rows))) > MAX_BODY_BYTES:
             # gateway sẽ từ chối (413) — gửi cũng vô ích, và gửi lại mỗi 30 giây chỉ làm phiền
-            self._set(configured=True, ok=False, error="Lời báo quá lớn (quá nhiều máy / kịch bản cho một khoá Tool) — gateway không nhận")
+            self._set(configured=True, ok=False, error="Lời báo quá lớn (quá nhiều máy / kịch bản cho một khoá Tool) — web nạp không nhận")
             self._last_sig = None
             self._not_before = now + self.AUTH_WAIT
             return self.TICK
@@ -309,7 +309,7 @@ class Reporter:
                 r = gw.sync(dict(body, scripts=rows))
         except GatewayError as e:
             if e.status == 404:
-                msg = "Gateway này chưa có API /api/tool/sync (bản cũ) — cập nhật Web-topup-gateway"
+                msg = "Web nạp bản cũ chưa có API /api/tool/farm/sync — cập nhật web nạp (bản có tool iPhone Farm) rồi chạy php bin/migrate.php"
             else:
                 msg = e.vi()
             self._set(configured=True, ok=False, error=msg)
@@ -320,7 +320,7 @@ class Reporter:
             return self.TICK
         self._acked_rev = r.get("scripts_rev")
         if self._acked_rev != rev:                      # gateway vẫn chưa nhận danh mục → lần sau gửi lại, chưa coi là báo xong
-            self._set(configured=True, ok=False, error="Gateway chưa nhận danh mục kịch bản")
+            self._set(configured=True, ok=False, error="Web nạp chưa nhận danh mục kịch bản")
             self._last_sig = None
             if self._kicks == kicks:
                 self._not_before = now + self.ERROR_WAIT
@@ -329,7 +329,7 @@ class Reporter:
         wallet_warn = ""
         if self._wallets is not None and body.get("wallets") and "wallet_events" not in r:
             # gateway bản cũ (hoặc chưa cập nhật CSDL) không biết ví do tool quản lý: không trừ tiền của đơn, không kiểm tiền khi giao đơn
-            wallet_warn = ("Gateway chưa hỗ trợ ví do tool quản lý (bản cũ / chưa chạy php bin/setup.php) — máy nhận đơn KHÔNG được kiểm tiền, "
+            wallet_warn = ("Web nạp chưa hỗ trợ ví do tool quản lý (chưa cập nhật / chưa chạy php bin/migrate.php) — máy nhận đơn KHÔNG được kiểm tiền, "
                            "sổ ví không tự trừ tiền của đơn")
         wallet_error = read_error
         if self._wallets is not None:
@@ -358,7 +358,7 @@ class Reporter:
             try:
                 wait = self.once()
             except Exception as e:                      # lỗi bất ngờ khi gom dữ kiện không được làm luồng chết im lặng
-                self._set(ok=False, error="lỗi khi báo gateway: %s" % e)
+                self._set(ok=False, error="lỗi khi báo web nạp: %s" % e)
                 wait = self.ERROR_WAIT
             self._wake.wait(max(0.2, wait))
             self._wake.clear()

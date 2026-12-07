@@ -1,7 +1,7 @@
 /* =========================================================
-   VÍ & TÀI KHOẢN APPLE của từng máy — TOOL quản lý (nguồn gốc); gateway chỉ giữ bản sao để admin xem.
+   VÍ & TÀI KHOẢN APPLE của từng máy — TOOL quản lý (nguồn gốc); web nạp chỉ giữ bản sao để admin xem.
    Mỗi máy: MỘT tài khoản Apple đăng nhập trên máy, MỘT loại tiền (vùng App Store), số dư + sổ nạp / trừ.
-   Tiền của từng đơn (mua / tạm giữ / admin chốt / hoàn) gateway tính rồi gửi về khi đồng bộ — tool tự áp vào sổ.
+   Tiền của từng đơn (mua / tạm giữ / admin chốt / hoàn) web nạp tính rồi gửi về khi đồng bộ — tool tự áp vào sổ.
    Mật khẩu Apple ID chỉ để gõ vào bảng mua của App Store: lưu MÃ HOÁ ở máy tính này, không bao giờ hiện lại / gửi đi.
    ========================================================= */
 let WAL = { data: null, open: "" };
@@ -16,11 +16,11 @@ async function loadWallets() {
 }
 
 function walletSyncNote(sync) {
-  if (!sync || sync.configured === false) return `<span class="text-muted">Chưa cấu hình gateway — ví chỉ lưu ở tool, máy nhận đơn sẽ không kiểm tiền.</span>`;
+  if (!sync || sync.configured === false) return `<span class="text-muted">Chưa cấu hình web nạp — ví chỉ lưu ở tool, máy nhận đơn sẽ không kiểm tiền.</span>`;
   if (sync.wallet_error) return `<span class="text-danger">${esc(sync.wallet_error)}.</span>`;
   if (sync.ok && sync.wallet_warn) return `<span class="text-danger">${esc(sync.wallet_warn)}.</span>`;
-  if (sync.ok) return `<span class="text-success">Gateway đã nhận bản sao ví (đồng bộ tự động mỗi ~20 giây, đổi gì là gửi ngay).</span>`;
-  return `<span class="text-warning">Chưa đồng bộ được với gateway${sync.error ? ": " + esc(sync.error) : ""}.</span>`;
+  if (sync.ok) return `<span class="text-success">Web nạp đã nhận bản sao ví (đồng bộ tự động mỗi ~20 giây, đổi gì là gửi ngay).</span>`;
+  return `<span class="text-warning">Chưa đồng bộ được với web nạp${sync.error ? ": " + esc(sync.error) : ""}.</span>`;
 }
 
 function renderWallets() {
@@ -29,7 +29,7 @@ function renderWallets() {
   const pools = Object.values(d.pools || {});
   const curNote = pools.length
     ? pools.map(p => `<b>${esc(p.name)}</b>: ${p.currencies.length ? p.currencies.map(c => `<code>${esc((d.labels || {})[c] || c)}</code>${p.sample && p.sample[c] ? ` <span class="text-muted">(${esc(p.sample[c])})</span>` : ""}`).join(", ") : `<span class="text-warning">chưa khai loại tiền + giá gói</span>`}`).join(" · ")
-    : `<span class="text-muted">Chưa đọc được pool nào trên gateway (kịch bản nhận đơn chưa chọn pool, hoặc gateway chưa cấu hình).</span>`;
+    : `<span class="text-muted">Chưa đọc được pool nào trên web nạp (kịch bản nhận đơn chưa chọn pool, hoặc web nạp chưa cấu hình).</span>`;
   if (!devs.length) { box.innerHTML = `<div class="api-note">Chưa có máy nào — thêm máy ở mục «Máy & board».</div>`; return; }
   const rows = devs.map(dev => {
     const w = ws[dev.name];
@@ -128,7 +128,7 @@ async function walletLedger(name, keep) {
           <td class="text-end text-nowrap">${e.d_balance ? (e.d_balance > 0 ? "+" : "") + esc(e.d_balance_text) : "—"}</td>
           <td class="text-end text-nowrap">${e.d_held ? (e.d_held > 0 ? "+" : "") + esc(e.d_held_text) : "—"}</td>
           <td class="small mono">${esc(e.job || "—")}${e.package ? ` · ${esc(e.package)}${e.qty ? " ×" + Number(e.qty) : ""}` : ""}</td>
-          <td class="small">${esc(e.note || "—")}</td><td class="small">${e.actor === "gateway" ? "gateway (tiền của đơn)" : "tool"}</td></tr>`).join("")
+          <td class="small">${esc(e.note || "—")}</td><td class="small">${e.actor === "gateway" ? "web nạp (tiền của đơn)" : "tool"}</td></tr>`).join("")
       + `</tbody></table></div>` : `<div class="api-note">Chưa có dòng nào.</div>`);
 }
 

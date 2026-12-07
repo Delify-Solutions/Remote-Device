@@ -1,8 +1,8 @@
-// orders.js — phần RIÊNG của KỊCH BẢN NHẬN ĐƠN (cách chạy «orders»: máy chờ đơn của gateway rồi chạy các bước theo từng giai đoạn của đơn):
+// orders.js — phần RIÊNG của KỊCH BẢN NHẬN ĐƠN (cách chạy «orders»: máy chờ đơn của web nạp rồi chạy các bước theo từng giai đoạn của đơn):
 // các giai đoạn + dữ liệu của đơn dùng được trong bước, thử một giai đoạn, trạm chọn pool + dòng «còn thiếu gì», chép một lần bước đời cũ
-// từ gateway (adoptGwSteps / applyAdopted), đổi cách chạy của kịch bản, và kết nối Topup Gateway (cấu hình, danh sách pool, dòng «tự báo»).
+// từ web nạp (adoptGwSteps / applyAdopted), đổi cách chạy của kịch bản, và kết nối web nạp (cấu hình, danh sách pool, dòng «tự báo»).
 
-/* ---- KỊCH BẢN NHẬN ĐƠN: cách chạy «orders» — máy chờ gateway → có đơn thì tool giữ chỗ cho máy → chạy các bước theo giai đoạn của đơn ---- */
+/* ---- KỊCH BẢN NHẬN ĐƠN: cách chạy «orders» — máy chờ web nạp → có đơn thì tool giữ chỗ cho máy → chạy các bước theo giai đoạn của đơn ---- */
 const ORDER_LABEL = { login: "Đăng nhập", otp: "Nhập OTP", nav: "Vào danh sách gói", purchase: "Mua một gói", after: "Sau mỗi lần mua", finish: "Kết thúc đơn" };
 // giai đoạn BẮT BUỘC: không có bước thì máy không nhận đơn
 const REQUIRED_PHASES = ["login", "purchase", "finish"];
@@ -15,7 +15,7 @@ function ordersCfg() {               // cấu hình nhận đơn của kịch b�
   return sc ? sc.orders : null;
 }
 // Dữ liệu của ĐƠN dùng được trong các bước của một danh sách (giai đoạn): {items: [{name, label, secret}], note}; không phải kịch bản
-// nhận đơn → null. Tên các trường đăng nhập do POOL trên gateway quy định (mỗi game một khác) nên phải đọc được pool mới liệt kê — KHÔNG
+// nhận đơn → null. Tên các trường đăng nhập do POOL trên web nạp quy định (mỗi game một khác) nên phải đọc được pool mới liệt kê — KHÔNG
 // đoán tên: bước dùng một trường mà đơn không có thì máy dừng đơn đó. `only` = chỉ lấy các tên bắt đầu bằng tiền tố này.
 function orderVars(list, only) {
   const cfg = ordersCfg();
@@ -31,7 +31,7 @@ function orderVars(list, only) {
                { name: "package.name", label: "Tên gói", secret: false });
   }
   if (only) { const some = items.filter(v => v.name.startsWith(only)); return some.length ? { items: some, note: "" } : null; }
-  const note = known ? "" : cfg.pool ? "Chưa đọc được pool trên gateway nên chưa biết đơn có những trường đăng nhập nào."
+  const note = known ? "" : cfg.pool ? "Chưa đọc được pool (game nối iPhone Farm) trên web nạp nên chưa biết đơn có những trường đăng nhập nào."
                                      : "Chọn pool ở trạm «Chờ đơn» để thấy các trường đăng nhập của đơn.";
   return { items, note };
 }
@@ -69,20 +69,20 @@ async function testPhase(l, btn) {
   renderSteps();
 }
 
-// Trạm «Chờ đơn từ gateway»: chọn pool mà kịch bản nhận đơn này phục vụ
+// Trạm «Chờ đơn từ web nạp»: chọn pool mà kịch bản nhận đơn này phục vụ
 function renderOrdersPool() {
   const sel = $("#flow-pool"), sc = scriptOrders();
   if (!sel || !sc) return;
   const cur = sc.orders.pool || "";
   const opts = [`<option value="">— chọn pool —</option>`]
     .concat(GW.pools.map(p => `<option value="${esc(p.code)}">${esc(p.name || p.code)}${p.active === false ? " (tạm dừng)" : ""}</option>`));
-  if (cur && !GW.pools.some(p => p.code === cur)) opts.push(`<option value="${esc(cur)}">${esc(cur)} (không thấy trên gateway)</option>`);
+  if (cur && !GW.pools.some(p => p.code === cur)) opts.push(`<option value="${esc(cur)}">${esc(cur)} (không thấy trên web nạp)</option>`);
   sel.innerHTML = opts.join("");
   sel.value = cur;
   sel.onchange = (e) => { sc.orders.pool = e.target.value; GW_POOL = null; updateDirty(); loadGwPool(); };
   const note = $("#flow-pool-note");
-  note.innerHTML = (!GW.url || !GW.has_key) ? `<a href="#" id="flow-gw-link">Nối gateway trước</a>`
-    : GW.ok === false ? `<span class="text-danger">gateway lỗi: ${esc(GW.error)}</span>` : "";
+  note.innerHTML = (!GW.url || !GW.has_key) ? `<a href="#" id="flow-gw-link">Nối web nạp trước</a>`
+    : GW.ok === false ? `<span class="text-danger">web nạp lỗi: ${esc(GW.error)}</span>` : "";
   const a = $("#flow-gw-link");
   if (a) a.onclick = (ev) => { ev.preventDefault(); gatewaySettings(); };
 }
@@ -90,10 +90,10 @@ function renderOrdersPool() {
 // Giai đoạn bắt buộc phải có bước NGAY TRONG kịch bản (không còn nguồn bước nào khác).
 function ordersMissing(sc) {
   const miss = [];
-  if (!GW.url || !GW.has_key) miss.push("chưa nối gateway");
-  else if (!sc.orders.pool) miss.push("chưa chọn pool ở trạm «Chờ đơn từ gateway»");
+  if (!GW.url || !GW.has_key) miss.push("chưa nối web nạp");
+  else if (!sc.orders.pool) miss.push("chưa chọn pool ở trạm «Chờ đơn từ web nạp»");
   else if (GW_POOL && GW_POOL.code === sc.orders.pool) {
-    (GW_POOL.missing_rules || []).forEach(r => miss.push(`pool chưa có luật <b>«${esc(r)}»</b> (thêm ở trang quản trị gateway → Pool → mục 3)`));
+    (GW_POOL.missing_rules || []).forEach(r => miss.push(`pool chưa có luật <b>«${esc(r)}»</b> (thêm ở trang quản trị web nạp → sửa game → tab «Tool nạp tự động»)`));
   }
   REQUIRED_PHASES.forEach(k => { if (!sc.orders.steps[k].length) miss.push(`chưa có bước cho giai đoạn <b>«${esc(ORDER_LABEL[k])}»</b>`); });
   return miss;
@@ -118,12 +118,12 @@ function renderOrdersOpts(sc) {
   $("#orders-kb").checked = sc.orders.check_keyboard;
 }
 
-/* ---- bước đời cũ còn lưu ở pool trên gateway: backend chép MỘT LẦN vào các giai đoạn còn trống của kịch bản rồi đánh dấu `gw_steps_copied` ---- */
+/* ---- bước đời cũ còn lưu ở pool trên web nạp: backend chép MỘT LẦN vào các giai đoạn còn trống của kịch bản rồi đánh dấu `gw_steps_copied` ---- */
 // Lời báo sau một lần chép: copied = {giai đoạn: số bước}; không chép bước nào → "".
 function adoptedText(copied) {
   const parts = API_PHASES.map(([k]) => [k, Number((copied || {})[k]) || 0]).filter(([, n]) => n > 0);
   if (!parts.length) return "";
-  return `Đã chép ${parts.reduce((s, [, n]) => s + n, 0)} bước cũ từ gateway vào kịch bản (${parts.map(([k, n]) => `${ORDER_LABEL[k]}: ${n}`).join(", ")}) — từ giờ sửa bước ở đây`;
+  return `Đã chép ${parts.reduce((s, [, n]) => s + n, 0)} bước cũ từ web nạp vào kịch bản (${parts.map(([k, n]) => `${ORDER_LABEL[k]}: ${n}`).join(", ")}) — từ giờ sửa bước ở đây`;
 }
 // Backend vừa chép (orders_adopt, hoặc ngay trước khi chạy kịch bản): r = {copied, group: bản mới của nhóm}. Thay nhóm trong GROUPS rồi nạp lại
 // nhóm đang mở từ bản đó (vẫn ở trang con đang xem). Đang sửa dở (có thay đổi chưa lưu / hộp thoại sửa bước đang mở) thì giữ bản đang sửa:
@@ -139,8 +139,8 @@ function applyAdopted(r) {
   const msg = adoptedText(r.copied);
   if (msg) toast(msg, "ok");
 }
-// Hỏi backend chép cho kịch bản nhận đơn đang mở — chỉ khi nó chưa được đánh dấu, đã chọn pool, gateway đang nối và nhóm không có thay đổi
-// chưa lưu (đang sửa dở thì thôi: lưu xong sẽ hỏi lại). Backend không chép được (vd gateway không trả lời) → im lặng, lần sau hỏi lại.
+// Hỏi backend chép cho kịch bản nhận đơn đang mở — chỉ khi nó chưa được đánh dấu, đã chọn pool, web nạp đang nối và nhóm không có thay đổi
+// chưa lưu (đang sửa dở thì thôi: lưu xong sẽ hỏi lại). Backend không chép được (vd web nạp không trả lời) → im lặng, lần sau hỏi lại.
 const ADOPTING = new Set();          // "<nhóm>/<kịch bản>" đang chờ backend trả lời (không hỏi chồng)
 async function adoptGwSteps() {
   const sc = scriptOrders();
@@ -152,7 +152,7 @@ async function adoptGwSteps() {
     let r = null;
     try { r = await API().orders_adopt(gid, sc.id); } catch (e) {}
     if (r && r.ok) applyAdopted(r);                      // (nạp lại nhóm trong lúc còn giữ khoá ở trên → không tự hỏi lại lần nữa)
-    else if (r && r.blocked) toast(r.error, "warn");     // bước đời cũ ở gateway sai dạng → nói rõ cho người vận hành (máy sẽ không chạy cho tới khi xử lý)
+    else if (r && r.blocked) toast(r.error, "warn");     // bước đời cũ ở web nạp sai dạng → nói rõ cho người vận hành (máy sẽ không chạy cho tới khi xử lý)
   } finally { ADOPTING.delete(key); }
 }
 // Đổi cách chạy của kịch bản. Sang «nhận đơn»: các bước đang có thành giai đoạn «Đăng nhập» (mở game là việc đầu tiên của một đơn).
@@ -198,37 +198,37 @@ function setGwState() {
   renderGatewayCfg();
 }
 
-// Thẻ «Cài đặt → Gateway»: tình trạng kết nối + nút sửa. Sửa dùng CHÍNH hộp của nút «Gateway» ở trang Nhóm & Kịch bản (gatewaySettings) —
-// một chỗ lưu, hai chỗ mở (chủ dự án tìm cấu hình gateway ở «Cài đặt» mà không thấy).
+// Thẻ «Cài đặt → Web nạp»: tình trạng kết nối + nút sửa. Sửa dùng CHÍNH hộp của nút «Web nạp» ở trang Nhóm & Kịch bản (gatewaySettings) —
+// một chỗ lưu, hai chỗ mở (chủ dự án tìm cấu hình web nạp ở «Cài đặt» mà không thấy).
 function renderGatewayCfg() {
   const box = $("#gwcfg-body");
   if (!box) return;
   const set = !!(GW.url && GW.has_key);
   const pools = Array.isArray(GW.pools) ? GW.pools : [];
-  const [cls, text] = !set ? ["", "Chưa nối gateway — kịch bản nhận đơn chưa lấy được đơn."]
-    : GW.ok === true ? ["ok", `Đã nối — gateway có ${pools.length} pool.`]
+  const [cls, text] = !set ? ["", "Chưa nối web nạp — kịch bản nhận đơn chưa lấy được đơn."]
+    : GW.ok === true ? ["ok", `Đã nối — web nạp có ${pools.length} pool.`]
     : GW.ok === false ? ["bad", "Không nối được: " + (GW.error || "không rõ lỗi")]
     : ["", "Đang kiểm tra kết nối…"];
   box.innerHTML = `
     <div class="d-flex align-items-center gap-2 mb-3"><span class="gw-dot ${cls}"></span><b>${esc(text)}</b></div>
-    <div class="ov-kv"><span>Địa chỉ gateway</span><span class="mono">${esc(GW.url || "—")}</span></div>
+    <div class="ov-kv"><span>Địa chỉ web nạp</span><span class="mono">${esc(GW.url || "—")}</span></div>
     <div class="ov-kv"><span>Khoá Tool</span><span class="mono">${GW.has_key ? esc(GW.key_hint || "đã lưu") : "—"}</span></div>
     ${GW.ok === true && pools.length ? `<div class="ov-kv"><span>Pool</span><span>${pools.map(p => esc(p.name || p.code || "?")
       + (p.active === false ? " (tạm dừng)" : "")).join(", ")}</span></div>` : ""}
-    <div class="mt-3"><button class="btn btn-primary btn-sm" id="btn-gwcfg-edit">${set ? "Sửa kết nối" : "Nối gateway"}</button></div>
-    <div class="text-muted small mt-2">Khoá tạo ở trang quản trị gateway → Khoá API → loại «Tool».</div>`;
+    <div class="mt-3"><button class="btn btn-primary btn-sm" id="btn-gwcfg-edit">${set ? "Sửa kết nối" : "Nối web nạp"}</button></div>
+    <div class="text-muted small mt-2">Khoá tạo ở trang quản trị web nạp → «Tool nạp tự động» → iPhone Farm → «Tạo khoá».</div>`;
   $("#btn-gwcfg-edit").onclick = gatewaySettings;
 }
 
-// Dòng «tự báo gateway»: tool tự gửi lên gateway máy nào rảnh ở kịch bản nào + danh mục kịch bản (gateway không gọi được vào tool).
+// Dòng «tự báo web nạp»: tool tự gửi lên web nạp máy nào rảnh ở kịch bản nào + danh mục kịch bản (web nạp không gọi được vào tool).
 let GW_SYNC_SIG = "";
 function gwSyncHtml(st) {
-  if (!st || st.configured === false) return "";                                   // chưa cấu hình gateway → nút Gateway đã nói rồi
+  if (!st || st.configured === false) return "";                                   // chưa cấu hình web nạp → nút Web nạp đã nói rồi
   const link = ` <a href="#" id="gw-sync-now" title="Gửi ngay thay vì chờ nhịp kế (~20 giây)">báo ngay</a>`;
-  if (st.ok === false) return `<span class="text-danger">Chưa báo được cho gateway:</span> ${esc(st.error || "?")} ·${link}`;
-  if (st.ok !== true) return `Đang báo cho gateway…`;
+  if (st.ok === false) return `<span class="text-danger">Chưa báo được cho web nạp:</span> ${esc(st.error || "?")} ·${link}`;
+  if (st.ok !== true) return `Đang báo cho web nạp…`;
   const at = st.at ? new Date(st.at * 1000).toLocaleTimeString("vi-VN", { hour12: false }) : "";
-  return `<span class="text-success">●</span> Đã báo gateway lúc <b>${esc(at)}</b>: ${st.devices} máy (<b>${st.idle} rảnh</b>) · ${st.scripts} kịch bản ·${link}`;
+  return `<span class="text-success">●</span> Đã báo web nạp lúc <b>${esc(at)}</b>: ${st.devices} máy (<b>${st.idle} rảnh</b>) · ${st.scripts} kịch bản ·${link}`;
 }
 async function refreshGwSync(now = false) {
   const el = $("#gw-sync");
@@ -242,10 +242,10 @@ async function refreshGwSync(now = false) {
   el.hidden = !html;
   el.innerHTML = html;
   const a = $("#gw-sync-now");
-  if (a) a.onclick = (ev) => { ev.preventDefault(); toast("Đang báo cho gateway…"); refreshGwSync(true); setTimeout(() => refreshGwSync(), 2500); };
+  if (a) a.onclick = (ev) => { ev.preventDefault(); toast("Đang báo cho web nạp…"); refreshGwSync(true); setTimeout(() => refreshGwSync(), 2500); };
 }
 
-let GW_SEQ = 0;                                       // lượt kiểm gateway mới nhất — lượt cũ về muộn không đè kết quả mới
+let GW_SEQ = 0;                                       // lượt kiểm web nạp mới nhất — lượt cũ về muộn không đè kết quả mới
 async function loadGateway() {
   const seq = ++GW_SEQ;
   let cfg = null;
@@ -262,7 +262,7 @@ async function loadGateway() {
   if (ordersCfg()) loadGwPool(); else renderOrdersUi();
 }
 
-// Nạp cấu hình pool của kịch bản nhận đơn đang mở (gọi khi mở kịch bản, đổi pool, vừa nối gateway, vừa lưu xong) rồi vẽ lại lộ trình.
+// Nạp cấu hình pool của kịch bản nhận đơn đang mở (gọi khi mở kịch bản, đổi pool, vừa nối web nạp, vừa lưu xong) rồi vẽ lại lộ trình.
 async function loadGwPool() {
   const oc = ordersCfg(), code = oc && oc.pool;
   const redraw = () => { if (scriptOrders()) renderSteps(); else renderOrdersUi(); };
@@ -280,16 +280,16 @@ async function loadGwPool() {
 
 async function gatewaySettings() {
   try { Object.assign(GW, await API().gateway_get()); } catch (e) {}
-  const r = await askForm("Kết nối Topup Gateway",
-    "Tạo khoá ở trang quản trị gateway → Khoá API → loại «Tool». Khoá chỉ lưu trên máy này.", [
-    { key: "url", label: "Địa chỉ gateway", value: GW.url, placeholder: "https://gateway.cua-ban.vn" },
-    { key: "key", label: "Khoá Tool (gwt_…)", type: "password", value: "",
-      placeholder: GW.has_key ? `để trống = giữ khoá đang lưu (${GW.key_hint})` : "gwt_…" },
+  const r = await askForm("Kết nối web nạp",
+    "Tạo khoá ở trang quản trị web nạp → «Tool nạp tự động» → iPhone Farm → «Tạo khoá». Khoá chỉ lưu trên máy này.", [
+    { key: "url", label: "Địa chỉ web nạp", value: GW.url, placeholder: "https://web-nap.cua-ban.vn" },
+    { key: "key", label: "Khoá tool (farm_…)", type: "password", value: "",
+      placeholder: GW.has_key ? `để trống = giữ khoá đang lưu (${GW.key_hint})` : "farm_…" },
   ]);
   if (!r) return;
   try {
     const res = await API().gateway_save(r.url, r.key);
-    if (res && res.ok) toast(`Đã nối gateway — khoá «${res.key || "tool"}»`, "ok");
+    if (res && res.ok) toast(`Đã nối web nạp — khoá «${res.key || "tool"}»`, "ok");
     else toast("Chưa nối được: " + ((res && res.error) || "?"), "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   await loadGateway();

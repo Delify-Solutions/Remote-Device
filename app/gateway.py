@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-gateway.py — khách (client) gọi API "tool" của Topup Gateway (thư mục Web-topup-gateway).
+gateway.py — khách (client) gọi API tool của WEB NẠP (shopgame_v7, đường dẫn /api/tool/farm/*). Trước đây là một dịch vụ «Topup Gateway»
+riêng; nay web nạp phục vụ thẳng, cùng hợp đồng (tên lớp / tên cài đặt `gateway_*` giữ nguyên cho khỏi đổi dữ liệu đã lưu).
 
-Tool KHÔNG nhận lệnh từ gateway: nó tự hỏi việc khi máy trống, tự xin/lấy OTP, tự gửi ảnh và
-báo kết quả. Hợp đồng đầy đủ xem ở trang /docs của gateway (mục «Tool → Gateway»).
+Tool KHÔNG nhận lệnh từ web nạp: nó tự hỏi việc khi máy trống, tự xin/lấy OTP, tự gửi ảnh và báo kết quả. Hợp đồng đầy đủ:
+docs/FARM-TOOL.md của web nạp.
 
-    gw = Gateway("https://gateway.vn", "gwt_xxx")
-    r  = gw.claim("iPhoneFarm-01", "efootball-ios")     # {"job": {...}} hoặc {"job": None}
+    gw = Gateway("https://web-nap.vn", "farm_xxx")
+    r  = gw.claim("iPhoneFarm-01", "efootball")          # {"job": {...}} hoặc {"job": None}; pool = slug của game trên web nạp
     gw.progress(job_id, "login")
     gw.result(job_id, "done", items=[...])
 
@@ -18,7 +19,7 @@ import urllib.error, urllib.parse, urllib.request
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """API của gateway không bao giờ chuyển hướng. Tự đi theo redirect thì header Authorization (khoá Tool)
+    """API của web nạp không bao giờ chuyển hướng. Tự đi theo redirect thì header Authorization (khoá Tool)
     sẽ bị gửi sang máy chủ khác → từ chối, để lỗi 3xx nổi lên."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -46,12 +47,12 @@ class GatewayError(Exception):
     def vi(self) -> str:
         """Câu ngắn tiếng Việt để hiện cho người vận hành."""
         if self.status == 0:
-            return "Không kết nối được gateway (" + (self.message or self.error) + ")"
+            return "Không kết nối được web nạp (" + (self.message or self.error) + ")"
         if self.status == 401:
-            return "Gateway từ chối khoá Tool (sai hoặc đã bị khoá)"
+            return "Web nạp từ chối khoá Tool (sai hoặc đã bị khoá)"
         if self.status == 429:
-            return "Gateway tạm chặn vì sai khoá quá nhiều lần"
-        return self.message or f"Gateway trả lỗi {self.status} ({self.error})"
+            return "Web nạp tạm chặn vì sai khoá quá nhiều lần"
+        return self.message or f"Web nạp trả lỗi {self.status} ({self.error})"
 
 
 def call_retry(fn, tries: int = 3, base: float = 1.0, sleep=time.sleep):
@@ -67,13 +68,25 @@ def call_retry(fn, tries: int = 3, base: float = 1.0, sleep=time.sleep):
             delay = min(delay * 2, 30)
 
 
+PREFIX = "/api/tool/farm"
+
+
+def base_of(url: str) -> str:
+    """Địa chỉ web nạp người dùng nhập → gốc trang (bỏ «/» cuối; dán cả đường dẫn API «…/api/tool/farm» cũng nhận)."""
+    u = (url or "").strip().rstrip("/")
+    for tail in (PREFIX, "/api/tool"):
+        if u.lower().endswith(tail):
+            u = u[: -len(tail)].rstrip("/")
+    return u
+
+
 class Gateway:
     def __init__(self, base_url: str, key: str, timeout: float = 30.0):
-        self.base = (base_url or "").strip().rstrip("/")
+        self.base = base_of(base_url)
         self.key = (key or "").strip()
         self.timeout = timeout
         if not self.base or not self.key:
-            raise GatewayError(0, "not_configured", "Chưa cấu hình địa chỉ / khoá gateway")
+            raise GatewayError(0, "not_configured", "Chưa cấu hình địa chỉ / khoá web nạp")
 
     # ---------- lõi ----------
     def _call(self, method: str, path: str, body=None, raw: bytes | None = None,
@@ -97,7 +110,7 @@ class Gateway:
                 text = resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             if 300 <= e.code < 400:
-                raise GatewayError(e.code, "redirect", "Gateway chuyển hướng sang địa chỉ khác — kiểm tra lại địa chỉ gateway (http/https, có www hay không)")
+                raise GatewayError(e.code, "redirect", "Web nạp chuyển hướng sang địa chỉ khác — kiểm tra lại địa chỉ web nạp (http/https, có www hay không)")
             text = e.read().decode("utf-8", "replace")
             j = self._json(text)
             raise GatewayError(e.code, str(j.get("error") or "http_error"),
@@ -107,7 +120,7 @@ class Gateway:
             raise GatewayError(0, "network", str(getattr(e, "reason", e)) or type(e).__name__)
         j = self._json(text)
         if not j:
-            raise GatewayError(status, "bad_response", "Gateway trả về dữ liệu không phải JSON")
+            raise GatewayError(status, "bad_response", "Web nạp trả về dữ liệu không phải JSON")
         return j
 
     @staticmethod
@@ -120,23 +133,23 @@ class Gateway:
 
     # ---------- API tool ----------
     def ping(self) -> dict:
-        return self._call("GET", "/api/tool/ping")
+        return self._call("GET", PREFIX + "/ping")
 
     def pools(self) -> list:
         """Danh sách pool (để chọn trong giao diện)."""
-        return self._call("GET", "/api/tool/pools").get("pools") or []
+        return self._call("GET", PREFIX + "/pools").get("pools") or []
 
     def pool(self, code: str) -> dict:
         """Cấu hình pool: trường đăng nhập, luật nhận diện, các bước, gói nạp."""
-        return self._call("GET", "/api/tool/pools/" + urllib.parse.quote(code, safe="")).get("pool") or {}
+        return self._call("GET", PREFIX + "/pools/" + urllib.parse.quote(code, safe="")).get("pool") or {}
 
     def heartbeat(self, devices: list, active: list) -> dict:
-        return self._call("POST", "/api/tool/heartbeat", {"devices": devices, "active": active})
+        return self._call("POST", PREFIX + "/heartbeat", {"devices": devices, "active": active})
 
     def sync(self, body: dict, timeout: float = 12.0) -> dict:
-        """Tự báo cho gateway: máy nào rảnh ở kịch bản nào (+ danh mục kịch bản khi gateway đòi). Xem presence.py.
+        """Tự báo cho web nạp: máy nào rảnh ở kịch bản nào (+ danh mục kịch bản khi web nạp đòi). Xem presence.py.
         Trả nguyên phản hồi: {scripts_rev, need_scripts, devices, scripts}."""
-        return self._call("POST", "/api/tool/sync", body, timeout=timeout)
+        return self._call("POST", PREFIX + "/sync", body, timeout=timeout)
 
     def claim(self, device: str, pool: str, wallet: dict | None = None) -> dict:
         """Máy trống xin việc. `wallet` = ví của máy ở tool {currency, available ×100} (None = máy không có ví, không kiểm tiền).
@@ -145,33 +158,33 @@ class Gateway:
         if wallet:
             body["wallet"] = {"currency": str(wallet["currency"]), "available": int(wallet["available"]),
                               "applied": [int(x) for x in (wallet.get("applied") or [])][-300:]}
-        return self._call("POST", "/api/tool/claim", body)
+        return self._call("POST", PREFIX + "/claim", body)
 
     def job(self, job_id: str) -> dict:
-        return self._call("GET", f"/api/tool/jobs/{job_id}").get("job") or {}
+        return self._call("GET", f"{PREFIX}/jobs/{job_id}").get("job") or {}
 
     def progress(self, job_id: str, stage: str, message: str | None = None) -> dict:
         body = {"stage": stage}
         if message:
             body["message"] = message[:300]
-        return self._call("POST", f"/api/tool/jobs/{job_id}/progress", body)
+        return self._call("POST", f"{PREFIX}/jobs/{job_id}/progress", body)
 
     def otp_request(self, job_id: str, reason: str = "first", message: str | None = None, attempt: int | None = None) -> dict:
         """Xin khách nhập OTP. `attempt` = lần xin thứ mấy theo tool: gửi lại cùng số (mất phản hồi) thì
-        gateway trả lại trạng thái cũ, không tốn thêm lượt."""
+        web nạp trả lại trạng thái cũ, không tốn thêm lượt."""
         body = {"reason": reason}
         if attempt:
             body["attempt"] = int(attempt)
         if message:
             body["message"] = message[:300]
-        return self._call("POST", f"/api/tool/jobs/{job_id}/otp/request", body)
+        return self._call("POST", f"{PREFIX}/jobs/{job_id}/otp/request", body)
 
     def otp_read(self, job_id: str, wait: int = 20) -> dict:
-        """Lấy OTP khách nhập; gateway giữ kết nối tối đa `wait` giây nếu chưa có."""
-        return self._call("GET", f"/api/tool/jobs/{job_id}/otp", query={"wait": int(wait)}, timeout=wait + 15)
+        """Lấy OTP khách nhập; web nạp giữ kết nối tối đa `wait` giây nếu chưa có."""
+        return self._call("GET", f"{PREFIX}/jobs/{job_id}/otp", query={"wait": int(wait)}, timeout=wait + 15)
 
     def upload_image(self, job_id: str, seq: int, kind: str, data: bytes, mime: str = "image/jpeg") -> dict:
-        return self._call("POST", f"/api/tool/jobs/{job_id}/images", raw=data, content_type=mime,
+        return self._call("POST", f"{PREFIX}/jobs/{job_id}/images", raw=data, content_type=mime,
                           query={"seq": int(seq), "kind": kind}, timeout=45)
 
     def result(self, job_id: str, result: str, message: str | None = None, items: list | None = None) -> dict:
@@ -180,4 +193,4 @@ class Gateway:
             body["message"] = message[:500]
         if items:
             body["items"] = items
-        return self._call("POST", f"/api/tool/jobs/{job_id}/result", body)
+        return self._call("POST", f"{PREFIX}/jobs/{job_id}/result", body)

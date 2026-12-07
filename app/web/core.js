@@ -130,7 +130,7 @@ async function askOne(title, label, value = "", placeholder = "", vars = null) {
   const r = await askForm(title, "", [{ key: "v", label, value, placeholder, vars }]);
   return r ? r.v : null;
 }
-// Hàng ô bấm «Lấy từ đơn» dưới một ô nhập: vars = {items: [{name, label, secret}], note}. Tên / nhãn đến từ gateway → luôn thoát.
+// Hàng ô bấm «Lấy từ đơn» dưới một ô nhập: vars = {items: [{name, label, secret}], note}. Tên / nhãn đến từ web nạp → luôn thoát.
 function varChips(vars) {
   const chips = vars.items.map(v =>
     `<button type="button" class="var-chip" data-var="${esc(v.name)}" title="Chèn {{${esc(v.name)}}} — lúc chạy, tool thay bằng giá trị trong đơn của khách">${v.secret ? `<i class="ti tabler-lock" aria-hidden="true"></i>` : ""}${esc(v.label)}</button>`).join("");
@@ -232,7 +232,7 @@ function refreshCurrentView(manual = false) {
   else if (id === "view-esp" || id === "view-devices") { if (!SCANNING) espScan(); }
   else if (id === "view-flows") loadDevices();
   else if (id === "view-ai") loadAI();             // trang AI không đụng cổng serial → không quét board
-  else if (id === "view-gateway") loadGateway();   // trang Gateway: kiểm lại kết nối, không quét board
+  else if (id === "view-gateway") loadGateway();   // trang Web nạp: kiểm lại kết nối, không quét board
   else espScan();
 }
 

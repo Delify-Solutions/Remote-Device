@@ -185,7 +185,7 @@ WEB_SAFE_WITH_CUSTOMERS = frozenset((
 ))
 
 
-WEB_NO_ORDERS = ("Chế độ web là bản dev (trang có thể đang do AI điều khiển) nên KHÔNG chạy đơn của khách. Nhận đơn từ gateway chỉ chạy ở app dạng "
+WEB_NO_ORDERS = ("Chế độ web là bản dev (trang có thể đang do AI điều khiển) nên KHÔNG chạy đơn của khách. Nhận đơn từ web nạp chỉ chạy ở app dạng "
                  "cửa sổ: tắt bản web rồi chạy `python app/gui.py` (không kèm --web).")
 
 
@@ -201,7 +201,7 @@ def _web_gate(method):
 
 
 def _origin(url):
-    """«giao thức://máy chủ:cổng» của một địa chỉ (chữ thường) — để biết hai địa chỉ gateway có cùng MỘT máy chủ không."""
+    """«giao thức://máy chủ:cổng» của một địa chỉ (chữ thường) — để biết hai địa chỉ web nạp có cùng MỘT máy chủ không."""
     import urllib.parse
     try:
         u = urllib.parse.urlsplit((url or "").strip())
@@ -211,7 +211,7 @@ def _origin(url):
 
 
 def _gateway():
-    """Khách gọi Topup Gateway theo cấu hình đã lưu (ném GatewayError nếu chưa cấu hình)."""
+    """Khách gọi web nạp theo cấu hình đã lưu (ném GatewayError nếu chưa cấu hình)."""
     s = store.get_settings()
     return Gateway(s.get("gateway_url") or "", s.get("gateway_key") or "")
 
@@ -333,7 +333,7 @@ def _owes_order(name):
 def _presence_facts():
     """Dữ kiện cho luồng TỰ BÁO GATEWAY (presence.build): mọi máy + mọi nhóm. Không đụng cổng serial, không chụp màn hình.
     Trả None = «lúc này chưa có dữ kiện ổn định, bỏ nhịp này» (đang quét board: bảng board / Bluetooth đang được dựng lại).
-    Tệp máy / nhóm không đọc được thì NÉM LỖI (không coi như «không còn máy / kịch bản nào» — gateway sẽ xoá sạch theo)."""
+    Tệp máy / nhóm không đọc được thì NÉM LỖI (không coi như «không còn máy / kịch bản nào» — web nạp sẽ xoá sạch theo)."""
     if not MGR.scan_idle.is_set():
         return None
     devices = store.get_devices_strict()
@@ -377,7 +377,7 @@ def _presence_facts():
 
 
 def _presence_tool():
-    """Tool này là gì và có đang nhận đơn của khách không (bản web dev thì KHÔNG — gateway phải biết để không trông vào máy của nó)."""
+    """Tool này là gì và có đang nhận đơn của khách không (bản web dev thì KHÔNG — web nạp phải biết để không trông vào máy của nó)."""
     return {"app": "iphone-farm", "mode": "web" if WEBDEV is not None else "desktop", "accepting": bool(RUNNER.allow_api)}
 
 
@@ -497,7 +497,7 @@ def _start_presence():
                 grab(f)
             except OSError:
                 f.close()
-                PRESENCE.disable("Một cửa sổ / tiến trình khác của app đang báo cho gateway — tiến trình này không báo (tránh ghi đè lẫn nhau).")
+                PRESENCE.disable("Một cửa sổ / tiến trình khác của app đang báo cho web nạp — tiến trình này không báo (tránh ghi đè lẫn nhau).")
                 return False
             _PRESENCE_LOCK = f            # giữ tệp mở suốt đời tiến trình; tiến trình tắt thì hệ điều hành tự nhả khoá
         except OSError:
@@ -1133,13 +1133,13 @@ class Api:
 
     @staticmethod
     def _takes_orders(g, script=None):
-        """Lần chạy này có NHẬN ĐƠN CỦA KHÁCH không: kịch bản được chọn có cách chạy «nhận đơn từ gateway»."""
+        """Lần chạy này có NHẬN ĐƠN CỦA KHÁCH không: kịch bản được chọn có cách chạy «nhận đơn từ web nạp»."""
         sc = store.pick_script(g, script)
         return bool(sc and sc.get("mode") == "orders")
 
     @staticmethod
     def _adopt_gateway_steps(g, script=None):
-        """Kịch bản nhận đơn CHƯA chép bước đời cũ từ gateway → chép (một lần; xem store.adopt_gateway_steps). Trả (nhóm đọc lại sau khi
+        """Kịch bản nhận đơn CHƯA chép bước đời cũ từ web nạp → chép (một lần; xem store.adopt_gateway_steps). Trả (nhóm đọc lại sau khi
         chép, {giai đoạn: số bước vừa chép}); không phải kịch bản nhận đơn / đã chép / chưa chọn pool → (nhóm như cũ, None).
         Không đọc được pool → ném GatewayError; bước đời cũ SAI DẠNG ở giai đoạn kịch bản đang trống → ném stepexec.ConfigError. Cả hai đều
         chưa đánh dấu gì (lần sau thử lại) và người gọi KHÔNG được cho máy chạy."""
@@ -1156,7 +1156,7 @@ class Api:
         return (store.get_group(g["id"]) or g), res["copied"]
 
     def orders_adopt(self, group_id, script_id):
-        """Giao diện gọi khi mở một kịch bản nhận đơn chưa chép bước đời cũ từ gateway: chép (một lần) rồi trả nhóm mới nhất để vẽ lại.
+        """Giao diện gọi khi mở một kịch bản nhận đơn chưa chép bước đời cũ từ web nạp: chép (một lần) rồi trả nhóm mới nhất để vẽ lại.
         Không chép được vì bước đời cũ sai dạng → `blocked` kèm lời báo (giao diện hiện cho người vận hành)."""
         g = store.get_group(group_id)
         if not g:
@@ -1225,7 +1225,7 @@ class Api:
 
     def group_run(self, group_id, names=None, script=None):
         """Chạy một kịch bản của nhóm trên các máy (mặc định: mọi máy của nhóm) — máy nào đang bận việc khác thì bỏ qua và báo trong `busy`.
-        Kịch bản nhận đơn vừa được chép bước đời cũ từ gateway (một lần) thì kết quả kèm `copied` + `group` (nhóm mới nhất)."""
+        Kịch bản nhận đơn vừa được chép bước đời cũ từ web nạp (một lần) thì kết quả kèm `copied` + `group` (nhóm mới nhất)."""
         g = store.get_group(group_id)
         if not g:
             return {"ok": False, "error": "nhóm không tồn tại"}
@@ -1449,7 +1449,7 @@ class Api:
                 time.sleep(stepexec.STEP_GAP)
             return {"ok": True, "results": results}
 
-    # ---- kết nối Topup Gateway (cho các kịch bản nhận đơn) ----
+    # ---- kết nối web nạp (cho các kịch bản nhận đơn) ----
     def gateway_get(self):
         s = store.get_settings()
         key = s.get("gateway_key") or ""
@@ -1458,10 +1458,10 @@ class Api:
     def gateway_save(self, url, key=None):
         if WEBDEV is not None:
             # Khoá gateway là chìa vào đơn của khách; bản web (có thể đang do AI điều khiển) không chạy đơn nên cũng không được đổi nơi gửi khoá tới.
-            return {"ok": False, "error": "Cấu hình gateway chỉ đổi được ở app dạng cửa sổ (chạy `python app/gui.py` không kèm --web)."}
+            return {"ok": False, "error": "Cấu hình web nạp chỉ đổi được ở app dạng cửa sổ (chạy `python app/gui.py` không kèm --web)."}
         url = (url or "").strip().rstrip("/")
         if url and not re.match(r"^https?://[^\s/]+", url):
-            return {"ok": False, "error": "Địa chỉ gateway phải bắt đầu bằng http:// hoặc https://"}
+            return {"ok": False, "error": "Địa chỉ web nạp phải bắt đầu bằng http:// hoặc https://"}
         patch = {"gateway_url": url}
         new_key = str(key).strip() if key else ""
         if new_key:
@@ -1469,14 +1469,14 @@ class Api:
         else:               # để trống = giữ khoá đang lưu — CHỈ khi vẫn là máy chủ cũ; đổi máy chủ mà giữ khoá cũ là gửi khoá cho máy chủ mới
             old = store.get_settings()
             if old.get("gateway_key") and _origin(old.get("gateway_url")) != _origin(url):
-                return {"ok": False, "error": "Đổi địa chỉ gateway sang máy chủ khác thì phải NHẬP LẠI khoá Tool (khoá cũ không tự gửi sang máy chủ mới)."}
+                return {"ok": False, "error": "Đổi địa chỉ web nạp sang máy chủ khác thì phải NHẬP LẠI khoá Tool (khoá cũ không tự gửi sang máy chủ mới)."}
         store.save_settings(patch)
         PRESENCE.kick()                       # cấu hình mới → tự báo ngay theo địa chỉ / khoá mới
         return self.gateway_test()
 
     def gateway_sync(self, now=False):
-        """Trạng thái luồng TỰ BÁO cho gateway (máy nào rảnh ở kịch bản nào + danh mục kịch bản). now=True: báo ngay thay vì chờ nhịp kế.
-        Chỉ gửi tới địa chỉ gateway + khoá đã lưu; nội dung bước, UDID không nằm trong lời báo (xem presence.py)."""
+        """Trạng thái luồng TỰ BÁO cho web nạp (máy nào rảnh ở kịch bản nào + danh mục kịch bản). now=True: báo ngay thay vì chờ nhịp kế.
+        Chỉ gửi tới địa chỉ web nạp + khoá đã lưu; nội dung bước, UDID không nằm trong lời báo (xem presence.py)."""
         if now:
             PRESENCE.kick()
         return PRESENCE.state()
@@ -1604,8 +1604,8 @@ class Api:
     _WCUR = {"at": 0.0, "list": [], "pools": {}}
 
     def _wallet_currencies(self):
-        """Loại tiền dùng được = loại tiền các pool mà kịch bản NHẬN ĐƠN của tool đang phục vụ có bán (đọc pool trên gateway, nhớ 60 giây).
-        Kèm chữ giá mẫu của một gói theo từng loại tiền để người khai ví nhìn ra đúng vùng App Store. Gateway lỗi / chưa cấu hình → []."""
+        """Loại tiền dùng được = loại tiền các pool mà kịch bản NHẬN ĐƠN của tool đang phục vụ có bán (đọc pool trên web nạp, nhớ 60 giây).
+        Kèm chữ giá mẫu của một gói theo từng loại tiền để người khai ví nhìn ra đúng vùng App Store. Web nạp lỗi / chưa cấu hình → []."""
         c = Api._WCUR
         if time.time() - c["at"] < 60:
             return c["list"], c["pools"]

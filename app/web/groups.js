@@ -210,7 +210,7 @@ async function runScript(btn) {
   if (!saved) { toast("Lỗi lưu nhóm — chưa chạy", "bad"); busy(btn, false); return; }
   try {
     const r = await API().group_run(GROUP.id, names, sc.id);
-    applyAdopted(r);                                     // backend vừa chép bước đời cũ từ gateway ngay trước khi chạy (kể cả khi sau đó không chạy được) → trình sửa nạp lại bản đó
+    applyAdopted(r);                                     // backend vừa chép bước đời cũ từ web nạp ngay trước khi chạy (kể cả khi sau đó không chạy được) → trình sửa nạp lại bản đó
     if (r && r.ok) {
       log(`▶ Chạy «${GROUP.name} · ${sc.name}» (${runLabel(sc)}): ${(r.started || []).join(", ") || "(không máy nào)"}`);
       const busyN = Object.keys(r.busy || {}), heldN = Object.keys(r.held || {});
@@ -497,7 +497,7 @@ async function saveGroupSilent() {
     const saved = await API().group_save(GROUP);
     if (saved) {
       GROUP_SNAP = groupState();                    // đã lưu → không còn «thay đổi chưa lưu»
-      // Bản vừa gửi cũ hơn một lần chép bước đời cũ từ gateway (backend chép lúc trình sửa đang bận): backend giữ lại các bước đã chép
+      // Bản vừa gửi cũ hơn một lần chép bước đời cũ từ web nạp (backend chép lúc trình sửa đang bận): backend giữ lại các bước đã chép
       // → bản đã lưu khác bản đang hiện. Nạp lại ngay từ bản đã lưu để màn hình (và lần chạy kế tiếp) đúng với cái được lưu.
       const newer = (saved.scripts || []).some(s => s.orders && s.orders.gw_steps_copied && !(((GROUP.scripts.find(x => x.id === s.id) || {}).orders || {}).gw_steps_copied));
       if (newer) applyAdopted({ group: saved });

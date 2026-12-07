@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-jobflow.py — xử lý MỘT đơn nạp (lấy từ Topup Gateway) trên MỘT máy.
+jobflow.py — xử lý MỘT đơn nạp (lấy từ web nạp) trên MỘT máy.
 
     đăng nhập → (game đòi OTP → xin khách nhập → nhập) → vào danh sách gói
       → mua từng gói (chụp bill sau mỗi lần mua được) → báo kết quả
 
-NGUYÊN TẮC TIỀN (khớp với gateway — đừng nới):
+NGUYÊN TẮC TIỀN (khớp với web nạp — đừng nới):
   * `failed`  CHỈ khi chắc chắn CHƯA mua gì (sai mật khẩu, hết lượt OTP, không thấy gói…).
   * Đã chạm vào luồng mua mà không xác nhận được kết quả → `review` (người đối soát), dừng ngay,
     không mua tiếp.
@@ -57,7 +57,7 @@ REQUIRED_PHASES = ("login", "purchase", "finish")
 
 
 class JobGone(Exception):
-    """Gateway không còn coi đơn này là đang chạy (đã đối soát/quá hạn) → dừng, không báo kết quả."""
+    """Web nạp không còn coi đơn này là đang chạy (đã đối soát/quá hạn) → dừng, không báo kết quả."""
 
 
 class NotAtLogin(Exception):
@@ -71,7 +71,7 @@ class StaleSession(Exception):
 
 # ====================== bước: chuyển đổi + thế biến ======================
 def gw_step_to_engine(s: dict) -> dict:
-    """Bước kiểu gateway {type, value, note, optional} → bước của tool {type, text|x,y|…, optional}."""
+    """Bước kiểu web nạp {type, value, note, optional} → bước của tool {type, text|x,y|…, optional}."""
     out = _gw_step(s)
     if s.get("optional"):
         out["optional"] = True          # lỗi ở bước này thì BỎ QUA, chạy tiếp bước sau
@@ -141,7 +141,7 @@ def order_steps(local: dict | None) -> dict:
 
 
 def legacy_gateway_steps(pool: dict) -> tuple:
-    """Bước đời cũ còn lưu ở POOL trên gateway (trước đây bước soạn được ở cả hai nơi), đổi sang dạng của tool.
+    """Bước đời cũ còn lưu ở POOL trên web nạp (trước đây bước soạn được ở cả hai nơi), đổi sang dạng của tool.
     Trả ({giai đoạn: [bước]}, {giai đoạn: lời báo}) — vế sau là giai đoạn có bước SAI DẠNG, bỏ cả giai đoạn đó (không chép nửa chừng).
     CHỈ dùng để chép MỘT LẦN vào kịch bản nhận đơn (store.adopt_gateway_steps)."""
     out, bad = {}, {}
@@ -157,9 +157,9 @@ def legacy_gateway_steps(pool: dict) -> tuple:
 
 
 def legacy_blocked_text(blocked: dict) -> str:
-    """Lời báo khi KHÔNG chép được bước đời cũ: kịch bản đang trống đúng giai đoạn mà bước lưu ở gateway sai dạng."""
-    return ("bước đời cũ lưu ở gateway sai dạng nên chưa chép được về kịch bản (%s) — soạn bước cho giai đoạn đó ngay trong kịch bản rồi chạy lại "
-            "(các giai đoạn còn lại sẽ được chép); chỉ xoá bước cũ ở gateway SAU khi kịch bản đã đủ bước"
+    """Lời báo khi KHÔNG chép được bước đời cũ: kịch bản đang trống đúng giai đoạn mà bước lưu ở web nạp sai dạng."""
+    return ("bước đời cũ lưu ở web nạp sai dạng nên chưa chép được về kịch bản (%s) — soạn bước cho giai đoạn đó ngay trong kịch bản rồi chạy lại "
+            "(các giai đoạn còn lại sẽ được chép); chỉ xoá bước cũ ở web nạp SAU khi kịch bản đã đủ bước"
             % "; ".join("%s: %s" % (PHASE_LABEL.get(p, p), m) for p, m in blocked.items()))
 
 
@@ -244,7 +244,7 @@ def validate(pool: dict, steps: dict) -> list:
 
 
 def missing_rules(pool: dict) -> list:
-    """Tên các luật bắt buộc mà pool chưa có (luật đặt ở pool trên gateway; bước thì soạn trong kịch bản nhận đơn ở tool)."""
+    """Tên các luật bắt buộc mà pool chưa có (luật đặt ở pool trên web nạp; bước thì soạn trong kịch bản nhận đơn ở tool)."""
     have = {r.get("when") for r in (pool.get("rules") or []) if str(r.get("value") or "").strip()}
     return [label for when, label in REQUIRED_RULES.items() if when not in have]
 
@@ -434,10 +434,10 @@ class JobFlow:
             if self.bought or self.risky:
                 # gateway đã tự đóng đơn (vd tool im lặng quá lâu) nhưng tool ĐÃ mua / đã chạm mua →
                 # vẫn gửi lời báo để người đối soát có số liệu (gateway ghi vào nhật ký đơn, không đổi trạng thái)
-                out = self._finalize("Gateway đã đóng đơn (%s) khi tool đang mua" % e)
+                out = self._finalize("Web nạp đã đóng đơn (%s) khi tool đang mua" % e)
                 out.result = "review"
                 return out
-            return Outcome(None, "Gateway đã đóng đơn này (%s) — dừng, không báo kết quả" % e)
+            return Outcome(None, "Web nạp đã đóng đơn này (%s) — dừng, không báo kết quả" % e)
         except stepexec.Aborted:
             return self._finalize("Người vận hành dừng máy giữa chừng")
         except StaleSession:
@@ -449,7 +449,7 @@ class JobFlow:
         except stepexec.ConfigError as e:
             return self._finalize("Cấu hình bước sai: %s" % e, fault=True)
         except GatewayError as e:
-            return self._finalize("Lỗi gateway giữa chừng: %s" % e.vi(), fault=True)
+            return self._finalize("Lỗi web nạp giữa chừng: %s" % e.vi(), fault=True)
         except Exception as e:      # lỗi bất ngờ (rớt cổng serial, mất USB…)
             return self._finalize("Lỗi tool: %s" % e, fault=True)
 

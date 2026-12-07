@@ -1,26 +1,25 @@
 #!/usr/bin/env python3
 """
-Test đầu-cuối CHẾ ĐỘ API của tool:   ./.venv/bin/python app/tests/test_api_mode.py
+Test đầu-cuối CHẾ ĐỘ API của tool:   ./.venv/bin/python app/tests/test_api_mode.py   (Windows: .venv\Scripts\python.exe)
 
   tool (code nạp THẬT: runner.py + jobflow.py + stepexec.py + gateway.py)
      │  điều khiển một iPHONE GIẢ (mô phỏng game: đăng nhập, OTP, cửa hàng, xác nhận mua…)
      ▼
-  Topup Gateway THẬT (Web-topup-gateway, chạy tạm bằng `php -S` trên SQLite tạm)
+  WEB NẠP GIẢ (fake_shop.py: máy chủ HTTP trong tiến trình, đúng hợp đồng /api/tool/farm/* của trang shop)
      ▲
-     │  bài test đóng vai SHOP (tạo đơn) và KHÁCH (nhập OTP)
+     │  bài test đóng vai KHÁCH (đặt đơn, nhập OTP) và ADMIN (chuyển đơn sang xử lý tay, đối soát)
 
 Kiểm các nguyên tắc tiền: không mua trùng, không gõ đôi mật khẩu, không chắc thì `review`,
 tool tắt giữa chừng không chạy lại đơn đã chạm bước mua, không nạp nhầm tài khoản khách trước…
-Không đụng iPhone thật, không đụng dữ liệu thật.
+Không đụng iPhone thật, không đụng dữ liệu thật, không cần PHP.
 """
 from __future__ import annotations
-import json, os, shutil, signal, sqlite3, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import json, os, shutil, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(HERE)
-ROOT = os.path.dirname(APP)
-GATEWAY_DIR = os.environ.get("GATEWAY_DIR", os.path.join(ROOT, "Web-topup-gateway"))
 sys.path.insert(0, APP)
+sys.path.insert(0, HERE)
 
 import numpy as np
 
@@ -29,6 +28,7 @@ from jobflow import Journal
 from eyes import norm_text
 from gateway import Gateway, GatewayError
 from runner import Runner
+from fake_shop import FakeShop
 
 # ---- chạy nhanh: bỏ các quãng nghỉ dành cho máy thật (vẫn giữ kiểm «Dừng ngay») ----
 def _fast_sleep(sec, abort=None):
@@ -291,8 +291,12 @@ class FakeEyes:
         if self.g.behavior.get("shot_fail_once") == self.g.screen:   # trục trặc thoáng qua: hỏng đúng một lần
             self.g.behavior["shot_fail_once"] = None
             raise RuntimeError("Chụp màn thất bại (máy giả, một lần)")
+        # mỗi màn hình một ảnh CỐ ĐỊNH và khác hẳn nhau (sọc chéo, bề rộng sọc theo thứ tự màn hình): so vùng ảnh (stepexec._patch_same)
+        # luôn thấy «màn hình đã đổi». (Trước đây tô màu theo hash(tên màn) — hash chuỗi của Python đổi theo mỗi lần chạy, có lần hai màn
+        # khác nhau ra gần cùng màu → bài thử lúc đạt lúc không.)
+        k = list(SCREENS).index(self.g.screen) + 1
         img = np.zeros((80, 45, 3), dtype=np.uint8)
-        img[:, :, 1] = (hash(self.g.screen) % 200) + 20
+        img[(np.add.outer(np.arange(80), np.arange(45)) // k) % 2 == 1] = 255
         return img
 
     def read_text(self, img=None, **kw):
@@ -367,149 +371,59 @@ class FakeNav:
         return (not self.g.behavior.get("kb_telex")), "afaf"
 
 
-# ====================== gateway tạm ======================
-FIXTURE = r'''<?php
-require getenv("GW_DIR") . "/src/bootstrap.php";
-Schema::migrate();
-$cfg = Pools::defaults();
-$cfg["otp"] = ["enabled" => true, "timeout" => 60, "max_requests" => 2, "hint" => ""];
-$cfg["rules"] = [
-    ["when" => "logged_out", "value" => "Konami ID"],
-    ["when" => "login_success", "value" => "Trang chủ"], ["when" => "login_fail", "value" => "không chính xác", "note" => "sai tài khoản hoặc mật khẩu"],
-    ["when" => "need_otp", "value" => "mã xác minh"], ["when" => "otp_wrong", "value" => "Mã không hợp lệ"],
-    ["when" => "purchase_success", "value" => "Mua thành công"], ["when" => "purchase_fail", "value" => "Thanh toán thất bại"],
-    ["when" => "package_unavailable", "value" => "Đã mua gói này"],
-];
-// Bước của đơn soạn ở TOOL (BASE_STEPS bên dưới) — pool trên gateway chỉ có luật + gói.
-$id = Pools::save(null, "game-test", "Game test", "eFootball", true, $cfg);
-if (is_string($id)) { fwrite(STDERR, $id); exit(1); }
-Pools::savePackages($id, [
-    ["code" => "coin_1050", "name" => "1050 Coins", "ocr_text" => "1050|1,050", "price_text" => "249.000", "limit_type" => "multi", "max_qty" => 5, "active" => true],
-    ["code" => "starter", "name" => "Gói Khởi đầu", "ocr_text" => "Khởi đầu", "price_text" => "25.000", "limit_type" => "once", "active" => true],
-    ["code" => "ghost", "name" => "Gói không có trên màn", "ocr_text" => "Kim cương vô cực", "limit_type" => "multi", "active" => true],
-]);
-// pool cấu hình DỞ: không có luật nào → tool phải từ chối chạy
-$bare = $cfg; $bare["rules"] = [["when" => "login_fail", "value" => "không chính xác"]];
-$bid = Pools::save(null, "game-bare", "Game thiếu luật", "eFootball", true, $bare);
-Pools::savePackages($bid, [["code" => "coin_1050", "name" => "1050 Coins", "ocr_text" => "1050|1,050", "limit_type" => "multi", "max_qty" => 5, "active" => true]]);
-// pool có gói nằm ở TRANG 2 của cửa hàng: phải vuốt mới thấy (bước vuốt + bấm giữ nằm trong kịch bản của tool — SWIPE_NAV)
-$sid = Pools::save(null, "game-swipe", "Game vuốt trang", "eFootball", true, $cfg);
-if (is_string($sid)) { fwrite(STDERR, $sid); exit(1); }
-Pools::savePackages($sid, [["code" => "legend", "name" => "Gói Huyền thoại", "ocr_text" => "Huyền thoại", "limit_type" => "multi", "max_qty" => 5, "active" => true]]);
-// pool ĐỜI CŨ: còn lưu các danh sách bước soạn ở gateway (dạng {type, value}) — tool đời mới chép chúng về kịch bản đúng MỘT lần
-$old = $cfg;
-$old["login_steps"] = [
-    ["type" => "launch", "value" => "efootball"], ["type" => "wait_text", "value" => "Konami ID @3s"],
-    ["type" => "tap_text", "value" => "Đăng nhập"], ["type" => "type", "value" => "{{username}}"],
-    ["type" => "key", "value" => "tab"], ["type" => "type", "value" => "{{password}}"], ["type" => "key", "value" => "enter"],
-];
-$old["nav_steps"] = [["type" => "tap_text", "value" => "Cửa hàng"]];
-$old["purchase_steps"] = [["type" => "tap_text", "value" => "{{package.ocr_text}}"], ["type" => "tap_text", "value" => "Mua ngay"]];
-$old["after_purchase_steps"] = [["type" => "tap_text", "value" => "Đóng"]];
-$old["finish_steps"] = [["type" => "tap_text", "value" => "Đóng", "optional" => true], ["type" => "tap_text", "value" => "Đăng xuất"],
-                        ["type" => "wait_text", "value" => "Konami ID @3s"], ["type" => "home", "value" => ""]];
-$lid = Pools::save(null, "game-legacy", "Game đời cũ", "eFootball", true, $old);
-if (is_string($lid)) { fwrite(STDERR, $lid); exit(1); }
-Pools::savePackages($lid, [["code" => "coin_1050", "name" => "1050 Coins", "ocr_text" => "1050|1,050", "price_text" => "249.000", "limit_type" => "multi", "max_qty" => 5, "active" => true]]);
-$shop = Keys::create("shop", "Shop test");
-$tool = Keys::create("tool", "Farm test");
-echo json_encode(["shop" => $shop["plain"], "tool" => $tool["plain"]]);
-'''
+# ====================== web nạp giả ======================
+RULES = [
+    {"when": "logged_out", "value": "Konami ID"},
+    {"when": "login_success", "value": "Trang chủ"}, {"when": "login_fail", "value": "không chính xác", "note": "sai tài khoản hoặc mật khẩu"},
+    {"when": "need_otp", "value": "mã xác minh"}, {"when": "otp_wrong", "value": "Mã không hợp lệ"},
+    {"when": "purchase_success", "value": "Mua thành công"}, {"when": "purchase_fail", "value": "Thanh toán thất bại"},
+    {"when": "package_unavailable", "value": "Đã mua gói này"},
+]
+OTP_CFG = {"enabled": True, "timeout": 60, "max_requests": 2, "hint": ""}
+COIN = {"code": "coin_1050", "name": "1050 Coins", "ocr_text": "1050|1,050", "price_text": "249.000", "limit_type": "multi", "max_qty": 5}
 
 
-class TempGateway:
-    def __init__(self):
-        self.tmp = tempfile.mkdtemp(prefix="gw-tool-test-")
-        self.port = 19000 + (os.getpid() % 800)
-        self.url = "http://127.0.0.1:%d" % self.port
-        self.db = os.path.join(self.tmp, "gw.sqlite")
-        os.makedirs(os.path.join(self.tmp, "files"))
-        self.env = dict(os.environ, GW_DIR=GATEWAY_DIR, APP_KEY="test-key-0123456789abcdef", APP_URL=self.url, APP_DEBUG="true",
-                        DB_DSN="sqlite:" + self.db, STORAGE_DIR=os.path.join(self.tmp, "files"), PHP_CLI_SERVER_WORKERS="8")
-        fx = os.path.join(self.tmp, "fixture.php")
-        with open(fx, "w", encoding="utf-8") as f:
-            f.write(FIXTURE)
-        r = subprocess.run(["php", fx], env=self.env, capture_output=True, text=True)
-        if r.returncode != 0:
-            raise RuntimeError("Không dựng được gateway tạm: " + r.stderr + r.stdout)
-        keys = json.loads(r.stdout)
-        self.shop_key, self.tool_key = keys["shop"], keys["tool"]
-        self.log = open(os.path.join(self.tmp, "server.log"), "w")
-        # start_new_session: máy chủ + các worker con nằm chung một nhóm tiến trình → tắt được cả nhóm (không để rơi rớt)
-        self.proc = subprocess.Popen(["php", "-S", "127.0.0.1:%d" % self.port, "-t", os.path.join(GATEWAY_DIR, "public"),
-                                      os.path.join(GATEWAY_DIR, "public", "index.php")],
-                                     env=self.env, stdout=self.log, stderr=self.log, cwd=GATEWAY_DIR, start_new_session=True)
-        if not wait_until(self._up, 10):
-            raise RuntimeError("Gateway tạm không lên")
-
-    def _up(self):
-        try:
-            with urllib.request.urlopen(self.url + "/healthz", timeout=1) as r:
-                return json.loads(r.read()).get("ok") is True
-        except Exception:
-            return False
-
-    def shop(self, method, path, body=None):
-        req = urllib.request.Request(self.url + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                     headers={"Authorization": "Bearer " + self.shop_key, "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=15) as r:
-                return r.status, json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read() or b"{}")
-
-    def new_job(self, ref, user, password, items, pool="game-test"):
-        code, j = self.shop("POST", "/api/shop/jobs", {"pool": pool, "ref": ref,
-                                                        "login": {"username": user, "password": password}, "items": items})
-        assert code == 201, (code, j)
-        return j["job"]["id"]
-
-    def job(self, jid):
-        return self.shop("GET", "/api/shop/jobs/" + jid)[1]["job"]
-
-    def wait_job(self, jid, statuses, timeout=40):
-        box = {}
-        def cond():
-            box["j"] = self.job(jid)
-            return box["j"]["status"] in statuses
-        wait_until(cond, timeout, 0.15)
-        return box["j"]
-
-    def sql(self, q, args=()):
-        con = sqlite3.connect(self.db, timeout=5)
-        try:
-            rows = con.execute(q, args).fetchall()
-            con.commit()
-            return rows
-        finally:
-            con.close()
-
-    def close(self):
-        for sig in (signal.SIGTERM, signal.SIGKILL):        # cả nhóm: tiến trình chính + worker con
-            try:
-                os.killpg(self.proc.pid, sig)
-            except (ProcessLookupError, PermissionError):
-                break
-            try:
-                self.proc.wait(3)
-                break
-            except Exception:
-                continue
-        self.log.close()
-        shutil.rmtree(self.tmp, ignore_errors=True)
+def make_shop():
+    """Web nạp giả với các game (pool) của bài thử. Bước của đơn soạn ở TOOL (BASE_STEPS bên dưới) — pool trên web nạp chỉ có luật + gói."""
+    shop = FakeShop()
+    shop.add_game("game-test", "Game test", RULES, OTP_CFG, packages=[
+        COIN,
+        {"code": "starter", "name": "Gói Khởi đầu", "ocr_text": "Khởi đầu", "price_text": "25.000", "limit_type": "once"},
+        {"code": "ghost", "name": "Gói không có trên màn", "ocr_text": "Kim cương vô cực", "limit_type": "multi"}])
+    # pool cấu hình DỞ: không có luật nào → tool phải từ chối chạy
+    shop.add_game("game-bare", "Game thiếu luật", [{"when": "login_fail", "value": "không chính xác"}], OTP_CFG,
+                  packages=[dict(COIN, price_text="")])
+    # pool có gói nằm ở TRANG 2 của cửa hàng: phải vuốt mới thấy (bước vuốt + bấm giữ nằm trong kịch bản của tool — SWIPE_NAV)
+    shop.add_game("game-swipe", "Game vuốt trang", RULES, OTP_CFG,
+                  packages=[{"code": "legend", "name": "Gói Huyền thoại", "ocr_text": "Huyền thoại", "limit_type": "multi", "max_qty": 5}])
+    return shop
 
 
-def customer(gw, jid, codes):
-    """Đóng vai KHÁCH: mỗi lần đơn đòi OTP thì nhập mã kế tiếp trong `codes`."""
+# pool ĐỜI CŨ của Topup Gateway: còn lưu các danh sách bước soạn ở gateway (dạng {type, value}). Web nạp mới không bao giờ trả các danh sách này;
+# tool vẫn giữ hàm đổi chúng sang dạng của mình (jobflow.legacy_gateway_steps) → chỉ thử hàm đó trên dữ liệu tại chỗ.
+LEGACY_POOL = {
+    "login_steps": [{"type": "launch", "value": "efootball"}, {"type": "wait_text", "value": "Konami ID @3s"},
+                    {"type": "tap_text", "value": "Đăng nhập"}, {"type": "type", "value": "{{username}}"},
+                    {"type": "key", "value": "tab"}, {"type": "type", "value": "{{password}}"}, {"type": "key", "value": "enter"}],
+    "nav_steps": [{"type": "tap_text", "value": "Cửa hàng"}],
+    "purchase_steps": [{"type": "tap_text", "value": "{{package.ocr_text}}"}, {"type": "tap_text", "value": "Mua ngay"}],
+    "after_purchase_steps": [{"type": "tap_text", "value": "Đóng"}],
+    "finish_steps": [{"type": "tap_text", "value": "Đóng", "optional": True}, {"type": "tap_text", "value": "Đăng xuất"},
+                     {"type": "wait_text", "value": "Konami ID @3s"}, {"type": "home", "value": ""}],
+}
+
+
+def customer(shop, h, codes):
+    """Đóng vai KHÁCH: mỗi lần đơn đòi OTP thì nhập mã kế tiếp trong `codes` (ở trang đơn của web nạp)."""
     def run():
         answered = 0
         end = time.time() + 60
         while time.time() < end:
-            j = gw.job(jid)
-            if j["status"] in ("done", "failed", "review", "cancelled", "expired"):
+            j = shop.job(h)
+            if j["status"] in ("done", "failed", "review", "manual"):
                 return
             if j["status"] == "need_otp" and j["otp"]["state"] == "waiting" and j["otp"]["seq"] > answered and answered < len(codes):
-                gw.shop("POST", "/api/shop/jobs/%s/otp" % jid, {"otp": codes[answered]})
+                shop.submit_otp(h, codes[answered])
                 answered = j["otp"]["seq"]
             time.sleep(0.15)
     t = threading.Thread(target=run, daemon=True)
@@ -534,7 +448,7 @@ SWIPE_NAV = [{"type": "tap_text", "text": "Cửa hàng"}, {"type": "swipe", "dir
 
 
 def order_script(pool="game-test", local_steps=None, check_keyboard=False):
-    """Kịch bản NHẬN ĐƠN cho phép thử: BASE_STEPS, `local_steps` thay nguyên giai đoạn được nêu (đã đánh dấu «đã chép bước đời cũ»: không đụng gateway)."""
+    """Kịch bản NHẬN ĐƠN cho phép thử: BASE_STEPS, `local_steps` thay nguyên giai đoạn được nêu (đã đánh dấu «đã chép bước đời cũ»)."""
     steps = json.loads(json.dumps(BASE_STEPS))
     steps.update(json.loads(json.dumps(local_steps or {})))
     return {"id": "nd-test", "name": "Nạp theo đơn", "mode": "orders", "steps": [], "loops": 1,
@@ -542,18 +456,18 @@ def order_script(pool="game-test", local_steps=None, check_keyboard=False):
 
 
 class Rig:
-    """Một máy giả + bộ chạy thật, nối với gateway tạm."""
+    """Một máy giả + bộ chạy thật, nối với web nạp giả."""
     N = 0
 
-    def __init__(self, gw, game, name=None, gateway_cls=Gateway, local_steps=None, journal_dir=None, pool="game-test", check_keyboard=False):
+    def __init__(self, shop, game, name=None, gateway_cls=Gateway, local_steps=None, journal_dir=None, pool="game-test", check_keyboard=False):
         Rig.N += 1
-        self.gw, self.game = gw, game
+        self.shop, self.game = shop, game
         self.name = name or "fake-%02d" % Rig.N
         self.logs = []
         self.jdir = journal_dir or tempfile.mkdtemp(prefix="tool-journal-")
         self.journal = Journal(self.jdir)
         self.nav = FakeNav(game)
-        self.client = gateway_cls(gw.url, gw.tool_key)
+        self.client = gateway_cls(shop.url, shop.key)
         self.runner = Runner(lambda n: self.nav, gateway_factory=lambda: self.client, journal=self.journal,
                              on_log=lambda e: self.logs.append(e))
         r = self.runner
@@ -1003,37 +917,34 @@ def find_wait_tests():
 def main():
     find_wait_tests()
     rules_tests()
-    if not os.path.isdir(GATEWAY_DIR) or shutil.which("php") is None:
-        print("BỎ QUA: cần thư mục Web-topup-gateway và lệnh php.")
-        return 0
     import store
     store.DATA_DIR = tempfile.mkdtemp(prefix="api-data-")        # bộ chạy đọc ví / nhóm của tool: dùng thư mục tạm, không đụng dữ liệu thật
-    gw = TempGateway()
+    shop = make_shop()
     rigs = []
     try:
-        run_all(gw, rigs)
+        run_all(shop, rigs)
     finally:
         for r in rigs:
             r.runner.stop_all(force=True)
         time.sleep(0.3)
-        gw.close()
+        shop.close()
         for r in rigs:
             shutil.rmtree(r.jdir, ignore_errors=True)
     print("\n" + ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if FAIL == 0 else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 0 if FAIL == 0 else 1
 
 
-def run_all(gw, rigs):
+def run_all(shop, rigs):
     def rig(game, **kw):
-        r = Rig(gw, game, **kw)
+        r = Rig(shop, game, **kw)
         rigs.append(r)
         return r
 
     print("\n== 0. Kết nối + cấu hình pool ==")
-    c = Gateway(gw.url, gw.tool_key)
-    ok(c.ping().get("ok") is True, "tool ping gateway bằng khoá Tool")
+    c = Gateway(shop.url, shop.key)
+    ok(c.ping().get("ok") is True, "tool ping web nạp bằng khoá Tool")
     try:
-        Gateway(gw.url, "gwt_sai").ping()
+        Gateway(shop.url, "gwt_sai").ping()
         ok(False, "sai khoá phải bị từ chối")
     except GatewayError as e:
         ok(e.status == 401 and "khoá" in e.vi(), "sai khoá → 401, có câu báo tiếng Việt", e.vi())
@@ -1045,11 +956,11 @@ def run_all(gw, rigs):
        {p: len(steps[p]) for p in jobflow.PHASES})
     only = jobflow.order_steps({"purchase": [{"type": "tap", "x": 1, "y": 2}, "rác", {"khong": "co-type"}]})
     ok(only["purchase"] == [{"type": "tap", "x": 1, "y": 2}] and only["login"] == [] and only["finish"] == [] and len(only["otp"]) == 2,
-       "giai đoạn kịch bản không soạn thì TRỐNG — bộ chạy không lấy bước nào từ gateway; phần tử rác bị bỏ", only)
-    ok(jobflow.legacy_gateway_steps(pool) == ({}, {}) and not any(k.endswith("_steps") for k in pool), "pool thường: gateway không giữ (và không trả) bước nào", [k for k in pool if k.endswith("_steps")])
-    legacy, bad = jobflow.legacy_gateway_steps(c.pool("game-legacy"))
+       "giai đoạn kịch bản không soạn thì TRỐNG — bộ chạy không lấy bước nào từ web nạp; phần tử rác bị bỏ", only)
+    ok(jobflow.legacy_gateway_steps(pool) == ({}, {}) and not any(k.endswith("_steps") for k in pool), "pool của web nạp không giữ (và không trả) bước nào", [k for k in pool if k.endswith("_steps")])
+    legacy, bad = jobflow.legacy_gateway_steps(LEGACY_POOL)
     ok(bad == {} and legacy == {p: BASE_STEPS[p] for p in jobflow.PHASES if BASE_STEPS[p]},
-       "pool ĐỜI CŨ: bước còn lưu ở gateway đổi đúng sang dạng của tool (giữ cờ «bỏ qua nếu lỗi», «chờ chữ @3s» → chờ 3 giây)", legacy)
+       "pool ĐỜI CŨ (Topup Gateway): bước còn lưu ở pool đổi đúng sang dạng của tool (giữ cờ «bỏ qua nếu lỗi», «chờ chữ @3s» → chờ 3 giây)", legacy)
     old_pool = {"login_steps": [{"type": "home", "value": "", "note": " về home "}], "nav_steps": [{"type": "tap_text", "value": "Shop"}, {"type": "tap", "value": "sai"}], "finish_steps": "rác"}
     lg2, bad2 = jobflow.legacy_gateway_steps(old_pool)
     ok(lg2 == {"login": [{"type": "home", "note": "về home"}]} and list(bad2) == ["nav"] and "x,y" in bad2["nav"],
@@ -1075,9 +986,9 @@ def run_all(gw, rigs):
     print("\n== 1. Đơn thường: đăng nhập → mua 2 gói → bill → đăng xuất ==")
     g = FakeGame(accounts())
     r = rig(g)
-    j1 = gw.new_job("T-001", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
+    j1 = shop.create_order("T-001", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
     r.start()
-    job = gw.wait_job(j1, ("done", "failed", "review"))
+    job = shop.wait_job(j1, ("done", "failed", "review"))
     ok(job["status"] == "done", "đơn hoàn tất", job)
     ok(g.purchases == [("a@test.vn", "coin_1050")] * 2, "game ghi nhận đúng 2 lần mua cho đúng tài khoản", g.purchases)
     ok(len([i for i in job["images"] if i["kind"] == "bill"]) == 2, "gửi 2 ảnh bill (mỗi lần mua một ảnh)", job["images"])
@@ -1086,17 +997,17 @@ def run_all(gw, rigs):
     ok(wait_until(lambda: g.user is None and g.screen in ("home", "login"), 5), "xong đơn: đã đăng xuất (game về màn hình chưa đăng nhập)", (g.user, g.screen))
     ok(wait_until(lambda: r.status().get("status") == "Chờ đơn", 5) and r.running(), "máy quay lại chờ đơn tiếp", r.status())
     ok(r.status()["counts"] == {"done": 1, "failed": 0, "review": 0}, "bộ đếm của máy đúng", r.status())
-    dev = gw.sql("SELECT state, pool_code FROM devices WHERE name=?", (r.name,))
-    ok(dev == [("free", "game-test")], "gateway thấy máy đang TRỐNG (nhịp tim/claim)", dev)
+    dev = shop.device(r.name) or {}
+    ok((dev.get("state"), dev.get("pool_code")) == ("free", "game-test"), "web nạp thấy máy đang TRỐNG (nhịp tim/claim)", dev)
 
     print("\n== 1b. Tạm dừng / Tiếp tục (người xử lý tay): lúc tạm dừng KHÔNG nhận đơn mới ==")
     ok(r.runner.pause_machine(r.name) is True and wait_until(lambda: r.status().get("paused") is True, 5), "bấm Tạm dừng lúc đang chờ đơn → máy tạm dừng", r.status())
     ok(r.status()["status"].startswith("TẠM DỪNG") and r.running(), "trạng thái ghi rõ TẠM DỪNG, máy vẫn giữ chỗ (không ai chạy chồng lên được)", r.status())
     buys0, keys0 = len(g.purchases), len(g.keylog)
     purchases_before, keylog_before = list(g.purchases), list(g.keylog)     # các phần sau đếm chính xác số lần mua / gõ của game giả này
-    jp = gw.new_job("T-PAUSE", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    jp = shop.create_order("T-PAUSE", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     time.sleep(2.0)
-    held_status = gw.job(jp)["status"]
+    held_status = shop.job(jp)["status"]
     ok(held_status not in ("done", "failed", "review", "running") and len(g.purchases) == buys0 and len(g.keylog) == keys0,
        "có đơn mới nhưng máy đang tạm dừng → KHÔNG nhận đơn, không gõ / không mua gì", (held_status, len(g.purchases) - buys0, len(g.keylog) - keys0))
     # Tiếp tục → máy phải KIỂM LẠI «game đã đăng xuất chưa» (sau khi xử lý tay game có thể đã khác). Và nếu người vận hành bấm Tạm dừng
@@ -1116,43 +1027,43 @@ def run_all(gw, rigs):
     ok(wait_until(lambda: checks["n"] >= 1, 5), "tiếp tục → kiểm lại «game đã đăng xuất chưa» trước khi nhận đơn", checks)
     ok(wait_until(lambda: r.status().get("paused") is True, 5), "bấm Tạm dừng giữa lúc đang kiểm tra → máy tạm dừng lại", r.status())
     time.sleep(1.5)
-    mid_status = gw.job(jp)["status"]
+    mid_status = shop.job(jp)["status"]
     ok(mid_status == held_status and len(g.purchases) == buys0 and g.user is None,
        "…và KHÔNG xin thêm đơn nào sau khi đã bấm Tạm dừng (đơn vẫn nằm chờ, không đăng nhập tài khoản nào)", (mid_status, len(g.purchases) - buys0, g.user))
     r.runner._ensure_logged_out = real_elo
     ok(r.runner.resume_machine(r.name) is True, "bấm Tiếp tục lần nữa")
-    jobp = gw.wait_job(jp, ("done", "failed", "review"))
+    jobp = shop.wait_job(jp, ("done", "failed", "review"))
     ok(jobp["status"] == "done" and len(g.purchases) == buys0 + 1 and r.status().get("paused") is False, "tiếp tục → máy nhận và làm xong đơn đang chờ", (jobp["status"], r.status()))
     ok(wait_until(lambda: r.status().get("status") == "Chờ đơn", 8) and r.running(), "rồi quay lại chờ đơn như thường", r.status())
     ok(r.status()["counts"] == {"done": 2, "failed": 0, "review": 0}, "bộ đếm của máy đúng (2 đơn xong)", r.status())
     g.purchases[:] = purchases_before; g.keylog[:] = keylog_before          # trả game giả về như trước phần 1b
-    ok(gw.sql("SELECT login_enc, otp_enc FROM jobs WHERE pid=?", (j1,)) == [(None, None)], "gateway đã xoá thông tin đăng nhập của đơn")
+    ok(shop.secrets_cleared(j1), "web nạp đã xoá mật khẩu + OTP của đơn đã xong")
 
     print("\n== 2. OTP: khách nhập SAI lần đầu, đúng lần hai ==")
-    j2 = gw.new_job("T-002", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
-    customer(gw, j2, ["111111", "654321"])
-    job = gw.wait_job(j2, ("done", "failed", "review"))
+    j2 = shop.create_order("T-002", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
+    customer(shop, j2, ["111111", "654321"])
+    job = shop.wait_job(j2, ("done", "failed", "review"))
     ok(job["status"] == "done" and job["otp"]["seq"] == 2, "sai OTP → xin lại → đúng → hoàn tất (2 lần xin)", job)
     ok(g.purchases[-1] == ("otp@test.vn", "coin_1050") and len(g.purchases) == 3, "mua đúng 1 gói cho tài khoản có OTP", g.purchases)
     ok("654321" in g.keylog and "111111" in g.keylog, "tool đã gõ cả hai mã khách gửi")
 
     print("\n== 3. Sai mật khẩu → thất bại (chưa nạp), máy vẫn chạy tiếp ==")
-    j3 = gw.new_job("T-003", "a@test.vn", "SaiMatKhau", [{"code": "coin_1050", "qty": 1}])
-    job = gw.wait_job(j3, ("done", "failed", "review"))
+    j3 = shop.create_order("T-003", "a@test.vn", "SaiMatKhau", [{"code": "coin_1050", "qty": 1}])
+    job = shop.wait_job(j3, ("done", "failed", "review"))
     ok(job["status"] == "failed" and "Đăng nhập thất bại" in (job["message"] or ""), "báo failed kèm lý do", job["message"])
     ok(len(g.purchases) == 3, "không mua gì")
     ok([i["kind"] for i in job["images"]] == ["error"], "có ảnh màn hình lúc lỗi để người đối soát xem", job["images"])
     ok(wait_until(lambda: r.status().get("status") == "Chờ đơn", 8) and r.running(), "lỗi do khách → máy KHÔNG tự dừng", r.status())
 
     print("\n== 4. Gói 1-lần đã mua từ trước → thất bại (chưa nạp) ==")
-    j4 = gw.new_job("T-004", "owned@test.vn", "PassC#3", [{"code": "starter", "qty": 1}])
-    job = gw.wait_job(j4, ("done", "failed", "review"))
+    j4 = shop.create_order("T-004", "owned@test.vn", "PassC#3", [{"code": "starter", "qty": 1}])
+    job = shop.wait_job(j4, ("done", "failed", "review"))
     ok(job["status"] == "failed" and job["result"][0]["status"] == "unavailable", "gói không mua được → failed, gói đánh dấu unavailable", job)
     ok(len(g.purchases) == 3, "không mua gì")
 
     print("\n== 5. Mua được 1 phần (1 gói mua được, 1 gói đã mua) → chờ đối soát + máy tự dừng ==")
-    j5 = gw.new_job("T-005", "owned@test.vn", "PassC#3", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}])
-    job = gw.wait_job(j5, ("done", "failed", "review"))
+    j5 = shop.create_order("T-005", "owned@test.vn", "PassC#3", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}])
+    job = shop.wait_job(j5, ("done", "failed", "review"))
     ok(job["status"] == "review" and "1/2" in (job["message"] or ""), "nạp 1/2 → review", job["message"])
     ok([(x["code"], x["qty_done"], x["status"]) for x in job["result"]] == [("coin_1050", 1, "done"), ("starter", 0, "unavailable")], "chi tiết từng gói đúng", job["result"])
     ok(len(g.purchases) == 4, "đúng 1 lần mua mới")
@@ -1161,9 +1072,9 @@ def run_all(gw, rigs):
     print("\n== 6. Bấm mua xong màn hình treo (không rõ đã trừ tiền chưa) → review, không mua tiếp ==")
     g6 = FakeGame(accounts(), freeze_on_buy=True)
     r6 = rig(g6)
-    j6 = gw.new_job("T-006", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 3}])
+    j6 = shop.create_order("T-006", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 3}])
     r6.start()
-    job = gw.wait_job(j6, ("done", "failed", "review"))
+    job = shop.wait_job(j6, ("done", "failed", "review"))
     ok(job["status"] == "review" and "Không xác nhận được" in (job["message"] or ""), "không chắc → review (KHÔNG báo failed)", job["message"])
     ok(g6.clicks == 4, "dừng ngay sau lần bấm mua đầu tiên, không bấm mua lần 2-3", g6.clicks)
     ok(wait_until(lambda: not r6.running(), 8), "máy tự dừng")
@@ -1171,46 +1082,46 @@ def run_all(gw, rigs):
     print("\n== 7. Game báo rõ «thanh toán thất bại» → failed (chắc chắn chưa trừ tiền) ==")
     g7 = FakeGame(accounts(), fail_payment=True)
     r7 = rig(g7)
-    j7 = gw.new_job("T-007", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j7 = shop.create_order("T-007", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r7.start()
-    job = gw.wait_job(j7, ("done", "failed", "review"))
+    job = shop.wait_job(j7, ("done", "failed", "review"))
     ok(job["status"] == "failed" and "nạp thất bại" in (job["message"] or ""), "báo failed kèm lý do", job["message"])
     ok(wait_until(lambda: r7.status().get("status") == "Chờ đơn", 8) and r7.running(), "máy chạy tiếp", r7.status())
 
     print("\n== 8. Không tìm thấy gói trên màn hình (lỗi cấu hình/máy) 2 đơn liền → máy tự dừng ==")
-    j8a = gw.new_job("T-008a", "a@test.vn", "PassA#1", [{"code": "ghost", "qty": 1}])
-    job = gw.wait_job(j8a, ("done", "failed", "review"))
+    j8a = shop.create_order("T-008a", "a@test.vn", "PassA#1", [{"code": "ghost", "qty": 1}])
+    job = shop.wait_job(j8a, ("done", "failed", "review"))
     ok(job["status"] == "failed" and "không bắt đầu mua được" in (job["message"] or ""), "không thấy gói → failed (chưa chạm gì)", job["message"])
     ok(r7.running(), "lỗi máy lần 1 → vẫn chạy")
-    j8b = gw.new_job("T-008b", "a@test.vn", "PassA#1", [{"code": "ghost", "qty": 1}])
-    gw.wait_job(j8b, ("done", "failed", "review"))
+    j8b = shop.create_order("T-008b", "a@test.vn", "PassA#1", [{"code": "ghost", "qty": 1}])
+    shop.wait_job(j8b, ("done", "failed", "review"))
     ok(wait_until(lambda: not r7.running(), 8) and "liên tiếp" in r7.status()["status"], "lỗi máy 2 đơn liên tiếp → TỰ DỪNG", r7.status())
     ok(g7.purchases == [], "không mua gì")
 
     print("\n== 9. Dừng thường khi đang làm dở: làm nốt đơn, KHÔNG nhận đơn mới ==")
     g9 = FakeGame(accounts())
     r9 = rig(g9)
-    j9 = gw.new_job("T-009", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
+    j9 = shop.create_order("T-009", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
     r9.start()
-    gw.wait_job(j9, ("need_otp",))
-    j9b = gw.new_job("T-009b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    shop.wait_job(j9, ("need_otp",))
+    j9b = shop.create_order("T-009b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r9.runner.stop_machine(r9.name)            # dừng thường
     ok(r9.running() and r9.status().get("stopping") is True, "đang chờ OTP mà bấm Dừng → máy ở trạng thái «đang dừng…», chưa bỏ đơn", r9.status())
-    customer(gw, j9, ["654321"])
-    job = gw.wait_job(j9, ("done", "failed", "review"))
+    customer(shop, j9, ["654321"])
+    job = shop.wait_job(j9, ("done", "failed", "review"))
     ok(job["status"] == "done", "đơn đang dở vẫn được làm XONG", job)
     ok(wait_until(lambda: not r9.running(), 8), "xong đơn thì máy dừng hẳn")
-    ok(gw.job(j9b)["status"] == "queued", "đơn mới KHÔNG bị máy đang dừng nhận", gw.job(j9b)["status"])
+    ok(shop.job(j9b)["status"] == "queued", "đơn mới KHÔNG bị máy đang dừng nhận", shop.job(j9b)["status"])
 
     print("\n== 10. Dừng NGAY khi chưa tới bước mua → failed (chưa nạp) ==")
-    gw.shop("POST", "/api/shop/jobs/%s/cancel" % j9b)
+    shop.move_to_manual(j9b)                    # admin kéo đơn chưa giao về xử lý tay (= huỷ khỏi hàng đợi của tool)
     g10 = FakeGame(accounts())
     r10 = rig(g10)
-    j10 = gw.new_job("T-010", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
+    j10 = shop.create_order("T-010", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
     r10.start()
-    gw.wait_job(j10, ("need_otp",))
+    shop.wait_job(j10, ("need_otp",))
     r10.stop(force=True)
-    job = gw.wait_job(j10, ("done", "failed", "review"), 10)
+    job = shop.wait_job(j10, ("done", "failed", "review"), 10)
     ok(job["status"] == "failed" and "dừng" in (job["message"] or "").lower(), "dừng ngay trước bước mua → failed", job["message"])
     ok(g10.purchases == [] and not r10.running(), "không mua gì, máy đã dừng")
     hold10 = r10.runner.hold_reason(r10.name)
@@ -1234,9 +1145,9 @@ def run_all(gw, rigs):
             r10b.runner.stop_machine(r10b.name, True)
     g10b.type = type_then_stop
     r10b.nav.e.udid, r10b.nav.h.port = "ab-12-cd", "/dev/cu.gia-10b"        # iPhone + cổng của PHIÊN đang dùng thật
-    j10b = gw.new_job("T-010b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j10b = shop.create_order("T-010b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r10b.start()
-    job = gw.wait_job(j10b, ("done", "failed", "review"), 15)
+    job = shop.wait_job(j10b, ("done", "failed", "review"), 15)
     ok(wait_until(lambda: not r10b.running(), 8) and job["status"] == "failed" and g10b.purchases == [], "dừng ngay lúc đang gõ tài khoản → đơn failed (chưa nạp), máy dừng", (job["status"], job["message"]))
     hold10b = r10b.runner.hold_reason(r10b.name)
     ok(bool(hold10b) and [c["name"] for c in r10b.runner.customers()] == [r10b.name],
@@ -1261,12 +1172,12 @@ def run_all(gw, rigs):
     r10c.start()
     ok(wait_until(lambda: r10c.status().get("status") == "Chờ đơn", 8), "máy đang chờ đơn")
     keys_c = len(g10c.keylog)
-    j10c = gw.new_job("T-010c", "khách có dấu@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
-    job = gw.wait_job(j10c, ("done", "failed", "review"), 15)
+    j10c = shop.create_order("T-010c", "khách có dấu@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    job = shop.wait_job(j10c, ("done", "failed", "review"), 15)
     ok(job["status"] == "failed" and "không gõ được" in (job["message"] or "") and g10c.purchases == [] and "PassA#1" not in g10c.keylog[keys_c:],
        "tài khoản có ký tự tool không gõ được → đơn failed với lý do rõ ràng, KHÔNG gõ gì của khách vào game", (job["status"], job["message"], g10c.keylog[keys_c:]))
-    j10c2 = gw.new_job("T-010c2", "a@test.vn", "mật khẩu có dấu", [{"code": "coin_1050", "qty": 1}])
-    job2 = gw.wait_job(j10c2, ("done", "failed", "review"), 15)
+    j10c2 = shop.create_order("T-010c2", "a@test.vn", "mật khẩu có dấu", [{"code": "coin_1050", "qty": 1}])
+    job2 = shop.wait_job(j10c2, ("done", "failed", "review"), 15)
     ok(job2["status"] == "failed" and "a@test.vn" not in g10c.keylog[keys_c:],
        "MẬT KHẨU không gõ được cũng bị phát hiện TRƯỚC khi gõ tài khoản (không gõ dở nửa chừng rồi bỏ)", (job2["status"], g10c.keylog[keys_c:]))
     ok(wait_until(lambda: r10c.status().get("status") == "Chờ đơn", 10) and r10c.running() and r10c.runner.hold_reason(r10c.name) is None and r10c.runner.customers()[0]["hold"] is None,
@@ -1277,32 +1188,32 @@ def run_all(gw, rigs):
     # 11a: tắt TRƯỚC khi chạm bước mua → lần sau làm lại từ đầu
     g11 = FakeGame(accounts())
     r11 = rig(g11)
-    j11 = gw.new_job("T-011", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j11 = shop.create_order("T-011", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     held = r11.client.claim(r11.name, "game-test")["job"]
     r11.journal.set(r11.name, job=held["id"], ref="T-011", phase="claimed", outcome=None, delivered=False)
     r11.start()
-    job = gw.wait_job(j11, ("done", "failed", "review"))
+    job = shop.wait_job(j11, ("done", "failed", "review"))
     ok(job["status"] == "done" and g11.purchases == [("a@test.vn", "coin_1050")], "tắt trước khi mua → mở lại làm lại từ đầu, mua đúng 1 lần", (job["status"], g11.purchases))
     r11.stop()
     # 11b: tắt SAU khi đã chạm bước mua → tuyệt đối không chạy lại, báo review
     g12 = FakeGame(accounts())
     r12 = rig(g12)
-    j12 = gw.new_job("T-012", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j12 = shop.create_order("T-012", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     held = r12.client.claim(r12.name, "game-test")["job"]
     r12.journal.set(r12.name, job=held["id"], ref="T-012", phase="purchasing", outcome=None, delivered=False)
     r12.start()
-    job = gw.wait_job(j12, ("done", "failed", "review"))
+    job = shop.wait_job(j12, ("done", "failed", "review"))
     ok(job["status"] == "review" and "giữa lúc mua" in (job["message"] or ""), "tắt giữa lúc mua → review", job["message"])
     ok(g12.purchases == [] and g12.keylog == [], "KHÔNG đăng nhập/mua lại (không chạm vào máy)", (g12.purchases, g12.keylog))
     ok(wait_until(lambda: not r12.running(), 8), "máy dừng chờ người kiểm tra")
-    # 11c: gateway nói máy đang giữ đơn, tool không có ghi chép, và đơn ĐÃ có tiến độ (ai đó đã bắt đầu làm) → review
+    # 11c: web nạp nói máy đang giữ đơn, tool không có ghi chép, và đơn ĐÃ có tiến độ (ai đó đã bắt đầu làm) → review
     g13 = FakeGame(accounts())
     r13 = rig(g13)
-    j13 = gw.new_job("T-013", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j13 = shop.create_order("T-013", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r13.client.claim(r13.name, "game-test")
-    r13.client.progress(j13, "login", "Đang đăng nhập")
+    r13.client.progress(shop.job_id(j13), "login", "Đang đăng nhập")
     r13.start()
-    job = gw.wait_job(j13, ("done", "failed", "review"))
+    job = shop.wait_job(j13, ("done", "failed", "review"))
     ok(job["status"] == "review" and g13.purchases == [] and "PassA#1" not in g13.keylog, "đơn đang chạy dở mà tool mất ghi chép → review, không đăng nhập, không mua", (job["message"], g13.keylog))
     ok(wait_until(lambda: not r13.running(), 8), "máy dừng chờ người kiểm tra")
     # 11d: phản hồi «nhận đơn» không tới tool (mất mạng đúng lúc đó) → đơn CHƯA ai đụng tới → lần sau làm bình thường
@@ -1316,9 +1227,9 @@ def run_all(gw, rigs):
             return r
     g13d = FakeGame(accounts())
     r13d = rig(g13d, gateway_cls=LostClaim)
-    j13d = gw.new_job("T-013d", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j13d = shop.create_order("T-013d", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r13d.start()
-    job = gw.wait_job(j13d, ("done", "failed", "review"))
+    job = shop.wait_job(j13d, ("done", "failed", "review"))
     ok(job["status"] == "done" and g13d.purchases == [("a@test.vn", "coin_1050")] and LostClaim.lost == 0,
        "mất phản hồi «nhận đơn» → đơn KHÔNG bị đẩy sang đối soát oan, vẫn nạp đúng 1 lần", (job["status"], job["message"], g13d.purchases))
     ok("lần giao trước chưa tới tool" in r13d.text(), "nhật ký ghi rõ là nhận lại đơn chưa bắt đầu")
@@ -1328,16 +1239,16 @@ def run_all(gw, rigs):
     g14 = FakeGame(accounts())
     g14.ble = False
     r14 = rig(g14)
-    j14 = gw.new_job("T-014", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j14 = shop.create_order("T-014", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r14.start()
     time.sleep(1.5)
-    ok(gw.job(j14)["status"] == "queued" and "Bluetooth" in r14.status().get("status", ""), "Bluetooth rớt → không xin việc, đơn vẫn nằm chờ", r14.status())
+    ok(shop.job(j14)["status"] == "queued" and "Bluetooth" in r14.status().get("status", ""), "Bluetooth rớt → không xin việc, đơn vẫn nằm chờ", r14.status())
     g14.ble = True
     g14.can_shot = False
     time.sleep(1.2)
-    ok(gw.job(j14)["status"] == "queued" and "chụp" in r14.status().get("status", ""), "không chụp được màn → cũng không xin việc", r14.status())
+    ok(shop.job(j14)["status"] == "queued" and "chụp" in r14.status().get("status", ""), "không chụp được màn → cũng không xin việc", r14.status())
     g14.can_shot = True
-    job = gw.wait_job(j14, ("done", "failed", "review"))
+    job = shop.wait_job(j14, ("done", "failed", "review"))
     ok(job["status"] == "done", "máy sẵn sàng lại → tự nhận và làm xong đơn", job["status"])
     r14.stop()
 
@@ -1349,14 +1260,14 @@ def run_all(gw, rigs):
     g15 = FakeGame(accounts())
     g15.user = "a@test.vn"                       # phiên cũ còn nguyên trong game
     r15 = rig(g15, local_steps=loose)
-    j15 = gw.new_job("T-015", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
+    j15 = shop.create_order("T-015", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
     r15.start()
     ok(wait_until(lambda: not r15.running(), 10) and "đang đăng nhập" in r15.status()["status"], "máy thấy game còn đăng nhập tài khoản cũ → TỰ DỪNG trước khi nhận đơn", r15.status())
-    ok(gw.job(j15)["status"] == "queued", "đơn của khách sau KHÔNG bị nhận (vẫn nằm chờ máy khác)", gw.job(j15)["status"])
+    ok(shop.job(j15)["status"] == "queued", "đơn của khách sau KHÔNG bị nhận (vẫn nằm chờ máy khác)", shop.job(j15)["status"])
     ok(g15.purchases == [] and "PassB#2" not in g15.keylog and "otp@test.vn" not in g15.keylog, "không gõ gì của khách sau vào phiên người khác, không mua gì", g15.keylog)
-    gw.shop("POST", "/api/shop/jobs/%s/cancel" % j15)
+    shop.move_to_manual(j15)
     # lớp chặn thứ hai (ngay trong lúc làm đơn): game đang đăng nhập sẵn → không gõ tài khoản, báo failed + dừng máy
-    pool_cfg = Gateway(gw.url, gw.tool_key).pool("game-test")
+    pool_cfg = Gateway(shop.url, shop.key).pool("game-test")
     def direct(game, login_steps=None):
         st = jobflow.order_steps(dict(BASE_STEPS, login=login_steps) if login_steps else BASE_STEPS)
         class NoGw:                                # không gọi mạng: chỉ xét quyết định của luồng xử lý đơn
@@ -1375,21 +1286,22 @@ def run_all(gw, rigs):
     # bước kết thúc (đăng xuất) lỗi → máy dừng ngay sau đơn đó
     g16 = FakeGame(accounts(), no_logout=True)
     r16 = rig(g16)
-    j16 = gw.new_job("T-016", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j16 = shop.create_order("T-016", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r16.start()
-    job = gw.wait_job(j16, ("done", "failed", "review"))
+    job = shop.wait_job(j16, ("done", "failed", "review"))
     ok(job["status"] == "done", "đơn vẫn hoàn tất bình thường")
     ok(wait_until(lambda: not r16.running(), 10) and "đăng xuất" in r16.status()["status"], "không đăng xuất được → máy TỰ DỪNG, không nhận đơn sau", r16.status())
 
-    print("\n== 14. Gateway đóng đơn giữa chừng → tool dừng, không mua ==")
+    print("\n== 14. Web nạp đóng đơn giữa chừng (lượt quét quá hạn chuyển sang đối soát) → tool dừng, không mua ==")
     g17 = FakeGame(accounts())
     r17 = rig(g17)
-    j17 = gw.new_job("T-017", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
+    j17 = shop.create_order("T-017", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
     r17.start()
-    gw.wait_job(j17, ("need_otp",))
-    Gateway(gw.url, gw.tool_key).result(j17, "failed", "đóng từ bên ngoài")      # coi như admin/hệ thống chốt đơn
+    shop.wait_job(j17, ("need_otp",))
+    ok(shop.force_timeout(j17), "(web nạp chuyển đơn sang đối soát — như lượt quét «im lặng quá 30 phút»)")
     ok(wait_until(lambda: "đã đóng đơn" in r17.text(), 10), "tool nhận ra đơn đã bị đóng", r17.text()[-200:])
-    ok(g17.purchases == [], "không mua gì cho đơn đã đóng")
+    ok(g17.purchases == [] and shop.job(j17)["status"] == "review" and shop.job(j17)["review_reason"] == "timeout",
+       "không mua gì cho đơn đã đóng; tool không ghi đè trạng thái đối soát của web nạp", (g17.purchases, shop.job(j17)["status"]))
     r17.stop()
 
     print("\n== 15. Mất mạng lúc gửi kết quả → tự gửi lại, không làm lại đơn ==")
@@ -1402,12 +1314,12 @@ def run_all(gw, rigs):
             return super().result(*a, **k)
     g18 = FakeGame(accounts())
     r18 = rig(g18, gateway_cls=Flaky)
-    j18 = gw.new_job("T-018", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j18 = shop.create_order("T-018", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r18.start()
-    job = gw.wait_job(j18, ("done", "failed", "review"), 30)
-    ok(job["status"] == "done" and g18.purchases == [("a@test.vn", "coin_1050")], "kết quả tới được gateway sau khi gửi lại; chỉ mua 1 lần", (job["status"], g18.purchases))
+    job = shop.wait_job(j18, ("done", "failed", "review"), 30)
+    ok(job["status"] == "done" and g18.purchases == [("a@test.vn", "coin_1050")], "kết quả tới được web nạp sau khi gửi lại; chỉ mua 1 lần", (job["status"], g18.purchases))
     ok("CHƯA gửi được kết quả" in r18.text(), "nhật ký có ghi lần gửi hỏng")
-    wait_until(lambda: (r18.journal.get(r18.name) or {}).get("delivered") is True, 8)      # tool ghi sổ SAU khi gateway nhận kết quả
+    wait_until(lambda: (r18.journal.get(r18.name) or {}).get("delivered") is True, 8)      # tool ghi sổ SAU khi web nạp nhận kết quả
     st = r18.journal.get(r18.name)
     ok(st["phase"] == "finished" and st["delivered"] is True, "sổ cục bộ đánh dấu đã gửi xong", st)
     r18.stop()
@@ -1415,9 +1327,9 @@ def run_all(gw, rigs):
     print("\n== 17. Hộp thoại «mua thành công» của lần trước không đóng được → KHÔNG đếm nhầm thành lần mua mới ==")
     g19 = FakeGame(accounts(), sticky_result=True)
     r19 = rig(g19)
-    j19 = gw.new_job("T-019", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 3}])
+    j19 = shop.create_order("T-019", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 3}])
     r19.start()
-    job = gw.wait_job(j19, ("done", "failed", "review"))
+    job = shop.wait_job(j19, ("done", "failed", "review"))
     ok(g19.purchases == [("a@test.vn", "coin_1050")], "game chỉ ghi nhận đúng 1 lần mua", g19.purchases)
     ok(job["status"] == "review" and "1/3" in (job["message"] or "") and job["result"][0]["qty_done"] == 1,
        "tool báo ĐÚNG 1/3 và chuyển đối soát (trước đây báo «nạp đủ 3 gói»)", (job["status"], job["message"], job["result"]))
@@ -1428,26 +1340,26 @@ def run_all(gw, rigs):
     print("\n== 18. Cổng serial lỗi đúng lúc bấm mua → «không chắc» (review), tuyệt đối không báo «chưa nạp» ==")
     g20 = FakeGame(accounts(), explode_click=4)          # lần bấm thứ 4 = «Mua ngay»: iPhone đã nhận, rồi cổng mới lỗi
     r20 = rig(g20)
-    j20 = gw.new_job("T-020", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j20 = shop.create_order("T-020", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r20.start()
-    job = gw.wait_job(j20, ("done", "failed", "review"))
+    job = shop.wait_job(j20, ("done", "failed", "review"))
     ok(g20.purchases == [("a@test.vn", "coin_1050")], "(game ĐÃ ghi nhận lần mua trước khi cổng lỗi)", g20.purchases)
     ok(job["status"] == "review", "tool báo review — shop không hoàn tiền nhầm cho đơn đã nạp (trước đây báo failed)", (job["status"], job["message"]))
     ok(wait_until(lambda: not r20.running(), 8), "máy dừng chờ người kiểm tra")
     g21 = FakeGame(accounts(), shot_fail_on="shop")      # hỏng TRƯỚC khi chạm vào gì ở bước mua
     r21 = rig(g21)
-    j21 = gw.new_job("T-021", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j21 = shop.create_order("T-021", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r21.start()
-    job = gw.wait_job(j21, ("done", "failed", "review"))
+    job = shop.wait_job(j21, ("done", "failed", "review"))
     ok(job["status"] == "failed" and g21.purchases == [] and g21.clicks == 2, "lỗi trước khi bấm bất cứ gì ở bước mua → failed (đúng là chưa nạp)", (job["status"], job["message"], g21.clicks))
     r21.stop(force=True)
 
     # danh sách mua chỉ có MỘT bước, và cổng lỗi ngay ở bước đó: chưa có bước mua nào «chạy xong» để đánh dấu rủi ro
     g20b = FakeGame(accounts(), one_tap_buy=True, explode_click=3)     # lần bấm thứ 3 = bấm vào gói = mua luôn
     r20b = rig(g20b, local_steps={"purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}"}]})
-    j20b = gw.new_job("T-020b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j20b = shop.create_order("T-020b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r20b.start()
-    job = gw.wait_job(j20b, ("done", "failed", "review"))
+    job = shop.wait_job(j20b, ("done", "failed", "review"))
     ok(g20b.purchases == [("a@test.vn", "coin_1050")] and job["status"] == "review",
        "bước mua DUY NHẤT ném lỗi sau khi lệnh bấm đã ra cổng → vẫn là «không chắc» (review), không phải «chưa nạp»", (job["status"], job["message"], g20b.purchases))
     r20b.stop(force=True)
@@ -1455,17 +1367,17 @@ def run_all(gw, rigs):
     # board thật gửi lệnh bấm trong một mạch «burst»: lỗi cổng ngay sau cú bấm mua cũng phải ra «không chắc»
     g20c = FakeGame(accounts(), one_tap_buy=True, explode_click=3, burst=True)
     r20c = rig(g20c, local_steps={"purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}"}]})
-    j20c = gw.new_job("T-020c", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j20c = shop.create_order("T-020c", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r20c.start()
-    job = gw.wait_job(j20c, ("done", "failed", "review"))
+    job = shop.wait_job(j20c, ("done", "failed", "review"))
     ok(g20c.purchases == [("a@test.vn", "coin_1050")] and job["status"] == "review",
        "board kiểu thật (lệnh bấm đi trong mạch burst) + cổng chết ngay sau cú bấm mua → review, không phải «chưa nạp»", (job["status"], job["message"]))
     r20c.stop(force=True)
     g20d = FakeGame(accounts(), burst=True)
     r20d = rig(g20d)
-    j20d = gw.new_job("T-020d", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
+    j20d = shop.create_order("T-020d", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
     r20d.start()
-    job = gw.wait_job(j20d, ("done", "failed", "review"))
+    job = shop.wait_job(j20d, ("done", "failed", "review"))
     ok(job["status"] == "done" and len(g20d.purchases) == 2, "board kiểu thật: đơn thường vẫn chạy trọn (đăng nhập → mua 2 → đăng xuất)", (job["status"], job["message"]))
     r20d.stop()
 
@@ -1473,18 +1385,18 @@ def run_all(gw, rigs):
     # con trỏ vừa bấm «Đóng» còn nằm trên màn, che đúng dòng «Mua thành công» của hộp thoại bị kẹt
     gh = FakeGame(accounts(), sticky_result=True, hide_under_pointer=True)
     rh = rig(gh)
-    jh = gw.new_job("T-0H1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 3}])
+    jh = shop.create_order("T-0H1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 3}])
     rh.start()
-    job = gw.wait_job(jh, ("done", "failed", "review"))
+    job = shop.wait_job(jh, ("done", "failed", "review"))
     ok(gh.purchases == [("a@test.vn", "coin_1050")] and job["status"] == "review" and "1/3" in (job["message"] or ""),
        "con trỏ che chữ kết quả của lần mua trước → tool CẤT con trỏ rồi mới đọc, nên vẫn thấy hộp thoại kẹt (không đếm khống 3/3)", (job["status"], job["message"], gh.purchases))
     wait_until(lambda: not rh.running(), 8)
     # chữ «Đã mua gói này» in sẵn trên một ô gói KHÁC: không được dùng để kết luận cho lần mua này
     gu = FakeGame(accounts(), unavail_label=True, slow_result=3)     # kết quả hiện chậm: lúc đầu trên màn chỉ có nhãn in sẵn
     ru = rig(gu)
-    ju = gw.new_job("T-0U1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    ju = shop.create_order("T-0U1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     ru.start()
-    job = gw.wait_job(ju, ("done", "failed", "review"))
+    job = shop.wait_job(ju, ("done", "failed", "review"))
     ok(job["status"] == "done" and gu.purchases == [("a@test.vn", "coin_1050")] and "có sẵn chữ của luật" in ru.text(),
        "chữ «không mua được» CÓ SẴN trên màn hình → bỏ qua luật đó, lần mua thật vẫn được tính là đã nạp (không báo «thất bại» oan cho đơn đã trừ tiền)", (job["status"], job["message"]))
     ru.stop()
@@ -1492,9 +1404,9 @@ def run_all(gw, rigs):
     # (a) nhãn «Đã mua gói này» có sẵn nhưng bị đọc hụt đúng lần nhìn đầu trước khi mua; kết quả thật hiện chậm
     gm1 = FakeGame(accounts(), unavail_label=True, slow_result=3, ocr_miss=("shop", "Đã mua gói này rồi", 1))
     rm1 = rig(gm1)
-    jm1 = gw.new_job("T-0M1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    jm1 = shop.create_order("T-0M1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     rm1.start()
-    job = gw.wait_job(jm1, ("done", "failed", "review"))
+    job = shop.wait_job(jm1, ("done", "failed", "review"))
     ok(job["status"] == "done" and gm1.purchases == [("a@test.vn", "coin_1050")],
        "nhãn «không mua được» có sẵn bị đọc HỤT một lần lúc kiểm trước khi mua → vẫn không báo «thất bại» cho đơn đã trừ tiền", (job["status"], job["message"], gm1.purchases))
     rm1.stop()
@@ -1504,20 +1416,20 @@ def run_all(gw, rigs):
                            ("f", ("shop", "Đã mua gói này rồi", 1, 2), "…và bị đọc hụt ở lần nhìn CUỐI trước khi mua")):
         gfz = FakeGame(accounts(), unavail_label=True, freeze_on_buy=True, **({"ocr_miss": miss} if miss else {}))
         rfz = rig(gfz)
-        jfz = gw.new_job("T-0F" + tag, "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+        jfz = shop.create_order("T-0F" + tag, "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
         rfz.start()
-        job = gw.wait_job(jfz, ("done", "failed", "review"))
+        job = shop.wait_job(jfz, ("done", "failed", "review"))
         ok(job["status"] == "review", "%s + game treo sau khi bấm mua → «không rõ» (đối soát), KHÔNG phải «chưa nạp»" % why, (job["status"], job["message"]))
         wait_until(lambda: not rfz.running(), 8)
     # (b) hộp thoại «Mua thành công» của lần trước còn kẹt, nhưng bị đọc hụt đúng một lần → KHÔNG được coi là màn hình đã sạch
     gm2 = FakeGame(accounts(), sticky_result=True)
     rm2 = rig(gm2)
-    jm2 = gw.new_job("T-0M2", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 3}])
+    jm2 = shop.create_order("T-0M2", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 3}])
     def miss_once():                                       # ngay sau lần mua thật: lần đọc kế tiếp của hộp thoại kẹt bị hụt chữ
         gm2.behavior["ocr_miss"] = ("result_ok", "Mua thành công!", 2)
     gm2.on_purchase = miss_once
     rm2.start()
-    job = gw.wait_job(jm2, ("done", "failed", "review"))
+    job = shop.wait_job(jm2, ("done", "failed", "review"))
     ok(gm2.purchases == [("a@test.vn", "coin_1050")] and job["status"] == "review" and job["result"][0]["qty_done"] == 1,
        "chữ «thành công» của lần trước bị đọc hụt vài lần → vẫn nhận ra hộp thoại kẹt (đếm đúng 1/3, không đếm khống)", (job["status"], job["message"], job["result"]))
     wait_until(lambda: not rm2.running(), 8)
@@ -1626,9 +1538,9 @@ def run_all(gw, rigs):
     # chụp màn hình trục trặc đúng MỘT lần ngay trước khi mua → thử lại, không bỏ đơn
     gs1 = FakeGame(accounts(), shot_fail_once="shop")
     rs1 = rig(gs1)
-    js1 = gw.new_job("T-0S1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    js1 = shop.create_order("T-0S1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     rs1.start()
-    job = gw.wait_job(js1, ("done", "failed", "review"))
+    job = shop.wait_job(js1, ("done", "failed", "review"))
     ok(job["status"] == "done" and len(gs1.purchases) == 1, "chụp màn hình hỏng thoáng qua trước khi mua → đọc lại rồi mua bình thường", (job["status"], job["message"]))
     rs1.stop()
     # màn hình đổi trong lúc con trỏ đang được đưa tới → KHÔNG bấm (kiểm lại chữ cần bấm ngay trước khi bấm)
@@ -1660,9 +1572,9 @@ def run_all(gw, rigs):
     ok(g6.user == "a@test.vn" and not r6.running(), "(máy ở kịch bản 6 đang dừng, game còn đăng nhập khách cũ)", (g6.user, g6.screen))
     g6.behavior["freeze_on_buy"] = False
     before = len(g6.purchases)
-    j22 = gw.new_job("T-022", "owned@test.vn", "PassC#3", [{"code": "coin_1050", "qty": 1}])
+    j22 = shop.create_order("T-022", "owned@test.vn", "PassC#3", [{"code": "coin_1050", "qty": 1}])
     r6.start()
-    job = gw.wait_job(j22, ("done", "failed", "review"))
+    job = shop.wait_job(j22, ("done", "failed", "review"))
     ok(job["status"] == "done", "đơn của khách mới hoàn tất (trước đây: failed vì game còn phiên cũ)", (job["status"], job["message"]))
     ok(g6.purchases[before:] == [("owned@test.vn", "coin_1050")], "tiền nạp vào ĐÚNG tài khoản của khách mới", g6.purchases)
     ok("kết thúc đơn (đăng xuất)" in r6.text(), "nhật ký ghi: thấy game còn đăng nhập → chạy bước đăng xuất trước")
@@ -1671,32 +1583,32 @@ def run_all(gw, rigs):
     print("\n== 20. Pool thiếu luật bắt buộc → máy KHÔNG nhận đơn ==")
     g23 = FakeGame(accounts())
     r23 = rig(g23, pool="game-bare")
-    j23 = gw.new_job("T-023", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}], pool="game-bare")
+    j23 = shop.create_order("T-023", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}], pool="game-bare")
     r23.start()
     ok(wait_until(lambda: not r23.running(), 8) and "chưa đủ cấu hình" in r23.status()["status"] and "thiếu luật" in r23.status()["status"],
        "máy dừng ngay, nói rõ pool thiếu luật gì", r23.status())
-    ok(gw.job(j23)["status"] == "queued" and g23.keylog == [] and g23.clicks == 0, "không nhận đơn, không đụng vào máy", (gw.job(j23)["status"], g23.keylog))
-    gw.shop("POST", "/api/shop/jobs/%s/cancel" % j23)
+    ok(shop.job(j23)["status"] == "queued" and g23.keylog == [] and g23.clicks == 0, "không nhận đơn, không đụng vào máy", (shop.job(j23)["status"], g23.keylog))
+    shop.move_to_manual(j23)
 
     print("\n== 21. Kiểm bàn phím: không kiểm được thì KHÔNG coi là đạt ==")
     g24 = FakeGame(accounts(), kb_raise=1)               # lần kiểm đầu hỏng (chụp màn lỗi), lần sau được
     r24 = rig(g24, check_keyboard=True)
-    j24 = gw.new_job("T-024", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j24 = shop.create_order("T-024", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r24.start()
-    job = gw.wait_job(j24, ("done", "failed", "review"))
+    job = shop.wait_job(j24, ("done", "failed", "review"))
     ok(job["status"] == "done" and r24.nav.kb_calls == 2, "kiểm hỏng 1 lần → kiểm lại rồi mới nhận đơn", (job["status"], r24.nav.kb_calls))
     r24.stop()
     g25 = FakeGame(accounts(), kb_raise=99)
     r25 = rig(g25, check_keyboard=True)
-    j25 = gw.new_job("T-025", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j25 = shop.create_order("T-025", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r25.start()
     ok(wait_until(lambda: not r25.running(), 10) and "không kiểm tra được bàn phím" in r25.status()["status"], "kiểm hỏng 3 lần liền → máy dừng (trước đây: coi như đạt)", r25.status())
-    ok(gw.job(j25)["status"] == "queued", "không nhận đơn khi chưa kiểm được bàn phím")
+    ok(shop.job(j25)["status"] == "queued", "không nhận đơn khi chưa kiểm được bàn phím")
     g26 = FakeGame(accounts(), kb_telex=True)
     r26 = rig(g26, check_keyboard=True)
     r26.start()
-    ok(wait_until(lambda: not r26.running(), 10) and "Telex" in r26.status()["status"] and gw.job(j25)["status"] == "queued", "máy đang bật Telex → dừng, không nhận đơn", r26.status())
-    gw.shop("POST", "/api/shop/jobs/%s/cancel" % j25)
+    ok(wait_until(lambda: not r26.running(), 10) and "Telex" in r26.status()["status"] and shop.job(j25)["status"] == "queued", "máy đang bật Telex → dừng, không nhận đơn", r26.status())
+    shop.move_to_manual(j25)
 
     print("\n== 22. Mất phản hồi lúc xin OTP → gửi lại KHÔNG tốn thêm lượt xin của khách ==")
     class LostOtp(Gateway):
@@ -1709,30 +1621,31 @@ def run_all(gw, rigs):
             return r
     g27 = FakeGame(accounts())
     r27 = rig(g27, gateway_cls=LostOtp)
-    j27 = gw.new_job("T-027", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
-    customer(gw, j27, ["654321"])
+    j27 = shop.create_order("T-027", "otp@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
+    customer(shop, j27, ["654321"])
     r27.start()
-    job = gw.wait_job(j27, ("done", "failed", "review"))
+    job = shop.wait_job(j27, ("done", "failed", "review"))
     ok(job["status"] == "done" and job["otp"]["seq"] == 1 and LostOtp.lost == 0, "gửi lại yêu cầu OTP → vẫn chỉ tính 1 lượt, đơn hoàn tất", (job["status"], job["otp"]))
     r27.stop()
 
-    print("\n== 23. Gateway tự đóng đơn khi tool ĐÃ mua được một phần → tool vẫn báo số đã mua cho người đối soát ==")
+    print("\n== 23. Web nạp tự đóng đơn (quá hạn → đối soát) khi tool ĐÃ mua được một phần → tool vẫn báo số đã mua cho người đối soát ==")
     g28 = FakeGame(accounts())
     r28 = rig(g28)
-    j28 = gw.new_job("T-028", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
-    g28.on_purchase = lambda: gw.sql("UPDATE jobs SET status='review', stage='review', review_reason='timeout' WHERE pid=? AND status='running'", (j28,))
+    j28 = shop.create_order("T-028", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
+    g28.on_purchase = lambda: shop.force_timeout(j28)        # ngay lúc game ghi nhận lần mua đầu: lượt quét quá hạn chuyển đơn sang đối soát
     r28.start()
     ok(wait_until(lambda: not r28.running(), 15), "máy dừng sau khi biết đơn đã bị đóng", r28.status())
-    ev = [m for (m,) in gw.sql("SELECT message FROM job_events WHERE type='late_report' AND job_id=(SELECT id FROM jobs WHERE pid=?)", (j28,))]
-    ok(g28.purchases == [("a@test.vn", "coin_1050")] and gw.job(j28)["status"] == "review", "mua được 1/2 thì đơn bị đóng → không mua tiếp, đơn vẫn chờ đối soát", (g28.purchases, gw.job(j28)["status"]))
-    ok(len(ev) == 1 and "coin_1050" in ev[0] and " 1]" in ev[0], "nhật ký đơn trên gateway có lời báo muộn kèm số đã mua của từng gói", ev)
+    wait_until(lambda: shop.late_reports(j28), 5)
+    ev = shop.late_reports(j28)
+    ok(g28.purchases == [("a@test.vn", "coin_1050")] and shop.job(j28)["status"] == "review", "mua được 1/2 thì đơn bị đóng → không mua tiếp, đơn vẫn chờ đối soát", (g28.purchases, shop.job(j28)["status"]))
+    ok(len(ev) == 1 and "coin_1050" in ev[0] and " 1]" in ev[0], "nhật ký đơn trên web nạp có lời báo muộn kèm số đã mua của từng gói", ev)
 
     print("\n== 24. Vuốt + bấm giữ trong kịch bản → tool chạy đúng (gói nằm ở trang 2 của cửa hàng) ==")
     g30 = FakeGame(accounts())
     r30 = rig(g30, pool="game-swipe", local_steps={"nav": SWIPE_NAV})
-    j30 = gw.new_job("T-030", "a@test.vn", "PassA#1", [{"code": "legend", "qty": 1}], pool="game-swipe")
+    j30 = shop.create_order("T-030", "a@test.vn", "PassA#1", [{"code": "legend", "qty": 1}], pool="game-swipe")
     r30.start()
-    job = gw.wait_job(j30, ("done", "failed", "review"))
+    job = shop.wait_job(j30, ("done", "failed", "review"))
     ok(job["status"] == "done" and g30.purchases == [("a@test.vn", "legend")], "đơn hoàn tất, mua đúng gói ở trang 2", (job["status"], job["message"], g30.purchases))
     ok(g30.gestures[:1] == [("flick", "left")] and len(g30.gestures) == 2 and g30.gestures[1][0] == "hold" and g30.gestures[1][3] == 0.5,
        "máy nhận đúng: vuốt sang trái rồi bấm giữ 0,5 giây vào chữ", g30.gestures)
@@ -1793,10 +1706,10 @@ def run_all(gw, rigs):
     print("\n== 27. Máy đang giữ đơn của pool KHÁC với pool của nhóm → đối soát, không chạy bằng cấu hình sai ==")
     g29 = FakeGame(accounts())
     r29 = rig(g29, pool="game-swipe", local_steps={"nav": SWIPE_NAV})
-    j29 = gw.new_job("T-029", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j29 = shop.create_order("T-029", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     r29.client.claim(r29.name, "game-test")              # máy này đang giữ một đơn của pool game-test; nhóm vừa bị đổi sang game-swipe
     r29.start()
-    job = gw.wait_job(j29, ("done", "failed", "review"))
+    job = shop.wait_job(j29, ("done", "failed", "review"))
     ok(job["status"] == "review" and "pool" in (job["message"] or "") and g29.purchases == [] and "PassA#1" not in g29.keylog,
        "đơn chuyển đối soát kèm lý do; không đăng nhập, không mua bằng các bước của pool khác", (job["status"], job["message"], g29.keylog))
     ok(wait_until(lambda: not r29.running(), 8), "máy dừng chờ người kiểm tra", r29.status())
@@ -2687,8 +2600,8 @@ def run_all(gw, rigs):
             x.stop(force=True, wait=5)
     gk = FakeGame(accounts())
     rk = rig(gk)
-    # Kịch bản mới chỉ soạn giai đoạn ĐĂNG NHẬP (thêm một lần «về home» ở đầu để nhận ra); pool của nó là pool ĐỜI CŨ còn lưu bước ở gateway
-    # → lần chạy đầu tool CHÉP các giai đoạn còn trống về kịch bản (một lần), ghi vào kịch bản đã lưu.
+    # Kịch bản soạn đủ các giai đoạn (đăng nhập riêng: thêm một lần «về home» ở đầu để nhận ra). Pool trên web nạp KHÔNG có bước đời cũ
+    # → tool không chép gì vào kịch bản (lưới an toàn chép bước đời cũ của Topup Gateway không bao giờ chạy với web nạp).
     import store as store_mod
     real_store = (store_mod.DATA_DIR, store_mod.GROUPS_FILE, store_mod.DEVICES_FILE)
     tmp_store = tempfile.mkdtemp(prefix="tool-store-")
@@ -2696,37 +2609,36 @@ def run_all(gw, rigs):
     kb_login = [{"type": "home"}, {"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Konami ID", "timeout": 3}, {"type": "tap_text", "text": "Đăng nhập"},
                 {"type": "type", "text": "{{username}}"}, {"type": "key", "name": "tab"}, {"type": "type", "text": "{{password}}"}, {"type": "key", "name": "enter"}]
     script = {"id": "nd", "name": "Nạp theo đơn", "mode": "orders", "steps": [], "loops": 1,
-              "orders": {"pool": "game-legacy", "steps": {"login": kb_login}, "login_wait": 5, "purchase_wait": 5, "check_keyboard": False}}
+              "orders": {"pool": "game-test", "steps": dict(json.loads(json.dumps(BASE_STEPS)), login=kb_login), "login_wait": 5, "purchase_wait": 5,
+                         "check_keyboard": False}}
     grp_kb = {"id": "g-kb", "name": "Nhóm kịch bản", "devices": [rk.name], "scripts": [script]}
     store_mod.save_group(json.loads(json.dumps(grp_kb)))
     stored = lambda: next(s for s in store_mod.get_group("g-kb")["scripts"] if s["id"] == "nd")
-    jk = gw.new_job("T-KB1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}], pool="game-legacy")
+    jk = shop.create_order("T-KB1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
     ok(rk.runner.start_machine(rk.name, grp_kb, script) is True, "kịch bản nhận đơn khởi động (app cửa sổ)")
-    jobk = gw.wait_job(jk, ("done", "failed", "review"))
+    jobk = shop.wait_job(jk, ("done", "failed", "review"))
     ok(jobk["status"] == "done" and gk.purchases == [("a@test.vn", "coin_1050")] and jobk["device"] == rk.name, "đơn hoàn tất qua kịch bản nhận đơn: đúng tài khoản, đúng gói, đúng máy", (jobk["status"], gk.purchases))
     ok(gk.keylog.count("a@test.vn") == 1 and gk.keylog.count("PassA#1") == 1, "tài khoản và mật khẩu chỉ gõ đúng một lần (bước đăng nhập của KỊCH BẢN được dùng)", gk.keylog)
     stk = rk.status()
     ok(stk.get("mode") == "api" and stk.get("group_id") == "g-kb" and stk.get("script_id") == "nd" and stk.get("script_name") == "Nạp theo đơn",
        "máy hiện đang chạy «nhóm · kịch bản» ở chế độ nhận đơn", stk)
     ok([c["name"] for c in rk.runner.customers()] == [rk.name], "…và được tính là MÁY CỦA KHÁCH (mọi luật riêng tư / không chạy đè của chế độ nhận đơn áp dụng)")
-    ok(wait_until(lambda: gk.user is None, 5), "xong đơn: đã đăng xuất (bước kết thúc là bước vừa chép về kịch bản)", gk.user)
+    ok(wait_until(lambda: gk.user is None, 5), "xong đơn: đã đăng xuất (bước kết thúc của kịch bản)", gk.user)
     so = stored()["orders"]
-    rest = ("nav", "purchase", "after", "finish")
-    ok(rk.text().count("Đã chép 8 bước cũ từ gateway") == 1 and so["gw_steps_copied"] is True and so["steps"]["login"] == kb_login
-       and {p: so["steps"][p] for p in rest} == {p: BASE_STEPS[p] for p in rest} and so["steps"]["otp"] == [],
-       "lần chạy đầu: 4 giai đoạn kịch bản còn trống được CHÉP từ pool đời cũ vào kịch bản ĐÃ LƯU (đăng nhập của kịch bản giữ nguyên), đánh dấu đã chép",
-       ({p: len(so["steps"][p]) for p in jobflow.PHASES}, so["gw_steps_copied"]))
-    wait_until(lambda: rk.status().get("status") == "Chờ đơn", 8)       # máy báo «trống» cho gateway SAU khi đăng xuất xong → chờ nó về «Chờ đơn» rồi mới đọc
-    wait_until(lambda: gw.sql("SELECT state FROM devices WHERE name=?", (rk.name,)) == [("free",)], 5)
-    devk = gw.sql("SELECT state, pool_code FROM devices WHERE name=?", (rk.name,))
-    ok(devk == [("free", "game-legacy")], "gateway thấy máy đang trống ở đúng pool của kịch bản", devk)
+    ok("Đã chép" not in rk.text() and so["steps"]["login"] == kb_login and {p: so["steps"][p] for p in jobflow.PHASES if p != "login"}
+       == {p: BASE_STEPS[p] for p in jobflow.PHASES if p != "login"},
+       "pool của web nạp không có bước đời cũ → tool KHÔNG chép / sửa gì trong kịch bản đã lưu", {p: len(so["steps"][p]) for p in jobflow.PHASES})
+    wait_until(lambda: rk.status().get("status") == "Chờ đơn", 8)       # máy báo «trống» cho web nạp SAU khi đăng xuất xong → chờ nó về «Chờ đơn» rồi mới đọc
+    wait_until(lambda: (shop.device(rk.name) or {}).get("state") == "free", 5)
+    devk = shop.device(rk.name) or {}
+    ok((devk.get("state"), devk.get("pool_code")) == ("free", "game-test"), "web nạp thấy máy đang trống ở đúng pool của kịch bản", devk)
     rk.stop()
     gone = stored()
     gone["orders"]["steps"]["after"] = []                          # người dùng xoá hết bước «sau mỗi lần mua» rồi lưu
     store_mod.save_group(dict(store_mod.get_group("g-kb"), scripts=[gone]))
     ok(rk.runner.start_machine(rk.name, store_mod.get_group("g-kb"), stored()) is True and rk.running(), "dừng rồi chạy lại kịch bản nhận đơn được")
     wait_until(lambda: rk.status().get("status") == "Chờ đơn", 8)
-    ok(rk.text().count("Đã chép") == 1 and stored()["orders"]["steps"]["after"] == [], "đã chép MỘT lần thì không chép lại: giai đoạn người dùng xoá trống vẫn trống", stored()["orders"]["steps"]["after"])
+    ok("Đã chép" not in rk.text() and stored()["orders"]["steps"]["after"] == [], "chạy lại: giai đoạn người dùng xoá trống vẫn trống (không lấy bước nào từ web nạp)", stored()["orders"]["steps"]["after"])
     rk.stop()
     store_mod.DATA_DIR, store_mod.GROUPS_FILE, store_mod.DEVICES_FILE = real_store
     shutil.rmtree(tmp_store, ignore_errors=True)
@@ -2734,17 +2646,16 @@ def run_all(gw, rigs):
     ok(rk.runner.start_machine(rk.name, grp_kb, script) is False and not rk.running(), "tiến trình không được nhận đơn (bản web) → kịch bản nhận đơn không khởi động")
     rk.runner.allow_api = True
 
-    print("\n== 34. VÍ của máy do TOOL quản lý (gateway thật): giá theo loại tiền, tiền của đơn về tool qua đồng bộ, ví không đủ → không nhận đơn ==")
+    print("\n== 34. VÍ của máy do TOOL quản lý (web nạp giả): giá theo loại tiền, tiền của đơn về tool qua đồng bộ, ví không đủ → không nhận đơn ==")
     for x in rigs:
         if x.running():
             x.stop(force=True, wait=5)
-    gw.sql("UPDATE jobs SET status='cancelled' WHERE status='queued'")             # đơn cũ còn trong hàng đợi của các phần trước
+    shop.move_all_queued_to_manual()             # đơn cũ còn trong hàng đợi của các phần trước → admin kéo về xử lý tay
     import notify, wallets, presence, store
     real_data = store.DATA_DIR
     store.DATA_DIR = tempfile.mkdtemp(prefix="api-wallets-")                     # ví của tool trong thư mục tạm (không đụng dữ liệu thật)
     try:
-        pkg = gw.sql("SELECT p.id FROM packages p JOIN pools o ON o.id=p.pool_id WHERE o.code='game-test' AND p.code='coin_1050'")[0][0]
-        gw.sql("INSERT INTO package_prices (package_id, currency, amount, display) VALUES (?, 'JPY', 160000, '¥1,600')", (pkg,))
+        shop.set_price("game-test", "coin_1050", "JPY", 160000, "¥1,600")
         wallets.save("wallet-01", "acb@example.com", "JPY", password="MatKhauApple#9")
         wallets.topup("wallet-01", "4.000", "số dư ban đầu")                      # 4.000 ¥
         claims = []
@@ -2754,50 +2665,50 @@ def run_all(gw, rigs):
                 r = super().claim(device, pool, wallet)
                 claims.append((wallet, r))
                 return r
-        sync = lambda: presence.Reporter(lambda: Gateway(gw.url, gw.tool_key), lambda: ([], []), wallets=wallets).once()
+        sync = lambda: presence.Reporter(lambda: Gateway(shop.url, shop.key), lambda: ([], []), wallets=wallets).once()
         gwal = FakeGame(accounts())
         rw = rig(gwal, name="wallet-01", gateway_cls=ClaimSpy)
         alerts = []
         rw.runner.alert = lambda ev, name, lines, photo=None: alerts.append((ev, name, lines))
-        jw = gw.new_job("T-WAL1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
+        jw = shop.create_order("T-WAL1", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
         rw.start()
-        jobw = gw.wait_job(jw, ("done", "failed", "review"))
+        jobw = shop.wait_job(jw, ("done", "failed", "review"))
         sent, got = next(((w_, c["job"]) for w_, c in claims if c.get("job")), (None, {}))
         it = (got.get("items") or [{}])[0]
         ok(jobw["status"] == "done" and sent == {"currency": "JPY", "available": 400000, "applied": []} and it.get("price_text") == "¥1,600" and it.get("price") == 160000
            and it.get("currency") == "JPY" and got.get("wallet") == {"source": "tool", "currency": "JPY", "cost": 320000},
            "máy có ví JPY ở tool: xin đơn gửi kèm «JPY, còn 4.000» → đơn giao kèm chữ giá ĐÚNG loại tiền của máy (¥1,600) + giá + chi phí", (jobw["status"], sent, it, got.get("wallet")))
-        ev = gw.sql("SELECT kind, d_balance, package_code, qty FROM tool_wallet_events WHERE job_pid=?", (jw,))
+        ev = [(e["kind"], e["d_balance"], e["package_code"], e["qty"]) for e in shop.wallet_events(jw)]
         ok(ev == [("purchase", -320000, "coin_1050", 2)] and wallets.get("wallet-01")["balance"] == 400000,
-           "nạp được 2 gói → gateway ghi sự kiện «mua» −2 × 1.600 ¥ cho tool (tool chưa đồng bộ thì sổ chưa đổi)", (ev, wallets.get("wallet-01")["balance"]))
+           "nạp được 2 gói → web nạp ghi sự kiện «mua» −2 × 1.600 ¥ cho tool (tool chưa đồng bộ thì sổ chưa đổi)", (ev, wallets.get("wallet-01")["balance"]))
         sync()
         led = wallets.ledger("wallet-01")
-        ok(wallets.get("wallet-01")["balance"] == 80000 and led[0]["kind"] == "purchase" and led[0]["job"] == jw and led[0]["actor"] == "gateway",
+        ok(wallets.get("wallet-01")["balance"] == 80000 and led[0]["kind"] == "purchase" and led[0]["job"] == shop.job_id(jw) and led[0]["actor"] == "gateway",
            "đồng bộ → tool áp tiền của đơn vào sổ: còn 800 ¥, dòng sổ ghi đơn nào trả", led[:1])
         sync()
-        ok(gw.sql("SELECT COUNT(*) FROM tool_wallet_events WHERE job_pid=? AND acked_at IS NULL", (jw,))[0][0] == 0
-           and gw.sql("SELECT balance, apple_account FROM tool_wallets WHERE device='wallet-01'") == [(80000, "acb@example.com")],
-           "lần đồng bộ sau: tool báo «đã áp», gateway giữ bản sao ví mới (800 ¥)")
+        mirror = shop.wallet_mirror("wallet-01") or {}
+        ok(shop.wallet_events(jw, unacked=True) == [] and (mirror.get("balance"), mirror.get("apple_account")) == (80000, "a***@example.com"),
+           "lần đồng bộ sau: tool báo «đã áp», web nạp giữ bản sao ví mới (800 ¥, tài khoản Apple đã che)", mirror)
         ok("acb@" not in rw.text() and "MatKhauApple" not in rw.text(), "nhật ký tool không có tài khoản Apple trần / mật khẩu Apple ID", rw.text()[-200:])
         ok(any("tài khoản Apple" in e["text"] and "JPY" in e["text"] and "a***@example.com" in e["text"] for e in rw.logs),
            "nhật ký máy ghi tài khoản Apple (đã che) nào thanh toán đơn", rw.text()[-300:])
-        jw2 = gw.new_job("T-WAL2", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])         # cần 1.600 ¥, ví còn 800 ¥
+        jw2 = shop.create_order("T-WAL2", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])         # cần 1.600 ¥, ví còn 800 ¥
         ok(wait_until(lambda: any(a[0] == "wallet" for a in alerts), 15), "ví không đủ → báo Telegram «Ví không đủ tiền»", alerts)
         time.sleep(1.5)
         wal = [a for a in alerts if a[0] == "wallet"]
-        ok(gw.job(jw2)["status"] == "queued" and len(wal) == 1 and "800 JPY" in wal[0][2][-1] and "1.600 JPY" in wal[0][2][-1] and "a***@example.com" in wal[0][2][-1]
+        ok(shop.job(jw2)["status"] == "queued" and len(wal) == 1 and "800 JPY" in wal[0][2][-1] and "1.600 JPY" in wal[0][2][-1] and "a***@example.com" in wal[0][2][-1]
            and len(gwal.purchases) == 2, "…KHÔNG nhận đơn (đơn vẫn chờ máy khác), báo đúng một lần với số dư 800 JPY / cần 1.600 JPY, không mua gì thêm",
-           (gw.job(jw2)["status"], [a[2][-1] for a in wal]))
+           (shop.job(jw2)["status"], [a[2][-1] for a in wal]))
         ok("ví" in (rw.status().get("status") or "").lower(), "trạng thái máy nói rõ ví không đủ", rw.status().get("status"))
         wallets.topup("wallet-01", "10000", "thẻ quà tặng")                       # nạp thêm 10.000 ¥ ở TOOL
-        jobw2 = gw.wait_job(jw2, ("done", "failed", "review"))
+        jobw2 = shop.wait_job(jw2, ("done", "failed", "review"))
         sync()
         ok(jobw2["status"] == "done" and wallets.get("wallet-01")["balance"] == 80000 + 1000000 - 160000,
            "nạp thêm tiền vào ví ở tool → máy tự nhận lại đơn; đồng bộ xong sổ trừ đúng", (jobw2["status"], wallets.get("wallet-01")["balance"]))
         rw.stop()
     finally:
         store.DATA_DIR = real_data
-        gw.sql("DELETE FROM package_prices WHERE package_id=?", (pkg,))
+        shop.clear_price("game-test", "coin_1050", "JPY")
 
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)

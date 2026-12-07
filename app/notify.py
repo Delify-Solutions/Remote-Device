@@ -27,7 +27,7 @@ ZERO_DECIMAL = ("JPY", "KRW", "VND", "IDR", "CLP", "TWD", "HUF", "ISK")      # t
 
 
 def money(x100, currency) -> str:
-    """Số tiền gateway gửi (đơn vị ×100, số nguyên) → chữ đọc được: 40000000 JPY → «400.000 JPY», 80 CHF → «0,80 CHF»."""
+    """Số tiền web nạp gửi (đơn vị ×100, số nguyên) → chữ đọc được: 40000000 JPY → «400.000 JPY», 80 CHF → «0,80 CHF»."""
     try:
         v = int(x100)
     except (TypeError, ValueError):

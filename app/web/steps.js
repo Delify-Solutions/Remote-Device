@@ -142,7 +142,7 @@ function updateDirty() {
 }
 
 // Các bước vẽ thành LỘ TRÌNH: mỗi bước là một trạm đánh số trên đường ray; thử xong thì trạm đổi màu (xanh = được, đỏ = trượt) kèm lời báo.
-// Kịch bản nhận đơn: hai trạm đầu là việc của gateway (chờ đơn, giữ chỗ), rồi tới từng giai đoạn của đơn; trạm «báo kết quả» nằm trước giai đoạn kết thúc.
+// Kịch bản nhận đơn: hai trạm đầu là việc của web nạp (chờ đơn, giữ chỗ), rồi tới từng giai đoạn của đơn; trạm «báo kết quả» nằm trước giai đoạn kết thúc.
 function renderSteps() {
   const ol = $("#steps"), pal = $("#step-palette"), sc = scriptOrders(), lists = flowLists();
   closePalette();                                                 // bảng chọn có thể đang nằm trong một <li> sắp bị vẽ lại → đưa về chỗ cũ trước
@@ -170,11 +170,11 @@ function renderSteps() {
   paintProgress();
 }
 
-function fixedStation(no, kind) {      // trạm do TOOL tự làm với gateway — không phải bước bấm trên máy nên không sửa / xoá được
+function fixedStation(no, kind) {      // trạm do TOOL tự làm với web nạp — không phải bước bấm trên máy nên không sửa / xoá được
   const [icon, title, note] = {
-    wait: ["tabler-hourglass", "Chờ đơn từ gateway", "Máy đứng chờ. Cứ vài giây tool hỏi gateway một lần xem pool này có đơn không."],
-    hold: ["tabler-lock", "Giữ chỗ cho máy", "Gateway giao đơn cho đúng một máy. Từ lúc này shop không huỷ đơn được nữa."],
-    result: ["tabler-send", "Báo kết quả cho gateway", "Tool tự gửi ảnh bill và kết quả. Không chắc đã nạp hay chưa thì đơn chuyển đối soát và máy dừng chờ kiểm tra."],
+    wait: ["tabler-hourglass", "Chờ đơn từ web nạp", "Máy đứng chờ. Cứ vài giây tool hỏi web nạp một lần xem pool này có đơn không."],
+    hold: ["tabler-lock", "Giữ chỗ cho máy", "Web nạp giao đơn cho đúng một máy. Từ lúc này shop không huỷ đơn được nữa."],
+    result: ["tabler-send", "Báo kết quả cho web nạp", "Tool tự gửi ảnh bill và kết quả. Không chắc đã nạp hay chưa thì đơn chuyển đối soát và máy dừng chờ kiểm tra."],
   }[kind];
   const li = document.createElement("li");
   li.className = "flow-step flow-fixed";

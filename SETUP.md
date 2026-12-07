@@ -291,6 +291,12 @@ Mã giao diện: `app/web/core.js` (`showView`) + thẻ `data-views` / `#subnav`
   — bị bỏ qua và báo rõ; ô «Chạy trên máy» hiện «⚠ dừng chờ kiểm tra» và không tích được. Chỉ «Chạy lại» của chính kịch bản nhận đơn đó (tự đăng xuất + kiểm game
   sạch trước; nếu lần chạy lại dừng sớm trước khi kiểm xong thì máy vẫn đang giữ), hoặc người vận hành bấm **«Đã kiểm tra xong»** trên máy đó, mới gỡ được.
   **Bấm Dừng không còn là lời xác nhận** (trước đây Dừng trên máy đã dừng = xác nhận); xoá nhóm còn máy đang giữ bị từ chối.
+- **Từ 2026-12-07 KHÔNG còn gateway riêng** (chủ dự án: chỉ còn web nạp + tool). Web nạp `shopgame_v7` phục vụ thẳng API tool ở
+  `<web nạp>/api/tool/farm/*`, cùng hợp đồng cũ (xem `docs/FARM-TOOL.md` của web nạp). Trong tài liệu này, chữ **«gateway» = web nạp**:
+  pool = game nối «iPhone Farm» (mã pool = slug của game); luật / OTP / bắt buộc ảnh / loại tiền khai ở **sửa game → tab «Tool nạp tự
+  động»**; mã gói + chữ OCR + chữ giá + giá theo loại tiền khai ở **form gói** của game; khoá tool (`farm_…`) tạo ở **«Tool nạp tự động» →
+  iPhone Farm**. Ô «Địa chỉ web nạp» trong app nhận địa chỉ trang (dán cả `…/api/tool/farm` cũng được). Trường đăng nhập của pool = các ô
+  của form đặt đơn. Bước đời cũ lưu ở pool (`*_steps`) không còn — web nạp không gửi. Thư mục `Web-topup-gateway/` đã gỡ khỏi repo.
 - **Kịch bản nhận đơn** (cách chạy thứ ba của kịch bản: «nhận đơn từ gateway»): lộ trình của nó là cả vòng đời một đơn —
   ① **Chờ đơn từ gateway** (chọn pool mà kịch bản phục vụ) → ② **Giữ chỗ cho máy** (tool xin đơn; gateway giao cho đúng một máy) → các giai đoạn
   **Đăng nhập · Nhập OTP · Vào danh sách gói · Mua một gói · Sau mỗi lần mua** → **Báo kết quả cho gateway** → **Kết thúc đơn**.
@@ -606,8 +612,9 @@ Mã giao diện: `app/web/core.js` (`showView`) + thẻ `data-views` / `#subnav`
 ```bash
 ./.venv/bin/python app/tests/test_mcp.py          # giao thức + lõi điều khiển + CLI (máy giả)
 ./.venv/bin/python app/tests/test_nav.py          # định vị con trỏ, bấm vòng kín, lệnh xuống board
-./.venv/bin/python app/tests/test_api_mode.py     # chế độ nhận đơn (gateway tạm + iPhone giả)
-./.venv/bin/python app/tests/test_presence.py     # tool tự báo gateway: máy rảnh ở kịch bản nào + danh mục kịch bản (gateway tạm nếu có php)
+./.venv/bin/python app/tests/test_api_mode.py     # chế độ nhận đơn (web nạp GIẢ app/tests/fake_shop.py + iPhone giả)
+./.venv/bin/python app/tests/test_presence.py     # tool tự báo web nạp: máy rảnh ở kịch bản nào + danh mục kịch bản (web nạp giả)
+SHOP_URL=… SHOP_FIXTURE=… ./.venv/bin/python app/tests/smoke_shop.py   # hợp đồng tool ⇄ web nạp THẬT (stack dev của shopgame_v7; xem đầu tệp)
 ./.venv/bin/python app/tests/test_ocr.py          # bộ đọc chữ: Apple Vision + RapidOCR (chữ trên nền màu của game), ghép với tesseract
 ./.venv/bin/python app/tests/test_portable.py     # phần chạy được trên Windows: đường dẫn .venv, file .bat, tự dùng RapidOCR khi không có Vision
 ./.venv/bin/python app/tests/test_history.py      # «máy nào đang chạy bước nào» + lịch sử theo máy / theo đơn; không lọt thông tin đăng nhập
