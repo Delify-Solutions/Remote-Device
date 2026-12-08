@@ -161,10 +161,16 @@ def _make_handler(w: WebDev):
         def log_message(self, *a):
             pass
 
+        def parse_request(self):
+            self._body_read = False                         # mỗi yêu cầu MỚI trên cùng kết nối: thân chưa đọc (xem _drain_unread)
+            return super().parse_request()
+
         # ---- tiện ích ----
         def _send(self, code, body=b"", ctype="application/json; charset=utf-8", headers=None):
             if isinstance(body, str):
                 body = body.encode("utf-8")
+            if self.close_connection:
+                self._drain_unread()                        # đọc bỏ thân TRƯỚC khi gửi gì (xem _drain_unread)
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -182,6 +188,23 @@ def _make_handler(w: WebDev):
             """Từ chối và ĐÓNG kết nối: phần thân chưa đọc không được phép bị hiểu thành yêu cầu kế tiếp (keep-alive)."""
             self.close_connection = True
             return self._send(code, body, ctype)
+
+        def _drain_unread(self):
+            """Sắp trả lời rồi ĐÓNG kết nối mà thân yêu cầu chưa đọc: đọc bỏ thân nếu độ dài rõ ràng (một Content-Length, số thuần,
+            ≤ MAX_BODY, không chunked). Trên Windows đóng ổ cắm còn dữ liệu chưa đọc = gửi RST → client có lúc mất luôn câu trả lời 4xx
+            (đo thật: test_webdev hỏng ~1/5 lần, WinError 10053). Thân không rõ độ dài thì không đọc (đóng như trước)."""
+            if getattr(self, "_body_read", False):
+                return
+            self._body_read = True
+            lens = self.headers.get_all("Content-Length") or []
+            if self.headers.get("Transfer-Encoding") or len(lens) != 1 or not re.fullmatch(r"[0-9]{1,9}", lens[0].strip()):
+                return
+            n = int(lens[0].strip())
+            if 0 < n <= MAX_BODY:
+                try:
+                    self.rfile.read(n)
+                except (OSError, ValueError):
+                    pass
 
         def _json(self, code, obj):
             self._send(code, json.dumps(obj, ensure_ascii=False, default=str))
@@ -304,6 +327,7 @@ def _make_handler(w: WebDev):
                 return self._reject(413 if re.fullmatch(r"[0-9]+", raw_len) else 400, b"do dai than khong hop le")
             n = int(raw_len)
             try:
+                self._body_read = True
                 data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
                 args = data.get("args", [])
                 if not isinstance(args, list):

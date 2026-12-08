@@ -138,6 +138,18 @@ def main():
         c1 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         c1.request("POST", "/api/echo", body=b'{"args":[1]}', headers={"Host": "127.0.0.1:%d" % port, "Cookie": "%s=%s" % (webdev.COOKIE, w.session), "Content-Type": "text/plain"})
         ok(c1.getresponse().status == 415, "POST không phải application/json (form / text/plain từ trang khác) → 415"); c1.close()
+        got = []
+        for _ in range(20):                         # bị từ chối mà thân (20 KB) chưa đọc: trước đây Windows có lúc mất câu trả lời (RST — WinError 10053)
+            c2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                c2.request("POST", "/api/echo", body=b"x" * 20000, headers={"Host": "127.0.0.1:%d" % port, "Cookie": "%s=%s" % (webdev.COOKIE, w.session),
+                                                                         "Content-Type": "text/plain"})
+                got.append(c2.getresponse().status)
+            except OSError as e:
+                got.append(type(e).__name__)
+            finally:
+                c2.close()
+        ok(got == [415] * 20, "từ chối yêu cầu có thân chưa đọc (20 lần) → lần nào cũng nhận đủ câu trả lời 415", got)
         st, _, hd = req("GET", "/")
         ok(hd.get("X-Content-Type-Options") == "nosniff" and hd.get("Referrer-Policy") == "no-referrer" and hd.get("X-Frame-Options") == "DENY"
            and "frame-ancestors 'none'" in hd.get("Content-Security-Policy", ""), "trang không cho nhúng vào khung, không lộ địa chỉ qua Referer, không đoán kiểu tệp", hd)
