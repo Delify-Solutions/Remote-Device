@@ -667,7 +667,7 @@ class Eyes:
             img = self.screenshot()
         broken = None
         try:
-            hit = ocr.find(img, needle)
+            hit = ocr.find(img, needle, fast=not getattr(self, "careful", False))     # careful: đang MUA → chỉ bộ đọc chính (xem stepexec.careful_ocr)
         except Exception as e:
             hit, broken = None, e
         if hit:

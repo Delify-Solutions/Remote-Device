@@ -564,6 +564,78 @@ def main():
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=dict(os.environ, IPF_OCR="tesseract"), timeout=120)
     ok(r.stdout.strip().startswith("False [] None ''") and "IPF_OCR" in r.stdout, "IPF_OCR=tesseract → không dùng Vision; mọi hàm trả rỗng để nơi gọi dùng tesseract", (r.stdout, r.stderr[-200:]))
 
+    print("== 9. Đường nhanh trên Windows (quick_find): chỉ nhận khi CHẮC, còn lại về bộ đọc chính ==")
+    from unittest import mock
+    import stepexec
+    img = np.zeros((1334, 750, 3), np.uint8)
+    W = lambda t, x0, y0, x1, y1: {"text": t, "raw": t, "conf": 1.0, "box": (x0, y0, x1, y1), "w": 750, "h": 1334}
+    rows = [W("Settings", 400, 890, 520, 930), W("< Back", 10, 60, 120, 100), W("General", 40, 300, 200, 340),
+            W("Done", 100, 500, 180, 530), W("Done", 600, 500, 680, 530), W("Yes", 300, 600, 360, 630), W("Pointer Control settings", 40, 700, 400, 740)]
+    with mock.patch.object(ocr, "_load_win", lambda: True), mock.patch.object(ocr, "_win_raw", lambda im, c=False: rows), \
+         mock.patch.object(ocr, "_cached", lambda tag, im, c, fn, store=None: fn(im, c)):
+        ok(ocr.quick_find(img, ["Settings"]) == (460, 910), "đúng MỘT dòng đúng bằng chữ cần tìm → tâm dòng", ocr.quick_find(img, ["Settings"]))
+        ok(ocr.quick_find(img, ["Back"]) == (65, 80), "bỏ qua dấu / ký hiệu bao quanh («< Back»)", ocr.quick_find(img, ["Back"]))
+        ok(ocr.quick_find(img, ["Done"]) is None, "HAI dòng cùng khớp → None (không đoán — để bộ đọc chính chọn)")
+        ok(ocr.quick_find(img, ["Yes"]) is None, "chữ ngắn (< FAST_MIN ký tự, như «OK» / «Yes») không dùng đường nhanh")
+        ok(ocr.quick_find(img, ["Pointer Control"]) is None, "chỉ «có chứa» (dòng dài hơn) → None")
+        ok(ocr.quick_find(img, ["Cài đặt"]) is None and ocr.quick_find(img, ["Cài đặt", "general"]) == (120, 320),
+           "chữ có dấu tiếng Việt không dùng đường nhanh; cách viết ASCII trong cùng danh sách thì dùng", ocr.quick_find(img, ["Cài đặt", "general"]))
+        ok(ocr.quick_find(None, ["Settings"]) is None and ocr.quick_find(img, []) is None, "không có ảnh / không có chữ cần tìm → None")
+        seen = []
+        with mock.patch.object(ocr, "_observe", lambda im: seen.append(1) or []):
+            ok(ocr.find(img, "Settings") == (460, 910) and not seen, "ocr.find: đường nhanh thấy → không gọi bộ đọc chính (nhanh)")
+            ok(ocr.find(img, "Settings", fast=False) is None and seen, "ocr.find(fast=False) → chỉ bộ đọc chính")
+            seen.clear()
+            ok(ocr.find(img, "Done") is None and seen, "đường nhanh không chắc → đọc lại bằng bộ đọc chính")
+        e = eyes.Eyes("x")
+        calls = []
+        with mock.patch.object(ocr, "find", lambda im, nd, fast=True: calls.append(fast) or (1, 2)):
+            e.find_text("Settings", img=img)
+            e.careful = True
+            e.find_text("Settings", img=img)
+        ok(calls == [True, False], "eyes.find_text: đang MUA (careful) → tắt đường nhanh", calls)
+
+        class Nav:
+            pass
+        nav = Nav(); nav.e = eyes.Eyes("x")
+        nav.e.screenshot = lambda: img
+        nav.e.text_lines = lambda im=None: [{"text": "Settings", "x": 1, "y": 2, "w": 10, "h": 10}]
+        card = {"near_alts": [], "dir": "below"}
+        slow = mock.patch.object(stepexec, "pick_card", lambda *a, **k: (1, 2))      # bộ đọc chính (giả) luôn thấy ở (1, 2)
+        slow.start()
+        ok(stepexec._card_look(nav, ["Settings"], card)[0] == (460, 910), "bấm chữ (chưa thấy thì lướt): dùng đường nhanh")
+        with stepexec.careful_ocr(nav):
+            inside_careful = stepexec._card_look(nav, ["Settings"], card)[0]
+        ok(inside_careful == (1, 2) and nav.e.careful is False, "careful_ocr: trong khối chỉ dùng bộ đọc chính, ra khỏi khối trả lại như cũ",
+           (inside_careful, nav.e.careful))
+        nav.buying = True
+        ok(stepexec._card_look(nav, ["Settings"], card)[0] == (1, 2), "nav.buying → không dùng đường nhanh")
+        nav.buying = False
+        ok(stepexec._card_look(nav, ["Settings"], {"near_alts": ["x"], "dir": "below"})[0] == (1, 2),
+           "ô có chữ đi kèm (gói / giá) → không dùng đường nhanh (vẫn chọn ô bằng bộ đọc chính)")
+        slow.stop()
+    if os.name == "nt" and ocr._load_win():
+        big, _ = draw([(60, 60, "Accessibility", (255, 255, 255)), (60, 200, "Pointer Control", (255, 255, 255))], bg=(30, 30, 30))
+        p = ocr.quick_find(big, ["Accessibility"])
+        ok(p is not None and 40 <= p[1] <= 140, "Windows thật: bộ đọc của Windows tìm được «Accessibility» trên ảnh vẽ sẵn", p)
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import ocr; print(ocr._load_win(), ocr.available())" % APP],
+                           capture_output=True, text=True, timeout=180)
+        ok(r.stdout.strip() == "True True", "nạp đường nhanh xong bộ đọc chính VẪN dùng được (thứ tự nạp onnxruntime → winrt)", (r.stdout, r.stderr[-300:]))
+    else:
+        print("  (bỏ qua phần chạy thật: không phải Windows / không có bộ đọc của Windows)")
+    for env, why in (({"IPF_OCR_FAST": "0"}, "IPF_OCR_FAST=0"), ({"IPF_OCR": "tesseract"}, "IPF_OCR=tesseract (tắt bộ đọc)")):
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import ocr; print(ocr._load_win())" % APP],
+                           capture_output=True, text=True, env=dict(os.environ, **env), timeout=120)
+        ok(r.stdout.strip() == "False", "%s → không dùng đường nhanh" % why, (r.stdout, r.stderr[-200:]))
+    with mock.patch.object(ocr, "_load_win", lambda: True), mock.patch.object(ocr, "_win", dict(ocr._win, eng=object(), mods=(None, None, None))), \
+         mock.patch.object(ocr, "_win_raw", lambda im, c=False: (_ for _ in ()).throw(TimeoutError("treo"))):
+        ok(ocr.quick_find(img, ["Settings"]) is None, "bộ đọc của Windows treo / lỗi → None (bên gọi dùng bộ đọc chính)")
+    import re as _re
+    src = open(os.path.join(APP, "jobflow.py"), encoding="utf-8").read()
+    for call in ("self._buy_one(item, pv)", "self._once_left(item, pv)"):
+        m = _re.search(r"with stepexec\.careful_ocr\(self\.nav\):[^\n]*\n\s+[^\n]*" + _re.escape(call), src)
+        ok(m is not None, "jobflow: «%s» chạy trong careful_ocr (đơn thật: chỉ bộ đọc chính)" % call.split("(")[0])
+
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
 

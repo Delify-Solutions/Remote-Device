@@ -551,7 +551,8 @@ class JobFlow:
             if str(item.get("limit_type") or "multi") == "once":
                 # gói «1 lần»: ô gói phải CÒN trên cửa hàng và trong ô có chữ «Remaining: 1» — mua rồi thì game ẩn ô / hết lượt → báo luôn,
                 # không bấm gì (chưa mất tiền)
-                left, why_once = self._once_left(item, pv)
+                with stepexec.careful_ocr(self.nav):    # kiểm ô gói của đơn thật: chỉ bộ đọc chính (như giai đoạn mua)
+                    left, why_once = self._once_left(item, pv)
                 if left is None:                         # máy không ở cửa hàng → lỗi máy (không phải «đã mua»), chưa chạm luồng mua
                     res["status"], res["message"] = "failed", why_once
                     return self._finalize("%s: %s" % (name, why_once), fault=True)
@@ -566,7 +567,8 @@ class JobFlow:
                     self._marked = True
                     if self.on_purchase_start:
                         self.on_purchase_start()        # ghi sổ cục bộ TRƯỚC khi chạm vào luồng mua
-                verdict, why = self._buy_one(item, pv)
+                with stepexec.careful_ocr(self.nav):        # giai đoạn MUA: chỉ đọc chữ bằng bộ đọc chính (không dùng đường nhanh)
+                    verdict, why = self._buy_one(item, pv)
                 if verdict == "ok":
                     res["qty_done"] += 1
                     self.bought += 1

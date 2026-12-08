@@ -6,6 +6,10 @@ ocr.py — đọc chữ trên ảnh màn hình. Hai bộ đọc, chọn tự đ�
     dùng mô hình chữ LATIN — có tiếng Việt) — đo trên 68 ảnh màn hình eFootball thật: thấy 96% số lần các câu chữ của kịch bản mà Vision
     thấy (chỗ sót chủ yếu là ảnh bị xoay — phần quay thẳng ảnh lo), ~0,5 s / ảnh (Vision ~0,15 s).
   Đặt IPF_OCR=vision | rapid để ép một bộ (vd thử RapidOCR ngay trên Mac); IPF_OCR=tesseract để tắt cả hai.
+  • ĐƯỜNG NHANH trên Windows (quick_find): bộ đọc chữ CÓ SẴN của Windows (Windows.Media.Ocr, gói tiếng Anh) — đo trên 36 ảnh chụp thật của
+    iPhone 8 (laptop i5-1135G7): ~0,1 s / ảnh, RapidOCR ~5 s. Nó không đọc được dấu tiếng Việt («được» → «durgc») nên CHỈ dùng để tìm chữ
+    cần bấm viết bằng chữ ASCII, và chỉ nhận khi đúng MỘT dòng trên màn hình đúng bằng chữ đó; còn lại (không thấy, nhiều chỗ, chỉ «có
+    chứa», chữ có dấu) đều đọc lại bằng bộ đọc chính như cũ. IPF_OCR_FAST=0 để tắt.
 
 Vì sao không dùng tesseract: nó gần như không đọc được chữ đặt trên nền nhiều màu của game — màn hình tiêu đề eFootball nó trả về RỖNG.
 
@@ -177,25 +181,26 @@ _CACHE_MAX = 12
 _cache_lock = threading.Lock()
 
 
-def _cached(tag, img, correct, fn):
+def _cached(tag, img, correct, fn, store=None):
     """Kết quả `fn(img, correct)` có nhớ theo NỘI DUNG ảnh (một lần nhìn thường đọc chữ nhiều lần trên cùng một ảnh: read_text rồi find_text
     cho từng chữ cần bấm, xét chiều ảnh…). Kết quả trả ra là CHUNG giữa các lần gọi: chỉ đọc, không sửa. Rỗng thì không nhớ (bộ đọc có
-    thể trục trặc nhất thời — lần sau đọc lại)."""
+    thể trục trặc nhất thời — lần sau đọc lại). `store`: danh sách nhớ khác (mặc định _CACHE)."""
+    cache = _CACHE if store is None else store
     try:
         import zlib
         key = (tag, _state["engine"], zlib.crc32(img.tobytes()), img.shape, bool(correct))
     except Exception:
         return fn(img, correct)
     with _cache_lock:
-        for k, rows in _CACHE:
+        for k, rows in cache:
             if k == key:
                 return rows
     rows = fn(img, correct)
     if not rows:
         return rows
     with _cache_lock:
-        _CACHE.append((key, rows))
-        del _CACHE[:-_CACHE_MAX]
+        cache.append((key, rows))
+        del cache[:-_CACHE_MAX]
     return rows
 
 
@@ -500,7 +505,7 @@ def text(img) -> str:
     return "\n".join(r["text"] for r in _observe(img))
 
 
-def find(img, needle: str):
+def find(img, needle: str, fast: bool = True):
     """Tâm (cx, cy) của ĐÚNG phần chữ khớp `needle` (không phân biệt hoa thường, dấu, khoảng trắng). Không thấy / không có bộ đọc chữ → None.
     Nhiều dòng cùng khớp: dòng mà CẢ DÒNG đúng bằng `needle` được chọn trước dòng chỉ «có chứa» nó; cùng loại thì lấy dòng đầu theo thứ
     tự đọc. (Đo thật trên trang đăng nhập KONAMI: tìm «Login» khớp cả dòng «Log In with Another KONAMI ID» nằm phía trên nút «Login»
@@ -508,6 +513,10 @@ def find(img, needle: str):
     nd = _norm(needle).replace(" ", "")
     if not nd:
         return None
+    if fast:                                          # Windows: thử đường nhanh trước (xem quick_find); `fast=False` = chỉ bộ đọc chính
+        hit = quick_find(img, [needle])
+        if hit:
+            return hit
     rows = _observe(img)
     hit = _find_in(rows, lambda s: _at_spaced(s, s.replace(" ", "").find(nd), len(nd)), lambda s: whole_line(s.replace(" ", ""), nd))
     pat = loose(_norm(needle)) if hit is None else None
@@ -515,6 +524,114 @@ def find(img, needle: str):
         hit = _find_in(rows, lambda s: (lambda m: (m.start(), m.end() - m.start()) if m else None)(pat.search(s)),
                        lambda s: bool(pat.fullmatch(s.strip())))
     return hit
+
+
+# ---- Đường nhanh trên Windows: bộ đọc chữ có sẵn của Windows (Windows.Media.Ocr) ----
+FAST_ENV = "IPF_OCR_FAST"
+WIN_TIMEOUT = 3.0       # giây: một lần đọc bằng bộ đọc của Windows (bình thường ~0,1 s) — quá hạn thì về bộ đọc chính
+FAST_MIN = 4            # chữ cần tìm ngắn hơn (bỏ khoảng trắng): KHÔNG dùng đường nhanh — «OK» / «Có» hay xuất hiện nhiều chỗ, một chỗ trên
+                        # nền game mà bộ đọc của Windows bỏ sót là đường nhanh tưởng «chỉ có một» rồi bấm nhầm chỗ
+_WIN_CACHE: list = []   # bộ nhớ RIÊNG cho kết quả của bộ đọc Windows: không đẩy kết quả (đắt ~5 s) của bộ đọc chính ra khỏi _CACHE
+_win = {"tried": False, "eng": None, "mods": None, "error": ""}
+_win_lock = threading.Lock()
+
+
+def _load_win() -> bool:
+    """Nạp bộ đọc chữ của Windows (gói tiếng Anh) một lần. Không phải Windows / thiếu gói winrt / máy không có gói đọc chữ tiếng Anh / tắt bằng
+    IPF_OCR_FAST=0 → False (mọi chỗ dùng bộ đọc chính như cũ)."""
+    if _win["tried"]:
+        return _win["eng"] is not None
+    want = os.environ.get("IPF_OCR", "").strip().lower()
+    if os.name != "nt" or os.environ.get(FAST_ENV, "").strip() == "0" or want in ("tesseract", "vision"):
+        _win["tried"] = True                          # IPF_OCR=tesseract (tắt bộ đọc) / ép một bộ → không thêm bộ đọc nào khác
+        return False
+    # Thứ tự NẠP quan trọng (đo thật trên Windows 11): nạp winrt TRƯỚC thì onnxruntime (RapidOCR) hỏng hẳn — «DLL initialization routine
+    # failed». Nên nạp bộ đọc chính (và onnxruntime) xong xuôi rồi mới đụng tới winrt.
+    _load()
+    try:
+        import onnxruntime  # noqa: F401  (RapidOCR nạp hỏng / chưa nạp thì vẫn phải nạp DLL của nó trước winrt)
+    except Exception as e:
+        _win["error"], _win["tried"] = "không nạp được onnxruntime trước winrt (%s) — không dùng đường nhanh" % e, True
+        return False                                  # nạp winrt lúc này thì lần thử lại của RapidOCR chắc chắn hỏng
+    with _win_lock:
+        if _win["tried"]:
+            return _win["eng"] is not None
+        try:
+            from winrt.windows.media.ocr import OcrEngine
+            from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat
+            from winrt.windows.storage.streams import DataWriter
+            from winrt.windows.globalization import Language
+            eng = OcrEngine.try_create_from_language(Language("en-US"))
+            if eng is None:
+                raise RuntimeError("Windows chưa có gói đọc chữ tiếng Anh")
+            _win["mods"] = (SoftwareBitmap, BitmapPixelFormat, DataWriter)
+            _win["eng"] = eng
+        except Exception as e:
+            _win["error"] = "%s: %s" % (type(e).__name__, e)
+        finally:
+            _win["tried"] = True
+        return _win["eng"] is not None
+
+
+def _win_raw(img, correct=False):
+    """Các dòng chữ theo bộ đọc của Windows: [{text, raw, conf, box}] (pixel ảnh gốc). Hỏng gì cũng trả [] (bên gọi dùng bộ đọc chính)."""
+    import asyncio
+    import cv2
+    h, w = img.shape[:2]
+    if h < 4 or w < 4 or _win["eng"] is None:
+        return []
+    SoftwareBitmap, BitmapPixelFormat, DataWriter = _win["mods"]
+    bgra = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA) if img.ndim == 3 and img.shape[2] == 3 else (
+        cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA) if img.ndim == 2 else img)
+    dw = DataWriter()
+    dw.write_bytes(bgra.tobytes())
+    bmp = SoftwareBitmap.create_copy_from_buffer(dw.detach_buffer(), BitmapPixelFormat.BGRA8, w, h)
+
+    async def go():
+        return await asyncio.wait_for(_win["eng"].recognize_async(bmp), WIN_TIMEOUT)
+    # Một bộ đọc dùng chung cho mọi máy (mỗi lần ~0,1 s). Chờ khoá / đọc đều có HẠN: bộ đọc của Windows treo thì máy khác không đứng chờ theo
+    # mà ném lỗi → quick_find trả None → bộ đọc chính như cũ.
+    if not _win_lock.acquire(timeout=WIN_TIMEOUT):
+        raise TimeoutError("bộ đọc chữ của Windows đang bận quá lâu")
+    try:
+        res = asyncio.run(go())                       # luồng của app không có vòng asyncio đang chạy; có thì ném lỗi → bộ đọc chính
+    finally:
+        _win_lock.release()
+    out = []
+    for ln in res.lines:
+        rects = [wd.bounding_rect for wd in ln.words]
+        if not rects or not str(ln.text or "").strip():
+            continue
+        x0 = min(r.x for r in rects); y0 = min(r.y for r in rects)
+        x1 = max(r.x + r.width for r in rects); y1 = max(r.y + r.height for r in rects)
+        box = (max(0, int(x0)), max(0, int(y0)), min(w, int(round(x1))), min(h, int(round(y1))))
+        out.append({"text": str(ln.text).strip(), "raw": str(ln.text), "conf": 1.0, "box": box, "w": w, "h": h})
+    return _reading_order(out)
+
+
+def quick_find(img, alts):
+    """ĐƯỜNG NHANH (Windows): tâm (cx, cy) của dòng chữ khớp một trong `alts`, đọc bằng bộ đọc của Windows (~0,1 s thay vì ~5 s). Chỉ trả kết
+    quả khi CHẮC: chữ cần tìm viết bằng ASCII (bộ đọc này không đọc được dấu tiếng Việt) và đúng MỘT dòng trên màn hình đúng bằng chữ đó
+    (cả dòng, không tính dấu câu / ký hiệu bao quanh). Không thấy, thấy nhiều chỗ, chỉ «có chứa», hay bộ đọc hỏng → None: bên gọi đọc lại
+    bằng bộ đọc chính như cũ (nó còn chọn được giữa nhiều chỗ khớp — đường nhanh không đoán). Chữ ngắn (< FAST_MIN ký tự) không dùng đường nhanh.
+    GIỚI HẠN đã biết: «đúng một dòng» là một dòng mà bộ đọc của Windows ĐỌC ĐƯỢC — một chỗ trùng chữ nằm trên nền rối mà nó bỏ sót thì không
+    biết; vì vậy giai đoạn MUA (stepexec.careful_ocr) và ô gói có chữ đi kèm không bao giờ đi đường này. Kết quả là tâm CẢ DÒNG (dòng đúng
+    bằng chữ cần tìm, chỉ khác dấu câu / ký hiệu bao quanh như «< Back» — lệch vài px so với tâm riêng phần chữ)."""
+    if not hasattr(img, "shape") or not _load_win():
+        return None
+    needles = {_norm(a).replace(" ", "") for a in (alts or ()) if str(a or "").strip() and str(a).isascii()}
+    needles = {nd for nd in needles if len(nd) >= FAST_MIN}
+    if not needles:
+        return None
+    try:
+        rows = _cached("win", img, False, _win_raw, store=_WIN_CACHE)
+    except Exception:
+        return None
+    hits = [r for r in rows if any(whole_line(_norm(r["text"]).replace(" ", ""), nd) for nd in needles)]
+    if len(hits) != 1:
+        return None
+    x0, y0, x1, y1 = hits[0]["box"]
+    return ((x0 + x1) // 2, (y0 + y1) // 2)
 
 
 def _at_spaced(s, pos, n):

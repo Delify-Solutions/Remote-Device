@@ -12,3 +12,11 @@ pytesseract==0.3.13                # tuỳ chọn: chỉ dùng khi có cài thê
 anthropic>=0.125,<1                # AI xem màn hình lạ (aiscreen.py) — Claude. Dừng ở dòng 0.x: bản 1.x đổi sang httpx2, app + bộ test chưa chạy trên đó
 openai>=1.50,<3                    # AI xem màn hình lạ — OpenAI / máy chủ tương thích OpenAI
 cryptography>=41,<47               # mã hoá mật khẩu Apple ID của từng máy (app/wallets.py) — pymobiledevice3 cũng kéo theo gói này
+# Đường nhanh đọc chữ trên Windows (ocr.quick_find): bộ đọc chữ CÓ SẴN của Windows — ~0,1 s / ảnh thay vì ~5 s của RapidOCR
+winrt-runtime==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Foundation==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Globalization==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Media.Ocr==3.2.1 ; sys_platform == "win32"
+winrt-Windows.Storage.Streams==3.2.1 ; sys_platform == "win32"

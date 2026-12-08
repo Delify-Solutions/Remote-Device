@@ -12,7 +12,7 @@ Chỉ dùng các thao tác cơ bản của máy (để test được bằng máy
   nav.tap_at(x, y, click=False, verify=hàm_kiểm_ảnh)
 """
 from __future__ import annotations
-import json, re, time
+import contextlib, json, re, time
 
 from eyes import IMAGE_TOO_MANY, decode_image, norm_text, text_has
 
@@ -589,8 +589,33 @@ def once_left_in_card(lines: list, pos, left_flat: list, size) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def careful_ocr(nav):
+    """Trong khối này máy chỉ đọc chữ bằng bộ đọc CHÍNH (không dùng đường nhanh ocr.quick_find) — giai đoạn MUA (tiền thật): chắc hơn nhanh."""
+    e = getattr(nav, "e", None)
+    old = getattr(e, "careful", False)
+    try:
+        if e is not None:
+            e.careful = True
+    except Exception:
+        e = None
+    try:
+        yield
+    finally:
+        if e is not None:
+            try:
+                e.careful = old
+            except Exception:
+                pass
+
+
 def _card_look(nav, alts, card):
     img = nav.e.screenshot()
+    if not card["near_alts"] and not getattr(nav, "buying", False) and not getattr(nav.e, "careful", False):
+        import ocr
+        pos = ocr.quick_find(img, alts)                  # Windows: đường nhanh (~0,1 s) — chỉ khi đúng MỘT dòng đúng bằng chữ cần tìm
+        if pos:
+            return (int(pos[0]), int(pos[1])), ""
     lines = nav.e.text_lines(img)
     h, w = img.shape[:2] if hasattr(img, "shape") else (0, 0)
     if not w and lines:                                  # (máy giả không có ảnh thật) → ước cỡ màn hình theo chữ
