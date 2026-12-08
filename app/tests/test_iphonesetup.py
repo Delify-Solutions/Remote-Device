@@ -188,6 +188,17 @@ def main():
     finally:
         pointerfix.make_visible, S.fix_keyboards, iosdev.set_language = saved_mv, saved_kb, saved_lang
 
+    print("\n== Nút «Xoá» đỏ cuối dòng (nhận theo màu) + tiêu đề trang gốc Cài đặt ==")
+    img = np.full((1334, 750, 3), 242, np.uint8)
+    img[200:285, 570:718] = (60, 75, 235)                  # nút «Xoá» đỏ (BGR) cuối dòng y≈242 — chữ trắng bộ đọc chữ hay đọc sai («X6a»)
+    img[315:345, 70:100] = (60, 75, 235)                   # chấm «−» đỏ đầu dòng y≈330 (nhỏ, bên trái) — dòng này chưa có nút «Xoá»
+    pos = S._delete_btn(img, 242)
+    ok(pos is not None and 600 < pos[0] < 690 and abs(pos[1] - 242) <= 10, "thấy nút «Xoá» đỏ cuối dòng theo màu", pos)
+    ok(S._delete_btn(img, 330) is None and S._delete_btn(img, 600) is None, "dòng không có nút «Xoá» / chỉ có chấm «−» bên trái → không nhận nhầm")
+    ok(pointerfix._same("Cài đặt", pointerfix.SETTINGS_TITLE) and pointerfix._same("Settings", pointerfix.SETTINGS_TITLE)
+       and not pointerfix._same("Cài đặt chung", pointerfix.SETTINGS_TITLE) and not pointerfix._same("Cai dat chung Bän phim", pointerfix.SETTINGS_TITLE),
+       "tiêu đề «Cài đặt chung» KHÔNG bị coi là trang gốc «Cài đặt»")
+
     print()
     if FAILS:
         print("❌ %d lỗi" % len(FAILS))

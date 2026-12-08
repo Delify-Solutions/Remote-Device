@@ -85,9 +85,18 @@ def _title(nav, img) -> str:
 
 
 def _big_title(nav, img) -> bool:
-    """Trang GỐC của Cài đặt chưa cuộn: tiêu đề lớn «Cài đặt» nằm bên trái, dưới thanh trên cùng."""
-    H = img.shape[0]
-    return any(_is(str(ln.get("text") or ""), SETTINGS_TITLE) and ln["y"] < 0.2 * H for ln in nav.e.text_lines(img) or [])
+    """Trang GỐC của Cài đặt chưa cuộn: tiêu đề lớn «Cài đặt» nằm bên trái, DƯỚI thanh trên cùng (y ≈ 0,14 H). Chỉ nhận dòng ĐÚNG BẰNG
+    «Cài đặt»: nhãn nút «‹ Cài đặt» ở góc trên-trái của trang con nằm TRONG thanh trên (y ≈ 0,063 H) nên bị loại theo y."""
+    H, W = img.shape[:2]
+    return any(_same(str(ln.get("text") or ""), SETTINGS_TITLE) and 0.09 * H < ln["y"] < 0.2 * H and ln["x"] < 0.45 * W
+               for ln in nav.e.text_lines(img) or [])
+
+
+def _same(text, alts) -> bool:
+    """`text` ĐÚNG BẰNG một trong `alts` (sau khi chuẩn hoá) — để tiêu đề trang gốc «Cài đặt» không khớp nhầm «Cài đặt chung» (đo thật
+    2026-12-08: Cài đặt mở lại ở trang Bàn phím, quay lại tới «Cài đặt chung» thì bị coi là trang gốc → lướt tìm «Trợ năng» 6 lần không thấy)."""
+    t = stepexec.norm_text(text)
+    return bool(t) and any(stepexec.norm_text(a) == t for a in stepexec.alternatives(alts))
 
 
 def _is(text, alts) -> bool:
@@ -109,7 +118,7 @@ def goto_pointer_page(nav, abort=None, tries=6, log=print):
             continue                                     # đã ở trang con trỏ, chữ chưa hiện xong → nhìn lại
         if _is(title, ACCESSIBILITY):
             _step(nav, {"type": "tap_text", "text": POINTER_PAGE, "scroll": "up", "timeout": 2}, abort, "mở Điều khiển con trỏ")
-        elif _is(title, SETTINGS_TITLE) or _big_title(nav, img):
+        elif _same(title, SETTINGS_TITLE) or _big_title(nav, img):
             _step(nav, {"type": "tap_text", "text": ACCESSIBILITY, "scroll": "up", "timeout": 2}, abort, "mở Trợ năng")
         else:
             # trang con khác (vd Cảm ứng, Màu): «‹ Trợ năng» / «‹ Quay lại» ở góc trên-trái đều đưa về gần trang cần tới

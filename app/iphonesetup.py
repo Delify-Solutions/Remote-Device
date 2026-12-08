@@ -27,7 +27,7 @@ import time
 import iosdev
 import pointerfix
 import stepexec
-from pointerfix import Failed, SETTINGS_APP, SETTINGS_TITLE, _is, _title
+from pointerfix import Failed, SETTINGS_APP, SETTINGS_TITLE, _is, _same, _title
 
 ROW_H = pointerfix.ROW_H                # khoảng cách hai dòng Cài đặt theo bề ngang màn hình (iPhone 8: 87,5 / 750)
 TOP = 0.1                               # phần trên cùng (thanh trạng thái + thanh tiêu đề) theo chiều cao — dòng nội dung nằm dưới
@@ -133,10 +133,10 @@ def _is_root(nav, img) -> bool:
     """Trang GỐC của Cài đặt: tiêu đề nhỏ giữa thanh trên là «Cài đặt» (trang đã cuộn), hoặc tiêu đề LỚN «Cài đặt» bên trái DƯỚI thanh
     trên (trang chưa cuộn, y ≈ 0,13 H). Không dùng pointerfix._big_title: nó nhận cả nhãn nút «‹ Cài đặt» ở góc trên-trái của trang CON
     (đo thật: trang Wi-Fi bị nhận là trang gốc)."""
-    if _is(_title(nav, img), SETTINGS_TITLE):
+    if _same(_title(nav, img), SETTINGS_TITLE):          # ĐÚNG BẰNG «Cài đặt» — «Cài đặt chung» là trang con (xem pointerfix._same)
         return True
     H, W = img.shape[:2]
-    return any(_is(str(ln.get("text") or ""), SETTINGS_TITLE) and TOP * H < ln["y"] < 0.2 * H and ln["x"] < 0.45 * W
+    return any(_same(str(ln.get("text") or ""), SETTINGS_TITLE) and TOP * H < ln["y"] < 0.2 * H and ln["x"] < 0.45 * W
                for ln in nav.e.text_lines(img) or [])
 
 
@@ -267,18 +267,30 @@ def remove_row(nav, alts, abort=None):
     y = row[1]
     _tap(nav, _minus_x(img, y), y, "dấu «−» đầu dòng")
     # Bấm «−» bằng con trỏ có lúc xoá LUÔN dòng đó, không hiện nút «Xoá» (đo thật: dòng Emoji mất ngay) → dòng đã mất là xong; còn dòng
-    # thì chờ nút «Xoá» đỏ hiện ở cuối dòng rồi bấm.
+    # thì chờ nút «Xoá» đỏ hiện ở cuối dòng rồi bấm. Xét nút «Xoá» TRƯỚC: lúc nút hiện, cả dòng trượt sang trái và chữ đầu dòng bị cắt
+    # (đo thật 2026-12-08: «Tiếng Việt – Telex» đọc ra «g Việt – Telex») → tìm theo chữ không thấy, tưởng dòng đã mất rồi bấm «Xong» —
+    # iOS huỷ việc xoá, bàn phím vẫn còn (fix_keyboards thử 4 lần như vậy rồi báo «xoá rồi mà vẫn còn»).
     end = time.time() + 4.0
     while True:
         img = _look(nav, abort)
-        if not _line(nav, img, alts, exact_first=False):
-            break
-        pos = _line(nav, img, DELETE)
-        if pos:
+        pos = _delete_btn(img, y) or _line(nav, img, DELETE)
+        if pos and abs(pos[1] - y) <= 45:
             _tap(nav, pos[0], pos[1], "«Xoá»")
             stepexec._sleep(1.0, abort)
             img = _look(nav, abort)
             break
+        if not _line(nav, img, alts, exact_first=False):
+            # Chưa tin ngay: ảnh có thể chụp lúc dòng đang trượt (chữ đã cụt, nút đỏ chưa hiện đủ) — bấm «Xong» lúc đó là huỷ việc xoá.
+            # Nhìn lại một lần nữa: vẫn không thấy dòng và cũng không có nút «Xoá» thì dòng đã mất thật.
+            img = _look(nav, abort)
+            again = _delete_btn(img, y)
+            if again:
+                _tap(nav, again[0], again[1], "«Xoá»")
+                stepexec._sleep(1.0, abort)
+                img = _look(nav, abort)
+                break
+            if not _line(nav, img, alts, exact_first=False):
+                break
         if time.time() >= end:
             raise Failed("bấm dấu «−» mà dòng không mất và không hiện nút «Xoá»")
     done = _top_button(nav, img, DONE)
@@ -288,6 +300,23 @@ def remove_row(nav, alts, abort=None):
 
 
 M_ADD = "SUGGESTED KEYBOARDS|OTHER IPHONE KEYBOARDS|BÀN PHÍM ĐỀ XUẤT|BÀN PHÍM IPHONE KHÁC|BÀN PHÍM KHÁC"   # tờ «Thêm bàn phím mới»
+
+
+def _delete_btn(img, y):
+    """Nút «Xoá» đỏ ở CUỐI dòng `y` (hiện sau khi bấm «−») → tâm (x, y) | None. Nhận theo MÀU: chữ trắng trên nền đỏ bộ đọc chữ hay đọc
+    sai (đo thật: «Xóa» → «X6a»). Nút là một khối đỏ đặc cao gần bằng dòng, nằm sát mép phải; chấm «−» đỏ ở đầu dòng thì nhỏ và ở bên trái."""
+    H, W = img.shape[:2]
+    y0, y1 = max(0, int(y) - 30), min(H, int(y) + 30)
+    x0 = int(0.6 * W)
+    patch = img[y0:y1, x0:].astype(int)
+    if patch.size == 0:
+        return None
+    b, g, r = patch[..., 0], patch[..., 1], patch[..., 2]
+    red = (r > 190) & (g < 110) & (b < 110)
+    if red.mean() < 0.25:
+        return None
+    ys, xs = red.nonzero()
+    return int(x0 + xs.mean()), int(y0 + ys.mean())
 
 
 def _minus_x(img, y):
