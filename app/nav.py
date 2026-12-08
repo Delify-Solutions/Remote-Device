@@ -302,15 +302,21 @@ class Nav:
 
     def _frame(self, raw, verbose=False):
         """Hướng của ảnh chụp `raw` (chụp lúc con trỏ đang ghim ở góc) so với hệ trục của chuột. Gọi NGAY SAU khi đã ra lệnh rời góc
-        (50, 50). Ảnh dọc: cùng chiều. Ảnh ngang: chụp thêm một ảnh rồi xem con trỏ vừa hiện ra ở gần góc nào — thử cả ba cách quay,
-        phải có ĐÚNG MỘT cách cho thấy con trỏ nằm ở chỗ nó phải nằm (cách góc «về» chừng 50 đơn vị theo đường chéo). Không phân định
-        được → None (bên gọi không bấm)."""
+        (50, 50). Chụp thêm một ảnh rồi xem con trỏ vừa hiện ra ở gần góc nào — thử cả ba cách quay, phải có ĐÚNG MỘT cách cho thấy con
+        trỏ nằm ở chỗ nó phải nằm (cách góc «về» chừng 50 đơn vị theo đường chéo).
+          • Ảnh ngang: không phân định được → None (bên gọi không bấm).
+          • Ảnh DỌC cũng phải xét: đo thật (iPhone 8 đặt nằm ngang, vừa thoát eFootball rồi mở Cài đặt — app chỉ có giao diện dọc) «về góc»
+            đưa con trỏ lên góc trên-PHẢI của ảnh dọc, tức hệ trục chuột vẫn xoay 90° → coi ảnh dọc là «cùng chiều» thì mọi lệnh di đi lệch
+            90°, con trỏ chạy lên mép trên rồi kẹt (nút «Con trỏ» / «Setup» mở Cài đặt xong hết 34 lần nhìn mà không bấm được gì). Ảnh dọc
+            ra hướng xoay phải thấy HAI lần nhìn liền khớp nhau; không phân định được → cùng chiều như trước (máy dọc bình thường thấy
+            con trỏ ở góc trên-trái ngay lần nhìn đầu nên không chậm thêm, không bỏ bấm)."""
         H, W = raw.shape[:2]
         self._frame_shot = None
-        if H >= W:
-            return Frame(0, W, H)
-        hits = []
-        for look in range(self.FRAME_LOOKS):
+        portrait = H >= W
+        hits, seen = [], None
+        # ảnh dọc: máy chuột nhanh (tới GAIN_RANGE[1] px/đơn vị) thì 50 đơn vị đi xa tới ~125px — nhận xa hơn kẻo phải nhìn lại vô ích
+        far = int(50 * self.GAIN_RANGE[1]) + 20 if portrait else 120
+        for look in range(self.FRAME_LOOKS + (1 if portrait else 0)):
             # Lần đầu ở một màn mới (đo thật, eFootball ngang: 2/2 lượt ở bước 4) con trỏ hiện ra CHẬM hơn TRACK_SETTLE → chưa thấy nó rời góc.
             # Chỉ NHÌN LẠI (con trỏ không được di thêm nên phép thử vẫn y nguyên) thay vì ghim góc lại từ đầu (mất ~2,5 s).
             time.sleep(self.TRACK_SETTLE if look == 0 else 0.25)
@@ -319,6 +325,8 @@ class Nav:
             except Exception:
                 raw2 = None
             if raw2 is None or raw2.shape != raw.shape:
+                if portrait:
+                    return Frame(0, W, H)        # ảnh dọc: không xem được thì cùng chiều như trước
                 if verbose: print("  (máy đang xoay ngang nhưng không chụp được ảnh để xem con trỏ nằm góc nào)")
                 return None
             for rot in ("ccw", "cw", 0):
@@ -326,13 +334,25 @@ class Nav:
                 a, b = fr.dev(raw), fr.dev(raw2)
                 D = self.e.pointer_size(a)
                 for x, y, _ in self.e.pointer_blobs(a, b, [(0, 0, int(D * 0.7), int(D * 0.7))]):
-                    if 20 <= x <= 120 and 20 <= y <= 120 and abs(x - y) <= 30:      # ~50 đơn vị theo đường chéo, tính từ góc «về»
+                    if 20 <= x <= far and 20 <= y <= far and abs(x - y) <= 30:      # ~50 đơn vị theo đường chéo, tính từ góc «về»
                         hits.append(fr)
                         break
+            if portrait and len(hits) == 1 and hits[0].rot:
+                # Ảnh dọc mà ra hướng XOAY: chỉ tin khi lần nhìn sau (con trỏ không được di thêm) ra đúng hướng đó — một chấm nhấp nháy
+                # gần góc khác lúc con trỏ thật chưa hiện không được làm cả lần bấm đi lệch 90°.
+                if seen is not None and seen.rot == hits[0].rot:
+                    break
+                seen, hits = hits[0], []
+                continue
             if hits:
                 break
+            seen = None
         if len(hits) == 1:
             self._frame_shot = raw2          # ảnh này đã thấy con trỏ rời góc → _tap_at dùng luôn làm lần nhìn đầu (khỏi chụp lại)
+        if portrait:
+            fr = hits[0] if len(hits) == 1 else Frame(0, W, H)
+            if verbose and fr.rot: print("  (ảnh dọc nhưng hệ trục chuột xoay: ảnh quay %s)" % {"ccw": "90° ngược chiều kim đồng hồ", "cw": "90° theo chiều kim đồng hồ"}[fr.rot])
+            return fr
         if len(hits) != 1:
             if verbose: print("  (máy đang xoay ngang: %s → KHÔNG bấm)" % ("không thấy con trỏ rời góc nào" if not hits else "con trỏ có vẻ ở nhiều góc cùng lúc"))
             return None

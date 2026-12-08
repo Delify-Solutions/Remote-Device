@@ -1207,6 +1207,47 @@ def main():
     w.clicks.clear()
     ok(n.tap_at(186, 831) is True and n._fr.rot == 0 and abs(w.clicks[0][0] - 186) <= 14 and abs(w.clicks[0][1] - 831) <= 14, "xoay ngang rồi về lại dọc: mỗi lần bấm tự xác định lại hướng", (n._fr.rot, w.clicks))
 
+    # Ảnh DỌC mà hệ trục chuột vẫn XOAY (đo thật 2026-12-08, iPhone 8 đặt nằm ngang, mở Cài đặt sau eFootball): «về góc» đưa con trỏ lên góc
+    # trên-PHẢI của ảnh dọc (749, 0), rời góc (50, 50) thì hiện ở ~(695, 55). Trước đây ảnh dọc luôn bị coi là «cùng chiều» → mọi lệnh di
+    # lệch 90°, con trỏ kẹt ở mép trên, nút «Con trỏ» / «Setup» mở Cài đặt xong không bấm được gì.
+    class Shots(FakeEyes):
+        def __init__(self, world, imgs):
+            super().__init__(world)
+            self.imgs = list(imgs)
+
+        def screenshot(self):
+            return self.imgs.pop(0) if self.imgs else None
+
+    def frame_of(corner, left):
+        n, w = rig()
+        base = make_screen()
+        n.e = Shots(w, [draw_pointer(base, *left)] * 2)     # con trỏ đứng yên sau khi rời góc: hai lần nhìn thấy cùng chỗ
+        return n._frame(draw_pointer(base, *corner))
+    got = frame_of((W - 1, 0), (W - 1 - 50, 50))
+    ok(got is not None and got.rot == "ccw" and got.pt(W - 1 - 50, 50) == (50, 50) and got.vec(0, 100) == (100, 0),
+       "ảnh dọc, góc «về» ở trên-PHẢI → nhận ra hệ trục chuột xoay (ccw), lệnh di đổi theo", got and got.rot)
+    got = frame_of((0, H - 1), (50, H - 1 - 50))
+    ok(got is not None and got.rot == "cw", "ảnh dọc, góc «về» ở dưới-TRÁI → xoay cw", got and got.rot)
+    got = frame_of((0, 0), (50, 50))
+    ok(got is not None and got.rot == 0, "ảnh dọc bình thường (góc «về» trên-trái) → cùng chiều như trước", got and got.rot)
+    n, w = rig()
+    base = make_screen()
+    n.e = Shots(w, [draw_pointer(base, W - 1 - 50, 50)] + [base] * 4)
+    got = n._frame(base)
+    ok(got is not None and got.rot == 0, "ảnh dọc: chấm cỡ con trỏ loé lên MỘT lần gần góc trên-phải → không tin hướng xoay, cùng chiều như trước", got and got.rot)
+    n, w = rig()
+    n.e = Shots(w, [base, draw_pointer(base, 50, 50)])
+    got = n._frame(base)
+    ok(got is not None and got.rot == 0 and n._frame_shot is not None, "ảnh dọc: con trỏ hiện CHẬM (lần nhìn đầu chưa thấy) → nhìn lại, thấy ở góc trên-trái", got and got.rot)
+    n, w = rig()
+    n.e = Shots(w, [make_screen()] * 4)
+    got = n._frame(make_screen())
+    ok(got is not None and got.rot == 0, "ảnh dọc mà không thấy con trỏ rời góc → vẫn cùng chiều như trước (không bỏ bấm)", got and got.rot)
+    n, w = rig()
+    n.e = Shots(w, [])
+    got = n._frame(make_screen())
+    ok(got is not None and got.rot == 0, "ảnh dọc, chụp ảnh xem hướng bị lỗi → cùng chiều như trước", got and got.rot)
+
     class SlowShow(Landscape):
         """Con trỏ hiện ra CHẬM sau khi rời góc (đo thật: lần đầu ở một màn mới) — ảnh xem hướng thứ nhất chưa thấy nó.
         Ghi lại (số ảnh, số lệnh di) ở mỗi lần chụp."""
