@@ -282,13 +282,17 @@ def main():
         res = {p: req("GET", p)[0] for p in bad}
         ok(all(v in (404, 400) for v in res.values()), "tệp «_…», thư mục, đường dẫn ra ngoài thư mục web (kể cả %2e%2e) → 404", res)
         ok(b"NGOAI" not in b"".join(req("GET", p)[1] for p in bad), "nội dung ngoài thư mục web không lọt ra")
-        os.symlink(os.path.join(tmp, "secret.txt"), os.path.join(web, "lien-ket.txt"))
-        os.symlink(tmp, os.path.join(web, "thu-muc-ngoai"))
-        r1, r2 = req("GET", "/lien-ket.txt"), req("GET", "/thu-muc-ngoai/secret.txt")
-        ok(r1[0] == 404 and r2[0] == 404 and b"NGOAI" not in r1[1] + r2[1], "liên kết tượng trưng (tệp / thư mục) trỏ RA NGOÀI thư mục web → 404", (r1[0], r2[0]))
-        open(os.path.join(web, "sub", "that.js"), "w").write("var t=2;")
-        os.symlink(os.path.join(web, "sub", "that.js"), os.path.join(web, "trong.js"))
-        ok(req("GET", "/trong.js")[1] == b"var t=2;", "liên kết tượng trưng trỏ vào TRONG thư mục web vẫn phục vụ bình thường")
+        try:                                           # Windows: tạo symlink cần quyền admin / Developer Mode
+            os.symlink(os.path.join(tmp, "secret.txt"), os.path.join(web, "lien-ket.txt"))
+        except OSError:
+            print("  (bỏ qua kiểm symlink: máy này không cho tạo symlink)")
+        else:
+            os.symlink(tmp, os.path.join(web, "thu-muc-ngoai"))
+            r1, r2 = req("GET", "/lien-ket.txt"), req("GET", "/thu-muc-ngoai/secret.txt")
+            ok(r1[0] == 404 and r2[0] == 404 and b"NGOAI" not in r1[1] + r2[1], "liên kết tượng trưng (tệp / thư mục) trỏ RA NGOÀI thư mục web → 404", (r1[0], r2[0]))
+            open(os.path.join(web, "sub", "that.js"), "w").write("var t=2;")
+            os.symlink(os.path.join(web, "sub", "that.js"), os.path.join(web, "trong.js"))
+            ok(req("GET", "/trong.js")[1] == b"var t=2;", "liên kết tượng trưng trỏ vào TRONG thư mục web vẫn phục vụ bình thường")
         ok(req("PUT", "/api/echo")[0] == 405 and req("DELETE", "/")[0] == 405, "PUT / DELETE → 405")
 
         print("\n== 5. Luồng sự kiện (SSE) ==")

@@ -36,7 +36,9 @@ class Failed(Exception):
 
 
 def _step(nav, st, abort, what):
-    ok, why, _ = stepexec.exec_step(nav, st, {}, abort)
+    ok, why, acted = stepexec.exec_step(nav, st, {}, abort)
+    if not ok:                                       # không thấy chữ / bấm không ăn → hỏi AI (khi máy có nav.step_helper — xem aiscreen.step_helper)
+        ok, why, _, _ = stepexec.ai_rescue(nav, st, {}, abort, why, acted)
     if not ok:
         raise Failed("%s: %s" % (what, why))
 

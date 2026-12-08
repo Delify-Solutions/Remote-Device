@@ -425,6 +425,45 @@ def handle(nav, step, why, img, cfg, matches, tap, say=lambda *a, **k: None, sle
     return False, "AI đã xử lý %d lần mà màn hình vẫn khác ảnh mẫu" % TRIES
 
 
+def step_helper(nav, settings, log=lambda t, k="": None, cancel=None):
+    """Bộ CỨU BƯỚC HỎNG bằng AI cho thao tác NGOÀI bộ chạy kịch bản — nút «Setup» / «Con trỏ» (đi trong Cài đặt iPhone, không có đơn của
+    khách, không mua gì). Gắn vào `nav.step_helper` thì stepexec.ai_rescue dùng nó như bộ của runner (runner._step_helper): không thấy dòng /
+    bấm không ăn → hỏi AI một lần, AI bấm thay đúng dòng của bước hoặc đóng thứ đang che. Trả None khi AI chưa cấu hình / đang tắt.
+    `settings`: dict, hoặc hàm trả dict — khi là hàm thì đọc lại MỖI lần hỏi (tắt AI / đổi key giữa chừng có tác dụng ngay, như runner).
+    `log(lời, loại)`: ghi nhật ký của máy. `cancel()` → None | "stop" | "abort" (như rescue)."""
+    import stepexec
+    read = settings if callable(settings) else (lambda: settings)
+
+    def current():
+        try:
+            c = config(read())
+        except Exception:
+            return None
+        return c if usable(c) else None
+    if current() is None:
+        return None
+
+    def helper(step, why, targets):
+        cfg = current()
+        if cfg is None or getattr(nav, "buying", False):
+            return None, ""
+        what = stepexec.observed_what(step, {})
+        try:
+            stepexec.park(nav)                       # con trỏ đừng che nút cho AI xem
+            img = nav.e.screenshot()
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            img = None
+        log("Bước «%s» hỏng: %s — hỏi AI (%s)" % (what, why, cfg["model"]), "warn")
+        kind, note = rescue(nav, step, why, img, cfg, lambda x, y, verify=None: stepexec._tap(nav, x, y, verify=verify), targets,
+                            say=log, cancel=cancel)
+        if not kind:
+            log("AI không cứu được bước «%s»: %s" % (what, note), "warn")
+        return kind, note
+    return helper
+
+
 def rescue(nav, step, why, img, cfg, tap, targets, say=lambda *a, **k: None, sleep=time.sleep, asker=None, cancel=None):
     """CỨU MỘT BƯỚC VỪA HỎNG bằng AI (một lần hỏi) — bước không thấy chữ / thấy mà bấm không ăn / hộp thoại không đóng.
     `targets`: chữ của nút bước muốn bấm (stepexec.ai_targets) — AI chỉ được bấm THAY bước đúng nút có chữ đó; ngoài ra AI chỉ được bấm nút

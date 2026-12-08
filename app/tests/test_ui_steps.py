@@ -15,6 +15,7 @@ tệp JS của trang (nối lại theo thứ tự nạp trong index.html), chạ
 """
 from __future__ import annotations
 import json, os, re, shutil, subprocess, sys
+import nodejs     # noqa: E402 — chạy mã JS qua tệp tạm (dòng lệnh Windows có giới hạn độ dài)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -272,7 +273,7 @@ def main():
                                                 "cardText", "setCard", "cardFields", "flowLists", "ordersMissing", "adoptedText")]
     stubs = ("let FLOW = { steps: [] }; let PICK_TO = null; let ORDERS = null; let RENDERS = 0; const TOASTS = []; let CFG = null; let GW_POOL = null; let GW = { url: \"\", has_key: false };\n"
              "function scriptOrders() { return ORDERS; }\nfunction ordersCfg() { return CFG; }\nfunction renderSteps() { RENDERS++; }\nfunction toast(m) { TOASTS.push(m); }\n")
-    r = subprocess.run([node, "-e", stubs + "\n".join(parts) + HARNESS], capture_output=True, text=True, timeout=60)
+    r = nodejs.run([node, "-e", stubs + "\n".join(parts) + HARNESS], capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         ok(False, "mã giao diện chạy được bằng node", r.stderr[-600:])
         print("\n❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL))
@@ -398,7 +399,7 @@ def main():
        "câu của bước có điều kiện nói «xong khi thấy …»; chữ lạ được thoát", o["until"])
     print("== 8. Trang «Theo dõi» ==")
     ok(o["monDur"] == ["0 giây", "6 giây", "1 phút", "1 phút", "2 phút 10 giây", "1 giờ", "1 giờ 3 phút", "0 giây", "0 giây"], "khoảng thời gian viết thành chữ đọc được; số âm / chữ lạ → 0 giây", o["monDur"])
-    ok(o["monResult"] == [["Hoàn tất", "ok"], ["Thất bại", "bad"], ["Chờ đối soát", "warn"], ["Bộ chạy lỗi giữa chừng", "bad"], ["Gateway đã đóng đơn", "mut"], ["Gateway đã đóng đơn", "mut"]],
+    ok(o["monResult"] == [["Hoàn tất", "ok"], ["Thất bại", "bad"], ["Chờ đối soát", "warn"], ["Bộ chạy lỗi giữa chừng", "bad"], ["Web nạp đã đóng đơn", "mut"], ["Web nạp đã đóng đơn", "mut"]],
        "kết quả của đơn → nhãn + màu; giá trị lạ không được in ra", o["monResult"])
     ok(o["monItems"] == ["1050 Coins ×2, starter ×1, ? ×1", "", ""], "gói của đơn viết thành «tên ×số lượng»", o["monItems"])
     ml = o["monLive"]
@@ -440,17 +441,17 @@ def main():
     ok(ls["required"] == ["login", "purchase", "finish"] and ls["extra"] == ["help", "key", "label", "required", "steps"],
        "giai đoạn bắt buộc: Đăng nhập, Mua một gói, Kết thúc đơn; không còn số «bước của gateway» đi kèm giai đoạn", [ls["required"], ls["extra"]])
     ok(o["listsPlain"] == [["", True]], "kịch bản thường: một danh sách bước duy nhất", o["listsPlain"])
-    ok(o["missPool"] == ["pool chưa có luật <b>«Nạp &lt;b&gt;»</b> (thêm ở trang quản trị gateway → Pool → mục 3)",
+    ok(o["missPool"] == ["pool chưa có luật <b>«Nạp &lt;b&gt;»</b> (thêm ở trang quản trị web nạp → sửa game → tab «Tool nạp tự động»)",
                          "chưa có bước cho giai đoạn <b>«Đăng nhập»</b>", "chưa có bước cho giai đoạn <b>«Kết thúc đơn»</b>"],
        "dòng «còn thiếu»: luật pool chưa có (tên luật được thoát) + MỌI giai đoạn bắt buộc đang trống trong kịch bản, dù pool trên gateway có bước cho giai đoạn đó", o["missPool"])
     ok(o["missNone"] == [], "giai đoạn bắt buộc nào cũng có bước → không còn lời nhắc về giai đoạn", o["missNone"])
-    ok(o["missNoPoolCfg"] == ["chưa có bước cho giai đoạn <b>«Đăng nhập»</b>"] and o["missNoGw"] == ["chưa nối gateway", "chưa có bước cho giai đoạn <b>«Đăng nhập»</b>"],
+    ok(o["missNoPoolCfg"] == ["chưa có bước cho giai đoạn <b>«Đăng nhập»</b>"] and o["missNoGw"] == ["chưa nối web nạp", "chưa có bước cho giai đoạn <b>«Đăng nhập»</b>"],
        "chưa đọc được pool / chưa nối gateway: giai đoạn bắt buộc đang trống vẫn được nhắc (không còn chờ xem gateway có bước hay không)", [o["missNoPoolCfg"], o["missNoGw"]])
     ok(o["copiedFlag"] == [False, True, False, False, True],
        "dấu «đã chép bước đời cũ» (gw_steps_copied): mặc định chưa; chỉ đúng `true` mới tính; giữ nguyên qua nạp → lưu → nạp", o["copiedFlag"])
     at = o["adoptText"]
-    ok(at[0] == "Đã chép 5 bước cũ từ gateway vào kịch bản (Sau mỗi lần mua: 1, Kết thúc đơn: 4) — từ giờ sửa bước ở đây"
-       and at[1] == "Đã chép 12 bước cũ từ gateway vào kịch bản (Đăng nhập: 7, Vào danh sách gói: 3, Kết thúc đơn: 2) — từ giờ sửa bước ở đây" and at[2:] == ["", "", ""],
+    ok(at[0] == "Đã chép 5 bước cũ từ web nạp vào kịch bản (Sau mỗi lần mua: 1, Kết thúc đơn: 4) — từ giờ sửa bước ở đây"
+       and at[1] == "Đã chép 12 bước cũ từ web nạp vào kịch bản (Đăng nhập: 7, Vào danh sách gói: 3, Kết thúc đơn: 2) — từ giờ sửa bước ở đây" and at[2:] == ["", "", ""],
        "lời báo sau khi chép: tổng số bước + từng giai đoạn theo thứ tự chạy; giai đoạn lạ / số lạ bị bỏ; không chép bước nào → không báo", at)
 
     print("== 11. MỘT bảng loại bước: giao diện, ảnh mẫu, lời mô tả cho AI đều khớp bộ chạy (stepexec.STEP_TYPES) ==")
@@ -640,7 +641,7 @@ process.stdout.write(JSON.stringify(out));
        "\n".join("const %s = (...a) => { called.push(%s); return Promise.resolve(); };" % (n, json.dumps(n)) for n in loaders), function_source(js, "showView"))
     node = shutil.which("node")
     if node:
-        r = subprocess.run([node, "-e", harness], capture_output=True, text=True, timeout=30)
+        r = nodejs.run([node, "-e", harness], capture_output=True, text=True, timeout=30)
         got = json.loads(r.stdout) if r.returncode == 0 and r.stdout else {}
         bad = []
         for n in navs:
@@ -658,7 +659,7 @@ process.stdout.write(JSON.stringify(out));
            and "loadGateway" in got.get("gateway", {}).get("called", []) and got["gateway"].get("title") == got["alerts"].get("title"),
            "mở trang nào thì nạp dữ liệu của trang đó (kể cả khi vào qua thẻ con); rời «Theo dõi» thì dừng theo dõi", {k: v.get("called") for k, v in got.items()})
         # huy hiệu «thiếu N», trang «Theo dõi» lúc chưa có máy, nạp danh sách máy một lần, «Nạp lại» — chạy các hàm THẬT
-        stubs = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "pollMonitor", "espScan", "renderOverview", "loadAI"]
+        stubs = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "pollMonitor", "espScan", "renderOverview", "loadAI", "loadMissingBoards"]
         real = [function_source(js, f) for f in ("sysBadge", "renderMonLive", "startMonitor", "refreshMonitor", "refreshCurrentView")]
         real += [function_source(js, "loadOverview"), "async " + function_source(js, "loadDevices")]
         h2 = """
@@ -716,7 +717,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   process.stdout.write(JSON.stringify(out));
 })();
 """ % ("\n".join("const %s = (...a) => { calls.push(%s); };" % (f, json.dumps(f)) for f in stubs), "\n".join(real))
-        r2 = subprocess.run([node, "-e", h2], capture_output=True, text=True, timeout=30)
+        r2 = nodejs.run([node, "-e", h2], capture_output=True, text=True, timeout=30)
         g2 = json.loads(r2.stdout) if r2.returncode == 0 and r2.stdout else {}
         why = g2 or r2.stderr[-400:]
         ok(g2.get("miss2") == [False, "thiếu 2", False, "thiếu 2"] and g2.get("oldPython") == [False, "thiếu 1", False, "thiếu 1"] and g2.get("allOk") == [True, "", True, ""]
@@ -739,7 +740,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
            "đọc lại: đang dò máy thì bỏ qua hẳn; đang mở hộp thoại thì chỉ lượt TỰ đọc lại bị bỏ (bấm tay vẫn chạy); đang quét board thì lượt tự đọc lại ở trang nào cũng bị bỏ", why)
 
         # cờ «đang quét board» từ đầu đến cuối — espScan / __scanDone / setScanning / loadDevices / pollMonitor THẬT, đồng hồ canh rút ngắn còn 120 ms
-        stubs4 = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "renderESP", "updateEspSummary", "busy", "loadOverview", "loadAI",
+        stubs4 = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "renderESP", "updateEspSummary", "busy", "loadOverview", "loadAI", "loadMissingBoards",
                   "loadMonMachine", "loadMonOrders"]
         real4 = [function_source(js, f) for f in ("setScanning", "renderMonLive", "refreshMonitor", "refreshCurrentView")]
         real4 += ["async " + function_source(js, f) for f in ("espScan", "loadDevices", "pollMonitor")]
@@ -795,7 +796,7 @@ const monLiveLine = () => null, monName = (x) => x;
   process.stdout.write(JSON.stringify(out)); process.exit(0);
 })();
 """ % ("\n".join("const %s = (...a) => { calls.push(%s); };" % (f, json.dumps(f)) for f in stubs4), "\n".join(real4))
-        r4 = subprocess.run([node, "-e", h4], capture_output=True, text=True, timeout=30)
+        r4 = nodejs.run([node, "-e", h4], capture_output=True, text=True, timeout=30)
         g4 = json.loads(r4.stdout) if r4.returncode == 0 and r4.stdout else {}
         why4 = g4 or r4.stderr[-400:]
         ok(g4.get("flagDuring") is True and g4.get("during") == "Đang tìm máy…" and g4.get("afterDone") == [False, True, 1, "Chưa có máy nào."],
@@ -822,7 +823,7 @@ const api = window.pywebview.api;
   process.stdout.write(JSON.stringify(out)); process.exit(0);
 })();
 """ % json.dumps(mock_path)
-        r3 = subprocess.run([node, "-e", h3], capture_output=True, text=True, timeout=30)
+        r3 = nodejs.run([node, "-e", h3], capture_output=True, text=True, timeout=30)
         m = json.loads(r3.stdout) if r3.returncode == 0 and r3.stdout else {}
         import tempfile
         if app_dir not in sys.path:
@@ -931,7 +932,7 @@ const busy = () => {}, openReadiness = () => {}, assignBoard = () => {}, recheck
   process.stdout.write(JSON.stringify(out)); process.exit(0);
 })();
 """ % (howto, "async " + function_source(js, "iosRowAction"), "async " + function_source(js, "readyAction"))
-        r5 = subprocess.run([node, "-e", h5], capture_output=True, text=True, timeout=30)
+        r5 = nodejs.run([node, "-e", h5], capture_output=True, text=True, timeout=30)
         g5 = json.loads(r5.stdout) if r5.returncode == 0 and r5.stdout else {}
         why5 = g5 or r5.stderr[-400:]
         how = g5.get("howto") or ""
@@ -980,7 +981,7 @@ const look = (html) => { const b = ble(html); return { ico: icoOf(html),
   process.stdout.write(JSON.stringify(out)); process.exit(0);
 })();
 """ % (function_source(js, "readyRow"), function_source(js, "renderReady"), "async " + function_source(js, "readyAction"))
-        r6 = subprocess.run([node, "-e", h6], capture_output=True, text=True, timeout=30)
+        r6 = nodejs.run([node, "-e", h6], capture_output=True, text=True, timeout=30)
         g6 = json.loads(r6.stdout) if r6.returncode == 0 and r6.stdout else {}
         ok(g6.get("unassigned") == {"ico": ["", "–"], "assign": True, "recheck": False, "badge": "chưa gán board", "repair": False, "named": True}
            and g6.get("twoFree") is True
@@ -1075,7 +1076,7 @@ toast("ở lại", "warn", 0); out.dupOther = live().length;
 out.nul = [toast(null, "warn", 0).innerHTML.includes('<span class="toast-msg"></span>'), toast(undefined).innerHTML.includes("undefined")];
 process.stdout.write(JSON.stringify(out));
 """ % json.dumps(re.search(r"const TOAST_MAX = \d+, TOAST_BAD_MS = \d+;", js).group(0) + "\n" + function_source(js, "toast"))
-        r6 = subprocess.run([node, "-e", h6], capture_output=True, text=True, timeout=30)
+        r6 = nodejs.run([node, "-e", h6], capture_output=True, text=True, timeout=30)
         g6 = json.loads(r6.stdout) if r6.returncode == 0 and r6.stdout else {}
         why6 = g6 or r6.stderr[-400:]
         t_ok, t_bad = g6.get("ok") or {}, g6.get("bad") or {}
@@ -1492,7 +1493,13 @@ process.stdout.write(JSON.stringify(out));
             os.makedirs(cell)
             os.makedirs(os.path.join(bdir, "bin"))
             open(os.path.join(cell, "tesseract"), "w").close()
-            os.symlink(os.path.join(cell, "tesseract"), os.path.join(bdir, "bin", "tesseract"))
+            try:                                       # Windows: tạo symlink cần quyền admin / Developer Mode → bỏ phần đó
+                os.symlink(os.path.join(cell, "tesseract"), os.path.join(bdir, "bin", "tesseract"))
+                linked = True
+            except OSError:
+                linked = False
+                open(os.path.join(bdir, "bin", "tesseract"), "w").close()
+                print("  (bỏ qua kiểm tesseract qua symlink của brew: máy này không cho tạo symlink)")
             open(os.path.join(bdir, "bin", "tesseract-src"), "w").close()
             try:
                 sysinfo.shutil.which = lambda n: "/x/" + n
@@ -1507,7 +1514,7 @@ process.stdout.write(JSON.stringify(out));
         ok(t_mac["ok"] is True and ran_t[:2] == ["brew uninstall tesseract-lang", "brew uninstall tesseract"]
            and t_win["ok"] is True and ran_t[2] == "winget uninstall --id UB-Mannheim.TesseractOCR -e --silent --accept-source-agreements" and len(ran_t) == 3
            and t_manual.get("manual") is True and "winget uninstall" in t_manual["cmd"] and t_none["ok"] is False and "chưa cài" in t_none["log"]
-           and t_other["ok"] is False and rm == [True, False, True, False, False],
+           and t_other["ok"] is False and rm == [linked, False, True, False, False],
            "«Gỡ» tesseract: macOS brew (tệp thật nằm trong Cellar; gỡ tesseract-lang trước — chưa cài cũng không sao, kết quả theo lệnh cuối), Windows "
            "winget; tesseract không do "
            "trình quản lý gói cài (hay Linux cần sudo) → đưa lệnh, không chạy; chưa cài / mục khác → từ chối", (ran_t, t_mac, t_manual, rm))
@@ -1650,7 +1657,12 @@ process.stdout.write(JSON.stringify(out));
         os.environ.clear(); os.environ.update(real_env)
     ok(found_win == want and usable is _Py and set_cmd == want and missing is None,
        "tesseract trên Windows: tìm thẳng ở chỗ cài mặc định (Program Files\\Tesseract-OCR) khi không có trong PATH, và chỉ đường dẫn đó cho pytesseract")
-    here_why = sysinfo.why_no_board()
+    real_sys = sysinfo.platform.system          # nhánh «không phải Windows» (câu cố định) — không phụ thuộc board đang cắm ở máy chạy test
+    sysinfo.platform.system = lambda: "Linux"
+    try:
+        here_why = sysinfo.why_no_board()
+    finally:
+        sysinfo.platform.system = real_sys
     ok("cáp" in here_why and "CP2102" in here_why and 'API().esp_why_empty()' in js and "esp_why_empty" in mock_src and "esp_why_empty" in gui_src
        and '"esp_why_empty"' in re.search(r"WEB_SAFE_WITH_CUSTOMERS = frozenset\(\((.*?)\)\)", gui_src, re.S).group(1),
        "quét không ra board nào: backend có sẵn một câu nói rõ nên xem gì (lệnh chỉ đọc, dùng được cả ở chế độ web); giao diện + API giả đều có lệnh đó", here_why[:80])
@@ -1673,7 +1685,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   process.stdout.write(JSON.stringify(out));
 })();
 """ % (function_source(js, "updateEspSummary"), "async " + function_source(js, "explainNoBoard"))
-        r8 = subprocess.run([node, "-e", h8], capture_output=True, text=True, timeout=30)
+        r8 = nodejs.run([node, "-e", h8], capture_output=True, text=True, timeout=30)
         g8 = json.loads(r8.stdout) if r8.returncode == 0 and r8.stdout else {}
         ok(g8.get("empty") == [1, "CÂU CHẨN ĐOÁN"] and g8.get("found") == [1, "Tìm thấy 1 board trên USB."] and g8.get("scanning") == 1 and g8.get("notYet") == 1
            and (g8.get("failed") or [0, ""])[0] == 2 and "Không thấy board nào" in g8["failed"][1],
@@ -1722,7 +1734,7 @@ out.backendJob = { disabled: (ext.match(/ disabled/g) || []).length, bar: /Thư 
   allBtn: ext.includes("btn-pip-all"), polls, pollsStale, pollSet: OV_JOB_POLL !== null, detail: ext.includes('title="CHI TIET"'), wrap: ext.includes("pill warn ov-job") };
 process.stdout.write(JSON.stringify(out));
 """ % (function_source(js, "osIcon"), function_source(js, "renderOverview"))
-        r7 = subprocess.run([node, "-e", h7], capture_output=True, text=True, timeout=30)
+        r7 = nodejs.run([node, "-e", h7], capture_output=True, text=True, timeout=30)
         g7 = json.loads(r7.stdout) if r7.returncode == 0 and r7.stdout else {}
         ok(g7.get("fw") == {"ico": ["ok", "✓"], "btn": [], "copy": False, "note": True, "pill": "sẵn sàng"}
            and g7.get("drv") == {"ico": ["bad", "✕"], "btn": ["drv", "Cài driver"], "copy": False, "note": True, "pill": ""}
@@ -1777,7 +1789,7 @@ const API = () => new Proxy({}, { get: (_, name) => (...a) => { calls.push([name
 })();
 """ % (function_source(js, "logOv"), "async " + function_source(js, "runOvJob"), function_source(js, "installPip"),
        function_source(js, "installTool"), function_source(js, "uninstallTool"))
-        r10 = subprocess.run([node, "-e", h10], capture_output=True, text=True, timeout=30)
+        r10 = nodejs.run([node, "-e", h10], capture_output=True, text=True, timeout=30)
         g10 = json.loads(r10.stdout) if r10.returncode == 0 and r10.stdout else {}
         ok(g10.get("during") == ["cài «Driver board»", ["cài «Driver board»"]]
            and g10.get("blocked") == [1, [["Đang cài «Driver board» — chờ xong rồi bấm", "warn"]] * 3, 0]
@@ -1818,17 +1830,17 @@ out.checkingHidesPools = !els["#gwcfg-body"].innerHTML.includes("CU");
 GW = {}; setGwState(); out.empty = look();
 process.stdout.write(JSON.stringify(out));
 """ % (function_source(js, "setGwState"), function_source(js, "renderGatewayCfg"))
-        r11 = subprocess.run([node, "-e", h11], capture_output=True, text=True, timeout=30)
+        r11 = nodejs.run([node, "-e", h11], capture_output=True, text=True, timeout=30)
         g11 = json.loads(r11.stdout) if r11.returncode == 0 and r11.stdout else {}
         html_src = open(os.path.join(app_dir, "web", "index.html"), encoding="utf-8").read()
-        ok(g11.get("none") == {"text": "Chưa nối gateway — kịch bản nhận đơn chưa lấy được đơn.", "dot": "gw-dot ", "tab": "gw-dot ", "btn": "Nối gateway",
+        ok(g11.get("none") == {"text": "Chưa nối web nạp — kịch bản nhận đơn chưa lấy được đơn.", "dot": "gw-dot ", "tab": "gw-dot ", "btn": "Nối web nạp",
                                "edit": True, "pools": False, "hint": False}
            and g11.get("checking", {}).get("text") == "Đang kiểm tra kết nối…" and g11["checking"]["btn"] == "Sửa kết nối" and g11["checking"]["hint"] is True
-           and g11.get("ok") == {"text": "Đã nối — gateway có 2 pool.", "dot": "gw-dot ok", "tab": "gw-dot ok", "btn": "Sửa kết nối", "edit": True, "pools": True, "hint": True}
+           and g11.get("ok") == {"text": "Đã nối — web nạp có 2 pool.", "dot": "gw-dot ok", "tab": "gw-dot ok", "btn": "Sửa kết nối", "edit": True, "pools": True, "hint": True}
            and g11.get("bad", {}).get("text") == "Không nối được: khoá sai" and g11["bad"]["dot"] == "gw-dot bad" and g11["bad"]["tab"] == "gw-dot bad"
            and g11.get("safe") == {"esc": True, "noKey": True, "paused": True} and g11.get("checkingHidesPools") is True
-           and (g11.get("empty") or {}).get("text") == "Chưa nối gateway — kịch bản nhận đơn chưa lấy được đơn." and g11["empty"]["btn"] == "Nối gateway"
-           and 'data-view="gateway">Gateway' in html_src and 'id="view-gateway"' in html_src and 'id="btn-gw-settings"' in html_src
+           and (g11.get("empty") or {}).get("text") == "Chưa nối web nạp — kịch bản nhận đơn chưa lấy được đơn." and g11["empty"]["btn"] == "Nối web nạp"
+           and 'data-view="gateway">Web nạp' in html_src and 'id="view-gateway"' in html_src and 'id="btn-gw-settings"' in html_src
            and re.search(r'\$\("#btn-gw-settings"\)\.onclick = \(\) => showView\("gateway"\)', js)
            and 'else if (id === "view-gateway") loadGateway();' in function_source(js, "refreshCurrentView")
            and "if (seq !== GW_SEQ) return;" in function_source(js, "loadGateway"),
@@ -1864,7 +1876,7 @@ out.allGone = ["rules" in SC, els["#rules-count"].textContent];
 SC = null; renderRules(); out.noScript = els["#script-rules"].hidden;
 process.stdout.write(JSON.stringify(out));
 """ % (function_source(js, "renderRules"), function_source(js, "addRule"))
-        r12 = subprocess.run([node, "-e", h12], capture_output=True, text=True, timeout=30)
+        r12 = nodejs.run([node, "-e", h12], capture_output=True, text=True, timeout=30)
         g12 = json.loads(r12.stdout) if r12.returncode == 0 and r12.stdout else {}
         sel_src = function_source(js, "selectGroup")
         ok(g12.get("empty") == [False, "· chưa có", False, 0] and g12.get("added") == [1, True, 4, 1]
@@ -2037,7 +2049,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   process.stdout.write(JSON.stringify(out));
 })();
 """ % function_source(js, "loadOverview")
-        r9 = subprocess.run([node, "-e", h9], capture_output=True, text=True, timeout=30)
+        r9 = nodejs.run([node, "-e", h9], capture_output=True, text=True, timeout=30)
         g9 = json.loads(r9.stdout) if r9.returncode == 0 and r9.stdout else {}
         ok(g9.get("first") == [True, 1] and g9.get("shared") == [True, 1] and g9.get("afterFirst") == ["VE:A", ["A"]]
            and g9.get("second") == ["VE:A", 2] and g9.get("afterSecond") == "VE:B"

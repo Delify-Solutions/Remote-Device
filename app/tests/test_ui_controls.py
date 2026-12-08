@@ -13,6 +13,7 @@ Lấy đúng mã nguồn các hàm từ các tệp JS của trang, chạy bằng
 """
 from __future__ import annotations
 import itertools, json, os, re, shutil, subprocess, sys
+import nodejs     # noqa: E402 — chạy mã JS qua tệp tạm (dòng lệnh Windows có giới hạn độ dài)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(os.path.dirname(HERE), "web")
@@ -105,7 +106,7 @@ out.push(runControlsHtml('x"><img src=x onerror=1>', {running: false}));   // t�
 out.push(JSON.stringify(devRunState({running: 1, hold: null, parked: 1, paused: 0, pause_requested: 1, stopping: 0, run_mode: "api"})));
 process.stdout.write(JSON.stringify(out));
 """ % (esc_line, funcs, json.dumps(states, ensure_ascii=False))
-    r = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
+    r = nodejs.run([node, "-e", script], capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         ok(False, "chạy được mã giao diện bằng node", r.stderr[-400:]); return 1
     html = json.loads(r.stdout)

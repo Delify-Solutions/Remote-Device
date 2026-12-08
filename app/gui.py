@@ -506,6 +506,26 @@ def _start_presence():
     return True
 
 
+class _ai_helper:
+    """Trong lúc chạy nút «Setup» / «Con trỏ»: gắn bộ cứu bước hỏng bằng AI (aiscreen.step_helper) vào máy — khi AI đã cấu hình; lời của AI
+    ghi vào nhật ký của máy. Ra khỏi đoạn (kể cả vì lỗi) thì trả lại bộ cũ."""
+    def __init__(self, name, nav):
+        self.name, self.nav = name, nav
+
+    def __enter__(self):
+        self.saved = getattr(self.nav, "step_helper", None)
+        try:
+            h = aiscreen.step_helper(self.nav, store.get_settings, log=lambda t, k="": RUNNER._log(self.name, t, k))
+        except Exception:
+            h = None
+        self.nav.step_helper = h
+        return h
+
+    def __exit__(self, *exc):
+        self.nav.step_helper = self.saved
+        return False
+
+
 class _Using:
     """Giữ máy cho MỘT thao tác thử trên giao diện (chạy thử bước / kịch bản). Dùng:  with _Using(name) as why: …
     `why` khác None = không lấy được máy (đang chạy, hoặc AI / dòng lệnh đang điều khiển) → không được làm gì."""
@@ -1008,7 +1028,8 @@ class Api:
                 if not nav.e.udid:
                     return {"ok": False, "msg": "Board «%s» chưa gán iPhone" % name}
                 color = str(color or "green") if str(color or "green") in pointerfix.COLORS else "green"
-                r = pointerfix.make_visible(nav, color=color)
+                with _ai_helper(name, nav):
+                    r = pointerfix.make_visible(nav, color=color)
                 if r.get("ok"):
                     store.set_device_flag(name, "pointer_ring", color)     # các phiên sau nhận con trỏ có viền màu này
                 return r
@@ -1027,7 +1048,8 @@ class Api:
                 nav = MGR.session(name)
                 if not nav.e.udid:
                     return {"ok": False, "msg": "Board «%s» chưa gán iPhone" % name}
-                r = iphonesetup.setup(nav, nav.e.udid)
+                with _ai_helper(name, nav):
+                    r = iphonesetup.setup(nav, nav.e.udid)
                 if r.get("pointer"):
                     store.set_device_flag(name, "pointer_ring", r["pointer"])     # con trỏ đã có viền màu → các phiên sau nhận con trỏ có viền
                 return r

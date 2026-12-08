@@ -14,6 +14,7 @@ lúc mở kịch bản, lúc bấm chạy (backend chép rồi trả bản mới
 """
 from __future__ import annotations
 import json, os, shutil, subprocess, sys
+import nodejs     # noqa: E402 — chạy mã JS qua tệp tạm (dòng lệnh Windows có giới hạn độ dài)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -159,7 +160,7 @@ def main():
     assert page_scripts("_test.html") == files, "_test.html phải nạp _mock.js rồi ĐÚNG các tệp JS của index.html, cùng thứ tự: %s ≠ %s" % (page_scripts("_test.html"), files)
     files_arg = json.dumps(files)
     print("== Khởi động cả trang (init + mở từng trang) ==")
-    r = subprocess.run([node, "-e", HARNESS, WEB, files_arg], capture_output=True, text=True, timeout=60)
+    r = nodejs.run([node, "-e", HARNESS, WEB, files_arg], capture_output=True, text=True, timeout=60)
     try:
         res = json.loads(r.stdout)                      # không in ra gì (node sập) = HỎNG, không phải «không có lỗi»
         errs, flow = res["errors"], res["flow"]
@@ -175,7 +176,7 @@ def main():
     probe = HARNESS.replace("(async () => {\n  await sleep(200);",
                             "process.stdout.write('MISSING[' + %s.filter(n => typeof ctx[n] !== 'function').join(',') + ']\\n');\nprocess.exit(0);\n(async () => {\n  await sleep(200);" % json.dumps(names), 1)
     assert probe != HARNESS, "không chèn được phép kiểm tên hàm"
-    r2 = subprocess.run([node, "-e", probe, WEB, files_arg], capture_output=True, text=True, timeout=60)
+    r2 = nodejs.run([node, "-e", probe, WEB, files_arg], capture_output=True, text=True, timeout=60)
     line = next((ln for ln in (r2.stdout or "").splitlines() if ln.startswith("MISSING[")), None)
     missing = [n for n in line[len("MISSING["):].rstrip("]").split(",") if n] if line else None
     ok(missing == [], "các hàm chính của trang đều có: " + ", ".join(names), missing if missing is not None else (r2.stdout[-200:], r2.stderr[-200:]))
@@ -187,17 +188,17 @@ def main():
     ok(o.get("calls") == ["orders_adopt"] and o.get("flag") is True and o.get("savedFlag") is True and o.get("counts") == [7, 0, 2, 2, 1, 2] and (o.get("first") or [""] * 4)[3] == "tap",
        "mở kịch bản nhận đơn chưa chép → hỏi backend đúng MỘT lần; giai đoạn trống nhận bước cũ, giai đoạn đã có bước giữ nguyên bước của mình; đánh dấu đã chép", o)
     ok(o.get("sub") == "script" and o.get("sid") == "don" and o.get("dirty") is False
-       and o.get("toasts") == ["Đã chép 12 bước cũ từ gateway vào kịch bản (Đăng nhập: 7, Vào danh sách gói: 2, Sau mỗi lần mua: 1, Kết thúc đơn: 2)" + tail],
+       and o.get("toasts") == ["Đã chép 12 bước cũ từ web nạp vào kịch bản (Đăng nhập: 7, Vào danh sách gói: 2, Sau mỗi lần mua: 1, Kết thúc đơn: 2)" + tail],
        "nạp lại nhóm từ bản backend trả về mà vẫn ở đúng trình sửa kịch bản đó, không thành «có thay đổi chưa lưu»; báo một lần số bước đã chép", o)
     d = flow.get("dirty") or {}
     ok(d.get("sid") == "moi" and d.get("dirty") is True and d.get("calls") == [] and d.get("flag") is False, "nhóm đang có thay đổi chưa lưu → KHÔNG hỏi backend chép", d)
     rn = flow.get("run") or {}
     ok(rn.get("calls") == ["group_save", "group_run"] and rn.get("flag") is True and rn.get("counts") == [7, 0, 2, 2, 1, 2] and rn.get("sid") == "moi" and rn.get("sub") == "script"
-       and rn.get("dirty") is False and (rn.get("toasts") or [""])[0] == "Đã chép 14 bước cũ từ gateway vào kịch bản (Đăng nhập: 7, Vào danh sách gói: 2, Mua một gói: 2, Sau mỗi lần mua: 1, Kết thúc đơn: 2)" + tail,
+       and rn.get("dirty") is False and (rn.get("toasts") or [""])[0] == "Đã chép 14 bước cũ từ web nạp vào kịch bản (Đăng nhập: 7, Vào danh sách gói: 2, Mua một gói: 2, Sau mỗi lần mua: 1, Kết thúc đơn: 2)" + tail,
        "bấm chạy: backend chép ngay trước khi chạy và trả bản mới của nhóm → trình sửa nạp lại bản đó (lần lưu sau không ghi đè mất bước vừa chép) + báo số bước", rn)
     sv = flow.get("save") or {}
     ok(sv.get("calls") == ["group_save", "orders_adopt"] and sv.get("flag") is True and sv.get("counts") == [1, 0, 2, 2, 1, 2] and (sv.get("first") or [""])[0] == "home" and sv.get("dirty") is False
-       and sv.get("toasts") == ["Đã lưu kịch bản: ba", "Đã chép 7 bước cũ từ gateway vào kịch bản (Vào danh sách gói: 2, Mua một gói: 2, Sau mỗi lần mua: 1, Kết thúc đơn: 2)" + tail],
+       and sv.get("toasts") == ["Đã lưu kịch bản: ba", "Đã chép 7 bước cũ từ web nạp vào kịch bản (Vào danh sách gói: 2, Mua một gói: 2, Sau mỗi lần mua: 1, Kết thúc đơn: 2)" + tail],
        "sửa dở rồi bấm Lưu → lưu xong mới hỏi backend chép; giai đoạn người dùng đã soạn không bị đụng tới", sv)
     md = flow.get("modal") or {}
     ok(md.get("calls") == ["orders_adopt"] and md.get("flag") is False and md.get("savedFlag") is True and md.get("toasts") == [] and md.get("sid") == "ba",

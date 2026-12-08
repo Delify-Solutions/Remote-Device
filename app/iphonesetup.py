@@ -117,7 +117,9 @@ def _tap(nav, x, y, what):
 
 
 def _step(nav, st, abort, what, vars=None):
-    ok, why, _ = stepexec.exec_step(nav, st, vars or {}, abort)
+    ok, why, acted = stepexec.exec_step(nav, st, vars or {}, abort)
+    if not ok:                                       # không thấy chữ / bấm không ăn → hỏi AI (khi máy có nav.step_helper — xem aiscreen.step_helper)
+        ok, why, _, _ = stepexec.ai_rescue(nav, st, vars or {}, abort, why, acted)
     if not ok:
         raise Failed("%s: %s" % (what, why))
 
@@ -192,18 +194,35 @@ def seek(nav, alts, abort=None, ups=8, sheet=False):
 def open_row(nav, row, marker, abort=None, what="", tries=3, log=None):
     """Bấm dòng `row` của trang đang mở (chưa thấy thì lướt tìm) rồi CHỜ thấy chữ `marker` của trang mới. Cú bấm có lúc không ăn → bấm lại."""
     what = what or stepexec.alternatives(row)[0]
+    asked = False                                    # mỗi lần mở dòng chỉ nhờ AI MỘT lượt (≤ stepexec.AI_STEP_TRIES lần hỏi — mỗi lần hỏi đều tốn tiền)
     for k in range(tries):
         pos = seek(nav, row, abort)
         if not pos:
-            raise Failed("không thấy dòng «%s»" % what)
-        _tap(nav, pos[0], pos[1], "«%s»" % what)
+            if asked or not _ai_tap(nav, row, "không thấy dòng «%s» (đã lướt cả trang)" % what, abort):
+                raise Failed("không thấy dòng «%s»" % what)
+            asked = True
+        else:
+            _tap(nav, pos[0], pos[1], "«%s»" % what)
         img, ok = _wait_line(nav, marker, abort, wait=8.0)
         if ok:
             return
         if log:
-            log("bấm «%s» ở %s (lần %d) mà chưa thấy trang mới — đang thấy: %s" % (
-                what, pos, k + 1, " | ".join(str(ln.get("text") or "") for ln in (nav.e.text_lines(img) or [])[:8])))
+            log("bấm «%s» %s (lần %d) mà chưa thấy trang mới — đang thấy: %s" % (
+                what, ("ở %s" % (pos,)) if pos else "theo AI", k + 1, " | ".join(str(ln.get("text") or "") for ln in (nav.e.text_lines(img) or [])[:8])))
+    if not asked and _ai_tap(nav, row, "bấm «%s» %d lần mà trang không mở" % (what, tries), abort):
+        img, ok = _wait_line(nav, marker, abort, wait=8.0)
+        if ok:
+            return
     raise Failed("bấm «%s» %d lần mà trang không mở" % (what, tries))
+
+
+def _ai_tap(nav, row, why, abort) -> bool:
+    """Tìm / bấm dòng `row` không được → hỏi AI (chỉ khi máy có nav.step_helper — nút «Setup» gắn vào khi AI đã cấu hình): AI bấm thay đúng
+    dòng đó, hoặc đóng hộp thông báo đang che rồi bấm lại. True = dòng đã được bấm (bên gọi chờ trang mới như thường)."""
+    if getattr(nav, "step_helper", None) is None:
+        return False
+    ok, _, _, _ = stepexec.ai_rescue(nav, {"type": "tap_text", "text": row}, {}, abort, why, False)
+    return ok
 
 
 # ---------------------------------------------------------------- bàn phím

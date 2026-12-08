@@ -199,6 +199,108 @@ def main():
        and not pointerfix._same("Cài đặt chung", pointerfix.SETTINGS_TITLE) and not pointerfix._same("Cai dat chung Bän phim", pointerfix.SETTINGS_TITLE),
        "tiêu đề «Cài đặt chung» KHÔNG bị coi là trang gốc «Cài đặt»")
 
+    print("\n== AI cứu khi không thấy / bấm không ăn dòng của Cài đặt (nút «Setup» / «Con trỏ») ==")
+    import aiscreen, pointerfix, stepexec
+    saved = (S.seek, S._tap, S._wait_line, stepexec.exec_step, aiscreen.rescue)
+
+    class AINav:
+        def __init__(self, answers):
+            self.answers, self.asked, self.e = list(answers), [], FakeE([])
+            self.step_helper = self._helper
+
+        def _helper(self, st, why, targets):
+            self.asked.append((st.get("type"), st.get("text"), list(targets), why))
+            return self.answers.pop(0) if self.answers else (None, "hết lượt")
+    try:
+        taps = []
+        S._tap = lambda nav, x, y, what: taps.append((x, y))
+        # 1) không thấy dòng, máy KHÔNG có bộ AI → báo hỏng như cũ
+        S.seek = lambda nav, alts, abort=None, **k: None
+        plain = AINav([]); plain.step_helper = None
+        try:
+            S.open_row(plain, S.GENERAL, S.M_GENERAL, None, "Cài đặt chung"); raised = None
+        except S.Failed as e:
+            raised = str(e)
+        ok(raised and "không thấy dòng" in raised, "chưa cấu hình AI → «không thấy dòng» như trước", raised)
+        # 2) không thấy dòng → hỏi AI MỘT lần với đúng chữ của dòng; AI bấm thay → chờ trang mới → xong
+        opened = iter([True])
+        S._wait_line = lambda nav, alts, abort=None, wait=8.0, top=None: (None, (1, 1) if next(opened, False) else None)
+        n = AINav([("target", "đã bấm «Cài đặt chung» theo AI")])
+        S.open_row(n, S.GENERAL, S.M_GENERAL, None, "Cài đặt chung")
+        ok(len(n.asked) == 1 and n.asked[0][0] == "tap_text" and "Cài đặt chung" in n.asked[0][2] and "General" in n.asked[0][2] and not taps,
+           "không thấy dòng → hỏi AI một lần (AI chỉ được bấm đúng dòng đó); AI bấm được → trang mở → xong", n.asked)
+        # 3) AI bấm mà trang không mở, lần sau vẫn không thấy dòng → không hỏi lại, báo hỏng
+        S._wait_line = lambda nav, alts, abort=None, wait=8.0, top=None: (None, None)
+        n = AINav([("target", "đã bấm"), ("target", "đã bấm")])
+        try:
+            S.open_row(n, S.GENERAL, S.M_GENERAL, None, "Cài đặt chung"); raised = None
+        except S.Failed as e:
+            raised = str(e)
+        ok(raised and len(n.asked) == 1, "mỗi lần mở dòng chỉ nhờ AI MỘT lượt (mỗi lần hỏi đều tốn tiền)", (raised, n.asked))
+        # 4) AI không cứu được → báo hỏng
+        n = AINav([(None, "màn hình khác")])
+        try:
+            S.open_row(n, S.GENERAL, S.M_GENERAL, None, "Cài đặt chung"); raised = None
+        except S.Failed as e:
+            raised = str(e)
+        ok(raised and "không thấy dòng" in raised and len(n.asked) == 1, "AI không cứu được → vẫn báo «không thấy dòng»", raised)
+        # 5) thấy dòng, bấm 3 lần mà trang không mở → hỏi AI MỘT lần; AI bấm được → trang mở → xong
+        S.seek = lambda nav, alts, abort=None, **k: (100, 200)
+        calls = {"n": 0}
+
+        def wl(nav, alts, abort=None, wait=8.0, top=None):
+            calls["n"] += 1
+            return None, ((1, 1) if calls["n"] > 3 else None)
+        S._wait_line = wl
+        taps.clear()
+        n = AINav([("target", "đã bấm")])
+        S.open_row(n, S.GENERAL, S.M_GENERAL, None, "Cài đặt chung")
+        ok(len(taps) == 3 and len(n.asked) == 1 and "trang không mở" in n.asked[0][3], "bấm 3 lần mà trang không mở → hỏi AI một lần rồi mới báo hỏng", (taps, n.asked))
+        # 6) bước «bấm chữ» của Con trỏ / Setup (qua exec_step) hỏng mà chưa đụng máy → hỏi AI; AI bấm thay → không báo hỏng
+        stepexec.exec_step = lambda nav, st, vars, abort=None: (False, "không thấy chữ", False)
+        n = AINav([("target", "đã bấm «Trợ năng» theo AI")])
+        try:
+            pointerfix._step(n, {"type": "tap_text", "text": "Accessibility|Trợ năng"}, None, "mở Trợ năng"); raised = None
+        except pointerfix.Failed as e:
+            raised = str(e)
+        ok(raised is None and len(n.asked) == 1, "«Con trỏ»: bước bấm chữ hỏng → AI bấm thay", (raised, n.asked))
+        n = AINav([("target", "x")])
+        try:
+            S._step(n, {"type": "launch", "app": "com.apple.Preferences"}, None, "mở Cài đặt"); raised = None
+        except S.Failed as e:
+            raised = str(e)
+        ok(raised and not n.asked, "bước không phải bấm / chờ chữ (mở app…) → không hỏi AI", (raised, n.asked))
+        # 7) aiscreen.step_helper: chỉ có khi AI đã cấu hình và đang bật; gọi rescue với đúng chữ của dòng
+        key = {"ai_provider": "anthropic", "ai_providers": {"anthropic": {"key": "k" * 30}}}
+        ok(aiscreen.step_helper(object(), {}) is None and aiscreen.step_helper(object(), dict(key, ai_screen=False)) is None,
+           "chưa có key / đang tắt AI → không gắn bộ AI (Setup chạy như cũ)")
+        got = []
+        aiscreen.rescue = lambda nav, step, why, img, cfg, tap, targets, say=None, cancel=None, **k: (got.append((step["text"], targets, img)) or ("target", "ok"))
+
+        class ShotE(FakeE):
+            def screenshot(self):
+                return "ANH"
+        sn = AINav([]); sn.e = ShotE([])
+        saved_park = stepexec.park
+        stepexec.park = lambda nav: None
+        logs = []
+        try:
+            h = aiscreen.step_helper(sn, key, log=lambda t, k="": logs.append(t))
+            r = h({"type": "tap_text", "text": "General|Cài đặt chung"}, "không thấy", ["General", "Cài đặt chung"])
+        finally:
+            stepexec.park = saved_park
+        live = dict(key)
+        h2 = aiscreen.step_helper(sn, lambda: live)
+        live["ai_screen"] = False
+        ok(h2({"type": "tap_text", "text": "A"}, "x", ["A"]) == (None, "") and len(got) == 1, "tắt AI giữa chừng → lần hỏi sau không gọi AI nữa")
+        sn.buying = True
+        live["ai_screen"] = True
+        ok(h2({"type": "tap_text", "text": "A"}, "x", ["A"]) == (None, "") and len(got) == 1, "đang MUA → không bao giờ hỏi AI")
+        ok(r == ("target", "ok") and got == [("General|Cài đặt chung", ["General", "Cài đặt chung"], "ANH")] and any("hỏi AI" in t for t in logs),
+           "bộ AI chụp màn hình rồi hỏi AI với đúng chữ của dòng; ghi «hỏi AI» vào nhật ký máy", (r, got, logs))
+    finally:
+        S.seek, S._tap, S._wait_line, stepexec.exec_step, aiscreen.rescue = saved
+
     print()
     if FAILS:
         print("❌ %d lỗi" % len(FAILS))

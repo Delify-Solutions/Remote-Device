@@ -13,6 +13,7 @@ Kiểm danh sách kịch bản của nhóm + một máy ở nhiều nhóm + mộ
 """
 from __future__ import annotations
 import json, os, shutil, sys, tempfile
+import nodejs     # noqa: E402 — chạy mã JS qua tệp tạm (dòng lệnh Windows có giới hạn độ dài)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -337,7 +338,7 @@ def main():
                 fn = _re.search(r"function stepsSig\(steps\) \{.*?\n\}", src, _re.S).group(0)
                 cases = [scr5["steps"], [{"type": "tap_text", "text": "Đăng nhập 😀 «Sign Players»"}, {"type": "launch", "app": "eFootball"},
                                          {"type": "combo", "keys": "cmd a"}, {"type": "wait", "seconds": 2}, {"type": "tap", "x": 1, "y": 2}], []]
-                out = subprocess.run([node, "-e", fn + "; process.stdout.write(JSON.stringify(%s.map(stepsSig)))" % _json.dumps(cases)],
+                out = nodejs.run([node, "-e", fn + "; process.stdout.write(JSON.stringify(%s.map(stepsSig)))" % _json.dumps(cases)],
                                      capture_output=True, text=True, timeout=30).stdout
                 ok(_json.loads(out or "null") == [runner.steps_sig(c) for c in cases], "«dấu» các bước: giao diện và bộ chạy tính ra giống hệt (kể cả chữ có dấu / emoji)", out)
                 ok(runner.steps_sig([kk("a"), kk("b")]) != runner.steps_sig([kk("b"), kk("a")]), "đổi chỗ hai bước cùng loại → «dấu» khác (không cho chạy tiếp nhầm bước)")
