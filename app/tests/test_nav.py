@@ -70,10 +70,17 @@ def make_screen(seed=7):
 def draw_pointer(img, x, y):
     """Con trỏ thật: đĩa xám bán trong suốt (trên nền trắng ra ~147, đè lên chữ đen ra rất tối)."""
     out = img.copy()
-    mask = np.zeros((H, W), np.uint8)
-    cv2.circle(mask, (int(x), int(y)), R, 255, -1)
-    blend = (img.astype(np.float32) * 0.45 + 70 * 0.55).astype(np.uint8)
-    out[mask > 0] = blend[mask > 0]
+    # chỉ tính trên ô vuông quanh con trỏ (kết quả y hệt tính cả ảnh — trước đây chiếm ~1/3 thời gian chạy của cả file test)
+    x, y = int(x), int(y)
+    h, w = img.shape[:2]
+    x0, y0, x1, y1 = max(0, x - R - 1), max(0, y - R - 1), min(w, x + R + 2), min(h, y + R + 2)
+    if x0 >= x1 or y0 >= y1:
+        return out
+    mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.circle(mask, (x - x0, y - y0), R, 255, -1)
+    roi = out[y0:y1, x0:x1]
+    blend = (roi.astype(np.float32) * 0.45 + 70 * 0.55).astype(np.uint8)
+    roi[mask > 0] = blend[mask > 0]
     return out
 
 
