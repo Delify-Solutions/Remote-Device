@@ -1769,6 +1769,12 @@ def run_all(shop, rigs):
             self.e, self.h = self, self
 
         def screenshot(self):
+            # Lần NHÌN LẠI ngay sau khi thấy nút (bước chờ nút đứng yên: _sleep(LOOK_SETTLE) rồi chụp lại — xem stepexec) chụp CÙNG màn hình
+            # như trên máy thật (không có gì xảy ra giữa hai lần chụp sát nhau) → không tính là một «lần nhìn» mới của kịch bản giả.
+            if SETTLE_HOLD[0] and self.cur is not None:
+                SETTLE_HOLD[0] = False
+                return self.cur
+            SETTLE_HOLD[0] = False
             self.cur = self.shots[min(self.n, len(self.shots) - 1)]; self.n += 1
             return self.cur
 
@@ -1796,8 +1802,12 @@ def run_all(shop, rigs):
     gc = (["Hủy", "Chào mừng đến", "Game Center", "ID Apple"], {"Hủy": (73, 33), "Game Center": (668, 308)})
     title = (["FOOTBALL", "2027", "Konami Digital Entertainment"], {"FOOTBALL": (666, 435)})
     real_settle, real_sleep = stepexec.LOOK_SETTLE, stepexec._sleep
-    stepexec.LOOK_SETTLE = 0
-    stepexec._sleep = lambda sec, abort=None: None
+    stepexec.LOOK_SETTLE = 1e-9                   # ~0 giây, nhưng nhận ra được: _sleep(LOOK_SETTLE) = sắp NHÌN LẠI chỗ vừa thấy (xem Popup.screenshot)
+    SETTLE_HOLD, HOLD_ON = [False], [True]         # HOLD_ON tắt ở mục 31: bài ở đó ghi SẴN ảnh của lần nhìn lại (màn hình đang trượt giữa hai lần)
+
+    def _settle_sleep(sec, abort=None):
+        SETTLE_HOLD[0] = HOLD_ON[0] and sec == stepexec.LOOK_SETTLE
+    stepexec._sleep = _settle_sleep
     try:
         ti = {"type": "tap_if", "text": "Game Center", "tap": "Hủy", "timeout": 8}
         n1 = Popup([gc, title])
@@ -2184,6 +2194,7 @@ def run_all(shop, rigs):
         ok(iosapp.norm("eFootball™ 2027") == "efootball2027" and iosapp.norm("Cài đặt") == "caidat" and iosapp.norm(None) == "", "chuẩn hoá tên app: bỏ dấu, ký hiệu, khoảng trắng")
 
         print("\n== 31. «Bấm / giữ vào chữ» chờ chữ hiện ra (màn hình game chuyển cảnh chậm) ==")
+        HOLD_ON[0] = False                         # mỗi ảnh trong danh sách là MỘT lần chụp, kể cả lần nhìn lại chờ chữ đứng yên
         # đo thật trên eFootball: bấm biểu tượng menu ở màn tiêu đề → danh sách có «Data Transfer»; bấm nó → màn «Data Transfer» với hai dòng «Transfer data linked to …»
         menu = (["Legal and Privacy", "General Contact", "Data Transfer", "Graphics"], {"Data Transfer": (951, 378)})
         tt = {"type": "tap_text", "text": "Data Transfer"}
@@ -2200,7 +2211,8 @@ def run_all(shop, rigs):
         ok(s3[0] is True and w3.taps == [(951, 378)], "thấy chữ ở lần nhìn LẠI (màn hình có thể còn đang trượt) → chờ đứng yên rồi lấy lại vị trí, bấm vào chỗ đã đứng yên", (s3, w3.taps))
         w4 = Popup([menu])
         s4 = stepexec.exec_step(w4, dict(tt, timeout=5), {})
-        ok(s4[0] is True and w4.taps == [(951, 378)] and w4.n == 1, "chữ có sẵn ngay lần nhìn đầu → bấm luôn, không tốn thêm lần nhìn nào", (s4, w4.n))
+        ok(s4[0] is True and w4.taps == [(951, 378)] and w4.n == 2,
+           "chữ có sẵn ngay lần nhìn đầu → nhìn lại ĐÚNG MỘT lần (chữ đứng yên cùng chỗ — bf05e89) rồi bấm, không chờ thêm", (s4, w4.n))
         w5 = Popup([title])
         t0 = time.time()
         s5 = stepexec.exec_step(w5, dict(tt, timeout=0.3), {})
