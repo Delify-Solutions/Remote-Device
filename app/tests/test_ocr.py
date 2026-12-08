@@ -142,9 +142,10 @@ def main():
             return (min(p1[0], p2[0]), min(p1[1], p2[1]), max(p1[0], p2[0]), max(p1[1], p2[1]))
         hit = ocr.find(side, "Tiếp tục")
         side_texts = [r["text"] for r in ocr.lines(side)]
-        ok(inside(hit, rot_box(fb[1]), pad=10) and "Tiếp tục" in side_texts and "KONAMI ID / E-mail address" in side_texts and inside(ocr.find(side, "Hủy"), rot_box(fb[2]), pad=10),
+        side_keys = [key(t) for t in side_texts]          # RapidOCR sai dấu («Tiép tuc») → so theo dạng bỏ dấu như app (xem mục 1)
+        ok(inside(hit, rot_box(fb[1]), pad=10) and key("Tiếp tục") in side_keys and key("KONAMI ID / E-mail address") in side_keys and inside(ocr.find(side, "Hủy"), rot_box(fb[2]), pad=10),
            "ảnh xoay %s 90°: đọc được đủ chữ, và vị trí «Tiếp tục» / «Hủy» là vị trí TRÊN ẢNH XOAY (chỗ con trỏ sẽ bấm)" % name, (hit, rot_box(fb[1]), side_texts))
-        order = [next((i for i, t in enumerate(side_texts) if want in t), -1) for want in ("eFootball", "Tiếp tục", "KONAMI ID")]
+        order = [next((i for i, t in enumerate(side_keys) if key(want) in t), -1) for want in ("eFootball", "Tiếp tục", "KONAMI ID")]
         ok(-1 not in order and order == sorted(order),
            "ảnh xoay %s 90°: các dòng giữ THỨ TỰ ĐỌC của giao diện (trên → dưới), không bị xếp lại theo cột của ảnh gốc" % name, (order, side_texts))
     ok(not ocr._sideways([{"text": "abc", "box": (0, 0, 10, 40)}]) and ocr._sideways([{"text": "abcd", "box": (0, 0, 10, 40)}, {"text": "efgh", "box": (20, 0, 30, 50)}, {"text": "ij", "box": (0, 0, 50, 5)}])
@@ -353,7 +354,7 @@ def main():
         fake = Tess()
         eyes.pytesseract = fake
         t = e.read_text(img)
-        ok("Mua thành công 1.050 Coins" in t and "CHU CUA TESSERACT" in t and fake.calls == [("string", "")],
+        ok(key("Mua thành công 1.050 Coins") in key(t) and "CHU CUA TESSERACT" in t and fake.calls == [("string", "")],
            "đọc cả màn hình: có chữ của Vision VÀ của tesseract (cái gì trước đây đọc được thì vẫn đọc được)", t)
         fake.calls.clear()
         real_text = ocr.text
@@ -403,7 +404,7 @@ def main():
         finally:
             ocr.find = real_find2
         ok(raised_f, "…tìm chữ cũng vậy: BÁO LỖI chứ không trả «không thấy chữ» (sai lý do)")
-        ok("Cửa hàng" in e.read_text(img) and inside(e.find_text("trang chủ", img), boxes[4]) and e.find_text("không có", img) is None,
+        ok(key("Cửa hàng") in key(e.read_text(img)) and inside(e.find_text("trang chủ", img), boxes[4]) and e.find_text("không có", img) is None,
            "máy không cài tesseract nhưng có Vision → vẫn đọc và tìm được (không báo «thiếu pytesseract»)")
         try:
             e.read_text(img, psm=7); raised = False
