@@ -332,6 +332,7 @@ def make_handler(server: McpServer, token: str, extra_health=None):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "iPhoneFarmMCP/1.0"
+        timeout = 30                               # client khai Content-Length rồi gửi thiếu / bỏ ngỏ kết nối → không giữ luồng xử lý mãi
 
         def log_message(self, *a):                 # không in nhật ký truy cập ra console của app
             pass
@@ -361,27 +362,56 @@ def make_handler(server: McpServer, token: str, extra_health=None):
 
         def do_GET(self):
             if not self._local():
+                self._drain()
                 return self._send(403, McpServer._error(None, INVALID_REQUEST, "Forbidden origin"))
             if self.path.split("?", 1)[0] == "/health":
                 info = {"ok": True, "app": server.info["name"], "version": server.info["version"], "pid": os.getpid()}
                 info.update((extra_health() if extra_health else {}) or {})
                 return self._send(200, info)
+            self._drain()
             self._send(405, None, {"Allow": "POST"})          # đời cũ cho phép từ chối GET; đời mới đã bỏ GET
 
-        do_DELETE = do_PUT = lambda self: self._send(405, None, {"Allow": "POST"})
+        def do_PUT(self):
+            self._drain()
+            self._send(405, None, {"Allow": "POST"})
+
+        do_DELETE = do_PUT
+
+        def _length(self) -> int:
+            """Cỡ thân yêu cầu theo Content-Length; -1 = không rõ cỡ (số sai, hoặc gửi kiểu Transfer-Encoding: chunked — máy chủ này không đọc
+            kiểu đó: coi như thân rỗng thì phần chunk còn lại bị đọc thành yêu cầu kế) → bên gọi đóng kết nối."""
+            if self.headers.get("Transfer-Encoding"):
+                return -1
+            try:
+                return int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return -1
+
+        def _drain(self):
+            """Từ chối yêu cầu TRƯỚC khi đọc thân: đọc bỏ thân (nếu nhỏ) để kết nối dùng lại được; thân lớn / không rõ cỡ → đóng kết nối.
+            Không đọc bỏ mà trả lời luôn thì (a) phần thân còn trong kết nối bị đọc thành yêu cầu kế, (b) trên Windows đóng ổ cắm còn dữ
+            liệu chưa đọc = gửi RST → client có lúc mất luôn câu trả lời 403 / 401 (đo thật: test_mcp hỏng ~1/5 lần, WinError 10053)."""
+            n = self._length()
+            if 0 <= n <= MAX_BODY:
+                try:
+                    self.rfile.read(n)
+                    return
+                except OSError:
+                    pass
+            self.close_connection = True
 
         def do_POST(self):
             if not self._local():
+                self._drain()
                 return self._send(403, McpServer._error(None, INVALID_REQUEST, "Forbidden origin"))
             if self.path.split("?", 1)[0] != "/mcp":
+                self._drain()
                 return self._send(404, McpServer._error(None, METHOD_NOT_FOUND, "Not found"))
             if not self._authed():
+                self._drain()
                 return self._send(401, McpServer._error(None, INVALID_REQUEST, "Missing or wrong bearer token"),
                                   {"WWW-Authenticate": "Bearer"})
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                n = -1
+            n = self._length()
             if n < 0 or n > MAX_BODY:
                 self.close_connection = True       # thân chưa đọc → không dùng lại kết nối này (kẻo đọc thân thành yêu cầu kế)
                 return self._send(413 if n > MAX_BODY else 400, McpServer._error(None, INVALID_REQUEST, "Bad Content-Length"))

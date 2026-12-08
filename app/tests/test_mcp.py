@@ -227,6 +227,53 @@ def run_all(tmp, real_ocr):
         ok(http("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"Origin": "http://localhost:3000"})[0] == 200, "Origin là chính máy này → được")
         ok(http("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"Host": "ke-gian.example"})[0] == 403, "tên miền trỏ lén về 127.0.0.1 (DNS rebinding) → 403")
         ok(http("POST", "/mcp", b"{khong phai json")[0] == 400, "thân không phải JSON → 400")
+        # yêu cầu bị TỪ CHỐI trước khi đọc thân (401 / 403 / 404) — trên CÙNG một kết nối giữ lại: phải nhận đủ câu trả lời (không bị RST —
+        # WinError 10053 trên Windows), và thân bị bỏ không được đọc thành yêu cầu kế
+        import http.client as _hc
+        conn = _hc.HTTPConnection("127.0.0.1", port, timeout=10)
+        seen = []
+        try:
+            big = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping", "pad": "x" * 20000}).encode()
+            for hdrs in ({"Origin": "https://trang-la.example"}, {}, {"Authorization": "Bearer sai"}):
+                h = {"Content-Type": "application/json", "Authorization": "Bearer khoa-bi-mat-123"}
+                h.update(hdrs)
+                conn.request("POST", "/khac" if not hdrs else "/mcp", body=big, headers=h)
+                r = conn.getresponse(); r.read(); seen.append(r.status)
+            conn.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}).encode(),
+                         headers={"Content-Type": "application/json", "Authorization": "Bearer khoa-bi-mat-123"})
+            r = conn.getresponse(); seen.append((r.status, json.loads(r.read())))
+        except (OSError, ValueError) as e:
+            seen.append(repr(e))
+        finally:
+            conn.close()
+        ok(seen == [403, 404, 401, (200, {"jsonrpc": "2.0", "id": 9, "result": {}})],
+           "bị từ chối giữa chừng (thân 20 KB chưa đọc) → vẫn nhận đủ 403 / 404 / 401; yêu cầu kế trên CÙNG kết nối chạy đúng", seen)
+        import socket as _sock
+
+        def raw_once(head):
+            """Gửi một yêu cầu thô rồi đọc tới khi máy chủ đóng kết nối (≤ 10 giây). Trả (mã trạng thái, số câu trả lời HTTP đã nhận)."""
+            sk = _sock.create_connection(("127.0.0.1", port), timeout=10)
+            got = b""
+            try:
+                sk.sendall(head)
+                while True:
+                    part = sk.recv(65536)
+                    if not part:
+                        break
+                    got += part
+            except OSError:
+                pass
+            finally:
+                sk.close()
+            return (got.split(b" ", 2)[1].decode() if got.startswith(b"HTTP/") else None), got.count(b"HTTP/1.")
+        auth = b"Host: 127.0.0.1\r\nAuthorization: Bearer khoa-bi-mat-123\r\nContent-Type: application/json\r\n"
+        ping = b'{"jsonrpc":"2.0","id":3,"method":"ping"}'
+        chunk = b"POST /mcp HTTP/1.1\r\n" + auth + b"Transfer-Encoding: chunked\r\n\r\n" + (b"%x\r\n" % len(ping)) + ping + b"\r\n0\r\n\r\n"
+        bad_len = b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://trang-la.example\r\nContent-Length: abc\r\n\r\nxyz"
+        r_chunk, r_bad = raw_once(chunk), raw_once(bad_len)
+        ok(r_chunk == ("400", 1) and r_bad == ("403", 1),
+           "thân không rõ cỡ (chunked / Content-Length sai) → trả lời MỘT lần rồi đóng kết nối, phần còn lại không bị đọc thành yêu cầu kế",
+           (r_chunk, r_bad))
         ok(http("POST", "/khac", {"jsonrpc": "2.0", "id": 1, "method": "ping"})[0] == 404, "đường dẫn khác /mcp → 404")
         ok(http("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"MCP-Protocol-Version": "1900-01-01"})[0] == 400, "tiêu đề MCP-Protocol-Version lạ → 400")
         st, b, _ = http("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": META},
