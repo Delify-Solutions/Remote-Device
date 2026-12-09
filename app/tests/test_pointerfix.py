@@ -211,6 +211,62 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     ok(e.pointer_blobs(ref, with_pointer(int(D * 0.4), ring=False)) == [], "chấm nhỏ hơn nhiều → không phải con trỏ")
 
+    print("== go_back: ⌘[ trước, màn hình không đổi mới bấm nút «‹» ==")
+    from unittest import mock
+    import numpy as _np
+    import eyes as _eyes
+
+    class GB:
+        def __init__(self, changes, do_fails=False):
+            self.sent, self.taps, self.changes, self.do_fails = [], [], changes, do_fails
+            self.page = _np.zeros((1334, 750, 3), _np.uint8)
+            nav = self
+
+            class H:
+                def send(self, cmd, wait=0.5):
+                    if nav.do_fails:
+                        raise IOError("board rớt")
+                    nav.sent.append(cmd)
+                    if nav.changes:
+                        nav.page = nav.page.copy(); nav.page[200:900, :] = 255      # sang trang khác
+                    return "OK"
+            self.h = H()
+
+            class E:
+                def screenshot(self):
+                    return nav.page
+                changed_fraction = staticmethod(_eyes.Eyes.changed_fraction)
+            self.e = E()
+    with mock.patch.object(pointerfix.stepexec, "_sleep", lambda *a, **k: None), \
+         mock.patch.object(pointerfix.stepexec, "_tap", lambda nav, x, y, verify=None: (nav.taps.append((x, y)) or (True, "", True))):
+        g = GB(changes=True)
+        r = pointerfix.go_back(g, g.page)
+        ok(r == (True, "") and g.sent == ["combo gui ["] and g.taps == [], "⌘[ làm trang đổi → xong, KHÔNG đưa con trỏ lên thanh trên", (r, g.sent, g.taps))
+        g = GB(changes=False)
+        r = pointerfix.go_back(g, g.page, at=(150, 84))
+        ok(r[0] and g.sent == ["combo gui ["] and g.taps == [(150, 84)], "⌘[ không làm gì → bấm nút «‹» ở chỗ đã đọc được", (r, g.sent, g.taps))
+        g = GB(changes=False)
+        pointerfix.go_back(g, g.page)
+        ok(g.taps == [(60, 84)], "không có chỗ đọc được → bấm góc trên-trái như cũ", g.taps)
+        g = GB(changes=True, do_fails=True)
+        r = pointerfix.go_back(g, g.page)
+        ok(r[0] and g.taps == [(60, 84)], "gửi phím lỗi → vẫn bấm nút như cũ", (r, g.taps))
+        g = GB(changes=False)
+        pointerfix.go_back(g, g.page)
+        ok(g.sent == ["combo gui ["], "⌘[ gửi ĐÚNG MỘT LẦN (không gửi lại khi trang chưa đổi — tránh lùi hai trang)", g.sent)
+        g = GB(changes=False)
+        late = {"n": 0}
+        real_shot = g.e.screenshot
+
+        def slow_shot():                                   # trang chỉ đổi ở lần nhìn thứ 3 (~1,5 s — như đo thật)
+            late["n"] += 1
+            if late["n"] == 3:
+                g.page = g.page.copy(); g.page[200:900, :] = 255
+            return real_shot()
+        g.e.screenshot = slow_shot
+        r = pointerfix.go_back(g, g.page)
+        ok(r == (True, "") and g.taps == [], "trang đổi CHẬM (lần nhìn thứ 3) → vẫn nhận là đã quay lại, không bấm thêm nút", (r, g.taps, late))
+
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
 

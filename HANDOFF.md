@@ -57,7 +57,11 @@
    - Cài đặt mở ở một trang khác: 74,5 s. Đi tới trang Accessibility mất 29,5 s, rồi tới Pointer Control mất 25,5 s.
    - Trên máy phụ đó, RapidOCR chỉ mất ~0,7 s / lần đọc (laptop i5-1135G7 mất ~5 s). Nên ở máy CPU mạnh, đường nhanh gần như không đổi
      thời gian; phần lớn thời gian nằm ở di con trỏ + chụp màn hình. Đường nhanh có lợi rõ ở máy yếu.
-   - Bấm nút quay lại ở góc trên-trái bằng `stepexec._tap` (toạ độ cố định) không ăn trên trang Pointer Control. Chưa xem kỹ.
+   - **Nút «‹» trên thanh điều hướng không bấm được bằng con trỏ:** iOS hút con trỏ vào nút trên thanh điều hướng (con trỏ biến mất,
+     nút sáng lên) → `nav._tap_at` 34 lần nhìn không thấy con trỏ, hỏng ~20 s mỗi lần. Đã sửa: `pointerfix.go_back` nhấn **⌘[**. Trong
+     Cài đặt iOS phím này về **thẳng trang gốc** (không phải lùi một trang — đo thật), nên bên gọi phải nhìn lại trang. «Con trỏ» không
+     còn quay lại sau khi chọn màu (iOS lưu ngay). Đo lại từ trang gốc: đổi viền sang vàng 101 s ok, đổi về xanh 89,6 s ok.
+   - Các nút khác trên thanh điều hướng (vd «Sửa», «Lưu» trong iphonesetup) có thể dính cùng vấn đề — chưa đo.
    - Trên máy phụ: bản code thử ở `~/ipf-dev` (chạy bằng môi trường Python của bản cài). iPhone được gán cho 06 trong bản dữ liệu chép
      riêng ở đó; dữ liệu của bản cài giữ nguyên.
 1. **Đo tốc độ trên máy thật bằng giao diện (đo lại theo bảng lịch sử).**

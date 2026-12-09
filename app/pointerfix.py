@@ -25,7 +25,6 @@ AUTO_HIDE = "Tự động ẩn con trỏ|ẩn con tr|Automatically Hide Pointer"
 BORDER_ROW = "Trắng|White"                       # có trên trang Màu
 SETTINGS_TITLE = "Cài đặt|Cai dat|Settings"
 COLOR_ROW = "Màu|Colour|Color"
-BACK = "Quay lại|Back"
 COLORS = {"green": "Lục|Green", "yellow": "Vàng|Yellow", "red": "Đỏ|Red", "orange": "Cam|Orange", "blue": "Lam|Blue"}     # (không có Trắng: bộ dò nhận con trỏ theo SẮC ĐỘ của viền — Eyes.RING_HUES)
 SWITCH_X = 0.847        # tâm công tắc theo bề ngang màn hình Cài đặt (iPhone 8: 635 / 750) — Cài đặt của iPhone luôn dọc
 SWITCH_DY = 26          # nửa chiều cao vùng xét màu công tắc (px ảnh ×2)
@@ -66,6 +65,35 @@ def _row_y(nav, alts, img):
         if p:
             return p
     return None
+
+
+BACK_KEY = "gui ["         # ⌘[ — trong Cài đặt iOS: về THẲNG TRANG GỐC (đo thật 2026-12-09, iPhone 8 iOS 16: từ Pointer Control và từ trang Colour đều về «Settings», ~1,5 s)
+BACK_CHANGED = 0.02        # ảnh màn hình khác nhau quá tỉ lệ này sau khi nhấn phím = đã sang trang khác
+BACK_WAIT = 2.5            # giây: chờ trang đổi sau khi nhấn phím, rồi mới bấm nút «‹»
+
+
+def go_back(nav, img, abort=None, at=None):
+    """Rời trang con của Cài đặt: ⌘[ đưa về THẲNG TRANG GỐC (không phải lùi một trang — đo thật); phím không ăn thì bấm nút «‹» (lùi một
+    trang). Nên bên gọi phải NHÌN LẠI xem đang ở trang nào (goto_pointer_page / iphonesetup.open_root đều nhìn lại). Trả (ok, lý do).
+    Nhấn ⌘[ TRƯỚC, không bấm nút «‹» ở thanh trên: iOS «hút» con trỏ vào nút trên thanh điều hướng (con trỏ biến mất, chỉ nút sáng lên)
+    nên bộ đưa con trỏ không đo được nó — đo thật 2026-12-09: 34 lần nhìn không thấy con trỏ, lần nào cũng «không tới được vị trí cần
+    bấm» (~20 s mỗi lần hỏng). Phím không làm màn hình đổi (iOS cũ / bàn phím chưa nối) → bấm nút `at` (mặc định góc trên-trái) như cũ."""
+    try:
+        sent = stepexec.hid(nav, "combo " + BACK_KEY)[2]     # ĐÚNG MỘT LẦN (h.do gửi lại khi board trả lời chậm → lùi hai trang)
+    except Exception:
+        sent = False
+    end = time.time() + BACK_WAIT
+    while sent and time.time() < end:                    # trang trượt về mất ~1,5 s (đo thật) → nhìn lặp tới BACK_WAIT
+        stepexec._sleep(0.5, abort)
+        try:
+            if nav.e.changed_fraction(img, nav.e.screenshot()) > BACK_CHANGED:
+                return True, ""
+        except Exception:
+            break
+    H, W = img.shape[:2]
+    x, y = at or (int(0.08 * W), int(0.063 * H))
+    ok, why, _ = stepexec._tap(nav, int(x), int(y))
+    return ok, why
 
 
 def _open(nav, text, expect, abort, what, tries=3):
@@ -126,8 +154,7 @@ def goto_pointer_page(nav, abort=None, tries=6, log=print):
             # trang con khác (vd Cảm ứng, Màu): «‹ Trợ năng» / «‹ Quay lại» ở góc trên-trái đều đưa về gần trang cần tới
             H, W = img.shape[:2]
             back = _row_y(nav, ACCESSIBILITY, img)
-            x, y = back if back and back[1] < 0.1 * H else (int(0.08 * W), int(0.063 * H))
-            ok, why, _ = stepexec._tap(nav, int(x), int(y))
+            ok, why = go_back(nav, img, abort, back if back and back[1] < 0.1 * H else None)
             if not ok:
                 raise Failed("không quay lại được trang trước: %s" % why)
             stepexec._sleep(1.0, abort)
@@ -236,7 +263,10 @@ def make_visible(nav, color="green", abort=None, log=print) -> dict:
             _open(nav, COLOR_ROW, BORDER_ROW, abort, "Màu")
             _step(nav, {"type": "tap_text", "text": want, "timeout": 6}, abort, "chọn màu")
             changed.append("đổi viền sang màu %s" % stepexec.alternatives(want)[0])
-            _open(nav, BACK, COLOR_ROW, abort, "Quay lại")
+            # KHÔNG quay lại trang Điều khiển con trỏ: iOS lưu màu ngay lúc chọn và bước kế là về màn hình chính. (Trước đây bấm «Quay lại»
+            # trên thanh trên: con trỏ không bấm tới được nút trên thanh điều hướng — xem go_back — và bản tiếng Anh nút đó ghi «Pointer
+            # Control» chứ không phải «Back» → bước này hỏng / lướt tìm 15 lần.)
+            _find_row(nav, want, abort, wait=2.0)                    # chờ trang Màu vẽ xong lựa chọn mới
         else:
             log("Màu viền: đã là %s" % stepexec.alternatives(want)[0])
         stepexec.exec_step(nav, {"type": "home"}, {}, abort)

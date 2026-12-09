@@ -158,8 +158,9 @@ def open_root(nav, abort=None, log=print, tries=7):
             return
         H, W = img.shape[:2]
         log("Cài đặt đang ở trang «%s» → quay lại" % (_title(nav, img) or "?"))
-        _tap(nav, int(0.08 * W), int(0.063 * H), "«Quay lại»")
-        stepexec._sleep(1.0, abort)
+        ok, why = pointerfix.go_back(nav, img, abort)                # ⌘[ về thẳng trang gốc — nút «‹» trên thanh trên con trỏ không bấm tới được
+        if not ok:
+            raise Failed("bấm «Quay lại» không được: %s" % why)
     raise Failed("không về được trang gốc của Cài đặt")
 
 
@@ -616,8 +617,9 @@ def check_saved(nav, proxy, abort=None, log=print):
     usr = _line(nav, img, USERNAME)
     user = _squash(_value_right_of(nav, img, usr, x_min=0.3)) if usr else ""
     back = _line(nav, img, "Back|Quay lại", top=0) or (int(0.08 * img.shape[1]), int(0.063 * img.shape[0]))
-    _tap(nav, back[0], back[1], "«Quay lại»")                # không bấm «Lưu»: không đổi gì
-    stepexec._sleep(1.0, abort)
+    ok, why = pointerfix.go_back(nav, img, abort, back)      # ⌘[ về trang gốc Cài đặt (xem go_back); không bấm «Lưu»: không đổi gì
+    if not ok:
+        raise Failed("bấm «Quay lại» không được: %s" % why)
     bad = []
     if port != str(proxy["port"]) or not _near(host, proxy["host"]):
         bad.append("máy chủ «%s», cổng «%s» (cần %s:%d)" % (host or "?", port or "?", proxy["host"], proxy["port"]))
