@@ -67,6 +67,14 @@
      - Đường nhanh giảm số lần đọc bằng RapidOCR (7–8 lần thay vì 11) và thời gian đọc (5,9–7,2 s thay vì 8,3–10 s), nhưng tổng thời
        gian không đổi rõ — phần lớn là di con trỏ + chụp màn hình.
      - «Setup» trọn vẹn: ok, 124,4 s, không phải khởi động lại (máy đã sẵn sàng). Phần kiểm bàn phím chiếm 92 s.
+     - **Chia thời gian một lượt «Con trỏ» từ trang gốc (74,8 s, các mục lồng nhau nên cộng lại > tổng):**
+       - đưa con trỏ tới đích (`nav._tap_at`): 4 lần, 28,2 s (~7 s mỗi lần);
+       - lướt (`nav.swipe`, gồm đưa con trỏ tới điểm đầu): 2 lần, 17,9 s (~9 s mỗi lần) — lướt tìm «Accessibility» trên trang gốc;
+       - `stepexec._sleep` (chờ đứng yên / nhìn lại): 20 lần, 18,0 s;
+       - chụp màn hình: 53 lần, 13,6 s (~0,26 s mỗi lần trên máy này);
+       - đọc chữ RapidOCR: 7 lần, 6,7 s; cất con trỏ: 10 lần, 2,0 s.
+       - Muốn nhanh hơn thì phải sửa ở `nav._tap_at` (số ảnh mỗi lần đưa con trỏ) và các lần chờ cố định — ảnh hưởng mọi kịch bản
+         (cả eFootball), phải đo lại trên máy thật trước khi đổi.
    - Trên máy phụ: bản code thử ở `~/ipf-dev` (chạy bằng môi trường Python của bản cài). iPhone được gán cho 06 trong bản dữ liệu chép
      riêng ở đó; dữ liệu của bản cài giữ nguyên.
 1. **Đo tốc độ trên máy thật bằng giao diện (đo lại theo bảng lịch sử).**
