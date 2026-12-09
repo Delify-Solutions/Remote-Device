@@ -1,0 +1,127 @@
+# Bàn giao ngữ cảnh (cho phiên Claude / máy khác)
+
+> Cập nhật: 2026-12-09. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
+> Repo này đang **PUBLIC**: không ghi tên tài khoản, email, UDID iPhone, tên wifi, địa chỉ IP, tên máy tính hay ID người chơi vào bất cứ file nào được commit.
+
+## 1. Dự án là gì
+
+**iPhone Farm Manager**: app (Python, cửa sổ pywebview) điều khiển nhiều iPhone để tự nạp game (eFootball) cho dịch vụ nạp game.
+
+- **Bấm / gõ:** board ESP32 giả làm bàn phím + chuột Bluetooth (firmware trong `app/firmware/`).
+- **Nhìn màn hình:** chụp màn hình qua USB (pymobiledevice3), đọc chữ bằng OCR, tìm con trỏ trên ảnh.
+- **Nhận đơn:** web nạp (repo riêng, private: `shopgame_v7`). Tool gọi thẳng `/api/tool/farm/*`; gateway riêng đã bỏ ngày 2026-12-07.
+- **Cầu nối cho AI:** MCP server (`./farm mcp`) và lệnh `farm …` (xem `farm --help`).
+- **AI cứu bước hỏng:** `app/aiscreen.py` gọi một model có thị giác (đang cấu hình loại tương thích OpenAI) khi một bước không thấy chữ / bấm không ăn. Không bao giờ chạy trong giai đoạn mua.
+
+## 2. Bản đồ code (các file hay đụng)
+
+| File | Vai trò |
+|---|---|
+| `app/gui.py` | Cửa sổ app + lớp `Api` (mọi nút trên giao diện), `RUNNER` chạy kịch bản |
+| `app/stepexec.py` | Chạy từng bước kịch bản: bấm chữ, lướt tìm (`_find_card`), chờ chữ, AI cứu bước (`ai_rescue`) |
+| `app/jobflow.py` | Luồng một đơn thật: kiểm gói → mua (`_buy_one`) → đọc kết quả. **Phần tiền thật: cẩn thận tối đa** |
+| `app/nav.py` | Điều khiển con trỏ: `tap_at`, `swipe`, `flick`, theo dõi con trỏ trên ảnh |
+| `app/eyes.py` | Chụp màn hình, `find_text`, `text_lines`, tìm con trỏ |
+| `app/ocr.py` | Bộ đọc chữ: Apple Vision (Mac) / RapidOCR (Windows) + **đường nhanh Windows** (`quick_find`) |
+| `app/pointerfix.py`, `app/iphonesetup.py` | Nút «Con trỏ» (viền màu cho con trỏ) và «Setup» (con trỏ + bàn phím + ngôn ngữ English) |
+| `app/iosdev.py`, `app/ios.py` | USB: danh sách iPhone, tin cậy, Developer Mode, **mount ảnh đĩa Developer** |
+| `app/mcpserver.py`, `app/control.py`, `app/cli.py` | MCP / lệnh `farm` |
+| `app/webdev.py` | Chạy giao diện như trang web (`python app/gui.py --web`) |
+| `app/tests/test_*.py` | 20 file test, chạy độc lập (không cần iPhone) |
+
+## 3. Việc đã làm gần đây (mới nhất trước)
+
+- **`118c135` perf(ocr): đường nhanh trên Windows.**
+  - Đo trên 36 ảnh chụp thật của iPhone 8: RapidOCR ~5,06 s / ảnh, OCR có sẵn của Windows (`Windows.Media.Ocr`, gói winrt) ~0,11 s.
+  - OCR Windows chỉ có gói tiếng Anh, đọc sai dấu tiếng Việt («được» → «durgc»), nên chỉ được tin khi:
+    - chữ cần tìm là ASCII, dài ≥ 4 ký tự;
+    - đúng **một** dòng trên màn hình đúng bằng chữ đó.
+  - Còn lại về bộ đọc chính như cũ.
+  - Không bao giờ dùng trong giai đoạn mua / kiểm ô gói: `stepexec.careful_ocr(nav)` bọc `_buy_one` và `_once_left`. Cũng không dùng cho ô có chữ đi kèm (`near_alts`).
+  - **Bẫy đã gặp:** import winrt TRƯỚC onnxruntime thì onnxruntime hỏng DLL. `_load_win()` luôn nạp bộ đọc chính trước.
+  - Tắt bằng `IPF_OCR_FAST=0`. `IPF_OCR=tesseract|vision` cũng tắt.
+  - Test: `test_ocr.py` mục 9.
+- **`ca07893`, `143d332`:** server web / MCP đọc bỏ phần thân yêu cầu chưa đọc trước khi trả lời lỗi. Trên Windows có lúc mất câu trả lời (WinError 10053) → test chập chờn. Đã sửa ở gốc.
+- **`3207ab1`:** test_nav nhanh hơn (486 s → ~330 s).
+- **`69209ce`, `7ee00cf`:** test_ocr / test_api_mode chạy đúng trên Windows.
+- **`66c3654`:** «Setup» / «Con trỏ» nhờ AI khi không thấy / bấm không ăn dòng Cài đặt (`aiscreen.step_helper`, `gui._ai_helper`). Bộ test chạy trọn trên Windows (`app/tests/nodejs.py` lách giới hạn độ dài dòng lệnh).
+
+**Trạng thái test lúc bàn giao:** 20/20 file đạt trên Windows. Cả bộ ~10 phút; test_nav chiếm ~5–6 phút.
+
+## 4. Việc đang dở / bước tiếp theo
+
+1. **Đo tốc độ trên máy thật (đang chặn vì máy tính không thấy board + iPhone).**
+   - Cắm board ESP32 và iPhone, mở khoá iPhone.
+   - Mount ảnh đĩa Developer (iOS 16 cần thì mới chụp màn hình được):
+     ```
+     .venv/Scripts/python -c "import sys; sys.path.insert(0,'app'); import ios, iosdev; u=ios.list_connected()[0]['udid']; print(iosdev.mount_ddi(u))"
+     ```
+     hoặc bấm «Mount» trên app.
+   - Bấm «Con trỏ» trên app, xem tab Lịch sử theo máy.
+   - **Mốc trước khi sửa:** mỗi bước «Tap chữ … (chưa thấy thì lướt lên)» mất 44 s – 1 phút; «Màu/Color» 15 s, «Lục/Green» 8 s.
+2. **Lướt tìm vẫn chậm ở màn CHƯA thấy chữ.**
+   - Màn nào đường nhanh không thấy thì vẫn đọc lại bằng RapidOCR (~5 s) cho chắc.
+   - Hướng có thể làm sau khi đo: biết chắc máy đang tiếng Anh (Setup đặt English; hỏi ngôn ngữ qua USB bằng `iosdev.get_language`) thì tin cả lần «không thấy» của đường nhanh.
+   - **Phải đo trước:** OCR Windows có lúc đọc cụt chữ trên nền hình nền («Reminders» → «Reminde»).
+3. **Chi phí khác mỗi bước:**
+   - chụp màn hình ~0,7 s / ảnh (iPhone nén ảnh, khó giảm);
+   - mỗi lần đưa con trỏ tới đích cần nhiều ảnh (`nav._tap_at`).
+4. **Bản cài cũ trong `%LOCALAPPDATA%\iPhoneFarm`.**
+   - Lệnh `farm` trong PATH (và MCP khi Claude khởi động) có thể trỏ vào bản cài này thay vì repo.
+   - Dữ liệu của bản đó còn gán board với iPhone cũ → MCP báo «iPhone chưa cắm» dù app repo thấy máy.
+   - Cách xử lý: dùng `./farm.bat` của repo, hoặc sửa cấu hình MCP trỏ vào repo. Chưa quyết.
+
+## 5. Quy tắc làm việc (chủ dự án đặt)
+
+**Giao tiếp**
+- Trả lời bằng **tiếng Việt**. Comment trong code bằng tiếng Việt.
+
+**Commit / push**
+- Làm xong thì **commit + push** (repo này, nhánh main).
+- Trước khi commit **code**, cho một agent kiểm tra độc lập (chỉ báo cáo, không sửa file).
+  - Kiểm theo hướng: sửa đúng gốc, không vá triệu chứng, không bỏ dở.
+  - Không cần với thay đổi chỉ có docs / test.
+- **Quét diff trước khi push.** Không commit:
+  - tên người / Apple ID, email;
+  - UDID iPhone;
+  - tên wifi, địa chỉ IP nội bộ, tên máy tính;
+  - ID người chơi trong game;
+  - file `app/data/*` (khoá, ví, token), `Web-topup-gateway/`, `Web-topup-gateway.zip`, `storage/`, `.env`.
+- Test dùng tài khoản giả `example.com`.
+
+**Bí mật**
+- Không in token / API key ra màn hình (luôn che).
+
+**Tiền thật và máy thật**
+- **Không bao giờ chạy bước MUA.**
+- Hỏi trước mọi việc tốn tiền hay đổi dữ liệu thật.
+- Không tự gõ mật khẩu Apple ID.
+- Không chạy test song song khi đang đo thời gian trên máy thật.
+
+**Repo web nạp (`shopgame_v7`)**
+- Push / merge / xoá dữ liệu / đụng môi trường thật đều phải hỏi trước.
+- Làm trong worktree + nhánh riêng.
+
+**Bẫy trên Windows**
+- File có thể là CRLF: script sửa file phải giữ nguyên kiểu xuống dòng.
+- `node -e` dài quá → WinError 206 (dùng `app/tests/nodejs.py`).
+- Tạo symlink cần quyền → test tự bỏ qua.
+
+## 6. Chạy
+
+```bash
+# app (cửa sổ)
+PYTHONUTF8=1 .venv/Scripts/python app/gui.py          # Windows
+./run                                                  # Mac
+
+# một file test
+PYTHONUTF8=1 .venv/Scripts/python app/tests/test_ocr.py
+
+# cả bộ (tuần tự, ~10 phút)
+for f in app/tests/test_*.py; do PYTHONUTF8=1 .venv/Scripts/python "$f" 2>&1 | grep -E '✅|❌' | tail -1; done
+
+# điều khiển máy qua app đang mở
+./farm.bat devices | screen <máy> | status | --help
+```
+
+Gói cần trên Windows: `requirements-windows.txt` (đã gồm `winrt-*` cho đường nhanh OCR). Phiên bản ghim: `packaging/constraints.txt`.
