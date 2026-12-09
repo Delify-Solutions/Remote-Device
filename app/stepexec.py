@@ -176,6 +176,42 @@ def _sleep(sec: float, abort=None):
         time.sleep(min(0.25, left))
 
 
+SETTLE_MIN = 0.35       # settle: nghỉ ít nhất chừng này trước ảnh đầu (iOS bắt đầu chuyển cảnh chậm hơn lúc lệnh trả lời)
+SETTLE_STEP = 0.1       # settle: nghỉ giữa hai ảnh liền nhau
+SETTLE_STILL = 0.003    # settle: hai ảnh liền nhau khác nhau ít hơn tỉ lệ này = màn hình đã đứng yên (con trỏ ~0,15%, chuyển cảnh ≫ 1%)
+
+
+def money(nav) -> bool:
+    """Máy đang ở giai đoạn MUA (tiền thật) — giữ nguyên cách chờ / cách vuốt cũ, không dùng đường tắt cho nhanh. `buying` chỉ bật quanh
+    bước kiểm màn hình trước khi mua; cả giai đoạn mua (kể cả bước bấm gói, lướt tìm gói) nằm trong careful_ocr (jobflow) → xét cả hai."""
+    return bool(getattr(nav, "buying", False) or getattr(getattr(nav, "e", None), "careful", False))
+
+
+def settle(nav, abort=None, cap=None):
+    """Chờ màn hình ĐỨNG YÊN, tối đa LOOK_SETTLE giây (như trước). Trả ảnh chụp cuối cùng (bên gọi dùng luôn làm lần nhìn, khỏi chụp lại)
+    hoặc None khi chỉ ngủ đủ LOOK_SETTLE. Trước đây luôn ngủ cố định 0,9 giây — đo thật 2026-12-09 (máy phụ, «Con trỏ» từ trang gốc): 20
+    lần chờ = 18 giây, phần lớn là màn hình đã đứng yên từ lâu. Đứng yên = hai ảnh cách nhau SETTLE_STEP gần như y hệt (khung đang trượt /
+    danh sách còn trôi thì khác nhau nhiều).
+    `cap`: chờ tối đa bao nhiêu giây (mặc định LOOK_SETTLE) — trang Cài đặt trượt vào có lúc ~1,5 s (đo thật) thì bên gọi cho dài hơn.
+    Hết giờ mà chưa đứng yên → trả ảnh mới nhất (như trước: nhìn sau một quãng chờ cố định).
+    Đang ở giai đoạn MUA (money) hoặc LOOK_SETTLE ngắn hơn SETTLE_MIN (test) → ngủ cố định như cũ: luồng tiền thật không đổi cách chờ."""
+    e = getattr(nav, "e", None)
+    if money(nav) or LOOK_SETTLE < SETTLE_MIN or not hasattr(e, "changed_fraction"):
+        _sleep(LOOK_SETTLE, abort)
+        return None
+    end = time.time() + (LOOK_SETTLE if cap is None else cap)
+    _sleep(SETTLE_MIN, abort)
+    a = e.screenshot()
+    while True:
+        if time.time() >= end:
+            return a
+        _sleep(SETTLE_STEP, abort)
+        b = e.screenshot()
+        if e.changed_fraction(a, b) < SETTLE_STILL:
+            return b
+        a = b
+
+
 def hid(nav, cmd: str, wait: float = 0.5):
     """Gửi 1 lệnh bàn phím/chuột ĐÚNG MỘT LẦN. Chỉ gửi lại khi board báo rõ «not-connected»
     (chắc chắn chưa làm gì). Trả (ok, lý do, acted) — acted=True: lệnh CÓ THỂ đã được thực hiện."""
@@ -402,11 +438,12 @@ def _find_wait(nav, alts: list, wait: float, abort=None):
         shot["img"] = img
         return next((p for p in (nav.e.find_text(a, img) for a in alts) if p), None)
     end = time.time() + wait
-    prev, extra = None, 0
+    prev, extra, ready = None, 0, None
     while True:
         if prev:
             # Lần nhìn lại: vùng ảnh quanh chữ y hệt lần trước = đứng yên — khỏi đọc chữ lần nữa (nhanh). Khác thì mới đọc lại.
-            img = nav.e.screenshot()
+            img = ready if ready is not None else nav.e.screenshot()
+            ready = None
             if not getattr(nav, "buying", False) and _patch_same(shot.get("img"), img, prev):
                 _remember(nav, img, prev)
                 return prev
@@ -418,7 +455,7 @@ def _find_wait(nav, alts: list, wait: float, abort=None):
             return pos
         if pos:
             prev = pos                                 # thấy (lần đầu, hoặc ở chỗ khác lần trước) → nhìn lại ngay sau khi chờ đứng yên
-            _sleep(LOOK_SETTLE, abort)
+            ready = settle(nav, abort)                 # ảnh lúc đã đứng yên = lần nhìn lại (vẫn là HAI lần nhìn riêng, cùng chỗ mới nhận)
             if time.time() >= end:                     # hết giờ chờ mà chữ đang hiện: cho thêm tối đa FIND_EXTRA lần nhìn để nó đứng yên
                 extra += 1
                 if extra > FIND_EXTRA:
@@ -609,8 +646,8 @@ def careful_ocr(nav):
                 pass
 
 
-def _card_look(nav, alts, card):
-    img = nav.e.screenshot()
+def _card_look(nav, alts, card, img=None):
+    img = nav.e.screenshot() if img is None else img
     if not card["near_alts"] and not getattr(nav, "buying", False) and not getattr(nav.e, "careful", False):
         import ocr
         pos = ocr.quick_find(img, alts)                  # Windows: đường nhanh (~0,1 s) — chỉ khi đúng MỘT dòng đúng bằng chữ cần tìm
@@ -645,10 +682,11 @@ def _find_card(nav, alts, card, wait: float, abort=None):
     label = "«%s»" % card["label"] if card.get("label") is not None else " / ".join("«%s»" % a for a in alts)
     what = label + ((" có «%s» %s" % (card["near_label"], NEAR_DIRS[card["dir"]])) if card["near_alts"] else "")
     park(nav)
-    _sleep(LOOK_SETTLE, abort)
+    ready = settle(nav, abort)
     end = time.time() + wait
     while True:
-        pos, seen = _card_look(nav, alts, card)
+        pos, seen = _card_look(nav, alts, card, ready)
+        ready = None
         if pos:
             return pos, "", False
         if time.time() >= end:
@@ -668,11 +706,10 @@ def _find_card(nav, alts, card, wait: float, abort=None):
                 return None, why, a
             swipes += 1
             park(nav)
-            _sleep(LOOK_SETTLE, abort)
-            pos, now = _card_look(nav, alts, card)
+            pos, now = _card_look(nav, alts, card, settle(nav, abort))
             if pos:
-                _sleep(LOOK_SETTLE, abort)              # danh sách có thể còn trôi → chờ đứng yên rồi lấy lại vị trí
-                pos2, _ = _card_look(nav, alts, card)
+                # danh sách có thể còn trôi → chờ đứng yên rồi lấy lại vị trí
+                pos2, _ = _card_look(nav, alts, card, settle(nav, abort))
                 if pos2:
                     return pos2, "", acted
                 continue
@@ -857,7 +894,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             raise ConfigError("bước dò chữ đang để trống chữ cần tìm")
         label = show(raw, vars)
         card = card_opts(tmpl, vars) if t != "wait_text" else None
-        if t == "assert_text" or card:          # «bấm chữ» thường (_find_wait) tự nhìn hai lần để chắc màn hình đứng yên — không chờ trước
+        # «bấm chữ» thường (_find_wait) tự nhìn hai lần để chắc màn hình đứng yên — không chờ trước; bước có «ô» (_find_card) tự chờ đứng yên
+        if (t == "assert_text" and not card) or (card and money(nav)):       # giai đoạn MUA: chờ như cũ
             _sleep(LOOK_SETTLE, abort)
         if card:
             # «Bấm vào chữ A trong ô có chữ B» (vd số coin + giá của MỘT gói): tìm đúng ô, chưa thấy thì lướt danh sách để tìm
@@ -1360,8 +1398,8 @@ def apply_rules(nav, abort=None):
         return False, ""
     try:
         park(nav)
-        _sleep(LOOK_SETTLE, abort)
-        img = nav.e.screenshot()
+        img = settle(nav, abort)
+        img = nav.e.screenshot() if img is None else img
         lines = nav.e.text_lines(img) or []
     except Aborted:
         raise

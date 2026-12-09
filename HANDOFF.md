@@ -31,6 +31,26 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **perf: chờ đứng yên thay vì chờ cố định + vuốt không làm phép thử đi–về (2026-12-10, chủ dự án đồng ý sửa phần dùng chung).**
+  - `stepexec.settle(nav, abort, cap=None)`: chờ tới khi HAI ảnh liền nhau gần như y hệt (tối thiểu `SETTLE_MIN` 0,35 s, tối đa
+    `LOOK_SETTLE` hoặc `cap`), trả ảnh cuối để bên gọi dùng luôn làm lần nhìn. Thay `_sleep(LOOK_SETTLE)` trong `_find_wait` (lần nhìn lại —
+    vẫn là hai ảnh riêng), `_find_card` (trước lần nhìn đầu, sau mỗi cú lướt, lần nhìn lại), kiểm luật.
+  - `nav.tap_at(..., confirm=True)`: chỉ `swipe` / `flick` truyền `confirm=False` → điểm đầu cú vuốt KHÔNG làm phép thử «đi – về» (con
+    trỏ vẫn phải được xác nhận bằng chuyển động). Tiết kiệm ~1,5–2 s mỗi cú lướt.
+  - **Giai đoạn MUA giữ nguyên cách cũ:** `stepexec.money(nav)` = `nav.buying` HOẶC `nav.e.careful` (careful_ocr bọc cả `_buy_one` /
+    `_once_left`) → `settle` ngủ cố định, vuốt vẫn làm phép thử, bước có «ô» vẫn chờ 2 lần như trước. (Lưu ý: `buying` chỉ bật quanh bước
+    kiểm màn hình — các đường tắt cũ `_patch_same` / `_seen_at` vẫn xét `buying`, chưa đổi sang `money()`; việc riêng, chưa quyết.)
+  - pointerfix: `goto_pointer_page` nhìn một lần rồi đọc tiêu đề ngay (trước: lần nào cũng chờ 3 s tìm các dòng); tiêu đề rỗng → nhìn lại
+    MỘT lần trước khi ⌘[; `_find_row(s)` nhìn lần đầu bằng `settle(cap=SLIDE_MAX=2,0)`.
+  - **Đo trên máy thật (máy phụ, iPhone 8):** «Con trỏ» từ trang gốc **77,6 s → 60,7 / 59,9 s**, cả hai ok. Thử kéo dài cú lướt dọc
+    (0,6 H) → không bớt được nhịp nào (62 s) → bỏ.
+  - **Chia thời gian một lần đưa con trỏ (`_tap_at`, ~5–7 s):** nghỉ ngắn ~1/3, chụp ảnh ~1/4, lệnh xuống board ~1/5, ghim góc ~0,5 s,
+    xét hướng ~0,4 s. Phép thử «đi – về» của cú bấm giữ nguyên (an toàn bấm).
+  - **Luồng eFootball trên máy thật với code mới (2026-12-10, 1 lượt đăng nhập theo phép của chủ dự án):** đăng nhập bước 1–17 đạt
+    (mỗi bước 3–27 s), OTP bước 1–4 đạt. Chưa vào tới shop vì: (a) mã OTP gõ vào 6 ô của my.konami.net mất 1 số (gõ cách 0,4 s), gõ lại
+    không vào ô nào → chưa xử lý; (b) xem mục 4 về dữ liệu kịch bản.
+  - Test: test_nav 272, test_pointerfix 36 (thêm goto_pointer_page), test_api_mode 390, test_ocr 117, test_iphonesetup đạt.
+
 - **`118c135` perf(ocr): đường nhanh trên Windows.**
   - Đo trên 36 ảnh chụp thật của iPhone 8: RapidOCR ~5,06 s / ảnh, OCR có sẵn của Windows (`Windows.Media.Ocr`, gói winrt) ~0,11 s.
   - OCR Windows chỉ có gói tiếng Anh, đọc sai dấu tiếng Việt («được» → «durgc»), nên chỉ được tin khi:
@@ -49,6 +69,15 @@
 **Trạng thái test lúc bàn giao:** 20/20 file đạt trên Windows. Cả bộ ~10 phút; test_nav chiếm ~5–6 phút.
 
 ## 4. Việc đang dở / bước tiếp theo
+
+- **Kịch bản «nạp Efootball» cần sửa dữ liệu (thấy khi chạy 2026-12-10, game đã lên bản «2027»):**
+  - bước 4 «Bấm vào vùng ảnh» (nút menu ở màn tiêu đề, quanh (1257, 682) ảnh ngang 1334×750): mẫu ảnh cũ chỉ giống 29% → cần cắt lại mẫu.
+  - OTP: gõ `{{otp}}` cách 0,4 s vào 6 ô của trang my.konami.net mất một số → nên gõ chậm hơn / kiểm đủ 6 số trước khi Enter.
+  - Bản dữ liệu chép trên máy phụ cũ hơn laptop (bước 7 chờ 15 s, chưa có chữ tiếng Anh) — đồng bộ trước khi đo ở đó.
+- **`ocr.upright_turn` đoán ngược 180° ở màn chọn ngôn ngữ của eFootball** (ảnh gốc đã thẳng, máy báo hướng 3) → đọc chữ ra rác, không
+  bấm được. Màn tiêu đề / hộp konami.net thì đoán đúng. Chưa sửa (lỗi có sẵn, không do đợt tăng tốc).
+- Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
+  «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
 0. **Đã đo trên máy thật (2026-12-09, máy Windows phụ, board iPhoneFarm-06 + iPhone 8, code `6e12dd9`).** Chạy `pointerfix.make_visible`
    bằng script (không qua giao diện):

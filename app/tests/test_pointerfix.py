@@ -267,6 +267,38 @@ def main():
         r = pointerfix.go_back(g, g.page)
         ok(r == (True, "") and g.taps == [], "trang đổi CHẬM (lần nhìn thứ 3) → vẫn nhận là đã quay lại, không bấm thêm nút", (r, g.taps, late))
 
+    print("== goto_pointer_page: nhìn một lần rồi đọc tiêu đề; không đọc ra tiêu đề thì nhìn lại trước khi quay lại ==")
+
+    def walk(titles, rows_at=None):
+        """Chạy goto_pointer_page với chuỗi tiêu đề `titles` (mỗi lần nhìn một tiêu đề); thấy các dòng con trỏ ở lần nhìn thứ `rows_at`."""
+        seen = {"look": 0, "waits": [], "steps": [], "backs": 0}
+        img = _np.zeros((1334, 750, 3), _np.uint8)
+
+        def rows(nav, abort=None, wait=10.0):
+            seen["look"] += 1; seen["waits"].append(wait)
+            return img, ([300, 388, 476] if rows_at and seen["look"] >= rows_at else None)
+
+        def title(nav, im):
+            return titles[min(seen["look"], len(titles)) - 1]
+        with mock.patch.object(pointerfix, "_find_rows", rows), mock.patch.object(pointerfix, "_title", title), \
+             mock.patch.object(pointerfix, "_big_title", lambda nav, im: False), mock.patch.object(pointerfix, "_row_y", lambda *a: None), \
+             mock.patch.object(pointerfix, "_step", lambda nav, st, abort, what: seen["steps"].append(st["text"])), \
+             mock.patch.object(pointerfix, "go_back", lambda nav, im, abort=None, at=None: (seen.__setitem__("backs", seen["backs"] + 1) or (True, ""))), \
+             mock.patch.object(pointerfix.stepexec, "_sleep", lambda *a, **k: None):
+            try:
+                pointerfix.goto_pointer_page(object(), log=lambda *a: None)
+                seen["ok"] = True
+            except pointerfix.Failed:
+                seen["ok"] = False
+        return seen
+    s = walk(["", "Accessibility"], rows_at=3)
+    ok(s["ok"] and s["backs"] == 0 and s["steps"] == [pointerfix.POINTER_PAGE] and s["waits"][0] == 0.0,
+       "lần đầu không đọc ra tiêu đề (trang còn trượt) → nhìn lại, KHÔNG ⌘[ về trang gốc; lần sau thấy «Accessibility» → bấm tiếp", s)
+    s = walk(["", "", "Accessibility"], rows_at=4)
+    ok(s["ok"] and s["backs"] == 1, "hai lần liền không đọc ra tiêu đề → mới coi là trang khác, quay lại (chỉ nhìn lại MỘT lần)", s)
+    s = walk(["Xyz"] * 10)
+    ok(s["ok"] is False and s["look"] == 6 and s["backs"] == 6, "trang lạ mãi → vẫn dừng sau `tries` vòng (không lặp vô hạn)", s)
+
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
 

@@ -359,7 +359,7 @@ class Nav:
         if verbose: print("  (máy đang xoay ngang: hệ trục chuột = ảnh quay %s)" % {"ccw": "90° ngược chiều kim đồng hồ", "cw": "90° theo chiều kim đồng hồ", 0: "0°"}[hits[0].rot])
         return hits[0]
 
-    def tap_at(self, px: int, py: int, tol: int = 12, iters: int = 34, click=True, verbose=False, verify=None):
+    def tap_at(self, px: int, py: int, tol: int = 12, iters: int = 34, click=True, verbose=False, verify=None, confirm=True):
         """Xem _tap_at. Trong lúc đưa con trỏ, cách quay ảnh THẲNG của máy được giữ nguyên (Eyes.steady)."""
         # Ảnh NỀN đầu tiên được chụp NGOÀI steady (được xét lại cách quay nếu tới hạn): bước bấm theo toạ độ không có lần nhìn nào trước đó,
         # cách quay nhớ từ màn hình trước có thể đã cũ. Từ sau ảnh đó mới giữ nguyên (xem anchor).
@@ -367,7 +367,7 @@ class Nav:
         with contextlib.ExitStack() as hold:
             self._hold = hold
             try:
-                ok = self._tap_at(px, py, tol, iters, click, verbose, verify)
+                ok = self._tap_at(px, py, tol, iters, click, verbose, verify, confirm)
             finally:
                 self._hold = None
                 udid = getattr(self.e, "udid", None)
@@ -414,7 +414,7 @@ class Nav:
             pass
 
     def _tap_at(self, px: int, py: int, tol: int = 12, iters: int = 34,
-                click=True, verbose=False, verify=None):
+                click=True, verbose=False, verify=None, confirm=True):
         """Đưa con trỏ tới pixel (px,py) rồi click. Trả True nếu con trỏ ĐÃ tới nơi.
         KHÔNG tới được thì KHÔNG click (bấm bừa vào chỗ khác còn tệ hơn là không bấm).
 
@@ -431,6 +431,10 @@ class Nav:
         `verify(ảnh) -> bool`: gọi MỘT lần ngay trước khi báo «tới nơi», trên ảnh chụp gần nhất mà con
         trỏ chưa che đích. Trả False = thứ cần bấm không còn ở đó (màn hình đã đổi trong lúc đưa con
         trỏ tới) → không bấm, trả False.
+
+        `confirm=False` (CHỈ cho điểm bắt đầu của cú vuốt, ngoài bước MUA — xem swipe): bỏ phép thử «đi – về» tại đích; con trỏ vẫn phải được
+        xác nhận bằng chuyển động như mọi nhịp. Cú vuốt chỉ cần bắt đầu ĐÚNG VÙNG (kéo cả trăm pixel thì iOS không coi là bấm), còn phép thử
+        tốn ~1,5–2 giây mỗi lần (đo thật 2026-12-09, máy phụ).
 
         (px, py) và ảnh đưa cho `verify` là toạ độ / ảnh CỦA ẢNH CHỤP như bên gọi thấy. Bên trong, mọi thứ làm trong HỆ TRỤC CỦA CHUỘT
         (xem Frame): máy đang xoay ngang thì ảnh được quay về hệ đó trước khi đo."""
@@ -750,7 +754,7 @@ class Nav:
             del trail[:-32]
             ex, ey = px - p[0], py - p[1]
             if abs(ex) <= tol and abs(ey) <= tol:
-                if not away_ok:
+                if not away_ok and confirm:
                     # PHÉP THỬ «ĐI – VỀ» TẠI ĐÍCH, bắt buộc trước mỗi cú bấm: nhích ra chỗ trống (hướng ngẫu nhiên), thấy con
                     # trỏ đi theo; rồi quay lại đích bằng một nhịp ngắn, thấy nó quay lại. Một vật chỉ bay tới rồi đỗ ở đích
                     # (verify vòng 8) không làm theo được lệnh «đi ra» — chuyển động ĐỀU là thứ duy nhất nó không bắt chước nổi.
@@ -762,7 +766,8 @@ class Nav:
                     continue
                 if verify is not None and not verify(fr.raw(clear if clear is not None else img)):      # bên gọi kiểm trên ảnh như ảnh chụp
                     return miss("con trỏ đã tới nơi nhưng thứ cần bấm không còn ở đó (màn hình đã đổi)")
-                note("     (đã qua phép thử đi–về (đi → đứng yên → về) → %s)" % ("bấm" if click else "tới nơi, không bấm"))
+                note("     (%s → %s)" % ("đã qua phép thử đi–về (đi → đứng yên → về)" if confirm else "tới điểm đầu cú vuốt (không làm phép thử đi–về)",
+                                     "bấm" if click else "tới nơi, không bấm"))
                 if click: self.h.click()
                 return True
             if _dist(p, (px, py)) > 1.5 * D:
@@ -794,10 +799,15 @@ class Nav:
             return False
         return self.h.hold(seconds)
 
+    def _swipe_confirm(self) -> bool:
+        """Điểm bắt đầu cú vuốt có phải qua phép thử «đi – về» không: CÓ khi đang ở giai đoạn MUA (luồng tiền thật giữ nguyên cách cũ)."""
+        import stepexec
+        return stepexec.money(self)
+
     def swipe(self, x1: int, y1: int, x2: int, y2: int) -> bool:
         """VUỐT từ pixel (x1,y1) về phía (x2,y2): đưa con trỏ tới điểm đầu → nhấn-kéo-nhả liền một mạch.
         Quãng kéo thực tế chỉ xấp xỉ (xem SWIPE_GAIN). Con trỏ không tới được điểm đầu thì không làm gì."""
-        if not self.tap_at(x1, y1, click=False):
+        if not self.tap_at(x1, y1, click=False, confirm=self._swipe_confirm()):
             return False
         dx, dy = self._fr.vec(x2 - x1, y2 - y1)          # hướng kéo trên ảnh chụp → hướng di của chuột (máy xoay ngang thì khác nhau)
         return self.h.swipe(round(dx * self.SWIPE_GAIN), round(dy * self.SWIPE_GAIN))
@@ -812,11 +822,11 @@ class Nav:
         if direction in ("left", "right"):
             y = int(H * (0.52 if at is None else at))
             x, dx = (int(W * 0.93), -int(W * 1.2)) if direction == "left" else (int(W * 0.07), int(W * 1.2))
-            return self.tap_at(x, y, click=False) and self.h.swipe(*self._fr.vec(dx, 0))
+            return self.tap_at(x, y, click=False, confirm=self._swipe_confirm()) and self.h.swipe(*self._fr.vec(dx, 0))
         if direction in ("up", "down"):
             x = int(W * (0.5 if at is None else at))
             y, dy = (int(H * 0.75), -int(H * 0.32)) if direction == "up" else (int(H * 0.32), int(H * 0.5))
-            return self.tap_at(x, y, click=False) and self.h.swipe(*self._fr.vec(0, dy))
+            return self.tap_at(x, y, click=False, confirm=self._swipe_confirm()) and self.h.swipe(*self._fr.vec(0, dy))
         raise ValueError("hướng vuốt lạ: %s" % direction)
 
     # Chuỗi thử bàn phím + thứ nó biến thành khi đi qua bộ gõ tiếng Việt (đã bỏ dấu, bỏ khoảng trắng).

@@ -69,6 +69,7 @@ def _row_y(nav, alts, img):
 
 BACK_KEY = "gui ["         # ⌘[ — trong Cài đặt iOS: về THẲNG TRANG GỐC (đo thật 2026-12-09, iPhone 8 iOS 16: từ Pointer Control và từ trang Colour đều về «Settings», ~1,5 s)
 BACK_CHANGED = 0.02        # ảnh màn hình khác nhau quá tỉ lệ này sau khi nhấn phím = đã sang trang khác
+SLIDE_MAX = 2.0            # giây: trang Cài đặt trượt vào có lúc ~1,5 s (đo thật) → lần nhìn đầu chờ đứng yên tối đa chừng này
 BACK_WAIT = 2.5            # giây: chờ trang đổi sau khi nhấn phím, rồi mới bấm nút «‹»
 
 
@@ -138,18 +139,30 @@ def goto_pointer_page(nav, abort=None, tries=6, log=print):
     """Tới trang «Điều khiển con trỏ» từ trang Cài đặt BẤT KỲ: iOS mở lại Cài đặt ở trang dở dang lần trước (đo thật: tắt hẳn rồi mở lại
     vẫn hiện thẳng trang Điều khiển con trỏ) → nhìn tiêu đề để biết đang ở đâu: trang gốc → bấm Trợ năng; trang Trợ năng → bấm Điều khiển
     con trỏ; trang khác → nút quay lại ở góc trên-trái. Cú bấm không ăn thì vòng sau tự bấm lại."""
+    unsure = False                                       # đã nhìn lại một lần vì không đọc ra tiêu đề
     for _ in range(tries):
-        img, ys = _find_rows(nav, abort, wait=3.0)
+        # Nhìn MỘT lần (sau khi màn hình đứng yên) rồi đọc tiêu đề ngay; chỉ chờ chữ hiện thêm khi đã ở đúng trang con trỏ. Trước đây lần nào
+        # cũng chờ tới 3 giây tìm các dòng của trang con trỏ, kể cả khi đang ở trang gốc / Trợ năng (đo thật 2026-12-09: mất ~3–4 giây mỗi trang).
+        img, ys = _find_rows(nav, abort, wait=0.0)
         if ys:
             return
         title = _title(nav, img)
         log("Cài đặt đang ở trang «%s»" % (title or "?"))
         if _is(title, POINTER_PAGE):
-            continue                                     # đã ở trang con trỏ, chữ chưa hiện xong → nhìn lại
+            img, ys = _find_rows(nav, abort, wait=3.0)   # đã ở trang con trỏ, chữ chưa hiện xong → nhìn lại
+            if ys:
+                return
+            continue
+        # tiêu đề đã cho biết trang đang mở (đã vẽ xong) → dòng cần bấm không có trên màn hình thì lướt tìm ngay, không chờ thêm
         if _is(title, ACCESSIBILITY):
-            _step(nav, {"type": "tap_text", "text": POINTER_PAGE, "scroll": "up", "timeout": 2}, abort, "mở Điều khiển con trỏ")
+            _step(nav, {"type": "tap_text", "text": POINTER_PAGE, "scroll": "up", "timeout": 0}, abort, "mở Điều khiển con trỏ")
         elif _same(title, SETTINGS_TITLE) or _big_title(nav, img):
-            _step(nav, {"type": "tap_text", "text": ACCESSIBILITY, "scroll": "up", "timeout": 2}, abort, "mở Trợ năng")
+            _step(nav, {"type": "tap_text", "text": ACCESSIBILITY, "scroll": "up", "timeout": 0}, abort, "mở Trợ năng")
+        elif not title.strip() and not unsure:
+            # không đọc ra tiêu đề (ảnh chụp lúc trang còn trượt / chữ chưa vẽ xong) → nhìn lại một lần nữa rồi mới kết luận «trang khác»:
+            # ⌘[ về thẳng trang gốc, bấm oan là phí cả một vòng
+            unsure = True
+            continue
         else:
             # trang con khác (vd Cảm ứng, Màu): «‹ Trợ năng» / «‹ Quay lại» ở góc trên-trái đều đưa về gần trang cần tới
             H, W = img.shape[:2]
@@ -166,12 +179,15 @@ def _find_row(nav, alts, abort=None, wait=10.0):
     Trả (ảnh, (x, y) | None)."""
     end = time.time() + wait
     stepexec.park(nav)
+    img = stepexec.settle(nav, abort, cap=SLIDE_MAX)     # lần nhìn đầu: lúc màn hình đã đứng yên (thường < 0,9 s)
     while True:
-        stepexec._sleep(0.6, abort)
-        img = nav.e.screenshot()
+        if img is None:
+            stepexec._sleep(0.6, abort)
+            img = nav.e.screenshot()
         pos = _row_y(nav, alts, img)
         if pos or time.time() >= end:
             return img, pos
+        img = None
 
 
 ORDER = (CONTRAST, AUTO_HIDE, COLOR_ROW)        # ba dòng LIỀN NHAU, đúng thứ tự này, ở đầu trang Điều khiển con trỏ
@@ -192,12 +208,15 @@ def rows(nav, img):
 def _find_rows(nav, abort=None, wait=10.0):
     end = time.time() + wait
     stepexec.park(nav)
+    img = stepexec.settle(nav, abort, cap=SLIDE_MAX)     # lần nhìn đầu: lúc màn hình đã đứng yên (thường < 0,9 s)
     while True:
-        stepexec._sleep(0.6, abort)
-        img = nav.e.screenshot()
+        if img is None:
+            stepexec._sleep(0.6, abort)
+            img = nav.e.screenshot()
         ys = rows(nav, img)
         if ys or time.time() >= end:
             return img, ys
+        img = None
 
 
 def ensure_switch(nav, k, want: bool, abort=None, log=print):

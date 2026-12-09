@@ -1134,6 +1134,72 @@ def main():
     ok(n.flick("left") is False and w.gestures == [], "không đưa được con trỏ tới điểm đầu → không vuốt", w.gestures)
     n, w = rig(visible=False)
     ok(n.swipe(375, 1000, 375, 400) is False and w.gestures == [], "vuốt theo toạ độ cũng vậy: không tới điểm đầu → không nhấn nút", w.gestures)
+    # Điểm đầu cú vuốt: ngoài bước MUA bỏ phép thử «đi – về» (tốn ~1,5–2 s, đo thật); đang MUA thì giữ nguyên như cú bấm
+    n, w = rig()
+    NUDGED = "tới đích → phép thử đi–về: nhích"          # dòng nhật ký của nhịp «nhích ra» — chỉ có khi phép thử thật sự chạy
+    ok(n.swipe(375, 1000, 375, 400) is True and not any(NUDGED in t for t in n.trace) and abs(w.gestures[0][1] - 375) <= 14 and abs(w.gestures[0][2] - 1000) <= 14,
+       "vuốt ngoài bước MUA: con trỏ vẫn phải tới đúng điểm đầu (xác nhận bằng chuyển động) nhưng KHÔNG làm phép thử đi–về", n.trace)
+    n, w = rig()
+    n.buying = True
+    ok(n.swipe(375, 1000, 375, 400) is True and any(NUDGED in t for t in n.trace), "vuốt trong bước MUA (buying): vẫn làm phép thử đi–về như cũ", n.trace)
+    n, w = rig()
+    with stepexec.careful_ocr(n):
+        ok(n.swipe(375, 1000, 375, 400) is True and any(NUDGED in t for t in n.trace),
+           "vuốt trong giai đoạn MUA (careful_ocr — bước bấm gói / lướt tìm gói): vẫn làm phép thử đi–về", n.trace)
+    ok(n.swipe(375, 1000, 375, 400) is True and not any(NUDGED in t for t in n.trace), "ra khỏi giai đoạn MUA → lại bỏ phép thử", n.trace)
+    n, w = rig()
+    ok(n.tap_at(636, 468) is True and any(NUDGED in t for t in n.trace) and len(w.clicks) == 1, "cú BẤM thì luôn làm phép thử đi–về", n.trace)
+    n, w = rig(visible=False)
+    ok(n.swipe(375, 1000, 375, 400) is False and w.gestures == [], "bỏ phép thử nhưng con trỏ không thấy → vẫn không vuốt", w.gestures)
+
+    print("\n== 3c2. Chờ màn hình đứng yên (stepexec.settle) thay cho chờ cố định 0,9 s ==")
+
+    class Frames:
+        """Ảnh chụp lần lượt theo danh sách (hết danh sách thì lặp ảnh cuối); đếm số lần chụp."""
+        def __init__(self, seq):
+            self.seq, self.shots = seq, 0
+
+        def screenshot(self):
+            self.shots += 1
+            return self.seq[min(self.shots, len(self.seq)) - 1]
+        changed_fraction = staticmethod(Eyes.changed_fraction)
+
+    class SNav:
+        def __init__(self, seq, buying=False):
+            self.e, self.buying = Frames(seq), buying
+    a = make_screen(); b = make_screen(seed=3); c = make_screen(seed=5)
+    real_settle = stepexec.LOOK_SETTLE
+    stepexec.LOOK_SETTLE = 0.9
+    try:
+        sn = SNav([a, a])
+        t = time.time(); img = stepexec.settle(sn)
+        ok(img is a and sn.e.shots == 2 and time.time() - t < 0.8, "màn hình đã đứng yên → trả ngay sau HAI ảnh giống nhau (ảnh dùng luôn làm lần nhìn)", {"shots": sn.e.shots, "s": time.time() - t})
+        sn = SNav([b, c, a, a])
+        img = stepexec.settle(sn)
+        ok(img is a and sn.e.shots == 4, "đang chuyển cảnh (ảnh khác nhau) → chờ tới khi hai ảnh liền nhau giống nhau", sn.e.shots)
+        moving = SNav([make_screen(seed=k) for k in range(200)])
+        t = time.time(); img = stepexec.settle(moving)
+        ok(img is not None and 0.85 <= time.time() - t < 1.8, "màn hình động KHÔNG ngừng (game) → chờ tối đa LOOK_SETTLE như trước rồi thôi", time.time() - t)
+        sn = SNav([a, a], buying=True)
+        t = time.time(); img = stepexec.settle(sn)
+        ok(img is None and sn.e.shots == 0 and time.time() - t >= 0.85, "đang ở bước MUA → ngủ cố định LOOK_SETTLE như cũ, không chụp thêm", {"shots": sn.e.shots})
+        sn = SNav([a, a]); sn.e.careful = False
+        with stepexec.careful_ocr(sn):
+            img = stepexec.settle(sn)
+        ok(img is None and sn.e.shots == 0, "giai đoạn MUA (careful_ocr) → cũng ngủ cố định như cũ", {"shots": sn.e.shots})
+        moving = SNav([make_screen(seed=k) for k in range(400)])
+        t = time.time(); img = stepexec.settle(moving, cap=1.6)
+        ok(img is not None and 1.5 <= time.time() - t < 2.4, "cap: bên gọi cho chờ lâu hơn (trang Cài đặt trượt ~1,5 s) thì chờ đúng chừng đó", time.time() - t)
+        # _find_wait: lần nhìn LẠI dùng đúng ảnh của settle (không chụp thêm) và vẫn là HAI ảnh khác nhau
+        class TNav:
+            buying = False
+            def __init__(self):
+                self.e = Frames([a, a, a]); self.e.find_text = lambda needle, img=None: (100, 200)
+        tn = TNav()
+        pos = stepexec._find_wait(tn, ["Wi-Fi"], 0, None)
+        ok(pos == (100, 200) and tn.e.shots == 3, "_find_wait: nhìn đầu (1 ảnh) + settle (2 ảnh, ảnh cuối = lần nhìn lại) — không chụp ảnh thứ 4", tn.e.shots)
+    finally:
+        stepexec.LOOK_SETTLE = real_settle
 
     print("\n== 3e. Máy xoay NGANG (game): chuột vẫn chạy theo trục dọc của máy, ảnh chụp thì xoay theo giao diện ==")
     # Đo thật trên iPhone 8 đang mở eFootball: «về góc» đưa con trỏ lên góc trên-PHẢI của ảnh ngang; +x của chuột = đi XUỐNG trên ảnh.
