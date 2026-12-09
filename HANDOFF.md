@@ -50,7 +50,17 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
-1. **Đo tốc độ trên máy thật (đang chặn vì máy tính không thấy board + iPhone).**
+0. **Đã đo trên máy thật (2026-12-09, máy Windows phụ, board iPhoneFarm-06 + iPhone 8, code `6e12dd9`).** Chạy `pointerfix.make_visible`
+   bằng script (không qua giao diện):
+   - **6/6 lượt đạt** (`ok=True`).
+   - Cài đặt mở sẵn ở trang Pointer Control: ~13 s / lượt, cả khi bật lẫn tắt đường nhanh (4 lượt xen kẽ: 13,2 / 13,9 / 13,2 / 13,1 s).
+   - Cài đặt mở ở một trang khác: 74,5 s. Đi tới trang Accessibility mất 29,5 s, rồi tới Pointer Control mất 25,5 s.
+   - Trên máy phụ đó, RapidOCR chỉ mất ~0,7 s / lần đọc (laptop i5-1135G7 mất ~5 s). Nên ở máy CPU mạnh, đường nhanh gần như không đổi
+     thời gian; phần lớn thời gian nằm ở di con trỏ + chụp màn hình. Đường nhanh có lợi rõ ở máy yếu.
+   - Bấm nút quay lại ở góc trên-trái bằng `stepexec._tap` (toạ độ cố định) không ăn trên trang Pointer Control. Chưa xem kỹ.
+   - Trên máy phụ: bản code thử ở `~/ipf-dev` (chạy bằng môi trường Python của bản cài). iPhone được gán cho 06 trong bản dữ liệu chép
+     riêng ở đó; dữ liệu của bản cài giữ nguyên.
+1. **Đo tốc độ trên máy thật bằng giao diện (đo lại theo bảng lịch sử).**
    - Cắm board ESP32 và iPhone, mở khoá iPhone.
    - Mount ảnh đĩa Developer (iOS 16 cần thì mới chụp màn hình được):
      ```
