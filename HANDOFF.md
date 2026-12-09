@@ -62,6 +62,11 @@
      Cài đặt iOS phím này về **thẳng trang gốc** (không phải lùi một trang — đo thật), nên bên gọi phải nhìn lại trang. «Con trỏ» không
      còn quay lại sau khi chọn màu (iOS lưu ngay). Đo lại từ trang gốc: đổi viền sang vàng 101 s ok, đổi về xanh 89,6 s ok.
    - Các nút khác trên thanh điều hướng (vd «Sửa», «Lưu» trong iphonesetup) có thể dính cùng vấn đề — chưa đo.
+   - **Đo sau khi sửa (code `25b0e21`, từ trang gốc Cài đặt):**
+     - «Con trỏ» 4/4 lượt ok, xen kẽ có / không đường nhanh: 78,5 / 71,3 / 75,8 / 74,2 s.
+     - Đường nhanh giảm số lần đọc bằng RapidOCR (7–8 lần thay vì 11) và thời gian đọc (5,9–7,2 s thay vì 8,3–10 s), nhưng tổng thời
+       gian không đổi rõ — phần lớn là di con trỏ + chụp màn hình.
+     - «Setup» trọn vẹn: ok, 124,4 s, không phải khởi động lại (máy đã sẵn sàng). Phần kiểm bàn phím chiếm 92 s.
    - Trên máy phụ: bản code thử ở `~/ipf-dev` (chạy bằng môi trường Python của bản cài). iPhone được gán cho 06 trong bản dữ liệu chép
      riêng ở đó; dữ liệu của bản cài giữ nguyên.
 1. **Đo tốc độ trên máy thật bằng giao diện (đo lại theo bảng lịch sử).**
