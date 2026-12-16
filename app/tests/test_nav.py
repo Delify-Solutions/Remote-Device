@@ -84,6 +84,9 @@ def draw_pointer(img, x, y):
     return out
 
 
+RING_BGR = tuple(int(c) for c in cv2.cvtColor(np.uint8([[[56, 255, 230]]]), cv2.COLOR_HSV2BGR)[0, 0])     # màu viền Lục (H=56 như đo thật)
+
+
 class World:
     """iPhone giả: vị trí con trỏ + gia tốc không đều + có thể «tàng hình»."""
     def __init__(self, visible=True, clock=True, popup=None, popup_from=2, first_scale=None, label_until=None, button=None, blinker=None, blink=1):
@@ -109,6 +112,7 @@ class World:
         self.decoy = None               # (x, y, xác suất): vật cỡ con trỏ LOÉ lên ngẫu nhiên tại (x, y) — vd ngay ở đích (kiểm «không bấm sai»)
         self.partial = 0.0              # xác suất một lệnh di chỉ tới được 15–40% (board rớt gói)
         self.blinkers = []              # thêm nhiều vật nhấp nháy (một ảnh có, một ảnh không, nhích 0–3px)
+        self.ring = False               # con trỏ có VIỀN MÀU Lục (máy đã bấm nút «Con trỏ»): vệt to ~1,6·D, mang màu viền
         self.rnd = random.Random(1)
 
     def render(self):
@@ -141,7 +145,12 @@ class World:
                 dark = np.clip(box.astype(np.int16) - 19, 0, 255).astype(np.uint8)
                 dark[keep] = box[keep]
                 img[b[1]:b[3], b[0]:b[2]] = dark
-        return draw_pointer(img, self.x, self.y) if self.visible else img
+        if not self.visible:
+            return img
+        img = draw_pointer(img, self.x, self.y)
+        if self.ring:
+            cv2.circle(img, (int(self.x), int(self.y)), R + 8, RING_BGR, 6)
+        return img
 
 
 def tap_text(n, needle):
@@ -1133,11 +1142,14 @@ def main():
         world.render = render
         return slides, y0
 
-    def carousel_runs(targets, everies):
+    def carousel_runs(targets, everies, ring=False):
         hit, off, homes = 0, [], []
         for every in everies:
             for tx, ty in targets:
                 n, w = rig()
+                if ring:
+                    w.ring = True
+                    n.e.use_ring("green")
                 carousel(w, every)
                 got = n.tap_at(tx, ty)
                 homes.append(w.homes)
@@ -1152,6 +1164,13 @@ def main():
     ok(hit == 12 and off == [], "đích ngoài banner, banner đổi mỗi 1–5 ảnh (con trỏ đi xuyên qua): bấm được 12/12", {"hit": hit, "off": off})
     hit, off, homes = carousel_runs(inside, (1, 2))
     ok(off == [], "banner đổi ở MỌI ảnh / cách một ảnh (khó nhất): có thể không bấm được, nhưng KHÔNG cú bấm nào lệch đích", {"hit": hit, "off": off})
+    # con trỏ CÓ VIỀN MÀU (máy thật đang chạy kiểu này: vệt to ~1,6·D, chỉ nhận vệt mang màu viền)
+    hit, off, homes = carousel_runs(inside, (3, 4, 5), ring=True)
+    ok(hit == 9 and off == [] and max(homes) <= 2, "con trỏ có viền màu, đích trong banner tự đổi (mỗi 3–5 ảnh): bấm được 9/9", {"hit": hit, "off": off, "homes": homes})
+    hit, off, homes = carousel_runs(((520, 1150), (186, 300), (600, 1250)), (1, 2, 3, 5), ring=True)
+    ok(hit == 12 and off == [], "con trỏ có viền màu, đích ngoài banner (banner đổi mỗi 1–5 ảnh): bấm được 12/12", {"hit": hit, "off": off})
+    hit, off, homes = carousel_runs(inside, (1, 2), ring=True)
+    ok(off == [], "con trỏ có viền màu, banner đổi ở mọi ảnh / cách một ảnh: KHÔNG cú bấm nào lệch đích (%d/6 bấm được)" % hit, off)
     # vật GIỐNG CON TRỎ tự chạy trong banner (mỗi ảnh một chỗ, theo đường thẳng / ngẫu nhiên) trong lúc banner đổi slide: không được bị nhận
     # làm con trỏ → KHÔNG cú bấm nào lệch đích (có thể không bấm được)
     off_m, hit_m = [], 0
@@ -1200,8 +1219,64 @@ def main():
     ok(fed == [], "verify không bao giờ nhận ảnh mà chỗ đích mang nội dung của slide CŨ (%d lần gọi)" % calls, fed)
     # cú nhích làm mới ảnh nền HỎNG (không ghép được đúng một cặp vệt): lệnh nhích cộng dồn vào lệnh đang chờ, lần nhìn sau vẫn bám đúng
     # con trỏ thật — không cú bấm nào lệch đích, và vẫn tới được đích
+    # banner sang slide B đúng vài ảnh (lúc đó ảnh «đích chưa bị che» được dựng từ ảnh mới) rồi QUAY VỀ slide của ảnh nền: lần nhìn bấm
+    # không còn «ảnh nền cũ» → ảnh dựng lúc slide B phải bị bỏ / dựng lại, verify không được đọc slide B
+    fed2, notes2, hit2, off2 = [], 0, 0, []
+    for s0 in range(2, 16):
+        for span in (1, 2, 3):
+            tx, ty = ((400, 764), (300, 376), (600, 762))[(s0 + span) % 3]      # đích SÁT MÉP banner: con trỏ vẫn bám được trên ảnh nền cũ, vành quanh đích chạm banner
+            n, w = rig()
+            slide_a, orig_b = w.base[380:760].copy(), w.render
+            slide_b = np.full_like(slide_a, 60)
+            cv2.rectangle(slide_b, (40, 40), (700, 340), (40, 90, 220), -1)
+
+            def render_b(w=w, s0=s0, span=span, slide_a=slide_a, slide_b=slide_b, orig_b=orig_b):
+                w.base[380:760] = slide_b if s0 <= w.shots + 1 < s0 + span else slide_a
+                return orig_b()
+            w.render = render_b
+
+            def check2(raw, w=w, tx=tx, ty=ty, slide_b=slide_b):
+                got_px = np.asarray(raw)[ty - 12:ty + 13, tx - 12:tx + 13].astype(int)
+                same = np.abs(got_px - w.base[ty - 12:ty + 13, tx - 12:tx + 13].astype(int)).max() <= 14
+                # quanh đích (±2·D, phần chạm banner) trên ảnh đưa cho verify phải là slide ĐANG hiện, không phải slide đã qua
+                x0, x1 = tx - 70, tx + 70
+                band_got = np.asarray(raw)[380:760][max(0, ty - 76 - 380):max(0, ty + 76 - 380), x0:x1].astype(int)
+                band_now = w.base[380:760][max(0, ty - 76 - 380):max(0, ty + 76 - 380), x0:x1].astype(int)
+                if band_got.size and np.abs(band_got - band_now).max() > 14 and (np.abs(band_got - band_now) > 14).mean() > 0.5:
+                    fed2.append((s0, span, tx, ty))
+                return bool(same)
+            hit2 += bool(n.tap_at(tx, ty, verify=check2))
+            notes2 += sum("dựng lúc banner ở slide khác" in t for t in n.trace)
+            off2 += [c for c in w.clicks if abs(c[0] - tx) > 14 or abs(c[1] - ty) > 14]
+    ok(fed2 == [] and off2 == [] and notes2 >= 1 and hit2 >= 30,
+       "banner sang slide khác rồi quay về: verify không đọc slide đã qua (nhánh kiểm lại chạy %d lần, bấm được %d/42)" % (notes2, hit2), {"fed": fed2[:3], "off": off2})
+    # đích ĐỨNG YÊN nằm cạnh (cách ~68 px, ngoài vành kiểm 1,4·D kể cả khi con trỏ đáp lệch ±14 px) một dải tự đổi liên tục — như nút «Shop» trên thanh tab eFootball ngay trên
+    # dải chữ chạy (đo thật: vành kiểm rộng ±2·D chạm dải đó → verify nhận ảnh còn con trỏ đè lên chữ → không bấm): phải bấm được, và ảnh
+    # đưa cho verify phải thấy rõ đích (không còn con trỏ)
+    hit3, off3, seen3 = 0, [], []
+    for seed in (1, 2, 3):
+        for tx, ty in ((400, 312), (300, 828)):
+            n, w = rig()
+            orig_n = w.render
+
+            def noisy(w=w, orig_n=orig_n, seed=seed):          # dải y 380–760 đổi nội dung ở MỌI ảnh (chữ chạy / hiệu ứng liên tục)
+                band = np.random.default_rng(seed * 1000 + w.shots).integers(0, 255, (10, W // 40, 3)).astype(np.uint8)
+                w.base[380:760] = cv2.resize(band, (W, 380), interpolation=cv2.INTER_NEAREST)
+                return orig_n()
+            w.render = noisy
+
+            def check3(raw, w=w, tx=tx, ty=ty):
+                clean = np.abs(np.asarray(raw)[ty - 12:ty + 13, tx - 12:tx + 13].astype(int) - w.base[ty - 12:ty + 13, tx - 12:tx + 13].astype(int)).max() <= 14
+                seen3.append(bool(clean))
+                return bool(clean)
+            hit3 += bool(n.tap_at(tx, ty, verify=check3))
+            off3 += [c for c in w.clicks if abs(c[0] - tx) > 14 or abs(c[1] - ty) > 14]
+    ok(hit3 == 6 and off3 == [] and all(seen3), "đích đứng yên cạnh dải tự đổi liên tục: verify thấy rõ đích, bấm được %d/6" % hit3, {"seen": seen3, "off": off3})
+    after = []
+
     def fail_runs(when):
         hit_f, off_f, fails = 0, [], 0
+        after.clear()
         for every in (3, 4, 5):
             for tx, ty in inside:
                 n, w = rig()
@@ -1217,18 +1292,25 @@ def main():
                 n._went = went
                 got = n.tap_at(tx, ty)
                 fails += sum("làm mới ảnh nền tại chỗ không được" in t for t in n.trace)
+                for k, t in enumerate(n.trace):
+                    # ngay sau một cú nhích làm mới hỏng GIỮA phép thử đi–về: lần nhìn kế phải bám lại được con trỏ theo ĐÚNG cú nhích
+                    # (lệnh còn chờ = cú nhích; cộng nhầm cả lệnh «đi» đã ghép xong thì không ghép được)
+                    if "làm mới ảnh nền tại chỗ không được" in t and k and "đang thử đi–về thì màn hình đổi" in n.trace[k - 1]:
+                        nxt = next((u for u in n.trace[k + 1:] if "vệt=" in u or "HAI ẢNH" in u or "vẫn bám" in u or "màn hình đã đổi" in u), "")
+                        after.append(("HAI ẢNH" in nxt or "vẫn bám" in nxt or ("vệt=" in nxt and "CHƯA phân định" not in nxt)) or nxt)
                 hit_f += bool(got and w.clicks and abs(w.clicks[0][0] - tx) <= 14 and abs(w.clicks[0][1] - ty) <= 14)
                 off_f += [c for c in w.clicks if abs(c[0] - tx) > 14 or abs(c[1] - ty) > 14]
         return hit_f, off_f, fails
     hit_f, off_f, fails = fail_runs(lambda tr: True)
     ok(fails >= 9 and off_f == [] and hit_f == 9, "hai cú nhích làm mới ảnh nền đầu tiên đều hỏng (%d lần): không cú bấm nào lệch đích, vẫn bấm được %d/9" % (fails, hit_f), off_f)
-    hit_f, off_f, fails = fail_runs(lambda tr: any("đang thử đi–về thì màn hình đổi" in t for t in tr[-2:]))
+    hit_f, off_f, fails = fail_runs(lambda tr: bool(tr) and "đang thử đi–về thì màn hình đổi" in tr[-1])
+    ok(after and all(a is True for a in after), "sau cú nhích làm mới hỏng giữa phép thử đi–về: lần nhìn kế bám lại con trỏ theo đúng cú nhích (%d lần)" % len(after), [a for a in after if a is not True][:3])
     ok(fails >= 1 and off_f == [] and hit_f == 9, "cú nhích làm mới hỏng GIỮA phép thử đi–về (%d lần): không cú bấm nào lệch đích, vẫn bấm được %d/9" % (fails, hit_f), off_f)
     n, w = rig()
     carousel(w, 3)
     n.buying = True
     n.tap_at(400, 560)
-    ok(not any("TẠI CHỖ" in t or "HAI ẢNH LIỀN NHAU" in t for t in n.trace), "đang MUA → không dùng cách làm mới ảnh nền tại chỗ / ghép hai ảnh liền nhau (giữ cách cũ)", n.trace[-3:])
+    ok(not any(k in t for t in n.trace for k in ("TẠI CHỖ", "HAI ẢNH LIỀN NHAU", "so hai ảnh liền nhau", "vẫn bám được con trỏ", "làm mới ảnh nền")), "đang MUA → không dùng cách làm mới ảnh nền tại chỗ / ghép hai ảnh liền nhau (giữ cách cũ)", n.trace[-3:])
 
     print("\n== 3c. Cử chỉ: bấm giữ, vuốt ==")
     n, w = rig()

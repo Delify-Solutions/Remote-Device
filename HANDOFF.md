@@ -47,6 +47,18 @@
   - Kiểm sau sửa gốc: vòng 60 phút eFootball → shop 17/17 (108–163 s), «Con trỏ» 16/16 (95–98 s); sau hai đợt sửa theo agent kiểm tra,
     vòng 30 phút: 9/9 và 8/8. test_nav thêm các ca banner (đích trong / ngoài banner, banner đổi mọi ảnh, vật giả con trỏ, verify không
     nhận slide cũ, cú nhích làm mới hỏng, đang MUA).
+  - **Đợt sửa tiếp (2026-12-17, sau lần kiểm tra code thứ ba + hai lỗi lộ ra khi chạy máy thật):**
+    - Ảnh `clear` dựng lúc banner ở slide khác được kiểm lại ngay trước cú bấm (`clear_from`); vá hình tròn 0,9·D.
+    - `same_around` chỉ xét vành khăn SÁT con trỏ (D…1,4·D). Bản đầu xét ô ±2·D: chạm dải chữ chạy ngay dưới thanh tab eFootball → nút
+      «Shop» bị từ chối bấm oan (1/9 lượt, không có cú bấm sai).
+    - `Hands.CLICK_ACK` 3 s (trước 1 s): 1/18 lượt cú bấm «Shop» ĐÃ tới máy mà board chưa kịp báo «OK click» → bước bị coi «không rõ đã
+      bấm chưa», đơn dừng oan. Chỉ chờ lâu hơn, KHÔNG gửi lại. Nguyên nhân (phản hồi muộn) là suy đoán hợp lý nhất, chưa chứng minh —
+      thông báo lỗi nay ghi kèm board đã trả lời gì.
+    - test_nav 288 kiểm tra: thêm con trỏ CÓ VIỀN MÀU trên nền banner, banner sang slide khác rồi quay về, đích đứng yên cạnh dải tự
+      đổi liên tục, cú nhích làm mới hỏng giữa phép thử đi–về. Các ca mới đều đã thử «gỡ bản sửa → test hỏng».
+    - Kiểm máy thật trên code cuối: 44 phút (vòng bị dừng sớm vì máy thiếu RAM, không phải lỗi) — eFootball → shop 13/13 (107–153 s),
+      «Con trỏ» 12/12 (95–98 s). Đo đối chứng «Con trỏ» code cũ / mới: 93,5–95,5 s / 93,4–102,7 s (không chậm đi).
+    - Một lượt «Con trỏ» hỏng sau 33 s khi đo đối chứng bằng code CŨ, không giữ được nhật ký, không lặp lại trong ~45 lượt sau.
 
 - **Luồng eFootball chạy TRỌN tới shop trên máy thật (2026-12-16, iPhone 8 cắm laptop, 1 lần đăng nhập KONAMI theo phép chủ dự án).**
   Đăng nhập 19 bước → OTP 4 bước → vào game, Data Transfer xong (game đổi sang tài khoản đã chuyển) → «Product Details» của shop. KHÔNG
@@ -136,8 +148,11 @@
   `Eyes.changed_fraction` bỏ qua mảng đổi chứa đích + con trỏ nếu nó ≤ `HOVER_MAX` (hiệu ứng rê chuột) → không tính là «ảnh nền cũ», ảnh
   `clear` đưa cho verify có thể là của vài lần nhìn trước. Toạ độ bấm vẫn đúng; sai là NỘI DUNG dưới điểm bấm. Chưa có test (banner giả
   lập hiện chiếm 28%). Hướng sửa: có verify thì dựng lại `clear` từ ảnh của chính lần nhìn bấm.
-- Chưa có test cho con trỏ CÓ VIỀN MÀU (`use_ring`) trên nền banner: bộ giả lập `World` của test_nav chưa vẽ viền. Máy thật (có viền) đã
-  kiểm bằng vòng chạy dài.
+- `same_around` (vành hẹp) có một góc khuất: đích cách mép banner ~0,8·D VÀ con trỏ ở ảnh nguồn đứng đúng phía banner → vòng loại trừ
+  quanh con trỏ cũ che gần hết phần vành nằm trong banner, có thể không thấy banner đổi slide (ước lượng hình học của agent kiểm tra,
+  chưa đo, chưa có test). Hướng sửa: đòi đủ số điểm vành còn lại / nới vành ở hướng bị loại trừ.
+- `same_around` chưa phân biệt «nút sáng lên khi con trỏ rê tới» (hiệu ứng rê chuột của iOS) với «nội dung đổi»: chỉ dùng khi ảnh nền đang
+  cũ (màn game — không có hiệu ứng đó) nên chưa gặp; app iOS thường có nền chuyển động lớn thì có thể bị từ chối bấm oan.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 

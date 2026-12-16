@@ -29,8 +29,9 @@ def _dist(a, b) -> float:
 def _unpoint(img, ref, p, d, disk=False):
     """Bản sao của `img` với ô vuông cạnh 2·d quanh con trỏ (tâm p) lấy từ ảnh nền `ref` (chụp lúc con trỏ ghim ở góc).
     Con trỏ trên ảnh (cả viền) rộng ~1.5·d → ô 2·d phủ hết. Cùng hệ trục, cùng cỡ ảnh; khác cỡ thì trả nguyên `img`.
-    `disk`: chỉ vá HÌNH TRÒN bán kính d (không vá bốn góc ô vuông) — dùng khi `ref` là một ảnh còn con trỏ ở chỗ khác gần đó: con trỏ
-    ấy (bán kính ≤ 0,75·d) cách p từ 1,8·d trở lên thì chắc chắn nằm ngoài hình tròn, còn góc ô vuông (cách tâm 1,41·d) thì có thể dính."""
+    `disk`: chỉ vá HÌNH TRÒN bán kính 0,9·d (không vá cả ô vuông) — dùng khi `ref` là một ảnh còn con trỏ ở chỗ khác gần đó: con trỏ
+    (kể cả viền màu: bán kính ≤ ~0,82·d, đo thật 56–62 px với d = 38) nằm gọn trong hình tròn 0,9·d; con trỏ của ảnh `ref` cách p từ
+    1,8·d trở lên thì mép gần nhất của nó cách p ≥ 0,98·d — nằm hẳn ngoài hình tròn (góc ô vuông, cách tâm 1,41·d, thì có thể dính)."""
     if ref is None or ref.shape != img.shape:
         return img
     h, w = img.shape[:2]
@@ -39,7 +40,7 @@ def _unpoint(img, ref, p, d, disk=False):
     out = img.copy()
     if disk:
         m = np.zeros((h, w), np.uint8)
-        cv2.circle(m, (int(p[0]), int(p[1])), int(d), 255, -1)
+        cv2.circle(m, (int(p[0]), int(p[1])), int(0.9 * d), 255, -1)
         out[m > 0] = ref[m > 0]
     else:
         out[y0:y1, x0:x1] = ref[y0:y1, x0:x1]
@@ -727,6 +728,7 @@ class Nav:
         # nhìn lại không ra lệnh mới (đang lướt dở) hay cú nhích làm mới hỏng (lệnh cộng dồn vào `move`) thì ảnh gốc của `move` vẫn là ảnh cũ.
         # Ghép hai ảnh (frame_pair) trên ảnh sai = đo quãng đi sai → học sai tỉ lệ / nhận vật lạ làm con trỏ.
         cmd_img, move_tag, keep_base = None, None, False
+        clear_from = None                  # (ảnh, chỗ con trỏ, ảnh clear) của lần dựng `clear` gần nhất TỪ ẢNH MỚI lúc ảnh nền đang cũ
         away_shot = None                   # (ảnh, chỗ con trỏ, lần nhìn) lúc con trỏ ĐỨNG YÊN ở chỗ trống trong phép thử đi–về
 
         def frame_pair(prev, cur, mv):
@@ -749,13 +751,15 @@ class Nav:
             return a, b
 
         def same_around(src, cur, p_at, was):
-            """Hai ảnh có GIỐNG nhau ở vành quanh ô vá (ô ±2·D trừ ô ±D quanh `p_at`, bỏ chỗ con trỏ đứng ở ảnh `src`) không. Khác = màn
-            hình quanh đích đã đổi giữa hai ảnh (banner sang slide khác) → ô vá lấy từ `src` sẽ mang nội dung CŨ của đích: không dùng."""
+            """Hai ảnh có GIỐNG nhau ở vành SÁT quanh chỗ vá (hình vành khăn bán kính D … 1,4·D quanh `p_at`, bỏ chỗ con trỏ đứng ở ảnh
+            `src`) không. Khác = màn hình ngay quanh đích đã đổi giữa hai ảnh (banner sang slide khác) → chỗ vá lấy từ `src` sẽ mang nội
+            dung CŨ của đích: không dùng. Vành phải HẸP: đo thật 2026-12-16 (nút «Shop» trên thanh tab eFootball, ngay dưới là dải chữ
+            chạy) — vành rộng ±2·D chạm dải chữ chạy → lúc nào cũng «đã đổi» → verify phải đọc ảnh còn con trỏ đè lên chữ → không bấm (1/9)."""
             raw, _ = self.e._changed(src, cur)
             ring = np.zeros(raw.shape[:2], np.uint8)
-            x, y, d = int(p_at[0]), int(p_at[1]), int(D)
-            cv2.rectangle(ring, (x - 2 * d, y - 2 * d), (x + 2 * d, y + 2 * d), 255, -1)
-            cv2.rectangle(ring, (x - d, y - d), (x + d, y + d), 0, -1)
+            x, y = int(p_at[0]), int(p_at[1])
+            cv2.circle(ring, (x, y), int(1.4 * D), 255, -1)
+            cv2.circle(ring, (x, y), int(D), 0, -1)
             cv2.circle(ring, (int(was[0]), int(was[1])), int(1.2 * D), 0, -1)
             n_ring = cv2.countNonZero(ring)
             return n_ring > 0 and cv2.countNonZero(cv2.bitwise_and(raw, ring)) <= 0.05 * n_ring
@@ -841,6 +845,7 @@ class Nav:
                         src = away_shot[0]
                     clear = _unpoint(img, src, p_t, D, disk=True) if src is not None else None
                     fresh_clear = True
+                    clear_from = (img, p_t, clear)     # `clear` này dựng từ ảnh nào, lúc con trỏ ở đâu (kiểm lại trước cú bấm — xem dưới)
                 else:
                     note("     màn hình đã đổi %d%% so với ảnh nền" % (changed * 100))
                     # Làm mới được hay không cũng NHÌN LẠI: refresh đã nhích con trỏ → ảnh `img` đã cũ (con trỏ thật không còn ở đó). Không
@@ -981,6 +986,14 @@ class Nav:
                     note("     (tới đích → phép thử đi–về: nhích %s)" % (move,))
                     expect = (p[0] + move[0] * self.gain, p[1] + move[1] * self.gain) if self.gain else (p[0] + move[0], p[1] + move[1])
                     continue
+                if (verify is not None and not fresh_clear and clear is not None and clear_from is not None and clear_from[2] is clear
+                        and not same_around(clear_from[0], img, p, clear_from[1])):
+                    # `clear` dựng ở một lần nhìn TRƯỚC, lúc ảnh nền đang cũ (banner đang ở slide khác), mà quanh đích nay đã khác ảnh đó
+                    # (banner quay về slide cũ → lần nhìn này không còn «ảnh nền cũ» nên không dựng lại): đừng cho verify đọc slide đã qua.
+                    # Quanh đích giống ảnh nền → vá từ ảnh nền như thường lệ; không thì đọc ảnh nguyên (con trỏ che chữ → thà không bấm).
+                    clear = _unpoint(img, ref, p, D) if same_around(ref, img, p, (-10 * D, -10 * D)) else None
+                    note("     (ảnh «đích chưa bị che» dựng lúc banner ở slide khác, nay quanh đích đã đổi → %s)"
+                         % ("dựng lại từ ảnh nền" if clear is not None else "bỏ, bước kiểm đọc ảnh hiện tại"))
                 if verify is not None and not verify(fr.raw(clear if clear is not None else img)):      # bên gọi kiểm trên ảnh như ảnh chụp
                     return miss("con trỏ đã tới nơi nhưng thứ cần bấm không còn ở đó (màn hình đã đổi)")
                 note("     (%s → %s)" % ("đã qua phép thử đi–về (đi → đứng yên → về)" if confirm else "tới điểm đầu cú vuốt (không làm phép thử đi–về)",

@@ -235,8 +235,14 @@ class Hands:
         """Bấm chuột trái tại chỗ con trỏ đang đứng (đứng yên CLICK_DWELL giây rồi bấm, KHÔNG nhích trước — xem WAKE).
         Gửi ĐÚNG MỘT LẦN (không tự bấm lại khi mất phản hồi: bấm đôi còn tệ hơn không bấm)."""
         time.sleep(self.CLICK_DWELL)
-        r = self.burst(["click", *self.WAKE], wait=1.0)
+        r = self.burst(["click", *self.WAKE], wait=self.CLICK_ACK)
         return next((x for x in r if "click" in x), r[-1] if r else "")
+
+    # Chờ board báo «OK click» tối đa chừng này giây kể từ dòng trả lời cuối. Đo thật 2026-12-16 (vòng 60 phút, eFootball): 1/18 lượt cú bấm
+    # «Shop» ĐÃ tới máy (ảnh lỗi: thẻ Shop đã mở) mà chưa thấy «OK click» sau 1,0 s → bước bị coi là «không rõ đã bấm chưa», đơn dừng oan.
+    # Chỉ CHỜ lâu hơn — không gửi lại lệnh bấm (bấm đôi còn tệ hơn); lúc bình thường board trả lời ngay nên không chậm thêm. Nguyên nhân
+    # (phản hồi tới muộn) mới là suy đoán hợp lý nhất: thông báo lỗi nay ghi kèm board đã trả lời gì để lần sau biết chắc.
+    CLICK_ACK = 3.0
 
     def down(self):   return self.do("down")
     def up(self):     return self.do("up")

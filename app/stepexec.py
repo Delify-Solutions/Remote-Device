@@ -342,7 +342,7 @@ def click(nav):
     r = []
     for _ in range(3):
         nav._hid_sent = getattr(nav, "_hid_sent", 0) + 1       # đếm TRƯỚC khi gửi (xem hid)
-        r = [str(x) for x in (nav.h.burst(["click", *wake], wait=1.0) or [])]
+        r = [str(x) for x in (nav.h.burst(["click", *wake], wait=float(getattr(nav.h, "CLICK_ACK", 1.0) or 1.0)) or [])]      # xem Hands.CLICK_ACK
         if any(x.startswith("OK click") for x in r):
             return True, "", True
         # Chỉ gửi lại khi CHÍNH lệnh bấm (dòng đầu) bị board từ chối vì chưa nối Bluetooth.
@@ -354,7 +354,7 @@ def click(nav):
         time.sleep(0.2)
     if r and "not-connected" in r[0]:
         return False, "Bluetooth chưa nối với iPhone", False
-    return False, "board không phản hồi đủ (không rõ lệnh bấm đã chạy hay chưa)", True
+    return False, "board không phản hồi đủ (không rõ lệnh bấm đã chạy hay chưa)" + (" — board trả lời: %s" % " | ".join(x[:40] for x in r[:4]) if r else " — board im lặng"), True
 
 
 def gesture(nav, label: str, fn):
