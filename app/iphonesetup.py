@@ -239,6 +239,47 @@ def open_row(nav, row, marker, abort=None, what="", tries=3, log=None):
     raise Failed("bấm «%s» %d lần mà trang không mở" % (what, tries))
 
 
+# Trang «Bàn phím phần cứng» (Cài đặt → Cài đặt chung → Bàn phím; chỉ có khi đang nối một bàn phím ngoài — board là bàn phím Bluetooth).
+# iOS mặc định BẬT cả ba công tắc dưới đây cho bàn phím ngoài, và cả ba làm SAI chữ board gõ vào ô tài khoản / mật khẩu — đo thật 2026-12-16
+# (iPhone 8, ô email của my.konami.net): email gõ đúng 19 ký tự nhưng chữ cái đầu bị viết HOA → mật khẩu mở đầu bằng chữ thường cũng hỏng.
+HW_KB = "Hardware Keyboard|Bàn phím phần cứng"
+M_HW = "Modifier Keys|Phím bổ trợ|Keyboard Type|Loại bàn phím"
+HW_OFF = (("Auto-Capitalization|Tự động viết hoa", "tự viết hoa"),
+          ("Auto-Correction|Tự động sửa", "tự sửa chính tả"),
+          ("Shortcut|Phím tắt", "chèn dấu chấm khi gõ hai dấu cách"))
+
+
+def fix_hw_typing(nav, abort=None, log=print) -> list:
+    """Tắt tự viết hoa / tự sửa / «.» tắt của bàn phím phần cứng (board). Trả danh sách việc đã làm."""
+    done = []
+    open_root(nav, abort, log)
+    open_row(nav, GENERAL, M_GENERAL, abort, "Cài đặt chung", log=log)
+    open_row(nav, KEYBOARD, M_KEYBOARD, abort, "Bàn phím", log=log)
+    if not seek(nav, HW_KB, abort):
+        raise Failed("không thấy dòng «Bàn phím phần cứng» (board chưa nối Bluetooth với iPhone?)")
+    open_row(nav, HW_KB, M_HW, abort, "Bàn phím phần cứng", log=log)
+    for alts, what in HW_OFF:
+        for attempt in range(3):
+            img = _look(nav, abort)
+            pos = _line(nav, img, alts)
+            if not pos:
+                raise Failed("không thấy công tắc «%s» trên trang Bàn phím phần cứng" % stepexec.alternatives(alts)[0])
+            on = pointerfix.switch_state(img, pos[1])
+            if on is None:
+                raise Failed("không nhận ra công tắc «%s»" % stepexec.alternatives(alts)[0])
+            if not on:
+                break
+            if attempt == 2:
+                raise Failed("bấm công tắc «%s» mà nó không tắt" % stepexec.alternatives(alts)[0])
+            _tap(nav, int(pointerfix.SWITCH_X * img.shape[1]), pos[1], "công tắc «%s»" % stepexec.alternatives(alts)[0])
+            time.sleep(0.8)
+        if attempt:
+            done.append("tắt %s (bàn phím phần cứng)" % what)
+        else:
+            log("bàn phím phần cứng — %s: tắt sẵn" % what)
+    return done
+
+
 def _ai_tap(nav, row, why, abort) -> bool:
     """Tìm / bấm dòng `row` không được → hỏi AI (chỉ khi máy có nav.step_helper — nút «Setup» gắn vào khi AI đã cấu hình): AI bấm thay đúng
     dòng đó, hoặc đóng hộp thông báo đang che rồi bấm lại. True = dòng đã được bấm (bên gọi chờ trang mới như thường)."""
@@ -428,6 +469,7 @@ def setup(nav, udid, abort=None, log=print, color="green") -> dict:
     changed += r.get("changed") or []
     try:
         changed += fix_keyboards(nav, abort, log)
+        changed += fix_hw_typing(nav, abort, log)
         stepexec.exec_step(nav, {"type": "home"}, {}, abort)
     except Failed as e:
         return out(False, "Bàn phím — chưa xong: %s" % e)
@@ -437,7 +479,7 @@ def setup(nav, udid, abort=None, log=print, color="green") -> dict:
     restart = bool(lang.get("changed"))
     if restart:
         changed.append("đổi ngôn ngữ máy sang English")
-    msg = ("Đã " + ", ".join(changed)) if changed else "Máy đã sẵn sàng sẵn (con trỏ rõ, không có bàn phím Tiếng Việt, có English, ngôn ngữ English)"
+    msg = ("Đã " + ", ".join(changed)) if changed else "Máy đã sẵn sàng sẵn (con trỏ rõ, không có bàn phím Tiếng Việt, có English, bàn phím ngoài không tự viết hoa / tự sửa, ngôn ngữ English)"
     if restart:
         msg += ". KHỞI ĐỘNG LẠI iPhone để đổi ngôn ngữ (khởi động xong: mở khoá máy rồi bấm «Mount»)."
     return out(True, msg, restart)

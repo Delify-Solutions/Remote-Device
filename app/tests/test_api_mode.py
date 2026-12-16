@@ -1877,7 +1877,8 @@ def run_all(shop, rigs):
                 return super().tap_at(x, y, click, verify)
         n6 = Moved([gc])
         r6 = stepexec.exec_step(n6, ti, {})
-        ok(r6[0] is False and n6.taps == [] and n6.sent == [], "hộp thoại tự biến mất trước khi kịp bấm → KHÔNG bấm vào chỗ cũ", r6)
+        ok(r6[0] is False and n6.taps == [] and not [c for c in n6.sent if "click" in c],
+           "hộp thoại tự biến mất trước khi kịp bấm → KHÔNG bấm vào chỗ cũ (chỉ cất con trỏ về góc để nhìn lại)", (r6, n6.sent))
         for bad in ({"type": "tap_if", "text": ""}, {"type": "tap_if", "text": "x", "timeout": "abc"}):
             try:
                 stepexec.exec_step(Popup([gc]), bad, {}); raised = False
@@ -1989,7 +1990,42 @@ def run_all(shop, rigs):
                 return super().tap_at(x, y, click, verify)
         u7 = GoneAt([sign, home])
         v7 = stepexec.exec_step(u7, dict(atc, until=""), {})
-        ok(u7.taps == [] and u7.sent == [], "hộp thoại đã đóng ngay trước cú bấm → KHÔNG bấm vào toạ độ đó (không bấm mù)", (v7, u7.taps))
+        ok(u7.taps == [] and not [c for c in u7.sent if "click" in c], "hộp thoại đã đóng ngay trước cú bấm → KHÔNG bấm vào toạ độ đó (không bấm mù)", (v7, u7.taps, u7.sent))
+        ok("home" in u7.sent, "…trước khi nhìn lại thì cất con trỏ về góc (con trỏ đứng cạnh nút đè lên chữ → đọc hụt, tưởng hộp thoại đã đóng)", u7.sent)
+        ok(v7[0] is True, "…và bước XONG (hộp thoại tự đóng ngay ở lần bấm ĐẦU — đo thật: «To Title Screen» sau Data Transfer), không báo hỏng", v7)
+
+        class Stuck(Popup):                          # con trỏ không tới được nút, hộp thoại VẪN còn
+            def tap_at(self, x, y, click=True, verify=None):
+                self.miss = "sau 34 lần nhìn vẫn chưa đưa được con trỏ tới nơi"
+                return False
+        u7b = Stuck([sign])
+        v7b = stepexec.exec_step(u7b, dict(atc, until="", timeout=0), {})
+        ok(v7b[0] is False and u7b.taps == [], "con trỏ không tới nơi mà hộp thoại vẫn còn → vẫn báo hỏng như cũ", v7b)
+
+        class Turning(Popup):                        # màn hình đang xoay dở: 2 lần đầu điểm bấm «ngoài màn hình», rồi xoay xong
+            tries = 0
+
+            def tap_at(self, x, y, click=True, verify=None):
+                self.tries += 1
+                if self.tries <= 2:
+                    self.miss = stepexec.OFFSCREEN
+                    return False
+                return super().tap_at(x, y, click, verify)
+        real_wait = stepexec.OFFSCREEN_WAIT
+        stepexec.OFFSCREEN_WAIT = 0.01
+        try:
+            u9 = Turning([home])
+            r9 = stepexec._tap(u9, 1257, 682)
+            ok(u9.tries == 3 and u9.taps == [(1257, 682)], "điểm bấm «ngoài màn hình» (màn hình đang xoay dở sau khi mở game) → chờ rồi thử lại, bấm được", (r9, u9.tries))
+            u10 = Turning([home]); u10.tries = -10
+            r10 = stepexec._tap(u10, 1257, 682)
+            ok(r10[0] is False and u10.tries == -10 + stepexec.OFFSCREEN_TRIES + 1 and "ngoài màn hình" in r10[1],
+               "…mãi «ngoài màn hình» → thử tối đa %d lần rồi báo hỏng (không chờ mãi)" % (stepexec.OFFSCREEN_TRIES + 1), (r10, u10.tries))
+            u11 = Turning([home]); u11.buying = True
+            r11 = stepexec._tap(u11, 1257, 682)
+            ok(r11[0] is False and u11.tries == 1, "đang MUA → không thử lại", (r11, u11.tries))
+        finally:
+            stepexec.OFFSCREEN_WAIT = real_wait
         u8 = Popup([home])
         v8 = stepexec.exec_step(u8, dict(atc, timeout=0, until=""), {})
         ok(v8[0] is True and u8.taps == [], "không thấy chữ của hộp thoại → không bấm toạ độ", v8)

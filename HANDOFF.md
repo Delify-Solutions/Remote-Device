@@ -31,6 +31,27 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **Luồng eFootball chạy TRỌN tới shop trên máy thật (2026-12-16, iPhone 8 cắm laptop, 1 lần đăng nhập KONAMI theo phép chủ dự án).**
+  Đăng nhập 19 bước → OTP 4 bước → vào game, Data Transfer xong (game đổi sang tài khoản đã chuyển) → «Product Details» của shop. KHÔNG
+  chạy chặng MUA. Các lỗi gặp trên đường và cách sửa:
+  - **Email bị iOS viết HOA chữ đầu** (đúng 19 ký tự, sai hoa/thường — đây là «email invalid» lần trước; mật khẩu mở đầu bằng chữ
+    thường cũng sẽ hỏng): bàn phím ngoài (board) mặc định bật Auto-Capitalization / Auto-Correction / «.» Shortcut. «Setup» giờ tắt cả ba
+    (`iphonesetup.fix_hw_typing`, Cài đặt → Cài đặt chung → Bàn phím → Bàn phím phần cứng; ~2 phút). Sau khi tắt: email khớp tuyệt đối,
+    OTP 6 ô gõ đủ 6 số (lỗi mất số lần trước không lặp lại).
+  - **Nút menu màn tiêu đề** (bản «2027» đổi hình, màu nút đổi trắng/vàng/xanh): dữ liệu kịch bản đổi bước 4 thành chờ chữ «Konami Digital
+    Entertainment» → chờ 3 s (game còn tải thì bỏ qua cú bấm) → bấm (1257, 682). `tap_if` + `at` KHÔNG dùng được ở đây: chữ bản quyền
+    vẫn hiện sau menu → bước bấm lại trúng nút ✕.
+  - **Ảnh màn game bị quay sai → bấm toạ độ ngang «ngoài màn hình»:** bắt được bằng bộ ghi — `ocr.upright_turn` đọc màn tiêu đề (khung
+    NGANG, máy báo ngang 3) ra «quay 1 lần» (cùng loại lỗi màn chọn ngôn ngữ ra lộn ngược 180°, 2026-12-10). Sửa gốc ở `Eyes.upright`:
+    máy báo ngang (3/4) + khung ngang → ảnh đã xoay theo giao diện = thẳng, KHÔNG đoán bằng chữ (dịch vụ chụp chỉ trả ảnh đã xoay theo
+    giao diện hoặc khung gốc dọc — kiểu sau vẫn đoán bằng chữ, nhớ theo cặp như cũ); máy báo hướng KHÁC lần xét trước → xét lại ngay,
+    không chờ TURN_GAP. Thêm: `stepexec._tap` gặp «ngoài màn hình» thì chờ 1,5 s thử lại ≤ 3 lần (chưa có cú bấm; giai đoạn MUA không).
+    Sau sửa: eFootball bước 1–11 3/3 lượt ok, không lần nào phải đoán hướng bằng chữ; «Con trỏ» 2/2 ok.
+  - **Hộp thoại tự đóng trong lúc con trỏ đang đi tới** («To Title Screen» sau Data Transfer): `tap_if` giờ coi là xong cả ở lần bấm ĐẦU
+    (trước chỉ lần bấm lặp); hộp thoại còn đó thì vẫn báo hỏng.
+  - **Hộp «Campaign Reward — Tap to Close»** chắn tab Shop: dữ liệu kịch bản thêm trường hợp «Tap to Close» vào nav bước 5.
+  - Dữ liệu kịch bản ở `app/data/groups.json` (không vào git) — bản sao lưu `groups.json.bak-menu-*`, `groups.json.bak-tapclose-*`.
+
 - **fix: «Con trỏ» / «Setup» đứng luôn sau khi vào Cài đặt + bớt thời gian đọc chữ và lướt (2026-12-16, iPhone 8 cắm thẳng laptop).**
   - **Treo:** `Eyes._grab_png` (lệnh chụp dự phòng `pymobiledevice3 developer dvt screenshot`, dùng khi đường chụp nhanh hỏng) chạy
     không hạn giờ → đo thật đứng 37 phút ngay sau khi vào Cài đặt (máy chủ MCP cũng treo `read_screen` như thế). Giờ: `PNG_TIMEOUT` 25 s,
@@ -89,12 +110,10 @@
   máy chủ MCP `iphone-farm` chạy từ đó) còn gán board 06 với iPhone CŨ và là code cũ → cập nhật bản cài / gán lại máy trước khi dùng MCP.
 - **Nút «Proxy» chưa thử trên máy thật đợt này** (đổi cấu hình mạng của iPhone — cần chủ dự án đồng ý).
 
-- **Kịch bản «nạp Efootball» cần sửa dữ liệu (thấy khi chạy 2026-12-10, game đã lên bản «2027»):**
-  - bước 4 «Bấm vào vùng ảnh» (nút menu ở màn tiêu đề, quanh (1257, 682) ảnh ngang 1334×750): mẫu ảnh cũ chỉ giống 29% → cần cắt lại mẫu.
-  - OTP: gõ `{{otp}}` cách 0,4 s vào 6 ô của trang my.konami.net mất một số → nên gõ chậm hơn / kiểm đủ 6 số trước khi Enter.
-  - Bản dữ liệu chép trên máy phụ cũ hơn laptop (bước 7 chờ 15 s, chưa có chữ tiếng Anh) — đồng bộ trước khi đo ở đó.
-- **`ocr.upright_turn` đoán ngược 180° ở màn chọn ngôn ngữ của eFootball** (ảnh gốc đã thẳng, máy báo hướng 3) → đọc chữ ra rác, không
-  bấm được. Màn tiêu đề / hộp konami.net thì đoán đúng. Chưa sửa (lỗi có sẵn, không do đợt tăng tốc).
+- **Dữ liệu kịch bản «nạp Efootball» đã sửa trên laptop (xem §3) — các máy / bản cài khác còn bản cũ** (máy phụ: bước 7 chờ 15 s, chưa
+  có chữ tiếng Anh, còn bước ảnh mẫu nút menu) → đồng bộ trước khi chạy ở đó. Các máy đã «Setup» trước 2026-12-16 phải chạy lại «Setup»
+  (tắt tự viết hoa của bàn phím ngoài) — không thì email / mật khẩu có thể bị viết hoa chữ đầu.
+- **Chặng nav bước 5 (hộp thoại sau khi vào game) mất 118–136 s** — chưa xem kỹ phần nào chậm (tải dữ liệu mới / chờ «Shop» đứng yên).
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 

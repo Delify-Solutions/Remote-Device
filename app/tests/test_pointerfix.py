@@ -156,7 +156,7 @@ def main():
             self.h, self.e = H(), E()
     saved_tap, saved_sleep = stepexec._tap, stepexec._sleep
     try:
-        def fake_tap(nav, x, y, verify=None):
+        def fake_tap(nav, x, y, verify=None, abort=None):
             nav.taps.append((x, y)); nav.closed = True
             return True, "", True
         stepexec._tap, stepexec._sleep = fake_tap, (lambda sec, abort=None: None)
@@ -164,7 +164,7 @@ def main():
         r = stepexec.exec_step(n, {"type": "tap_if", "text": '"konami.net" để đăng nhập', "tap": "Tiếp tục", "timeout": 2, "repeat": 1}, {})
         ok(r[0] and n.parked and n.taps == [(803, 498)], "thấy hộp, chưa đọc ra nút → cất con trỏ → đọc ra «Tiếp tục» → bấm đúng chỗ", (r, n.taps))
 
-        def ignored_once(nav, x, y, verify=None):
+        def ignored_once(nav, x, y, verify=None, abort=None):
             # cú bấm đầu KHÔNG ăn (hộp còn), con trỏ đứng lại trên chữ nút (che nó); cú bấm sau mới đóng hộp
             nav.taps.append((x, y)); nav.parked = False
             nav.closed = len(nav.taps) >= 2
@@ -175,7 +175,7 @@ def main():
         ok(r[0] and n.taps == [(803, 498), (803, 498)],
            "bấm không ăn, con trỏ che chữ nút → cất con trỏ LẦN NỮA → đọc ra nút → bấm lại → hộp đóng", (r, n.taps))
 
-        def never(nav, x, y, verify=None):
+        def never(nav, x, y, verify=None, abort=None):
             nav.taps.append((x, y)); nav.parked = False
             return True, "", True
         stepexec._tap = never

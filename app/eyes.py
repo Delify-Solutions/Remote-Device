@@ -203,7 +203,7 @@ class Eyes:
     TURN_GAP = 2.0
     TURN_AGE = 30.0
     TURN_CHANGE = 0.25
-    _turns = {}                   # udid -> {"k": số lần quay 90° theo chiều kim đồng hồ, "shape", "t", "thumb", "sure"}
+    _turns = {}                   # udid -> {"k": số lần quay 90° theo chiều kim đồng hồ, "shape", "t", "thumb", "sure", "o": hướng máy báo lúc xét}
     _pairs = {}                   # udid -> {(cỡ ảnh chụp, hướng giao diện): {"k", "t"} | AMBIGUOUS} — chỉ ghi khi đoán bằng chữ CHẮC CHẮN
     _orient_off = {}              # udid -> lúc hỏi hướng xoay bị lỗi gần nhất
     _steady = {}                  # udid -> số khối steady đang mở
@@ -245,20 +245,36 @@ class Eyes:
             st = Eyes._turns.get(self.udid)
             steady = Eyes._steady.get(self.udid, 0) > 0
         same = st is not None and st["shape"] == raw.shape
+        o = None
         if same:
             age = now - st["t"]
             due = age >= self.TURN_GAP and (age >= self.TURN_AGE or not st["sure"]
                                             or float(np.mean(cv2.absdiff(thumb, st["thumb"]) > 20)) >= self.TURN_CHANGE)
+            if not steady and not due and st.get("o") is not None:
+                # iPhone BÁO đã xoay sang hướng khác so với lúc xét → xét lại NGAY, không chờ TURN_GAP: đo thật 2026-12-16, mở eFootball
+                # (ngang) từ màn hình chính (dọc): ảnh chụp khung dọc nội dung nghiêng bị dùng cách quay cũ của màn hình chính trong ~2 s →
+                # chữ màn tiêu đề vẫn đọc được (đọc xoay), bước bấm theo toạ độ ngang rơi «ngoài màn hình» — hoặc lọt trong khung dọc mà sai chỗ.
+                o = self._orientation()
+                due = o is not None and o != st["o"]
             if steady or not due:
                 return self.rotate(raw, st["k"])
         pair, known = None, None
-        o = self._orientation()
+        if o is None:
+            o = self._orientation()
+        if o in self.ORIENT_LANDSCAPE and raw.shape[1] > raw.shape[0] and not getattr(self, "careful", False):
+            # Máy báo NGANG và khung ảnh cũng ngang → ảnh ĐÃ được xoay theo giao diện = thẳng, khỏi đoán bằng chữ. Dịch vụ chụp chỉ trả hai
+            # kiểu: ảnh đã xoay theo giao diện, hoặc khung GỐC dọc của màn hình (= «khung dọc nội dung nghiêng» — vẫn đoán bằng chữ như cũ).
+            # Đoán bằng chữ trên màn hình game ngang đã SAI thật: màn tiêu đề eFootball «2027» ra quay 1 lần (2026-12-16 — bấm toạ độ
+            # ngang rơi «ngoài màn hình»), màn chọn ngôn ngữ ra lộn ngược 180° (2026-12-10). Máy báo hướng chậm một nhịp lúc đang xoay thì
+            # lần chụp sau máy báo khác → xét lại ngay (xem trên). Giai đoạn MUA (careful_ocr): vẫn đoán bằng chữ như cũ — giả định «khung ngang
+            # = đã xoay theo giao diện» mà sai (máy vừa lật 180°, app khoá hướng khác SpringBoard) thì ở đó vẫn còn lớp kiểm bằng chữ.
+            return self._keep(raw, 0, True, now, thumb, o)
         if o in self.ORIENT_LANDSCAPE:
             pair = (raw.shape, o)
             with Eyes._turn_lock:
                 known = Eyes._pairs.get(self.udid, {}).get(pair)
             if isinstance(known, dict) and now - known["t"] < self.PAIR_RECHECK:
-                return self._keep(raw, known["k"], True, now, thumb)        # cặp đã biết chắc → khỏi đọc chữ
+                return self._keep(raw, known["k"], True, now, thumb, o)     # cặp đã biết chắc → khỏi đọc chữ
         k0 = st["k"] if same else 0
         portrait_ui = o == 1 and k0 == 0 and raw.shape[0] > raw.shape[1]     # máy báo dọc-thẳng, khung dọc, đang không quay
         try:
@@ -274,16 +290,16 @@ class Eyes:
                 cur = Eyes._pairs.setdefault(self.udid, {}).get(pair)     # đọc LẠI trong khoá: luồng khác của cùng máy có thể vừa ghi
                 if cur != self.AMBIGUOUS:
                     Eyes._pairs[self.udid][pair] = (self.AMBIGUOUS if isinstance(cur, dict) and cur["k"] != k else {"k": k, "t": now})
-        return self._keep(raw, k, sure, now, thumb)
+        return self._keep(raw, k, sure, now, thumb, o)
 
-    def _keep(self, raw, k, sure, now, thumb):
+    def _keep(self, raw, k, sure, now, thumb, o=None):
         """Ghi nhớ cách quay vừa xét cho máy này rồi trả ảnh đã quay."""
         with Eyes._turn_lock:
             cur = Eyes._turns.get(self.udid)
             if Eyes._steady.get(self.udid, 0) > 0 and cur is not None and cur["shape"] == raw.shape:
                 # một luồng khác của CÙNG máy vừa bắt đầu đưa con trỏ trong lúc ta đang xét: không đổi cách quay giữa chừng của nó
                 return self.rotate(raw, cur["k"])
-            Eyes._turns[self.udid] = {"k": k, "shape": raw.shape, "t": now, "thumb": thumb, "sure": sure}
+            Eyes._turns[self.udid] = {"k": k, "shape": raw.shape, "t": now, "thumb": thumb, "sure": sure, "o": o}
         return self.rotate(raw, k)
 
     def device_orientation(self):

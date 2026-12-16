@@ -46,6 +46,9 @@ def _seg_dist(p, a, b) -> float:
     return _dist(p, (a[0] + t * vx, a[1] + t * vy))
 
 
+OFFSCREEN = "điểm cần bấm nằm ngoài màn hình"     # lý do «không bấm» khi đích nằm ngoài ảnh (stepexec._tap thử lại khi gặp câu này)
+
+
 class Frame:
     """Hướng của ẢNH CHỤP so với HỆ TRỤC CỦA CHUỘT.
 
@@ -515,7 +518,7 @@ class Nav:
         px, py = fr.pt(px, py)             # từ đây (px, py) là điểm đích TRONG HỆ TRỤC CỦA CHUỘT
         H, W = ref.shape[:2]
         if not (0 <= px < W and 0 <= py < H):
-            return miss("điểm cần bấm nằm ngoài màn hình")
+            return miss(OFFSCREEN)
         D = self.e.pointer_size(ref)
         corner = [(0, 0, int(D * 0.7), int(D * 0.7))]       # phần tư con trỏ ghim ở góc trong ảnh nền
         clear = ref if _dist((px, py), (0, 0)) > 1.5 * D else None    # ảnh đích chưa bị con trỏ che

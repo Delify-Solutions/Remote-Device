@@ -295,15 +295,27 @@ def park(nav):
         pass
 
 
-def _tap(nav, x: int, y: int, verify=None):
+def _tap(nav, x: int, y: int, verify=None, abort=None):
     """Đưa con trỏ tới (x,y) rồi MỚI bấm. Con trỏ không tới nơi thì KHÔNG bấm.
     `verify(ảnh)`: kiểm trên ảnh chụp gần nhất (lúc con trỏ chưa che đích) rằng thứ cần bấm VẪN ở đó —
     đưa con trỏ tới nơi mất hơn chục giây, màn hình có thể đã đổi (hộp thoại bật lên, danh sách trôi)."""
-    if not nav.tap_at(int(x), int(y), click=False, verify=verify):
+    for k in range(OFFSCREEN_TRIES + 1):
+        if nav.tap_at(int(x), int(y), click=False, verify=verify):
+            return click(nav)
         why = getattr(nav, "miss", None)
-        return False, "con trỏ không tới được vị trí cần bấm, hoặc màn hình đã đổi trước khi kịp bấm" + (
-            " — %s" % why if isinstance(why, str) and why else ""), False
-    return click(nav)
+        # Điểm (theo ảnh THẲNG) nằm ngoài ảnh vừa chụp = màn hình đang xoay dở (vd vừa mở game ngang). Chỗ sửa gốc ở Eyes.upright (xét lại
+        # ngay khi máy báo đổi hướng; khung ngang + máy báo ngang = thẳng); đây là lớp phòng hờ: chưa có cú bấm nào → chờ rồi thử lại.
+        # Giai đoạn MUA: không thử lại.
+        if not (isinstance(why, str) and why.startswith(OFFSCREEN)) or k == OFFSCREEN_TRIES or money(nav):
+            break
+        _sleep(OFFSCREEN_WAIT, abort)
+    return False, "con trỏ không tới được vị trí cần bấm, hoặc màn hình đã đổi trước khi kịp bấm" + (
+        " — %s" % why if isinstance(why, str) and why else ""), False
+
+
+from nav import OFFSCREEN  # noqa: E402  (câu nav._tap_at ghi vào nav.miss — nav chỉ import stepexec trong hàm, không vòng)
+OFFSCREEN_TRIES = 3
+OFFSCREEN_WAIT = 1.5
 
 
 def click(nav):
@@ -885,7 +897,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
     nav._seen_at = None                               # ảnh «đã thấy đứng yên» chỉ dùng trong chính bước này (xem _remember)
     t = tmpl.get("type")
     if t == "tap":
-        return _tap(nav, *_coords(tmpl, "Bấm tại toạ độ"))
+        return _tap(nav, *_coords(tmpl, "Bấm tại toạ độ"), abort=abort)
 
     if t in ("tap_text", "wait_text", "assert_text"):
         raw = str(tmpl.get("text") or "")
@@ -906,7 +918,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 return False, why, acted
             if t == "assert_text":
                 return True, "", acted
-            ok, why2, acted2 = _tap(nav, pos[0], pos[1], verify=_card_still_there(nav, alts, card, pos))
+            ok, why2, acted2 = _tap(nav, pos[0], pos[1], verify=_card_still_there(nav, alts, card, pos), abort=abort)
             return ok, why2, acted or acted2
         if t == "tap_text":
             wait = _text_wait(tmpl, "Bấm vào chữ")
@@ -915,7 +927,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 return False, _not_still(label), False
             if not pos:
                 return False, _not_seen(label, wait), False
-            return _tap(nav, pos[0], pos[1], verify=_still_there(nav, alts, pos))
+            return _tap(nav, pos[0], pos[1], verify=_still_there(nav, alts, pos), abort=abort)
         if t == "assert_text":
             txt = _screen_text(nav)
             ok = any(text_has(txt, a) for a in alts)
@@ -944,7 +956,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         if not pos:
             return False, "%s vùng ảnh cần bấm trên màn hình (chỗ giống nhất %d%%, cần %d%%)" % (
                 ("chờ %gs không thấy" % wait) if wait else "không thấy", int(best * 100), int(round(need * 100))), False
-        return _tap(nav, pos[0], pos[1], verify=_image_still_there(nav, pic, need, pos))
+        return _tap(nav, pos[0], pos[1], verify=_image_still_there(nav, pic, need, pos), abort=abort)
 
     if t == "tap_if":
         # «NẾU thấy chữ A THÌ bấm chữ B» (hoặc nhấn một PHÍM) — cho thứ LÚC CÓ LÚC KHÔNG ngay sau một bước (hộp thoại Game Center, hỏi
@@ -1095,14 +1107,18 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             elif c["at"]:
                 # nút không đọc được chữ (vd «OK» xanh nhạt của hộp «Sign Players»): bấm theo toạ độ — nhưng CHỈ khi chữ của hộp thoại còn
                 # đang hiện ngay trước cú bấm (không bấm mù vào chỗ đó khi hộp thoại đã đóng)
-                ok, why, acted = _tap(nav, c["at"][0], c["at"][1], verify=lambda im, c=c: any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"]))
+                ok, why, acted = _tap(nav, c["at"][0], c["at"][1], verify=lambda im, c=c: any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"]), abort=abort)
             else:
-                ok, why, acted = _tap(nav, pos[0], pos[1], verify=_still_there(nav, c["tap_alts"], pos))
+                ok, why, acted = _tap(nav, pos[0], pos[1], verify=_still_there(nav, c["tap_alts"], pos), abort=abort)
             acted_any = acted_any or acted
             if not ok:
-                if hits[k] > 1 and not acted:
-                    # Lần bấm LẶP không thực hiện được (màn hình đổi trước khi con trỏ tới nơi): rất có thể hộp thoại vừa tự đóng trong lúc
-                    # con trỏ đang đi → nhìn lại; đã hết thì lần bấm trước là đủ, không tính đây là lỗi.
+                if not acted:
+                    # Cú bấm KHÔNG thực hiện được (màn hình đổi trước khi con trỏ tới nơi): rất có thể hộp thoại vừa tự đóng trong lúc con trỏ
+                    # đang đi → nhìn lại; đã hết thì (lần bấm trước là đủ / hộp thoại tự đi) không tính đây là lỗi. Cả với lần bấm ĐẦU: đo thật
+                    # 2026-12-16, eFootball: hộp «To Title Screen» tự đóng sau Data Transfer trong lúc con trỏ đang đi tới nút (nền màn tiêu đề
+                    # chuyển động → mất dấu 34 lần nhìn) → bước báo hỏng dù màn hình đã đúng. Hộp thoại còn đó thì vẫn báo hỏng như cũ.
+                    # Cất con trỏ trước khi nhìn: cú bấm hỏng để con trỏ đứng ngay cạnh nút — đè lên chữ thì đọc hụt, tưởng hộp thoại đã đóng.
+                    park(nav)
                     _sleep(LOOK_SETTLE, abort)
                     if not any(text_has(norm_text(nav.e.read_text(nav.e.screenshot())), a) for a in c["alts"]):
                         hits[k] -= 1
@@ -1415,7 +1431,7 @@ def apply_rules(nav, abort=None):
         if not pos:
             continue
         nav.rules_used = used + 1
-        ok, why, acted = _tap(nav, pos[0], pos[1], verify=_still_there(nav, r["tap_alts"], pos))
+        ok, why, acted = _tap(nav, pos[0], pos[1], verify=_still_there(nav, r["tap_alts"], pos), abort=abort)
         if not ok:
             return acted, "luật %s: chưa bấm được — %s" % (r["label"], why)
         if not r["then_alts"]:
@@ -1438,7 +1454,7 @@ def apply_rules(nav, abort=None):
                 return True, "luật %s — thôi chờ: màn hình đã vào một tài khoản, không bấm tiếp" % r["label"]
             pos = _button_at(lines, r["then_alts"]) if allow else None   # không đọc được để biết → lần này không bấm, nhìn lại
             if pos:
-                ok, why, _ = _tap(nav, pos[0], pos[1], verify=_still_there(nav, r["then_alts"], pos))
+                ok, why, _ = _tap(nav, pos[0], pos[1], verify=_still_there(nav, r["then_alts"], pos), abort=abort)
                 return True, "luật %s%s" % (r["label"], "" if ok else " — bấm nút cuối chưa được: %s" % why)
             if time.time() >= end:
                 return True, "luật %s — chờ %ds chưa thấy nút cuối" % (r["label"], int(r["then_max"]))

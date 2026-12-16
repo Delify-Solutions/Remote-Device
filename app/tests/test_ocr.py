@@ -295,6 +295,22 @@ def main():
         ok(cam.turn() == 3 and len(calls) == 2 and cam.asked == 2,
            "không hỏi được hướng xoay (thử lại ngay một lần) → đoán bằng chữ y như trước; không hỏi lại máy liên tục (chờ %ds)" % eyes.Eyes.ORIENT_RETRY, (calls, cam.asked))
         ok(flags == [False, False], "không hỏi được hướng xoay → KHÔNG dùng đường tắt «máy báo dọc» (đoán đủ như cũ)", flags)
+        # máy BÁO đổi hướng ngay sau lần xét trước (chưa hết TURN_GAP), CÙNG cỡ khung → xét lại NGAY (đo thật: mở game ngang từ màn hình
+        # chính, khung dọc nội dung nghiêng bị dùng cách quay cũ ~2 s → bấm toạ độ ngang «ngoài màn hình»)
+        tall, _ = draw([(40, 60, "Cài đặt chung", (255, 255, 255)), (40, 160, "Giới thiệu máy", (255, 255, 255)),
+                        (40, 260, "Cập nhật phần mềm", (255, 255, 255))], size=(ui.shape[0], ui.shape[1]))
+        eyes.Eyes._turns.clear(); eyes.Eyes._pairs.clear(); eyes.Eyes._orient_off.clear()
+        eyes.Eyes.TURN_GAP = 30.0                         # (đoạn trên đặt 0) — ở đây phải CHƯA hết TURN_GAP
+        cam.orient = 1; calls.clear()
+        cam.feed = [tall]; cam.screenshot()
+        k_home = cam.turn()
+        cam.orient = 3; cam.feed = [eyes.Eyes.rotate(ui, 1)]
+        g = cam.screenshot()
+        ok(k_home == 0 and cam.turn() == 3 and np.array_equal(g, ui) and len(calls) == 2,
+           "máy báo đổi hướng (dọc → ngang) ngay sau lần xét, cùng cỡ khung → xét lại NGAY, ra ảnh thẳng (không chờ %ss)" % eyes.Eyes.TURN_GAP, (k_home, cam.turn(), calls))
+        calls.clear(); cam.feed = [eyes.Eyes.rotate(other, 1)]; cam.screenshot()
+        ok(calls == [], "máy vẫn báo cùng hướng, chưa hết TURN_GAP → không xét lại (không tốn thêm lần đọc chữ)", calls)
+        eyes.Eyes.TURN_GAP = 0
         # màn DỌC: không nhớ theo cặp (màn hình chính và «khung dọc nội dung nghiêng» có thể cùng cặp mà cần cách quay khác)
         eyes.Eyes._turns.clear(); eyes.Eyes._pairs.clear(); eyes.Eyes._orient_off.clear()
         cam.orient = 1; calls.clear(); flags.clear()
@@ -308,19 +324,44 @@ def main():
         eyes.Eyes._turns[cam.udid]["t"] -= eyes.Eyes.TURN_AGE + 1           # đang quay 3 (k0 ≠ 0) → không đường tắt
         cam.feed = [eyes.Eyes.rotate(ui, 1)]; cam.screenshot()
         ok(flags == [False], "đang dùng một cách quay (k0 ≠ 0) → KHÔNG dùng đường tắt", flags)
-        # kiểm lại định kỳ: đoán chắc mà khác điều đã nhớ → bỏ cặp, luôn đọc chữ
+        # máy báo NGANG + khung ảnh NGANG → ảnh đã xoay theo giao diện = thẳng: KHÔNG đọc chữ (đọc chữ trên màn game ngang đã sai thật:
+        # màn tiêu đề eFootball ra quay 1 lần, màn chọn ngôn ngữ ra lộn ngược)
         eyes.Eyes._turns.clear(); eyes.Eyes._pairs.clear()
         cam.orient = 3; calls.clear(); flags.clear()
-        cam.feed = [ui]; cam.screenshot()
-        ok(eyes.Eyes._pairs[cam.udid][(ui.shape, 3)]["k"] == 0, "đoán chắc → nhớ cặp", eyes.Eyes._pairs)
+        cam.feed = [ui]; g = cam.screenshot()
+        ok(calls == [] and cam.turn() == 0 and np.array_equal(g, ui), "máy báo ngang + khung ngang → thẳng luôn, không đọc chữ", (calls, cam.turn()))
+
+        def wrong(img, **kw):                             # bộ đọc chữ đoán SAI (như màn tiêu đề eFootball «2027»: ra 1)
+            calls.append(img.shape)
+            return 1
+        ocr.upright_turn = wrong
+        try:
+            eyes.Eyes._turns.clear(); calls.clear()
+            cam.orient = 4; cam.feed = [eyes.Eyes.rotate(other, 0)]; g = cam.screenshot()
+        finally:
+            ocr.upright_turn = counted
+        ok(calls == [] and cam.turn() == 0 and g.shape == other.shape, "…kể cả khi bộ đọc chữ sẽ đoán sai (không hỏi nó) — hướng 4 cũng vậy", (calls, cam.turn()))
+        eyes.Eyes._turns.clear(); calls.clear()
+        cam.careful = True                                # giai đoạn MUA (stepexec.careful_ocr)
+        try:
+            cam.orient = 3; cam.feed = [ui]; g = cam.screenshot()
+        finally:
+            cam.careful = False
+        ok(len(calls) == 1 and cam.turn() == 0 and np.array_equal(g, ui), "…nhưng đang MUA → vẫn đoán bằng chữ như cũ (còn lớp kiểm nếu giả định sai)", (calls, cam.turn()))
+        # kiểm lại định kỳ: đoán chắc mà khác điều đã nhớ → bỏ cặp, luôn đọc chữ (cặp «khung dọc + máy báo ngang» — vẫn phải đoán bằng chữ)
+        side = eyes.Eyes.rotate(ui, 1)
+        eyes.Eyes._turns.clear(); eyes.Eyes._pairs.clear()
+        cam.orient = 3; calls.clear(); flags.clear()
+        cam.feed = [side]; cam.screenshot()
+        ok(eyes.Eyes._pairs[cam.udid][(side.shape, 3)]["k"] == 3, "đoán chắc → nhớ cặp", eyes.Eyes._pairs)
         ok(flags == [False], "máy báo NGANG → không dùng đường tắt «máy báo dọc»", flags)
-        eyes.Eyes._pairs[cam.udid][(ui.shape, 3)]["k"] = 2                    # giả sử lần ghi trước sai
-        eyes.Eyes._pairs[cam.udid][(ui.shape, 3)]["t"] -= eyes.Eyes.PAIR_RECHECK + 1
+        eyes.Eyes._pairs[cam.udid][(side.shape, 3)]["k"] = 1                  # giả sử lần ghi trước sai
+        eyes.Eyes._pairs[cam.udid][(side.shape, 3)]["t"] -= eyes.Eyes.PAIR_RECHECK + 1
         eyes.Eyes._turns[cam.udid]["t"] -= eyes.Eyes.TURN_AGE + 1
         calls.clear(); g = cam.screenshot()
-        ok(len(calls) == 1 and cam.turn() == 0 and np.array_equal(g, ui) and eyes.Eyes._pairs[cam.udid][(ui.shape, 3)] == eyes.Eyes.AMBIGUOUS,
+        ok(len(calls) == 1 and cam.turn() == 3 and np.array_equal(g, ui) and eyes.Eyes._pairs[cam.udid][(side.shape, 3)] == eyes.Eyes.AMBIGUOUS,
            "tới hạn kiểm lại cặp đã nhớ: đọc chữ ra khác → dùng kết quả đọc chữ, đánh dấu cặp không đáng tin", (calls, cam.turn()))
-        cam.feed = [eyes.Eyes.rotate(other, 0)]; calls.clear(); cam.screenshot()
+        cam.feed = [eyes.Eyes.rotate(other, 1)]; calls.clear(); cam.screenshot()
         ok(len(calls) == 1, "…cặp không đáng tin → từ đó luôn đọc chữ như trước", calls)
         # hướng máy đổi ngay trong lúc đọc chữ → không ghi
         eyes.Eyes._turns.clear(); eyes.Eyes._pairs.clear()
@@ -329,7 +370,7 @@ def main():
         class Flip(Cam):
             def device_orientation(self):
                 return next(flip, 4)
-        fc = Flip("may-dang-xoay"); fc.feed = [ui]; fc.screenshot()
+        fc = Flip("may-dang-xoay"); fc.feed = [side]; fc.screenshot()
         ok(eyes.Eyes._pairs.get(fc.udid, {}) == {}, "máy báo hướng khác nhau trước / sau lần đọc chữ (đang xoay) → không ghi nhớ", eyes.Eyes._pairs)
         eyes.Eyes._pairs.clear(); eyes.Eyes._orient_off.clear()
         eyes.Eyes.UPRIGHT = False

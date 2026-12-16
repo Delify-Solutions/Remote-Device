@@ -152,7 +152,7 @@ def main():
 
     print("\n[Setup: bước nào hỏng thì dừng và báo đúng bước]")
     import pointerfix
-    saved_mv, saved_kb, saved_lang = pointerfix.make_visible, S.fix_keyboards, iosdev.set_language
+    saved_mv, saved_kb, saved_lang, saved_hw = pointerfix.make_visible, S.fix_keyboards, iosdev.set_language, S.fix_hw_typing
     try:
         pointerfix.make_visible = lambda nav, **k: {"ok": False, "msg": "Chưa xong: không thấy Trợ năng", "changed": []}
         r = S.setup(object(), "UDID", log=lambda *a: None)
@@ -168,6 +168,7 @@ def main():
         class Nav:
             pass
         S.fix_keyboards = lambda nav, abort=None, log=print: ["xoá bàn phím Vietnamese - Telex"]
+        S.fix_hw_typing = lambda nav, abort=None, log=print: ["tắt tự viết hoa (bàn phím phần cứng)"]
         stepcalls = []
         import stepexec
         saved_exec = stepexec.exec_step
@@ -175,7 +176,8 @@ def main():
         try:
             iosdev.set_language = lambda udid, lang="en": {"ok": True, "changed": True, "log": "đã đổi"}
             r = S.setup(Nav(), "UDID", log=lambda *a: None)
-            ok(r["ok"] and r["restart"] and "KHỞI ĐỘNG LẠI" in r["msg"] and "xoá bàn phím Vietnamese - Telex" in r["changed"],
+            ok(r["ok"] and r["restart"] and "KHỞI ĐỘNG LẠI" in r["msg"] and "xoá bàn phím Vietnamese - Telex" in r["changed"]
+               and "tắt tự viết hoa (bàn phím phần cứng)" in r["changed"],
                "đủ 3 bước, ngôn ngữ vừa đổi → báo phải khởi động lại iPhone (và Mount lại)", r)
             iosdev.set_language = lambda udid, lang="en": {"ok": True, "changed": False, "log": "đã là English"}
             r = S.setup(Nav(), "UDID", log=lambda *a: None)
@@ -186,7 +188,7 @@ def main():
         finally:
             stepexec.exec_step = saved_exec
     finally:
-        pointerfix.make_visible, S.fix_keyboards, iosdev.set_language = saved_mv, saved_kb, saved_lang
+        pointerfix.make_visible, S.fix_keyboards, iosdev.set_language, S.fix_hw_typing = saved_mv, saved_kb, saved_lang, saved_hw
 
     print("\n== Nút «Xoá» đỏ cuối dòng (nhận theo màu) + tiêu đề trang gốc Cài đặt ==")
     img = np.full((1334, 750, 3), 242, np.uint8)
@@ -300,6 +302,49 @@ def main():
            "bộ AI chụp màn hình rồi hỏi AI với đúng chữ của dòng; ghi «hỏi AI» vào nhật ký máy", (r, got, logs))
     finally:
         S.seek, S._tap, S._wait_line, stepexec.exec_step, aiscreen.rescue = saved
+
+    print("[bàn phím phần cứng: tắt tự viết hoa / tự sửa / «.» tắt]")
+    import pointerfix as PF
+    state = {"Auto-Capitalization": True, "Auto-Correction": False, "\"\" Shortcut": True}
+    rows_y = {"Auto-Capitalization": 400, "Auto-Correction": 487, "\"\" Shortcut": 575}
+    taps, opened = [], []
+
+    class HwE:
+        def text_lines(self, img=None):
+            return [{"text": t, "x": 150, "y": y} for t, y in rows_y.items()] + [{"text": "Modifier Keys", "x": 150, "y": 783}]
+    hw = FakeNav([]); hw.e = HwE()
+
+    def tap_switch(nav, x, y, what):
+        taps.append(y)
+        name = next(t for t, yy in rows_y.items() if yy == y)
+        if name != "\"\" Shortcut" or len([t for t in taps if t == y]) >= 2:     # «.» tắt: cú bấm đầu KHÔNG ăn (đo được: phải bấm lại)
+            state[name] = False
+    saved = (S.open_root, S.open_row, S.seek, S._look, S._tap, PF.switch_state)
+    real_sleep = S.time.sleep
+    try:
+        S.open_root = lambda nav, abort=None, log=None: opened.append("root")
+        S.open_row = lambda nav, row, marker, abort=None, what="", tries=3, log=None: opened.append(what)
+        S.seek = lambda nav, alts, abort=None, **k: (150, 329)
+        S._look = lambda nav, abort=None, settle=0.6: np.zeros((1334, 750, 3), np.uint8)
+        S._tap = tap_switch
+        PF.switch_state = lambda img, y, W=None: state[next(t for t, yy in rows_y.items() if yy == y)]
+        S.time.sleep = lambda s: None
+        got = S.fix_hw_typing(hw, log=lambda *a: None)
+        ok(opened == ["root", "Cài đặt chung", "Bàn phím", "Bàn phím phần cứng"], "đi đúng đường: gốc → Cài đặt chung → Bàn phím → Bàn phím phần cứng", opened)
+        ok(not any(state.values()) and taps == [400, 575, 575],
+           "chỉ bấm công tắc đang BẬT; bấm không ăn thì bấm lại; cả ba đều tắt", (state, taps))
+        ok(got == ["tắt tự viết hoa (bàn phím phần cứng)", "tắt chèn dấu chấm khi gõ hai dấu cách (bàn phím phần cứng)"], "báo đúng việc đã làm", got)
+        taps.clear()
+        ok(S.fix_hw_typing(hw, log=lambda *a: None) == [] and taps == [], "đã tắt sẵn → không bấm gì")
+        S.seek = lambda nav, alts, abort=None, **k: None
+        try:
+            S.fix_hw_typing(hw, log=lambda *a: None); err = None
+        except S.Failed as e:
+            err = str(e)
+        ok(err and "Bàn phím phần cứng" in err, "không có dòng «Bàn phím phần cứng» (board chưa nối) → báo lỗi rõ ràng", err)
+    finally:
+        S.open_root, S.open_row, S.seek, S._look, S._tap, PF.switch_state = saved
+        S.time.sleep = real_sleep
 
     print("[seek: biết đã tới đầu trang bằng ẢNH, không bằng chữ]")
     import eyes as eyesmod
