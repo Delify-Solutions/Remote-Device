@@ -67,6 +67,9 @@
       bình ≤ 30, lệch chuẩn ≤ 12 — nút sáng lên khi rê tới) vẫn tính là «giống», nội dung đổi thì không.
     - test_nav 292 kiểm tra (thêm banner nhỏ 16%, nút sáng khi rê ở giữa / mép trái / mép trên); cả 20 tệp test đạt.
     - Kiểm máy thật trên code này: vòng 60 phút trọn — eFootball → shop 17/17 (108–133 s, giữa 118 s), «Con trỏ» 16/16 (98–103 s).
+    - Luồng đăng nhập thật lần ba trên code này (`47c7f9b`, chạy bằng mã nguồn, KHÔNG mua): đăng nhập 19/19 bước 143 s → «Data
+      Transferred» (KONAMI lại KHÔNG hỏi OTP, hộp thư không có thư mới); chặng nav 9/9 bước 111 s tới «Product Details». Đã dùng hết
+      3 lượt đăng nhập thử được duyệt (còn 7 lượt Data Transfer trong tháng).
     - Vòng 60 phút TRỌN trên bản `2eee40b` (2026-12-17, 02:01–03:00): eFootball → shop 17/17 (106–156 s, trung vị 115 s), «Con trỏ»
       16/16 (99–100 s). Không lượt hỏng.
     - Luồng đăng nhập THẬT theo kịch bản «nạp Efootball» (chạy từ mã nguồn, không mua): chặng login 19/19 bước 152 s; lần này KONAMI
@@ -162,7 +165,7 @@
   theo lệnh + ảnh đổi > 8%). Chỉ tốn thời gian, có chặn trên (`REFRESH_MAX`); chưa gặp trên máy thật.
 - **Đích nằm TRONG banner nhỏ đang đổi slide: giả lập bấm trúng 9/12 lượt** (3 lượt còn lại từ chối bấm, không bấm sai). Trước là 0/12.
 - Mọi số đo bám con trỏ đợt này chỉ trên MỘT iPhone 8 (iOS 16.7) cắm laptop; chưa chạy lại trên máy phụ / máy khác đời.
-- **Chặng OTP của đăng nhập eFootball chưa chạy lại trên code mới** (lần chạy thật 2026-12-17 KONAMI không hỏi OTP). Chưa xác nhận luật
+- **Chặng OTP của đăng nhập eFootball chưa chạy lại trên code mới** (hai lần chạy thật 2026-12-17 KONAMI đều không hỏi OTP — máy đã quen). Chưa xác nhận luật
   `login_success` của pool trên shop khớp màn «Data Transferred» — cần một đơn thử qua tool hoặc được phép đọc cấu hình pool.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
