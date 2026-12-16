@@ -58,6 +58,11 @@
       đổi liên tục, cú nhích làm mới hỏng giữa phép thử đi–về. Các ca mới đều đã thử «gỡ bản sửa → test hỏng».
     - Kiểm máy thật trên code cuối: 44 phút (vòng bị dừng sớm vì máy thiếu RAM, không phải lỗi) — eFootball → shop 13/13 (107–153 s),
       «Con trỏ» 12/12 (95–98 s). Đo đối chứng «Con trỏ» code cũ / mới: 93,5–95,5 s / 93,4–102,7 s (không chậm đi).
+    - Vòng 60 phút TRỌN trên bản `2eee40b` (2026-12-17, 02:01–03:00): eFootball → shop 17/17 (106–156 s, trung vị 115 s), «Con trỏ»
+      16/16 (99–100 s). Không lượt hỏng.
+    - Luồng đăng nhập THẬT theo kịch bản «nạp Efootball» (chạy từ mã nguồn, không mua): chặng login 19/19 bước 152 s; lần này KONAMI
+      KHÔNG đòi OTP (máy đã được nhớ) → hiện thẳng «Data Transferred» (còn 8 lượt/tháng); chặng nav 9/9 bước 115 s tới «Product
+      Details». Chặng OTP vì thế không được thử lại ở lượt này. Còn 1 lượt đăng nhập KONAMI đã được chủ dự án duyệt.
     - Một lượt «Con trỏ» hỏng sau 33 s khi đo đối chứng bằng code CŨ, không giữ được nhật ký, không lặp lại trong ~45 lượt sau.
 
 - **Luồng eFootball chạy TRỌN tới shop trên máy thật (2026-12-16, iPhone 8 cắm laptop, 1 lần đăng nhập KONAMI theo phép chủ dự án).**
