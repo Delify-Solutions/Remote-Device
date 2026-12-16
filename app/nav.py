@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib, math, os, random, re, shutil, sys, time
 
 import cv2
+import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hands import Hands
 from eyes import Eyes, norm_text
@@ -25,16 +26,23 @@ def _dist(a, b) -> float:
     return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
 
 
-def _unpoint(img, ref, p, d):
+def _unpoint(img, ref, p, d, disk=False):
     """Bản sao của `img` với ô vuông cạnh 2·d quanh con trỏ (tâm p) lấy từ ảnh nền `ref` (chụp lúc con trỏ ghim ở góc).
-    Con trỏ trên ảnh (cả viền) rộng ~1.5·d → ô 2·d phủ hết. Cùng hệ trục, cùng cỡ ảnh; khác cỡ thì trả nguyên `img`."""
+    Con trỏ trên ảnh (cả viền) rộng ~1.5·d → ô 2·d phủ hết. Cùng hệ trục, cùng cỡ ảnh; khác cỡ thì trả nguyên `img`.
+    `disk`: chỉ vá HÌNH TRÒN bán kính d (không vá bốn góc ô vuông) — dùng khi `ref` là một ảnh còn con trỏ ở chỗ khác gần đó: con trỏ
+    ấy (bán kính ≤ 0,75·d) cách p từ 1,8·d trở lên thì chắc chắn nằm ngoài hình tròn, còn góc ô vuông (cách tâm 1,41·d) thì có thể dính."""
     if ref is None or ref.shape != img.shape:
         return img
     h, w = img.shape[:2]
     x0, y0 = max(0, int(p[0] - d)), max(0, int(p[1] - d))
     x1, y1 = min(w, int(p[0] + d) + 1), min(h, int(p[1] + d) + 1)
     out = img.copy()
-    out[y0:y1, x0:x1] = ref[y0:y1, x0:x1]
+    if disk:
+        m = np.zeros((h, w), np.uint8)
+        cv2.circle(m, (int(p[0]), int(p[1])), int(d), 255, -1)
+        out[m > 0] = ref[m > 0]
+    else:
+        out[y0:y1, x0:x1] = ref[y0:y1, x0:x1]
     return out
 
 
@@ -199,6 +207,7 @@ class Nav:
     PRE_SETTLE = 0.25     # nghỉ trước khi chụp ảnh nền
     STALE_REF = 0.08      # ảnh mới khác ảnh nền quá 8% diện tích = màn hình đã ĐỔI (không phải chỉ có con trỏ / một nút sáng lên)
     REANCHOR_MAX = 3      # số lần tối đa chụp ảnh nền trong một lần bấm
+    REFRESH_MAX = 16      # số lần tối đa LÀM MỚI ảnh nền tại chỗ (không ghim góc) trong một lần bấm — xem refresh trong _tap_at
     SAME = 6              # hai vệt lệch nhau ≤ 6px ở hai ảnh liên tiếp = cùng một thứ ĐỨNG YÊN
     gain = None           # con trỏ đi được bao nhiêu pixel cho mỗi đơn vị lệnh di. None = chưa đo trên máy này;
                           # tap_at tự HỌC ở nhịp xác nhận đầu tiên rồi dùng cho các lần sau. Mỗi máy / mỗi mức
@@ -602,13 +611,13 @@ class Nav:
                 return None
             return float(grad_cache["g"][y0:y1, x0:x1].mean())
 
-        def nudge(frm):
+        def nudge(frm, scale=1.0):
             """Một lệnh di THỬ (quãng ~NUDGE·1,4) đáp xuống CHỖ TRỐNG của ảnh nền: thử 8 hướng (4 chéo + 4 thẳng), bỏ hướng
             đẩy con trỏ ra mép / lên chỗ có chữ và icon (đo thật: nhích chéo từ icon «Sách» rơi đúng lên nhãn «Sách» → con
             trỏ biến mất khỏi ảnh, bấm hỏng hoặc chậm 10–25 s), rồi chọn NGẪU NHIÊN trong các hướng trống nhất — một vật tự
             chuyển động không đoán trước được hướng nên không thể giả vờ đi theo."""
             g = self.gain or 1.0
-            n = self.NUDGE
+            n = int(self.NUDGE * scale)
             cands = []
             for vx, vy in ((n, n), (n, -n), (-n, n), (-n, -n), (int(n * 1.4), 0), (-int(n * 1.4), 0), (0, int(n * 1.4)), (0, -int(n * 1.4))):
                 score = busy(frm[0] + vx * g, frm[1] + vy * g)
@@ -622,13 +631,149 @@ class Nav:
             self.h.move(vx, vy)
             return vx, vy
 
+        refreshes = 0                      # số lần đã làm mới ảnh nền TẠI CHỖ (xem refresh) trong lần bấm này
+        careful = bool(getattr(self, "buying", False) or getattr(self.e, "careful", False))
+
+        def refresh(img1):
+            """Ảnh nền đã cũ (màn hình đổi nhiều — banner / hiệu ứng của game chạy liên tục) mà con trỏ đang ở GIỮA ĐƯỜNG: làm mới ảnh nền
+            NGAY TẠI CHỖ thay vì ghim con trỏ về góc (ghim góc = mất cả quãng đã đi; màn hình lại đổi trước khi kịp tới nơi → đo thật
+            2026-12-16, màn Home eFootball: ghim góc 4 lần rồi hết 34 lần nhìn, không bấm — 2/17 lượt).
+            Cách làm: nhích con trỏ một quãng ĐÃ BIẾT ra chỗ trống, chụp ảnh thứ hai; so HAI ẢNH LIỀN NHAU (cách ~0,3 s — vùng chuyển động
+            thường chưa kịp đổi) tìm ĐÚNG MỘT cặp vệt «a ở ảnh 1, b ở ảnh 2, b = a đi theo lệnh vừa nhích» (cùng phép kiểm _went của
+            _match). Ảnh nền mới = ảnh 1 với ô quanh a lấy từ ảnh 2 (con trỏ đã rời chỗ đó) → không còn con trỏ ở đâu cả. Con trỏ đi tiếp
+            từ b. Không tìm được đúng một cặp → trả False, bên gọi làm như cũ (ghim góc). Mọi phép xác nhận trước cú bấm giữ nguyên."""
+            nonlocal ref, clear, sources, before, move, expect, streak, pos, misses, away_ok, away_pending, relooks, lost, refreshes, last_img, away_vec, keep_base, away_shot
+            refreshes += 1
+            g = self.gain or 1.0
+            step = nudge(expect, 1.6)
+            time.sleep(self.TRACK_SETTLE)
+            img2 = grab()
+            last_img = img2
+            if img2.shape != img1.shape:
+                return False
+            a_s = [c[:2] for c in self.e.pointer_blobs(img2, img1)]          # vệt có ở ảnh 1 mà ảnh 2 không có
+            b_s = [c[:2] for c in self.e.pointer_blobs(img1, img2)]          # vệt có ở ảnh 2 mà ảnh 1 không có
+            pairs = [(a, b) for a in a_s for b in b_s if self._went(a, b, step, self.gain_sure)]
+            # ô vá phải che hết con trỏ ở a mà KHÔNG chạm con trỏ ở b
+            pmax = max(1.0, float(getattr(self.e, "POINTER_MAX", 1.0) or 1.0))
+            half = int(0.6 * D * pmax) + 2
+            # ô vá là HÌNH VUÔNG ±half quanh a: con trỏ ở b (bán kính ~0,5·D·pmax) phải nằm hẳn ngoài nó theo ÍT NHẤT một trục
+            sep = (max(abs(pairs[0][1][0] - pairs[0][0][0]), abs(pairs[0][1][1] - pairs[0][0][1])) if len(pairs) == 1 else 0)
+            if len(pairs) != 1 or sep < half + 0.6 * D * pmax + 2:
+                move = (move[0] + step[0], move[1] + step[1])                 # (cộng dồn: lần nhìn sau vẫn ghép theo đúng tổng lệnh đã di)
+                expect = (expect[0] + step[0] * g, expect[1] + step[1] * g)
+                keep_base = True                                              # ảnh gốc của tổng lệnh vẫn là ảnh trước lệnh cũ, không phải img2
+                note("     (làm mới ảnh nền tại chỗ không được: %d cặp vệt đi theo lệnh nhích)" % len(pairs))
+                return False
+            a, b = pairs[0]
+            fresh = img1.copy()
+            x0, y0 = max(0, int(a[0]) - half), max(0, int(a[1]) - half)
+            x1, y1 = min(W, int(a[0]) + half + 1), min(H, int(a[1]) + half + 1)
+            fresh[y0:y1, x0:x1] = img2[y0:y1, x0:x1]
+            ref = fresh
+            shots["ref"] = ref
+            clear = ref
+            now2 = [c[:2] for c in self.e.pointer_blobs(ref, img2, corner)]
+            if away_pending and away_vec is not None and confirm and _dist(a, expect) <= D and abs(a[0] - away_vec[0] * g - px) <= 2 * tol and abs(a[1] - away_vec[1] * g - py) <= 2 * tol:
+                # Đang chờ xem con trỏ có đi theo lệnh «nhích đi» (bước «đi» của phép thử đi–về) thì ảnh nền phải làm mới: cặp a→b cho thấy con
+                # trỏ ĐÃ ở đúng chỗ bước «đi» đưa tới (a) rồi lại đi đúng theo cú nhích làm mới (b) — đi theo HAI lệnh ngẫu nhiên liền nhau, bằng
+                # chứng mạnh hơn bước «đứng yên». Quay về bằng ĐÚNG tổng hai lệnh đảo ngược (về chỗ trước bước «đi», trong ±tol của đích), lần
+                # nhìn sau ghép con trỏ ở đích trên ảnh nền mới rồi mới bấm.
+                sources, before = [b], [c[:2] for c in self.e.pointer_blobs(ref, img2, corner)]
+                streak, pos, misses, relooks, lost = 0, None, 0, 0, 0
+                away_ok, away_pending = True, False
+                away_shot = (img1, a, i)
+                move = (-(step[0] + away_vec[0]), -(step[1] + away_vec[1]))
+                self.h.move(*move); time.sleep(0.1)
+                expect = (b[0] + move[0] * g, b[1] + move[1] * g)
+                note("     màn hình đổi → làm mới ảnh nền TẠI CHỖ (lần %d) ngay sau bước «đi» (con trỏ ở %s, đi theo cả lệnh «đi» lẫn cú nhích) → quay về đích"
+                     % (refreshes, a))
+                return True
+            if abs(a[0] - px) <= tol and abs(a[1] - py) <= tol and confirm and away_ok:
+                # Đang ở bước «về» của phép thử đi–về (đã đi ra + đứng yên, đã ra lệnh quay về) và ảnh 1 cho thấy con trỏ ĐÃ về tới đích
+                # (cặp a→b là bằng chứng chuyển động của chính nó) → phép thử đã đủ. Đảo đúng cú nhích vừa rồi để quay lại a; lần nhìn sau
+                # ghép con trỏ ở đích trên ảnh nền mới rồi mới bấm (như nhịp quay về của phép thử).
+                sources, before = [b], [c[:2] for c in self.e.pointer_blobs(ref, img2, corner)]
+                streak, pos, misses, relooks, lost = 0, None, 0, 0, 0
+                away_pending = False
+                move = (-step[0], -step[1])
+                self.h.move(*move); time.sleep(0.1)
+                expect = a
+                note("     màn hình đổi → làm mới ảnh nền TẠI CHỖ (lần %d) đúng lúc con trỏ VỀ tới đích %s (phép thử đi–về đã đủ) → quay lại đích" % (refreshes, a))
+                return True
+            if abs(a[0] - px) <= tol and abs(a[1] - py) <= tol and confirm:
+                # Con trỏ đang ở ĐÚNG đích lúc ảnh nền phải làm mới: cú nhích vừa rồi chính là bước «đi» của phép thử đi–về (đi ra chỗ
+                # trống theo một lệnh ngẫu nhiên). Lần nhìn sau ghép lại b trên ảnh nền mới, rồi «đứng yên» và «về» như phép thử thường.
+                sources, before = [a], [c[:2] for c in self.e.pointer_blobs(ref, img1, corner)]     # ảnh TRƯỚC bước «đi»: con trỏ ở a
+                streak, pos, misses, relooks, lost = 0, None, 0, 0, 0
+                away_ok, away_pending, away_vec = False, True, step
+                move, expect = step, b
+                last_img = img1                                               # ảnh ngay trước lệnh `move` (= cú nhích) là img1, không phải img2
+                note("     màn hình đổi → làm mới ảnh nền TẠI CHỖ (lần %d) lúc con trỏ ở đích %s: cú nhích %s là bước «đi» của phép thử đi–về"
+                     % (refreshes, a, step))
+                return True
+            sources, before = [b], now2
+            streak, pos, misses, away_ok, away_pending, relooks, lost = 0, None, 0, False, False, 0, 0
+            if _dist(b, (px, py)) > 1.5 * D:
+                move = plan(b, self.FAR_HOPS if self.gain_sure is not None else 4)
+            else:
+                move = nudge(b)
+            expect = (b[0] + move[0] * g, b[1] + move[1] * g)
+            note("     màn hình đổi → làm mới ảnh nền TẠI CHỖ (lần %d): con trỏ %s → %s đi theo lệnh nhích %s" % (refreshes, a, b, step))
+            return True
+
+        last_img = None                    # ảnh chụp gần nhất
+        # `cmd_img` = ảnh chụp NGAY TRƯỚC lệnh di đang chờ (`move`) — con trỏ ở `sources` trên ảnh đó. KHÔNG phải «ảnh của lần nhìn trước»:
+        # nhìn lại không ra lệnh mới (đang lướt dở) hay cú nhích làm mới hỏng (lệnh cộng dồn vào `move`) thì ảnh gốc của `move` vẫn là ảnh cũ.
+        # Ghép hai ảnh (frame_pair) trên ảnh sai = đo quãng đi sai → học sai tỉ lệ / nhận vật lạ làm con trỏ.
+        cmd_img, move_tag, keep_base = None, None, False
+        away_shot = None                   # (ảnh, chỗ con trỏ, lần nhìn) lúc con trỏ ĐỨNG YÊN ở chỗ trống trong phép thử đi–về
+
+        def frame_pair(prev, cur, mv):
+            """Ghép con trỏ trên HAI ẢNH LIỀN NHAU thay vì so với ảnh nền (ảnh nền đã cũ vì màn hình tự chuyển động): `a` có ở ảnh trước
+            mà ảnh này không có, `b` có ở ảnh này mà ảnh trước không có, b = «a đi theo lệnh di `mv`» (_went, như _match), a ở đúng chỗ con
+            trỏ vừa đứng (`sources`), và b là vệt mới DUY NHẤT — cùng các điều kiện của _match. Trả (a, b) hoặc None."""
+            if prev is None or prev.shape != cur.shape or max(abs(mv[0]), abs(mv[1])) < 8:
+                return None
+            # pointer_blobs so khác biệt: giữa hai ảnh liền nhau CẢ chỗ cũ lẫn chỗ mới của con trỏ đều thành vệt (máy không viền màu) — nên
+            # không đòi «đúng một vệt mới»: đòi ĐÚNG MỘT cặp (a, b) đi theo lệnh, và mọi vệt khác (ở cả hai phía) chỉ nằm ở a hoặc b.
+            gone = [c[:2] for c in self.e.pointer_blobs(cur, prev)]
+            new = [c[:2] for c in self.e.pointer_blobs(prev, cur)]
+            pairs = [(a, b) for a in gone for b in new if self._went(a, b, mv, self.gain_sure)
+                     and (not sources or any(_dist(a, q) <= 2 * D for q in sources))]
+            if len(pairs) != 1:
+                return None
+            a, b = pairs[0]
+            if any(_dist(c, a) > self.SAME and _dist(c, b) > self.SAME for c in gone + new):
+                return None                                  # còn vật lạ khác đổi chỗ ở hai ảnh liền nhau → chưa phân định
+            return a, b
+
+        def same_around(src, cur, p_at, was):
+            """Hai ảnh có GIỐNG nhau ở vành quanh ô vá (ô ±2·D trừ ô ±D quanh `p_at`, bỏ chỗ con trỏ đứng ở ảnh `src`) không. Khác = màn
+            hình quanh đích đã đổi giữa hai ảnh (banner sang slide khác) → ô vá lấy từ `src` sẽ mang nội dung CŨ của đích: không dùng."""
+            raw, _ = self.e._changed(src, cur)
+            ring = np.zeros(raw.shape[:2], np.uint8)
+            x, y, d = int(p_at[0]), int(p_at[1]), int(D)
+            cv2.rectangle(ring, (x - 2 * d, y - 2 * d), (x + 2 * d, y + 2 * d), 255, -1)
+            cv2.rectangle(ring, (x - d, y - d), (x + d, y + d), 0, -1)
+            cv2.circle(ring, (int(was[0]), int(was[1])), int(1.2 * D), 0, -1)
+            n_ring = cv2.countNonZero(ring)
+            return n_ring > 0 and cv2.countNonZero(cv2.bitwise_and(raw, ring)) <= 0.05 * n_ring
+
         for i in range(iters):
+            if keep_base:
+                keep_base = False          # `move` vừa được cộng dồn / đặt lại kèm ảnh gốc của nó → giữ cmd_img
+            elif move is not move_tag:
+                cmd_img = last_img         # có lệnh di MỚI từ lần nhìn trước: ảnh chụp gần nhất chính là ảnh ngay trước lệnh đó
+            move_tag = move
+            prev_img = cmd_img
             if first[0] is not None:
                 img, first[0] = first[0], None
                 shots["img"] = img
             else:
                 time.sleep(self.TRACK_SETTLE)
                 img = grab()
+            last_img = img
             if img.shape != ref.shape:     # cỡ / chiều ảnh đổi giữa chừng: toạ độ đích không còn đúng → không bấm
                 return miss("cỡ / chiều ảnh chụp đổi giữa chừng (màn hình đã khác)")
             now = [c[:2] for c in self.e.pointer_blobs(ref, img, corner)]
@@ -665,6 +810,43 @@ class Nav:
             if still:
                 statics.extend(still)
                 del statics[:-16]
+            forced, fresh_clear = None, False
+            if stale and not careful and refreshes < self.REFRESH_MAX:
+                # Ảnh nền cũ chỉ có hại khi nó làm MẤT DẤU con trỏ. Lần nhìn này vẫn ghép được con trỏ (đúng phép ghép chuyển động — vd
+                # banner đổi ở chỗ khác trên màn hình) → đi tiếp, KHÔNG ghim góc / làm mới (mỗi lần làm phá phép thử đi–về đang dở: đo bằng
+                # giả lập, đích ngoài banner từ 12/12 tụt còn 3/9). Ảnh «đích chưa bị che» cũ bỏ đi: bước kiểm cuối dùng ảnh MỚI.
+                tracked = self._match(sources, now, before, move, jitter, 2 * D) if (sources is not None and moved) else None
+                if tracked is None and sources is not None and moved:
+                    forced = frame_pair(prev_img, img, move)
+                    if forced is not None:
+                        note("     màn hình đã đổi %d%% so với ảnh nền → ghép con trỏ trên HAI ẢNH LIỀN NHAU: %s → %s" % ((changed * 100,) + forced))
+                        tracked = forced
+                if tracked is not None:
+                    if forced is None:
+                        note("     màn hình đã đổi %d%% so với ảnh nền nhưng vẫn bám được con trỏ → dùng tiếp ảnh nền" % (changed * 100))
+                    stale = False
+                    # Ảnh «đích chưa bị con trỏ che» cho bước kiểm cuối (verify): ảnh nền đã cũ nên lấy ẢNH HIỆN TẠI, vá chỗ con trỏ bằng ảnh
+                    # LIỀN TRƯỚC (lúc đó con trỏ còn ở chỗ khác) — không để None: verify sẽ đọc chữ trên ảnh có con trỏ đè lên đích → báo nhầm
+                    # «thứ cần bấm không còn» (đo thật 2026-12-16: bấm «Shop» hỏng đúng kiểu này).
+                    a_t, p_t = tracked
+                    # KHÔNG BAO GIỜ vá bằng ảnh nền ở đây: nó đang cũ (>STALE_REF) — đích nằm trong banner thì ô vá sẽ mang NỘI DUNG CŨ
+                    # của đích, verify đọc thấy nút cũ và cho bấm lên slide mới. Nhịp vừa rồi quá ngắn (ảnh trước con trỏ còn đè lên chỗ
+                    # này) → lấy ảnh lúc con trỏ đứng yên ở chỗ trống của phép thử đi–về (≤ 3 lần nhìn trước); không có thì để None:
+                    # verify đọc ảnh hiện tại nguyên vẹn (con trỏ che chữ → thà KHÔNG bấm).
+                    src = None
+                    if prev_img is not None and prev_img.shape == img.shape and _dist(a_t, p_t) >= 1.8 * D and same_around(prev_img, img, p_t, a_t):
+                        src = prev_img
+                    elif (away_shot is not None and i - away_shot[2] <= 3 and away_shot[0].shape == img.shape
+                          and _dist(away_shot[1], p_t) >= 1.8 * D and same_around(away_shot[0], img, p_t, away_shot[1])):
+                        src = away_shot[0]
+                    clear = _unpoint(img, src, p_t, D, disk=True) if src is not None else None
+                    fresh_clear = True
+                else:
+                    note("     màn hình đã đổi %d%% so với ảnh nền" % (changed * 100))
+                    # Làm mới được hay không cũng NHÌN LẠI: refresh đã nhích con trỏ → ảnh `img` đã cũ (con trỏ thật không còn ở đó). Không
+                    # được thì lần nhìn sau ghép theo tổng lệnh đã di (refresh đã cộng dồn `move`) — không bao giờ ghép / bấm theo ảnh trước cú nhích.
+                    refresh(img)
+                    continue
             if (stale or still) and anchors < self.REANCHOR_MAX:
                 note("     %s → chụp lại ảnh nền (lần %d)" % ("màn hình đã đổi %d%% so với ảnh nền" % (changed * 100) if stale else "có vật mới đứng yên %s" % still, anchors + 1))
                 if not reanchor(fresh_screen=stale):
@@ -673,7 +855,8 @@ class Nav:
             if stale or still:
                 note("     %s nhưng đã hết lượt chụp lại ảnh nền (%d)" % ("màn hình đã đổi %d%% so với ảnh nền" % (changed * 100) if stale else "có vật mới đứng yên %s" % still, anchors))
 
-            pair = self._match(sources, now, before, move, jitter, 2 * D) if (sources is not None and moved) else None
+            pair = forced if forced is not None else (
+                self._match(sources, now, before, move, jitter, 2 * D) if (sources is not None and moved) else None)
             p = pair[1] if pair else None
             note(f"  [{i}] vệt={now} | con trỏ={'%s (đã xác nhận %d nhịp)' % (p, streak + 1) if p else 'CHƯA phân định'}")
             if (p is None and moved and relooks < self.RELOOK
@@ -729,7 +912,36 @@ class Nav:
                 still_img = grab()
                 if still_img.shape != ref.shape:
                     return miss("cỡ / chiều ảnh chụp đổi giữa chừng (màn hình đã khác)")
+                last_img = still_img
                 now2 = [c[:2] for c in self.e.pointer_blobs(ref, still_img, corner)]
+                if (not any(_dist(c, p) <= self.STILL for c in now2) and not careful
+                        and self.e.changed_fraction(ref, still_img, hover=[(px, py)], pointer=[p], margin=D) > self.STALE_REF):
+                    # Không thấy con trỏ đứng yên — nhưng chính ẢNH NỀN đã cũ (banner đổi giữa chừng): so HAI ẢNH LIỀN NHAU — quanh chỗ con
+                    # trỏ (vừa được xác nhận ở `p` trên ảnh trước) KHÔNG có gì mất đi / hiện ra = nó vẫn đứng yên ở đó. Con trỏ biến mất / dời đi
+                    # thì ảnh trước có vệt ở p mà ảnh này không có. Không kết luận được thì làm mới ảnh nền, làm lại phép thử.
+                    # Đếm điểm ảnh THÔ khác nhau trong hình tròn bán kính ~D quanh p (không dựa vào pointer_blobs: nó cố ý không đoán khi
+                    # cả một mảng lớn đổi — đúng lúc banner đổi slide ngay chỗ con trỏ, «không có vệt nào» KHÔNG phải bằng chứng đứng yên)
+                    rawd, _ = self.e._changed(img, still_img)
+                    disk = np.zeros(rawd.shape[:2], np.uint8)
+                    cv2.circle(disk, (int(p[0]), int(p[1])), int(D), 255, -1)
+                    inside_n = cv2.countNonZero(disk)
+                    moved_near = inside_n == 0 or cv2.countNonZero(cv2.bitwise_and(rawd, disk)) > 0.02 * inside_n
+                    if not moved_near:
+                        note("     (màn hình đổi giữa phép thử đi–về: so hai ảnh liền nhau — con trỏ vẫn đứng yên ở %s)" % (p,))
+                        now2 = [p]
+                    elif refreshes < self.REFRESH_MAX:
+                        note("     (đang thử đi–về thì màn hình đổi → chưa kết luận, làm mới ảnh nền)")
+                        m0 = move              # lệnh đã được ghép xong tới lúc này (lệnh «đi» + các cú nhích cộng dồn trước đó, nếu có)
+                        if not refresh(still_img):
+                            # không làm mới được: đã nhích con trỏ → bỏ phép thử đi–về đang dở, nhìn lại bằng ảnh mới (KHÔNG trả lại tỉ lệ cũ,
+                            # không nhích thêm). Lệnh «đi» ĐÃ được ghép xong (con trỏ ở p): lệnh còn chờ chỉ là cú nhích, tính từ p trên
+                            # ảnh still_img — refresh đã cộng dồn nó vào lệnh đã ghép xong (m0) nên trừ m0 ra.
+                            streak, pos, away_ok, away_pending = 0, None, False, False
+                            sources, before = [p], list(now2)
+                            if keep_base:
+                                move = (move[0] - m0[0], move[1] - m0[1])
+                                cmd_img = still_img
+                        continue
                 if not any(_dist(c, p) <= self.STILL for c in now2):
                     note("     (vệt đã dời đi dù không có lệnh nào → không phải con trỏ, đo lại)")
                     streak, pos, away_ok, away_pending = 0, None, False, False
@@ -739,6 +951,7 @@ class Nav:
                     expect = (p[0] + move[0] * (self.gain or 1.0), p[1] + move[1] * (self.gain or 1.0))
                     continue
                 away_ok, away_pending = True, False
+                away_shot = (still_img, p, i)
                 back = away_vec            # nhịp quay về đích = đúng lệnh «nhích đi» đảo ngược (xem dưới)
             else:
                 back = None
@@ -778,7 +991,8 @@ class Nav:
                 # Con trỏ còn xa ĐIỂM bấm — nhưng nhãn chữ rộng hơn con trỏ nhiều («Data Transfer» ~200px, con trỏ cách đích 65px vẫn
                 # đè lên «sfer» → verify đọc hụt chữ, báo nhầm «màn hình đã đổi»: đo thật 3/5 lần trên eFootball). Vá chỗ con trỏ
                 # bằng đúng vùng đó của ảnh NỀN: phần còn lại vẫn là ảnh MỚI (thấy được màn hình đổi), chỉ bỏ cái con trỏ che chữ.
-                clear = _unpoint(img, ref, p, D)
+                if not fresh_clear:        # (ảnh nền đang cũ mà vẫn bám được con trỏ: `clear` đã lấy từ ảnh mới ở trên — không vá đè bằng ảnh nền cũ)
+                    clear = _unpoint(img, ref, p, D)
             sources, before = [p], list(now)
             if back is not None:
                 # Quay về bằng ĐÚNG lệnh vừa «nhích đi», đảo dấu: con trỏ về lại chỗ nó đứng trước khi nhích (đã ở trong ±tol của đích) bất kể tỉ
