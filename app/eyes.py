@@ -143,12 +143,22 @@ class Eyes:
         self.udid = udid
         self.pmd = pmd or (VENV_PMD if os.path.exists(VENV_PMD) else "pymobiledevice3")
 
+    # Lệnh chụp dự phòng (khi đường nhanh hỏng) có lúc TREO luôn không trả về — đo thật 2026-12-16, iPhone 8 vừa khởi động lại + mount DDI:
+    # «pymobiledevice3 developer dvt screenshot» đứng 37 phút, cả lượt «Con trỏ» đứng theo ngay sau khi vào Cài đặt (máy chủ MCP cũng treo
+    # read_screen như thế). Quá hạn → giết lệnh, coi như chụp hỏng: bước đang chạy báo lỗi rõ ràng thay vì đứng im mãi.
+    PNG_TIMEOUT = 25.0
+
     def _grab_png(self, path: str) -> bool:
         env = dict(os.environ, PYTHONWARNINGS="ignore")
-        r = subprocess.run(
-            [self.pmd, "developer", "dvt", "screenshot", path, "--udid", self.udid],
-            capture_output=True, env=env,
-        )
+        try:
+            r = subprocess.run(
+                [self.pmd, "developer", "dvt", "screenshot", path, "--udid", self.udid],
+                # KHÔNG giữ ống ra: quá hạn trên Windows, subprocess.run giết trình khởi chạy pymobiledevice3.exe rồi chờ (không hạn) cho ống
+                # stdout/stderr đóng — tiến trình python con của nó còn sống thì vẫn treo. Kết quả lệnh chỉ cần mã thoát + tệp ảnh.
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, timeout=self.PNG_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            return False
         return r.returncode == 0 and os.path.exists(path) and os.path.getsize(path) > 0
 
     FAST = True       # False = luôn gọi lệnh cho từng ảnh (cách cũ) — để so sánh / khi nghi đường nhanh có vấn đề
@@ -250,8 +260,9 @@ class Eyes:
             if isinstance(known, dict) and now - known["t"] < self.PAIR_RECHECK:
                 return self._keep(raw, known["k"], True, now, thumb)        # cặp đã biết chắc → khỏi đọc chữ
         k0 = st["k"] if same else 0
+        portrait_ui = o == 1 and k0 == 0 and raw.shape[0] > raw.shape[1]     # máy báo dọc-thẳng, khung dọc, đang không quay
         try:
-            k = ocr.upright_turn(self.rotate(raw, k0))
+            k = ocr.upright_turn(self.rotate(raw, k0), portrait_ui=portrait_ui)
         except Exception:
             k = None
         sure = k is not None

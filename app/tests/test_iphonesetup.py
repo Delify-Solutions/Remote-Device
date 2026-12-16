@@ -301,6 +301,67 @@ def main():
     finally:
         S.seek, S._tap, S._wait_line, stepexec.exec_step, aiscreen.rescue = saved
 
+    print("[seek: biết đã tới đầu trang bằng ẢNH, không bằng chữ]")
+    import eyes as eyesmod
+
+    class ListE:
+        """Trang dài 3 «màn», đang ở màn 0 (đầu trang). Chữ đọc ra mỗi lần một khác (giờ trên thanh trạng thái, OCR đọc mỗi lần một kiểu)."""
+        changed_fraction = staticmethod(eyesmod.Eyes.changed_fraction)
+
+        def __init__(self, at=0, pages=3):
+            self.at, self.pages, self.reads = at, pages, 0
+
+        def shot(self):
+            img = np.full((400, 200, 3), 240, np.uint8)
+            img[:40] = (self.reads * 7) % 255                 # thanh trạng thái: giờ / pin đổi
+            img[60 + 80 * (self.at % 3): 100 + 80 * (self.at % 3), 20:180] = 30   # danh sách: mỗi màn một chỗ khác
+            return img
+
+        def text_lines(self, img=None):
+            self.reads += 1
+            return [{"text": "10:%02d" % self.reads, "x": 20, "y": 10}, {"text": "Dòng %d" % self.at, "x": 60, "y": 120}]
+
+    swipes = []
+
+    def fake_swipe(nav, direction):
+        swipes.append(direction)
+        e = nav.e
+        e.at = max(0, e.at - 1) if direction == "down" else min(e.pages - 1, e.at + 1)
+        return True, "", True
+    saved = (S._look, S._line, stepexec._card_swipe)
+    try:
+        nav = FakeNav([]); nav.e = ListE(at=0)
+        S._look = lambda nav, abort=None, settle=0.6: nav.e.shot()
+        S._line = lambda nav, img, alts, top=S.TOP, exact_first=True: (100, 120) if nav.e.at == 2 else None
+        stepexec._card_swipe = fake_swipe
+        pos = S.seek(nav, "General")
+        ok(pos == (100, 120) and swipes == ["down", "up", "up"],
+           "trang vừa mở đã ở đầu: lướt «về đầu» MỘT lần (danh sách không nhúc nhích → dừng), rồi lướt xuống tìm thấy", swipes)
+        swipes.clear(); nav.e = ListE(at=2, pages=3)
+        S._line = lambda nav, img, alts, top=S.TOP, exact_first=True: (100, 120) if nav.e.at == 0 else None
+        pos = S.seek(nav, "Wi-Fi")
+        ok(pos == (100, 120) and swipes == ["down", "down"], "trang đang ở cuối: vẫn lướt về đầu cho tới khi thấy dòng", swipes)
+        swipes.clear(); nav.e = ListE(at=0)
+        S._line = lambda nav, img, alts, top=S.TOP, exact_first=True: None
+        ok(S.seek(nav, "Không có") is None and swipes == ["down", "up", "up", "up", "down", "down", "down", "up", "up", "up"],
+           "không có dòng: dừng ở mỗi mép ngay khi danh sách thôi đổi (không lướt đủ 10 + 8 lần); tìm thêm đúng một lượt rồi mới chịu", swipes)
+        swipes.clear(); nav.e = ListE(at=1)
+        S._line = lambda nav, img, alts, top=S.TOP, exact_first=True: (100, 120) if nav.e.at == 0 else None
+        missed = [True]
+
+        def miss_first(nav, direction):                   # cú lướt ĐẦU bị hụt: iOS không cuộn, ảnh y nguyên (trông như «đã tới mép»)
+            if missed[0]:
+                missed[0] = False
+                swipes.append(direction + "(hụt)")
+                return True, "", True
+            return fake_swipe(nav, direction)
+        stepexec._card_swipe = miss_first
+        pos = S.seek(nav, "Wi-Fi")
+        ok(pos == (100, 120) and swipes[0] == "down(hụt)" and "down" in swipes[1:],
+           "cú lướt về đầu trang bị HỤT (dòng cần tìm ở phía trên) → lượt tìm thứ hai vẫn thấy, không phải nhờ AI / báo lỗi", swipes)
+    finally:
+        S._look, S._line, stepexec._card_swipe = saved
+
     print()
     if FAILS:
         print("❌ %d lỗi" % len(FAILS))

@@ -1584,6 +1584,28 @@ def main():
         eyesmod.fastshot.grab = lambda udid: b"day khong phai anh"
         d = ev.screenshot()
         ok(d.shape == (40, 30, 3) and len(slow) == 1, "đường nhanh trả dữ liệu KHÔNG phải ảnh → bỏ, chụp kiểu cũ")
+        # lệnh chụp kiểu cũ TREO (đo thật: đứng 37 phút ngay sau khi vào Cài đặt) → quá hạn thì giết lệnh, báo chụp hỏng, không đứng mãi
+        eyesmod.fastshot.grab = boom
+        Eyes._fast_off.clear()
+        hang = Eyes("UDID-TREO")
+        hang.pmd = sys.executable
+        real_run, seen_to = eyesmod.subprocess.run, []
+        def slow_run(cmd, **kw):
+            seen_to.append(kw.get("timeout"))
+            return real_run([sys.executable, "-c", "import time; time.sleep(30)"], **kw)
+        eyesmod.subprocess.run, real_to = slow_run, Eyes.PNG_TIMEOUT
+        Eyes.PNG_TIMEOUT = 1.0
+        t = time.time()
+        try:
+            hang.screenshot()
+            err = None
+        except RuntimeError as e:
+            err = str(e)
+        finally:
+            eyesmod.subprocess.run, Eyes.PNG_TIMEOUT = real_run, real_to
+        took = time.time() - t
+        ok(err is not None and "thất bại" in err and took < 5 and seen_to == [1.0],
+           "lệnh chụp kiểu cũ treo → quá PNG_TIMEOUT thì báo «chụp thất bại» (bước báo lỗi), KHÔNG đứng mãi", (err, round(took, 1), seen_to))
     finally:
         eyesmod.fastshot.grab, eyesmod.fastshot.AVAILABLE = real_grab, real_avail
         Eyes._fast_off.clear()

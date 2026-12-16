@@ -168,14 +168,20 @@ def seek(nav, alts, abort=None, ups=8, sheet=False):
     """Tìm dòng `alts` (dưới thanh tiêu đề) trên trang đang mở; chưa thấy thì lướt về ĐẦU trang rồi lướt dần xuống. Trả (x, y) | None.
     `sheet`: trang là một TỜ trượt lên (vd «Thêm bàn phím mới») — kéo xuống là ĐÓNG tờ (đo thật) → chỉ lướt xuôi, không về đầu trang.
     Không dùng bước «bấm chữ» có lướt của kịch bản: nó nhận cả TIÊU ĐỀ trang (trang «Bàn phím» có tiêu đề «Keyboards» trùng chữ dòng
-    «Keyboards» cần bấm), và trang vừa mở có khi đã bị cuộn sẵn (đo thật: mở «Keyboard» thấy ngay giữa trang)."""
+    «Keyboards» cần bấm), và trang vừa mở có khi đã bị cuộn sẵn (đo thật: mở «Keyboard» thấy ngay giữa trang).
+    Mỗi hướng dừng ngay khi danh sách thôi nhúc nhích sau một cú lướt (_still) — nhưng cú lướt HỤT (iOS không cuộn) trông y như «đã tới mép»
+    → lượt tìm đầu không thấy thì tìm thêm MỘT lượt nữa rồi mới chịu (bên gọi nhờ AI / báo lỗi). Chỉ tốn thêm khi dòng thật sự không có."""
+    return _seek_once(nav, alts, abort, ups, sheet) or _seek_once(nav, alts, abort, ups, sheet)
+
+
+def _seek_once(nav, alts, abort, ups, sheet):
     img = _look(nav, abort)
     pos = _line(nav, img, alts)
     if pos:
         return pos
     # down = kéo ngón xuống = về đầu trang (trang gốc Cài đặt dài ~40 dòng: từ đáy cần ~6 nhịp; tới đầu thì màn hình thôi đổi → dừng sớm)
     for direction, n in (("down", 0 if sheet else 10), ("up", ups)):
-        seen = None
+        seen, prev = None, img
         for _ in range(n):
             ok, why, _ = stepexec._card_swipe(nav, direction)
             if not ok:
@@ -185,11 +191,27 @@ def seek(nav, alts, abort=None, ups=8, sheet=False):
             if pos:
                 again = _line(nav, _look(nav, abort, 0.6), alts)
                 return again or pos
+            if _still(nav, prev, img):
+                break                                     # lướt mà danh sách không nhúc nhích = hết trang theo hướng này
             now = " ".join(str(ln.get("text") or "") for ln in nav.e.text_lines(img) or [])
             if now == seen:
-                break                                     # lướt mà không đổi = hết trang theo hướng này
-            seen = now
+                break
+            seen, prev = now, img
     return None
+
+
+STILL_LIST = 0.01       # phần danh sách (dưới thanh trên) đổi ít hơn chừng này sau một cú lướt = trang không cuộn nữa (đã tới mép)
+
+
+def _still(nav, a, b) -> bool:
+    """Hai ảnh chụp (con trỏ đã cất ra góc) có cùng một đoạn danh sách không — so ẢNH phần dưới thanh trên, không so chữ: chữ đọc được gồm
+    cả giờ / % pin trên thanh trạng thái và đọc mỗi lần một kiểu, nên «chữ y hệt» gần như không bao giờ xảy ra → trước đây trang vừa mở
+    (đã ở đầu trang) vẫn bị lướt «về đầu» 2–3 lần, mỗi lần ~5 s (đo thật 2026-12-16: phần bàn phím của «Setup» 80–100 s)."""
+    f = getattr(nav.e, "changed_fraction", None)
+    if f is None or a is None or b is None or a.shape != b.shape:
+        return False
+    y = int(TOP * a.shape[0])
+    return f(a[y:], b[y:]) < STILL_LIST
 
 
 def open_row(nav, row, marker, abort=None, what="", tries=3, log=None):

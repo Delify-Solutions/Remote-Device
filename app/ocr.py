@@ -349,13 +349,17 @@ def _text_boxes(img, rows) -> int:
     return sum(1 for r in rows if len((r.get("raw") or "").replace(" ", "")) >= 3)
 
 
-def upright_turn(img):
+def upright_turn(img, portrait_ui=False):
     """Ảnh `img` phải QUAY bao nhiêu thì chữ trên đó nằm thẳng: số lần quay 90° THEO chiều kim đồng hồ (0 = đã thẳng, 1, 2 = lộn ngược,
     3 = quay ngược chiều 90°). None = chưa biết (ít chữ — màn hình tải, logo; không hướng nào thắng rõ ràng — vd màn hình chỉ có dòng một
     từ: chiều đọc không đo được, đoán bừa là có thể ra ảnh LỘN NGƯỢC (verify vòng 30: hộp thoại «Cancel / Open»)).
     Ảnh đưa vào có phần lớn diện tích chữ nằm ngang → so với bản xoay 180°: chữ «ngang + xuôi» gấp ≥ 3 lần bản kia → 0 (đọc thêm đúng một
     lần; lần đọc ảnh đưa vào dùng chung với read_text / find_text trên cùng ảnh). Không rõ → đọc cả 4 hướng, chọn hướng có diện tích chữ
-    «ngang + xuôi» lớn nhất, phải hơn hướng nhì ≥ 1,5 lần."""
+    «ngang + xuôi» lớn nhất, phải hơn hướng nhì ≥ 1,5 lần.
+    `portrait_ui`: iPhone BÁO giao diện đang dọc-thẳng (hướng 1) và khung ảnh cũng dọc → nội dung không thể lộn ngược (lộn ngược thì máy
+    báo hướng 2), nên chữ «ngang + xuôi» rõ trên chính ảnh đưa vào là đủ để trả 0 — khỏi đọc thêm bản xoay 180° (~1,5 s mỗi lần trên
+    laptop; đo thật: 3 lần / lượt «Con trỏ», mỗi lần đổi trang Cài đặt). Nội dung nằm NGHIÊNG trong khung dọc (trang web mở từ game) thì
+    chữ trên ảnh nằm dọc → không qua phép thử này, vẫn đọc cả 4 hướng như cũ."""
     rows = _raw_cached(img)
     o = _orient(rows)
     if o["chars"] < 6 and _text_boxes(img, rows) < 3:
@@ -369,6 +373,8 @@ def upright_turn(img):
     if o["hz"] >= 1.5 * o["vt"]:
         # Ngang. Xuôi hay lộn ngược? So luôn với bản xoay 180°: RapidOCR đọc chữ lộn ngược ra vài dòng RÁC ngắn mà độ tin vẫn cao
         # (đo thật: «dous», «000'0L») nên chỉ nhìn chiều ký tự của một bản là chưa đủ; Vision thì bản lộn ngược đọc ra chữ «ngược».
+        if portrait_ui and o["fw"] > 0 and o["fw"] >= 3 * o["bk"]:
+            return 0
         up, down = o["fw"] - o["bk"], at(2)["fw"] - at(2)["bk"]
         if up > 0 and up >= 3 * max(down, 0.0):
             return 0

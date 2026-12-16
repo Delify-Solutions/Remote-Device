@@ -168,9 +168,12 @@ def main():
     calls = []
     real_turn = ocr.upright_turn
 
-    def counted(img):
+    flags = []                                        # tham số portrait_ui mà Eyes.upright truyền cho mỗi lần đoán bằng chữ
+
+    def counted(img, **kw):
         calls.append(img.shape)
-        return real_turn(img)
+        flags.append(kw.get("portrait_ui", False))
+        return real_turn(img, **kw)
 
     class Cam(eyes.Eyes):                             # «máy» trả ảnh chụp theo danh sách đặt sẵn
         def __init__(self, udid):
@@ -249,7 +252,7 @@ def main():
         cam.screenshot()
         ok(len(calls) == 1, "đứng yên nhưng đã quá %ds → xét lại cho chắc" % eyes.Eyes.TURN_AGE, calls)
 
-        def racing(img):                              # luồng KHÁC của cùng máy bắt đầu đưa con trỏ ngay trong lúc ta đang xét
+        def racing(img, **kw):                              # luồng KHÁC của cùng máy bắt đầu đưa con trỏ ngay trong lúc ta đang xét
             eyes.Eyes._steady[cam.udid] = eyes.Eyes._steady.get(cam.udid, 0) + 1
             return 2
         ocr.upright_turn = racing
@@ -284,26 +287,33 @@ def main():
         cam.screenshot()
         ok(eyes.Eyes._pairs.get(cam.udid, {}) == {}, "đoán bằng chữ CHƯA chắc (màn hình trống) → không ghi nhớ cặp", eyes.Eyes._pairs)
         eyes.Eyes._turns.clear(); eyes.Eyes._pairs.clear(); eyes.Eyes._orient_off.clear()
-        cam.orient = None; cam.asked = 0; calls.clear()
+        cam.orient = None; cam.asked = 0; calls.clear(); flags.clear()
         cam.feed = [eyes.Eyes.rotate(ui, 1)]
         cam.screenshot()
         cam.feed = [eyes.Eyes.rotate(other, 1)]
         cam.screenshot()
         ok(cam.turn() == 3 and len(calls) == 2 and cam.asked == 2,
            "không hỏi được hướng xoay (thử lại ngay một lần) → đoán bằng chữ y như trước; không hỏi lại máy liên tục (chờ %ds)" % eyes.Eyes.ORIENT_RETRY, (calls, cam.asked))
+        ok(flags == [False, False], "không hỏi được hướng xoay → KHÔNG dùng đường tắt «máy báo dọc» (đoán đủ như cũ)", flags)
         # màn DỌC: không nhớ theo cặp (màn hình chính và «khung dọc nội dung nghiêng» có thể cùng cặp mà cần cách quay khác)
         eyes.Eyes._turns.clear(); eyes.Eyes._pairs.clear(); eyes.Eyes._orient_off.clear()
-        cam.orient = 1; calls.clear()
+        cam.orient = 1; calls.clear(); flags.clear()
         cam.feed = [portrait_ui]; cam.screenshot()
         eyes.Eyes._turns[cam.udid]["t"] -= eyes.Eyes.TURN_AGE + 1           # tới hạn xét lại
         cam.feed = [eyes.Eyes.rotate(ui, 1)]; cam.screenshot()
         ok(len(calls) == 2 and cam.turn() == 3 and eyes.Eyes._pairs.get(cam.udid, {}) == {},
            "máy báo DỌC → không dùng / không ghi nhớ cặp, đọc chữ như trước (nội dung nghiêng vẫn được quay đúng)", (calls, cam.turn()))
+        ok(flags == [True, True], "máy báo dọc-thẳng + khung dọc + chưa quay → bật đường tắt; nội dung nghiêng vẫn ra đúng cách quay (3)", flags)
+        flags.clear(); calls.clear()
+        eyes.Eyes._turns[cam.udid]["t"] -= eyes.Eyes.TURN_AGE + 1           # đang quay 3 (k0 ≠ 0) → không đường tắt
+        cam.feed = [eyes.Eyes.rotate(ui, 1)]; cam.screenshot()
+        ok(flags == [False], "đang dùng một cách quay (k0 ≠ 0) → KHÔNG dùng đường tắt", flags)
         # kiểm lại định kỳ: đoán chắc mà khác điều đã nhớ → bỏ cặp, luôn đọc chữ
         eyes.Eyes._turns.clear(); eyes.Eyes._pairs.clear()
-        cam.orient = 3; calls.clear()
+        cam.orient = 3; calls.clear(); flags.clear()
         cam.feed = [ui]; cam.screenshot()
         ok(eyes.Eyes._pairs[cam.udid][(ui.shape, 3)]["k"] == 0, "đoán chắc → nhớ cặp", eyes.Eyes._pairs)
+        ok(flags == [False], "máy báo NGANG → không dùng đường tắt «máy báo dọc»", flags)
         eyes.Eyes._pairs[cam.udid][(ui.shape, 3)]["k"] = 2                    # giả sử lần ghi trước sai
         eyes.Eyes._pairs[cam.udid][(ui.shape, 3)]["t"] -= eyes.Eyes.PAIR_RECHECK + 1
         eyes.Eyes._turns[cam.udid]["t"] -= eyes.Eyes.TURN_AGE + 1
@@ -519,6 +529,16 @@ def main():
                "dòng của bản xoay không có hộp từng ký tự: hộp của phần chữ vẫn nằm trong hộp của dòng trên ảnh chụp", (part, dlg_box))
             got = [ocr.upright_turn(eyes.Eyes.rotate(ui, k)) for k in range(4)]
             ok(got == [0, 3, 2, 1], "nhận chiều ảnh đủ 4 hướng (lộn ngược: RapidOCR đọc ra rác — so với bản xoay 180° mới biết)", got)
+            turns, rot1 = [], ocr._rotate
+            ocr._rotate = lambda im, k: (turns.append(k), rot1(im, k))[1]
+            try:
+                g1 = ocr.upright_turn(portrait_ui.copy(), portrait_ui=True)
+                t1 = list(turns); turns.clear()
+                g2 = ocr.upright_turn(eyes.Eyes.rotate(ui, 1), portrait_ui=True)
+            finally:
+                ocr._rotate = rot1
+            ok(g1 == 0 and 2 not in t1, "máy báo dọc-thẳng + chữ ngang đọc xuôi → thẳng, KHÔNG đọc thêm bản xoay 180°", (g1, t1))
+            ok(g2 == 3, "máy báo dọc-thẳng nhưng nội dung NGHIÊNG trong khung dọc → vẫn đọc các hướng, ra đúng cách quay", (g2, turns))
             eyes.Eyes._turns.clear()
             camr = Cam("may-rapid")
             camr.feed = [eyes.Eyes.rotate(ui, 1)]

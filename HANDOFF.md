@@ -31,6 +31,20 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **fix: «Con trỏ» / «Setup» đứng luôn sau khi vào Cài đặt + bớt thời gian đọc chữ và lướt (2026-12-16, iPhone 8 cắm thẳng laptop).**
+  - **Treo:** `Eyes._grab_png` (lệnh chụp dự phòng `pymobiledevice3 developer dvt screenshot`, dùng khi đường chụp nhanh hỏng) chạy
+    không hạn giờ → đo thật đứng 37 phút ngay sau khi vào Cài đặt (máy chủ MCP cũng treo `read_screen` như thế). Giờ: `PNG_TIMEOUT` 25 s,
+    không giữ ống stdout/stderr (Windows: subprocess.run chờ ống đóng không hạn) → quá hạn = «chụp thất bại», bước báo lỗi rõ ràng.
+  - **Đoán hướng ảnh:** iPhone BÁO giao diện dọc-thẳng (hướng 1) + khung dọc + chữ ngang đọc xuôi rõ → `ocr.upright_turn(…, portrait_ui=True)`
+    trả 0 luôn, khỏi đọc thêm bản xoay 180° (~1,5 s mỗi lần đổi trang Cài đặt trên laptop). Nội dung nghiêng trong khung dọc vẫn đọc đủ 4 hướng.
+  - **`iphonesetup.seek`:** «đã tới mép trang» giờ so ẢNH phần dưới thanh trên (`_still`, < 1% đổi) thay vì chỉ so chữ (chữ gồm cả giờ / pin
+    → trang vừa mở ở đầu vẫn bị lướt «về đầu» 2–3 lần, ~5 s mỗi lần). Cú lướt hụt trông như «tới mép» → không thấy thì tìm thêm MỘT lượt.
+  - **Đo trên máy thật (laptop, RapidOCR ~1,3 s / lần):** «Con trỏ» từ trang gốc 88–96 s → 85–87 s (đọc chữ 15 → 10–11 lần); phần bàn
+    phím của «Setup» 101 s → 84–97 s (lướt 7 → 5). Kiểm ổn định trong ngày: «Con trỏ» 10/10 lượt ok sau bản sửa (1 lượt trước đó treo vì lỗi chụp ở trên); «Setup» đủ bước 2/2 ok
+    (155–157 s), riêng phần bàn phím 3/3 ok.
+  - **Thử rồi BỎ:** cho nhịp di xa đầu tiên của `_tap_at` đi theo tỉ lệ đã chắc × 1,35 (thay trần 2,5) — test_nav bắt được ca tỉ lệ nhớ
+    sai (máy đi 2,2) → đâm mép, không bấm được. Giữ nguyên. Tìm «Pointer Control» qua Spotlight: iOS 16 không có kết quả trang Cài đặt.
+
 - **perf: chờ đứng yên thay vì chờ cố định + vuốt không làm phép thử đi–về (2026-12-10, chủ dự án đồng ý sửa phần dùng chung).**
   - `stepexec.settle(nav, abort, cap=None)`: chờ tới khi HAI ảnh liền nhau gần như y hệt (tối thiểu `SETTLE_MIN` 0,35 s, tối đa
     `LOOK_SETTLE` hoặc `cap`), trả ảnh cuối để bên gọi dùng luôn làm lần nhìn. Thay `_sleep(LOOK_SETTLE)` trong `_find_wait` (lần nhìn lại —
@@ -69,6 +83,11 @@
 **Trạng thái test lúc bàn giao:** 20/20 file đạt trên Windows. Cả bộ ~10 phút; test_nav chiếm ~5–6 phút.
 
 ## 4. Việc đang dở / bước tiếp theo
+
+- **Vì sao đường chụp nhanh hỏng rồi lệnh chụp dự phòng treo (2026-12-16, ngay sau khi iPhone khởi động lại + mount DDI) — chưa rõ.**
+  Bản sửa chỉ chặn treo (hỏng rõ ràng sau tối đa ~65 s); chưa tái hiện lại được. Bản app CÀI SẴN trên laptop (`%LOCALAPPDATA%\iPhoneFarm`,
+  máy chủ MCP `iphone-farm` chạy từ đó) còn gán board 06 với iPhone CŨ và là code cũ → cập nhật bản cài / gán lại máy trước khi dùng MCP.
+- **Nút «Proxy» chưa thử trên máy thật đợt này** (đổi cấu hình mạng của iPhone — cần chủ dự án đồng ý).
 
 - **Kịch bản «nạp Efootball» cần sửa dữ liệu (thấy khi chạy 2026-12-10, game đã lên bản «2027»):**
   - bước 4 «Bấm vào vùng ảnh» (nút menu ở màn tiêu đề, quanh (1257, 682) ảnh ngang 1334×750): mẫu ảnh cũ chỉ giống 29% → cần cắt lại mẫu.
