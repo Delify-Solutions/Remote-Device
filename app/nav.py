@@ -46,6 +46,7 @@ def _seg_dist(p, a, b) -> float:
     return _dist(p, (a[0] + t * vx, a[1] + t * vy))
 
 
+LOST = "chưa đưa được con trỏ tới nơi"            # lý do «không bấm» khi hết lượt nhìn mà chưa tới đích (stepexec._tap thử lại MỘT lần)
 OFFSCREEN = "điểm cần bấm nằm ngoài màn hình"     # lý do «không bấm» khi đích nằm ngoài ảnh (stepexec._tap thử lại khi gặp câu này)
 
 
@@ -788,7 +789,7 @@ class Nav:
                 move = plan(p, self.FAR_HOPS if self.gain_sure is not None else 4)   # lúc còn xa thì di nhiều nhịp liền rồi mới chụp; càng gần càng đo từng nhịp
             g = self.gain or 1.0
             expect = (p[0] + move[0] * g, p[1] + move[1] * g)
-        return miss("sau %d lần nhìn vẫn chưa đưa được con trỏ tới nơi (con trỏ cuối=%s, đã chụp ảnh nền %d lần)" % (iters, pos, anchors))
+        return miss(LOST + " sau %d lần nhìn (con trỏ cuối=%s, đã chụp ảnh nền %d lần)" % (iters, pos, anchors))
 
     # Kéo một mạch dài thì con trỏ đi được ÍT pixel hơn số đơn vị gửi xuống, và hụt THẤT THƯỜNG (board gửi dày
     # nên rớt gói; đo trên iPhone 8: 560 đơn vị ≈ 340–450px). Vì vậy vuốt là thao tác ƯỚC LƯỢNG, không chính xác

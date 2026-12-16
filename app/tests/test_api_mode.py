@@ -1995,12 +1995,57 @@ def run_all(shop, rigs):
         ok(v7[0] is True, "…và bước XONG (hộp thoại tự đóng ngay ở lần bấm ĐẦU — đo thật: «To Title Screen» sau Data Transfer), không báo hỏng", v7)
 
         class Stuck(Popup):                          # con trỏ không tới được nút, hộp thoại VẪN còn
+            tries = 0
+
             def tap_at(self, x, y, click=True, verify=None):
-                self.miss = "sau 34 lần nhìn vẫn chưa đưa được con trỏ tới nơi"
+                self.tries += 1
+                self.miss = stepexec.LOST + " sau 34 lần nhìn (con trỏ cuối=None, đã chụp ảnh nền 4 lần)"
                 return False
         u7b = Stuck([sign])
         v7b = stepexec.exec_step(u7b, dict(atc, until="", timeout=0), {})
         ok(v7b[0] is False and u7b.taps == [], "con trỏ không tới nơi mà hộp thoại vẫn còn → vẫn báo hỏng như cũ", v7b)
+        ok(u7b.tries == 2, "…sau khi đã đưa con trỏ lại thêm ĐÚNG MỘT lần (mất dấu trên nền chuyển động — chưa có cú bấm nào)", u7b.tries)
+
+        class LostOnce(Stuck):                       # lần đầu mất dấu, lần đưa lại tới nơi
+            def tap_at(self, x, y, click=True, verify=None):
+                if self.tries == 0:
+                    return Stuck.tap_at(self, x, y, click, verify)
+                self.tries += 1
+                return Popup.tap_at(self, x, y, click, verify)
+        u7c = LostOnce([home])
+        r7c = stepexec._tap(u7c, 337, 110)
+        ok(u7c.tries == 2 and u7c.taps == [(337, 110)] and "home" in u7c.sent, "mất dấu lần đầu → cất con trỏ, đưa lại lần nữa → bấm được", (r7c, u7c.tries, u7c.sent))
+        u7d = Stuck([home]); u7d.buying = True
+        r7d = stepexec._tap(u7d, 337, 110)
+        ok(r7d[0] is False and u7d.tries == 1, "đang MUA → mất dấu thì KHÔNG đưa lại (giữ cách cũ)", (r7d, u7d.tries))
+
+        class Both(Stuck):                           # ngoài màn hình 3 lần (đang xoay), rồi mất dấu: vẫn được đưa lại thêm một lần
+            def tap_at(self, x, y, click=True, verify=None):
+                self.tries += 1
+                self.miss = (stepexec.OFFSCREEN if self.tries <= stepexec.OFFSCREEN_TRIES else stepexec.LOST + " sau 34 lần nhìn")
+                return False
+        real_wait = stepexec.OFFSCREEN_WAIT
+        stepexec.OFFSCREEN_WAIT = 0.01
+        try:
+            u7e = Both([home]); r7e = stepexec._tap(u7e, 337, 110)
+        finally:
+            stepexec.OFFSCREEN_WAIT = real_wait
+        ok(r7e[0] is False and u7e.tries == stepexec.OFFSCREEN_TRIES + 2, "ngoài màn hình %d lần rồi mất dấu → vẫn đưa lại đúng một lần, rồi dừng (không lặp mãi)" % stepexec.OFFSCREEN_TRIES, u7e.tries)
+        u7f = Stuck([home]); stop = [False]
+
+        def stop_now():
+            return stop[0]
+        orig = u7f.tap_at
+
+        def tap_then_stop(x, y, click=True, verify=None):
+            stop[0] = True                           # người dùng bấm «Dừng» trong lúc con trỏ đang đi
+            return orig(x, y, click, verify)
+        u7f.tap_at = tap_then_stop
+        try:
+            stepexec._tap(u7f, 337, 110, abort=stop_now); stopped = False
+        except stepexec.Aborted:
+            stopped = True
+        ok(stopped and u7f.tries == 1, "bấm «Dừng» trong lúc đưa con trỏ → dừng, không đưa lại", (stopped, u7f.tries))
 
         class Turning(Popup):                        # màn hình đang xoay dở: 2 lần đầu điểm bấm «ngoài màn hình», rồi xoay xong
             tries = 0

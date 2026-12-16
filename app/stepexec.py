@@ -299,21 +299,34 @@ def _tap(nav, x: int, y: int, verify=None, abort=None):
     """Đưa con trỏ tới (x,y) rồi MỚI bấm. Con trỏ không tới nơi thì KHÔNG bấm.
     `verify(ảnh)`: kiểm trên ảnh chụp gần nhất (lúc con trỏ chưa che đích) rằng thứ cần bấm VẪN ở đó —
     đưa con trỏ tới nơi mất hơn chục giây, màn hình có thể đã đổi (hộp thoại bật lên, danh sách trôi)."""
-    for k in range(OFFSCREEN_TRIES + 1):
+    lost, off = 0, 0                                 # số lần đã đưa lại vì mất dấu (≤ 1) / vì «ngoài màn hình» (≤ OFFSCREEN_TRIES)
+    while True:
         if nav.tap_at(int(x), int(y), click=False, verify=verify):
             return click(nav)
         why = getattr(nav, "miss", None)
-        # Điểm (theo ảnh THẲNG) nằm ngoài ảnh vừa chụp = màn hình đang xoay dở (vd vừa mở game ngang). Chỗ sửa gốc ở Eyes.upright (xét lại
-        # ngay khi máy báo đổi hướng; khung ngang + máy báo ngang = thẳng); đây là lớp phòng hờ: chưa có cú bấm nào → chờ rồi thử lại.
-        # Giai đoạn MUA: không thử lại.
-        if not (isinstance(why, str) and why.startswith(OFFSCREEN)) or k == OFFSCREEN_TRIES or money(nav):
+        if not isinstance(why, str) or money(nav):   # giai đoạn MUA: không đưa lại lần nào
             break
-        _sleep(OFFSCREEN_WAIT, abort)
+        if why.startswith(LOST) and lost < 1:
+            # Hết lượt nhìn mà chưa xác nhận được con trỏ — chưa có cú bấm nào. Đo thật 2026-12-16 (vòng 60 phút, eFootball): 2/17 lượt hỏng
+            # đúng kiểu này trên nền game chuyển động (bong bóng màn tiêu đề, banner màn Home) dù con trỏ có viền vẫn hiện rõ; các cú bấm khác
+            # trên cùng màn qua được → ghim góc, đưa lại thêm MỘT lần (lỗi gốc — bám con trỏ trên nền chuyển động — ghi ở HANDOFF §4).
+            lost += 1
+            if abort and abort():                    # bấm «Dừng» trong lúc đưa con trỏ → dừng ở đây, không đưa lại
+                raise Aborted()
+            park(nav)
+            continue
+        if why.startswith(OFFSCREEN) and off < OFFSCREEN_TRIES:
+            # Điểm (theo ảnh THẲNG) nằm ngoài ảnh vừa chụp = màn hình đang xoay dở (vd vừa mở game ngang). Chỗ sửa gốc ở Eyes.upright (xét
+            # lại ngay khi máy báo đổi hướng; khung ngang + máy báo ngang = thẳng); đây là lớp phòng hờ: chưa có cú bấm nào → chờ rồi thử lại.
+            off += 1
+            _sleep(OFFSCREEN_WAIT, abort)
+            continue
+        break
     return False, "con trỏ không tới được vị trí cần bấm, hoặc màn hình đã đổi trước khi kịp bấm" + (
         " — %s" % why if isinstance(why, str) and why else ""), False
 
 
-from nav import OFFSCREEN  # noqa: E402  (câu nav._tap_at ghi vào nav.miss — nav chỉ import stepexec trong hàm, không vòng)
+from nav import LOST, OFFSCREEN  # noqa: E402  (câu nav._tap_at ghi vào nav.miss — nav chỉ import stepexec trong hàm, không vòng)
 OFFSCREEN_TRIES = 3
 OFFSCREEN_WAIT = 1.5
 

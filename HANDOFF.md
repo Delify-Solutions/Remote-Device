@@ -31,6 +31,15 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **Kiểm ổn định dài trên máy thật (2026-12-16, iPhone 8 cắm laptop, eFootball đã đăng nhập sẵn — KHÔNG mua):** mỗi vòng = mở game →
+  «Product Details» của shop, rồi «Con trỏ» đổi viền.
+  - Vòng 60 phút (17 vòng): «Con trỏ» 17/17 ok (84–93 s); eFootball → shop 15/17 ok (116–139 s). Cả 2 lượt hỏng: `_tap_at` hết 34 lần
+    nhìn mà chưa xác nhận được con trỏ trên nền game chuyển động (bong bóng màn tiêu đề; banner màn Home) dù ảnh lỗi thấy rõ con trỏ có
+    viền; chưa có cú bấm nào.
+  - Sửa: `stepexec._tap` — mất dấu (`nav.LOST`) thì cất con trỏ, đưa lại thêm MỘT lần (không khi MUA; «Dừng» được kiểm trước khi đưa
+    lại). Vòng 40 phút sau đó (11 vòng): eFootball → shop 11/11, «Con trỏ» 11/11. Thêm 1 vòng sau khi viết lại vòng thử lại: ok.
+  - Đây là lớp chống chịu có giới hạn; lỗi gốc (bám con trỏ trên nền chuyển động) vẫn còn — xem §4.
+
 - **Luồng eFootball chạy TRỌN tới shop trên máy thật (2026-12-16, iPhone 8 cắm laptop, 1 lần đăng nhập KONAMI theo phép chủ dự án).**
   Đăng nhập 19 bước → OTP 4 bước → vào game, Data Transfer xong (game đổi sang tài khoản đã chuyển) → «Product Details» của shop. KHÔNG
   chạy chặng MUA. Các lỗi gặp trên đường và cách sửa:
@@ -114,8 +123,10 @@
   có chữ tiếng Anh, còn bước ảnh mẫu nút menu) → đồng bộ trước khi chạy ở đó. Các máy đã «Setup» trước 2026-12-16 phải chạy lại «Setup»
   (tắt tự viết hoa của bàn phím ngoài) — không thì email / mật khẩu có thể bị viết hoa chữ đầu.
 - **Chặng nav (đã đăng nhập sẵn, từ màn tiêu đề tới «Product Details»): 118 s.** Bước 5 (hộp thoại sau khi vào game) 40 s lúc thường;
-  118–136 s chỉ ở lần vào ĐẦU sau Data Transfer (game tải dữ liệu mới + loạt hộp thưởng). Bước 6 «bấm Shop» mất 30 s — màn Home có banner
-  chuyển động, con trỏ khó bám; chưa xem kỹ.
+  118–136 s chỉ ở lần vào ĐẦU sau Data Transfer (game tải dữ liệu mới + loạt hộp thưởng). Bước 6 «bấm Shop» mất ~30 s.
+- **Lỗi gốc còn mở: `nav._tap_at` bám con trỏ kém trên nền game chuyển động** (bong bóng màn tiêu đề eFootball, banner màn Home): 2/17
+  lượt hết 34 lần nhìn dù con trỏ có viền hiện rõ trong ảnh lỗi (ảnh `app/data/debug/tap/`). `_tap` đang đưa lại một lần để che —
+  muốn sửa gốc thì xem `pointer_blobs` / phép ghép chuyển động với vật chuyển động quanh con trỏ.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
