@@ -113,7 +113,9 @@
 - **Dữ liệu kịch bản «nạp Efootball» đã sửa trên laptop (xem §3) — các máy / bản cài khác còn bản cũ** (máy phụ: bước 7 chờ 15 s, chưa
   có chữ tiếng Anh, còn bước ảnh mẫu nút menu) → đồng bộ trước khi chạy ở đó. Các máy đã «Setup» trước 2026-12-16 phải chạy lại «Setup»
   (tắt tự viết hoa của bàn phím ngoài) — không thì email / mật khẩu có thể bị viết hoa chữ đầu.
-- **Chặng nav bước 5 (hộp thoại sau khi vào game) mất 118–136 s** — chưa xem kỹ phần nào chậm (tải dữ liệu mới / chờ «Shop» đứng yên).
+- **Chặng nav (đã đăng nhập sẵn, từ màn tiêu đề tới «Product Details»): 118 s.** Bước 5 (hộp thoại sau khi vào game) 40 s lúc thường;
+  118–136 s chỉ ở lần vào ĐẦU sau Data Transfer (game tải dữ liệu mới + loạt hộp thưởng). Bước 6 «bấm Shop» mất 30 s — màn Home có banner
+  chuyển động, con trỏ khó bám; chưa xem kỹ.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
