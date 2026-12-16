@@ -1246,7 +1246,7 @@ def main():
                     fed2.append((s0, span, tx, ty))
                 return bool(same)
             hit2 += bool(n.tap_at(tx, ty, verify=check2))
-            notes2 += sum("dựng lúc banner ở slide khác" in t for t in n.trace)
+            notes2 += sum("dựng ở lần nhìn trước, nay quanh đích đã đổi" in t for t in n.trace)
             off2 += [c for c in w.clicks if abs(c[0] - tx) > 14 or abs(c[1] - ty) > 14]
     ok(fed2 == [] and off2 == [] and notes2 >= 1 and hit2 >= 30,
        "banner sang slide khác rồi quay về: verify không đọc slide đã qua (nhánh kiểm lại chạy %d lần, bấm được %d/42)" % (notes2, hit2), {"fed": fed2[:3], "off": off2})
@@ -1272,6 +1272,42 @@ def main():
             hit3 += bool(n.tap_at(tx, ty, verify=check3))
             off3 += [c for c in w.clicks if abs(c[0] - tx) > 14 or abs(c[1] - ty) > 14]
     ok(hit3 == 6 and off3 == [] and all(seen3), "đích đứng yên cạnh dải tự đổi liên tục: verify thấy rõ đích, bấm được %d/6" % hit3, {"seen": seen3, "off": off3})
+    # banner NHỎ (≤ 20% màn hình: mảng đổi chứa đích + con trỏ bị coi là «hiệu ứng rê chuột», không tính ảnh nền cũ) đổi slide đúng chỗ
+    # đích: verify vẫn không được đọc slide đã qua
+    fed4, calls4, off4, hit4 = [], 0, [], 0
+    for every in (2, 3, 4, 5):
+        for tx, ty in ((400, 470), (200, 520), (600, 450)):
+            n, w = rig()
+            slides4, sy4 = carousel(w, every, y0=380, y1=600)
+
+            def check4(raw, w=w, tx=tx, ty=ty, slides4=slides4, sy4=sy4):
+                nonlocal calls4
+                calls4 += 1
+                got_px = np.asarray(raw)[ty - 12:ty + 13, tx - 12:tx + 13].astype(int)
+                same = np.abs(got_px - w.base[ty - 12:ty + 13, tx - 12:tx + 13].astype(int)).max() <= 14
+                if not same and any(np.abs(got_px - sl[ty - sy4 - 12:ty - sy4 + 13, tx - 12:tx + 13].astype(int)).max() <= 14 for sl in slides4):
+                    fed4.append((every, tx, ty))
+                return bool(same)
+            hit4 += bool(n.tap_at(tx, ty, verify=check4))
+            off4 += [c for c in w.clicks if abs(c[0] - tx) > 14 or abs(c[1] - ty) > 14]
+    ok(fed4 == [] and off4 == [] and hit4 >= 8, "banner nhỏ (16%% màn hình) đổi slide đúng chỗ đích: verify không đọc slide đã qua (%d lần gọi, bấm được %d/12)" % (calls4, hit4), {"fed": fed4[:4], "off": off4})
+    # NÚT SÁNG / SẪM ĐI khi con trỏ rê tới (hiệu ứng của iOS: cả nút sẫm ~19 mức xám) KHÔNG phải «quanh đích đã đổi»: bước kiểm trước cú bấm
+    # vẫn phải nhận ảnh thấy rõ đích (không còn con trỏ) — kể cả khi đích sát mép nút (nửa vành trong nút, nửa ngoài)
+    for tx, ty, where in ((520, 780, "giữa nút"), (402, 780, "sát mép trái nút"), (520, 742, "sát mép trên nút")):
+        n, w = rig(button=(380, 720, 660, 840))
+        plain = w.base.copy()
+        cv2.putText(plain, "De sau", (380 + 70, 840 - 40), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (255, 122, 0), 3)
+        seen5 = []
+
+        def check5(raw, plain=plain, tx=tx, ty=ty, seen5=seen5):
+            # sạch = chỗ đích chỉ khác ảnh «nút chưa sẫm» tối đa mức tô sẫm (con trỏ đè lên thì khác ~100 mức)
+            d = np.abs(np.asarray(raw)[ty - 12:ty + 13, tx - 12:tx + 13].astype(int) - plain[ty - 12:ty + 13, tx - 12:tx + 13].astype(int)).max()
+            seen5.append(int(d))
+            return bool(d <= 25)
+        got = n.tap_at(tx, ty, verify=check5)
+        c = w.clicks[0] if w.clicks else None
+        ok(got is True and c and abs(c[0] - tx) <= 14 and abs(c[1] - ty) <= 14 and not any("bước kiểm đọc ảnh hiện tại" in t for t in n.trace),
+           "nút sẫm đi khi con trỏ rê tới (%s): verify thấy rõ đích, bấm đúng điểm" % where, {"ok": got, "clicks": w.clicks, "seen": seen5})
     after = []
 
     def fail_runs(when):

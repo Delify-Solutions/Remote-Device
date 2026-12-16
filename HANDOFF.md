@@ -58,6 +58,15 @@
       đổi liên tục, cú nhích làm mới hỏng giữa phép thử đi–về. Các ca mới đều đã thử «gỡ bản sửa → test hỏng».
     - Kiểm máy thật trên code cuối: 44 phút (vòng bị dừng sớm vì máy thiếu RAM, không phải lỗi) — eFootball → shop 13/13 (107–153 s),
       «Con trỏ» 12/12 (95–98 s). Đo đối chứng «Con trỏ» code cũ / mới: 93,5–95,5 s / 93,4–102,7 s (không chậm đi).
+  - **Đợt sửa thứ ba (2026-12-17) — đóng ba việc còn mở của `verify` / `same_around`:**
+    - Banner NHỎ (≤ 20% màn hình) đổi slide ngay tại đích: trước đây không bị coi là «ảnh nền cũ» (lẫn với hiệu ứng rê chuột) nên
+      verify có thể đọc slide đã qua. Nay: không ghép được con trỏ theo lệnh mà ảnh đổi > 8% → coi là ảnh nền cũ (`hidden`); và ngay
+      trước cú bấm, ảnh `clear` LUÔN được so lại với ảnh hiện tại quanh đích — khác thì dựng lại từ ảnh lúc con trỏ đứng ở chỗ trống /
+      ảnh nền, không được thì verify đọc ảnh hiện tại (bỏ `clear_from`).
+    - `same_around`: vành bị vòng loại trừ quanh con trỏ cũ che > 40% → trả «khác» (hết góc khuất); vành đổi đều một mức sáng (trung
+      bình ≤ 30, lệch chuẩn ≤ 12 — nút sáng lên khi rê tới) vẫn tính là «giống», nội dung đổi thì không.
+    - test_nav 292 kiểm tra (thêm banner nhỏ 16%, nút sáng khi rê ở giữa / mép trái / mép trên); cả 20 tệp test đạt.
+    - Kiểm máy thật trên code này: vòng 60 phút trọn — eFootball → shop 17/17 (108–133 s, giữa 118 s), «Con trỏ» 16/16 (98–103 s).
     - Vòng 60 phút TRỌN trên bản `2eee40b` (2026-12-17, 02:01–03:00): eFootball → shop 17/17 (106–156 s, trung vị 115 s), «Con trỏ»
       16/16 (99–100 s). Không lượt hỏng.
     - Luồng đăng nhập THẬT theo kịch bản «nạp Efootball» (chạy từ mã nguồn, không mua): chặng login 19/19 bước 152 s; lần này KONAMI
@@ -149,15 +158,12 @@
   (tắt tự viết hoa của bàn phím ngoài) — không thì email / mật khẩu có thể bị viết hoa chữ đầu.
 - **Chặng nav (đã đăng nhập sẵn, từ màn tiêu đề tới «Product Details»): 118 s.** Bước 5 (hộp thoại sau khi vào game) 40 s lúc thường;
   118–136 s chỉ ở lần vào ĐẦU sau Data Transfer (game tải dữ liệu mới + loạt hộp thưởng). Bước 6 «bấm Shop» mất ~30 s.
-- **Còn mở (có từ trước, chưa sửa): bước kiểm `verify` có thể đọc nội dung cũ khi banner NHỎ (≤ 20% màn hình) đổi slide ngay tại đích.**
-  `Eyes.changed_fraction` bỏ qua mảng đổi chứa đích + con trỏ nếu nó ≤ `HOVER_MAX` (hiệu ứng rê chuột) → không tính là «ảnh nền cũ», ảnh
-  `clear` đưa cho verify có thể là của vài lần nhìn trước. Toạ độ bấm vẫn đúng; sai là NỘI DUNG dưới điểm bấm. Chưa có test (banner giả
-  lập hiện chiếm 28%). Hướng sửa: có verify thì dựng lại `clear` từ ảnh của chính lần nhìn bấm.
-- `same_around` (vành hẹp) có một góc khuất: đích cách mép banner ~0,8·D VÀ con trỏ ở ảnh nguồn đứng đúng phía banner → vòng loại trừ
-  quanh con trỏ cũ che gần hết phần vành nằm trong banner, có thể không thấy banner đổi slide (ước lượng hình học của agent kiểm tra,
-  chưa đo, chưa có test). Hướng sửa: đòi đủ số điểm vành còn lại / nới vành ở hướng bị loại trừ.
-- `same_around` chưa phân biệt «nút sáng lên khi con trỏ rê tới» (hiệu ứng rê chuột của iOS) với «nội dung đổi»: chỉ dùng khi ảnh nền đang
-  cũ (màn game — không có hiệu ứng đó) nên chưa gặp; app iOS thường có nền chuyển động lớn thì có thể bị từ chối bấm oan.
+- **`hidden` (xem §3) có thể tốn thêm một cú nhích làm mới** ở màn hình có mảng sáng lớn khi con trỏ rê tới (không ghép được con trỏ
+  theo lệnh + ảnh đổi > 8%). Chỉ tốn thời gian, có chặn trên (`REFRESH_MAX`); chưa gặp trên máy thật.
+- **Đích nằm TRONG banner nhỏ đang đổi slide: giả lập bấm trúng 9/12 lượt** (3 lượt còn lại từ chối bấm, không bấm sai). Trước là 0/12.
+- Mọi số đo bám con trỏ đợt này chỉ trên MỘT iPhone 8 (iOS 16.7) cắm laptop; chưa chạy lại trên máy phụ / máy khác đời.
+- **Chặng OTP của đăng nhập eFootball chưa chạy lại trên code mới** (lần chạy thật 2026-12-17 KONAMI không hỏi OTP). Chưa xác nhận luật
+  `login_success` của pool trên shop khớp màn «Data Transferred» — cần một đơn thử qua tool hoặc được phép đọc cấu hình pool.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 

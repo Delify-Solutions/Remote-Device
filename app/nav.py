@@ -728,7 +728,6 @@ class Nav:
         # nhìn lại không ra lệnh mới (đang lướt dở) hay cú nhích làm mới hỏng (lệnh cộng dồn vào `move`) thì ảnh gốc của `move` vẫn là ảnh cũ.
         # Ghép hai ảnh (frame_pair) trên ảnh sai = đo quãng đi sai → học sai tỉ lệ / nhận vật lạ làm con trỏ.
         cmd_img, move_tag, keep_base = None, None, False
-        clear_from = None                  # (ảnh, chỗ con trỏ, ảnh clear) của lần dựng `clear` gần nhất TỪ ẢNH MỚI lúc ảnh nền đang cũ
         away_shot = None                   # (ảnh, chỗ con trỏ, lần nhìn) lúc con trỏ ĐỨNG YÊN ở chỗ trống trong phép thử đi–về
 
         def frame_pair(prev, cur, mv):
@@ -753,16 +752,28 @@ class Nav:
         def same_around(src, cur, p_at, was):
             """Hai ảnh có GIỐNG nhau ở vành SÁT quanh chỗ vá (hình vành khăn bán kính D … 1,4·D quanh `p_at`, bỏ chỗ con trỏ đứng ở ảnh
             `src`) không. Khác = màn hình ngay quanh đích đã đổi giữa hai ảnh (banner sang slide khác) → chỗ vá lấy từ `src` sẽ mang nội
-            dung CŨ của đích: không dùng. Vành phải HẸP: đo thật 2026-12-16 (nút «Shop» trên thanh tab eFootball, ngay dưới là dải chữ
+            dung CŨ của đích: không dùng. Vành còn lại sau khi bỏ chỗ con trỏ cũ < 60% → không kết luận «giống». Vành đổi ĐỀU một mức
+            nhẹ (≤ 30 mức xám, độ lệch ≤ 12) = hiệu ứng rê chuột của iOS, vẫn coi là giống. Vành phải HẸP: đo thật 2026-12-16 (nút «Shop» trên thanh tab eFootball, ngay dưới là dải chữ
             chạy) — vành rộng ±2·D chạm dải chữ chạy → lúc nào cũng «đã đổi» → verify phải đọc ảnh còn con trỏ đè lên chữ → không bấm (1/9)."""
             raw, _ = self.e._changed(src, cur)
             ring = np.zeros(raw.shape[:2], np.uint8)
             x, y = int(p_at[0]), int(p_at[1])
             cv2.circle(ring, (x, y), int(1.4 * D), 255, -1)
             cv2.circle(ring, (x, y), int(D), 0, -1)
-            cv2.circle(ring, (int(was[0]), int(was[1])), int(1.2 * D), 0, -1)
+            full = cv2.countNonZero(ring)
+            # bỏ chỗ con trỏ đứng ở ảnh `src` — vừa khít con trỏ (0,9·D), KHÔNG rộng hơn: vòng bỏ to (1,2·D) che gần hết phần vành quay về
+            # phía con trỏ cũ (±41°) → banner nằm đúng phía đó đổi slide mà không thấy. Vành còn lại quá ít (< 60%) → không kết luận «giống».
+            cv2.circle(ring, (int(was[0]), int(was[1])), int(0.9 * D), 0, -1)
             n_ring = cv2.countNonZero(ring)
-            return n_ring > 0 and cv2.countNonZero(cv2.bitwise_and(raw, ring)) <= 0.05 * n_ring
+            if n_ring == 0 or n_ring < 0.6 * full:
+                return False
+            if cv2.countNonZero(cv2.bitwise_and(raw, ring)) <= 0.05 * n_ring:
+                return True
+            # Vành đổi — nhưng nếu đổi ĐỀU một mức nhẹ (cả vùng sáng lên / sẫm đi, đường nét giữ nguyên) thì đó là hiệu ứng rê chuột của iOS
+            # (nút đổi màu khi con trỏ nằm trên nó: đo trên iPhone 8 cả nút sẫm đi ~19 mức xám), không phải nội dung khác.
+            on = ring > 0
+            dg = cv2.cvtColor(cur, cv2.COLOR_BGR2GRAY).astype(np.int16)[on] - cv2.cvtColor(src, cv2.COLOR_BGR2GRAY).astype(np.int16)[on]
+            return bool(abs(float(dg.mean())) <= 30 and float(dg.std()) <= 12)
 
         for i in range(iters):
             if keep_base:
@@ -815,6 +826,15 @@ class Nav:
                 statics.extend(still)
                 del statics[:-16]
             forced, fresh_clear = None, False
+            # Banner NHỎ (≤ HOVER_MAX) đổi slide ngay chỗ con trỏ / đích: `changed_fraction` coi mảng đó là hiệu ứng rê chuột nên không báo «ảnh
+            # nền cũ» — nhưng con trỏ nằm trong mảng đã đổi thì so với ảnh nền không thấy được nữa (giả lập: đích trong banner 16% màn hình
+            # bấm được 0/12). Chỉ khi phép ghép thường KHÔNG thấy con trỏ mà màn hình (tính cả mảng đó) đổi nhiều → xử lý như ảnh nền cũ.
+            hidden = (not stale and not careful and refreshes < self.REFRESH_MAX and sources is not None and moved
+                      and self._match(sources, now, before, move, jitter, 2 * D) is None
+                      and self.e.changed_fraction(ref, img) > self.STALE_REF)
+            if hidden:
+                stale = True
+                changed = self.e.changed_fraction(ref, img)       # (để nhật ký ghi đúng mức đổi thật, tính cả mảng quanh đích)
             if stale and not careful and refreshes < self.REFRESH_MAX:
                 # Ảnh nền cũ chỉ có hại khi nó làm MẤT DẤU con trỏ. Lần nhìn này vẫn ghép được con trỏ (đúng phép ghép chuyển động — vd
                 # banner đổi ở chỗ khác trên màn hình) → đi tiếp, KHÔNG ghim góc / làm mới (mỗi lần làm phá phép thử đi–về đang dở: đo bằng
@@ -845,7 +865,6 @@ class Nav:
                         src = away_shot[0]
                     clear = _unpoint(img, src, p_t, D, disk=True) if src is not None else None
                     fresh_clear = True
-                    clear_from = (img, p_t, clear)     # `clear` này dựng từ ảnh nào, lúc con trỏ ở đâu (kiểm lại trước cú bấm — xem dưới)
                 else:
                     note("     màn hình đã đổi %d%% so với ảnh nền" % (changed * 100))
                     # Làm mới được hay không cũng NHÌN LẠI: refresh đã nhích con trỏ → ảnh `img` đã cũ (con trỏ thật không còn ở đó). Không
@@ -986,14 +1005,22 @@ class Nav:
                     note("     (tới đích → phép thử đi–về: nhích %s)" % (move,))
                     expect = (p[0] + move[0] * self.gain, p[1] + move[1] * self.gain) if self.gain else (p[0] + move[0], p[1] + move[1])
                     continue
-                if (verify is not None and not fresh_clear and clear is not None and clear_from is not None and clear_from[2] is clear
-                        and not same_around(clear_from[0], img, p, clear_from[1])):
-                    # `clear` dựng ở một lần nhìn TRƯỚC, lúc ảnh nền đang cũ (banner đang ở slide khác), mà quanh đích nay đã khác ảnh đó
-                    # (banner quay về slide cũ → lần nhìn này không còn «ảnh nền cũ» nên không dựng lại): đừng cho verify đọc slide đã qua.
+                if (verify is not None and not careful and not fresh_clear and clear is not None
+                        and not same_around(clear, img, p, (-10 * D, -10 * D))):
+                    # `clear` dựng ở một lần nhìn TRƯỚC (con trỏ còn xa đích / lúc banner đang ở slide khác) mà ngay quanh đích nay đã khác
+                    # ảnh đó: banner quay về slide cũ, hoặc một banner NHỎ đổi slide đúng chỗ đích (mảng đổi chứa đích + con trỏ ≤ HOVER_MAX
+                    # bị coi là hiệu ứng rê chuột nên không tính «ảnh nền cũ») → đừng cho verify đọc nội dung đã qua.
                     # Quanh đích giống ảnh nền → vá từ ảnh nền như thường lệ; không thì đọc ảnh nguyên (con trỏ che chữ → thà không bấm).
-                    clear = _unpoint(img, ref, p, D) if same_around(ref, img, p, (-10 * D, -10 * D)) else None
-                    note("     (ảnh «đích chưa bị che» dựng lúc banner ở slide khác, nay quanh đích đã đổi → %s)"
-                         % ("dựng lại từ ảnh nền" if clear is not None else "bỏ, bước kiểm đọc ảnh hiện tại"))
+                    # (Khi MUA / careful: giữ nguyên cách cũ.)
+                    # Thứ tự dựng lại: ảnh lúc con trỏ đứng yên ở chỗ trống của phép thử đi–về (mới nhất, ≤ 3 lần nhìn) → ảnh nền → bỏ.
+                    if (away_shot is not None and i - away_shot[2] <= 3 and away_shot[0].shape == img.shape
+                            and _dist(away_shot[1], p) >= 1.8 * D and same_around(away_shot[0], img, p, away_shot[1])):
+                        clear, how = _unpoint(img, away_shot[0], p, D, disk=True), "dựng lại từ ảnh lúc con trỏ đứng ở chỗ trống"
+                    elif same_around(ref, img, p, (-10 * D, -10 * D)):
+                        clear, how = _unpoint(img, ref, p, D), "dựng lại từ ảnh nền"
+                    else:
+                        clear, how = None, "bỏ, bước kiểm đọc ảnh hiện tại"
+                    note("     (ảnh «đích chưa bị che» dựng ở lần nhìn trước, nay quanh đích đã đổi → %s)" % how)
                 if verify is not None and not verify(fr.raw(clear if clear is not None else img)):      # bên gọi kiểm trên ảnh như ảnh chụp
                     return miss("con trỏ đã tới nơi nhưng thứ cần bấm không còn ở đó (màn hình đã đổi)")
                 note("     (%s → %s)" % ("đã qua phép thử đi–về (đi → đứng yên → về)" if confirm else "tới điểm đầu cú vuốt (không làm phép thử đi–về)",
