@@ -33,10 +33,12 @@ def ok(cond, name, ctx=None):
 
 def main():
     tmp = tempfile.mkdtemp(prefix="groups-")
-    old = (store.DATA_DIR, store.GROUPS_FILE, store.DEVICES_FILE)
+    old = (store.DATA_DIR, store.GROUPS_FILE, store.DEVICES_FILE, store.SETTINGS_FILE)
     store.DATA_DIR = tmp
     store.GROUPS_FILE = os.path.join(tmp, "groups.json")
     store.DEVICES_FILE = os.path.join(tmp, "devices.json")
+    store.SETTINGS_FILE = os.path.join(tmp, "settings.json")     # KHÔNG BAO GIỜ đụng app/data/settings.json thật (mục 0b xoá / ghi tệp này)
+    assert os.path.dirname(store.SETTINGS_FILE) == tmp
     try:
         home = {"type": "home"}
         tap = {"type": "tap_text", "text": "Đăng nhập"}
@@ -62,6 +64,36 @@ def main():
         ok(store.get_groups() == [], "tệp mặc định hỏng → bắt đầu trống, app vẫn mở được")
         os.remove(store.GROUPS_FILE); os.remove(dfile)
         ok(store.get_groups() == [], "không có tệp mặc định → bắt đầu trống")
+
+        print("== 0b. Cài đặt mặc định đi kèm bản cài (app/defaults/settings.json: địa chỉ + khoá web nạp) ==")
+        sfile = os.path.join(ddir, "settings.json")
+        def fresh():
+            if os.path.exists(store.SETTINGS_FILE):
+                os.remove(store.SETTINGS_FILE)
+        fresh()
+        ok(store.get_settings() == {} and not os.path.exists(store.SETTINGS_FILE), "không có tệp cài đặt mặc định → trống, không tạo settings.json")
+        with open(sfile, "w", encoding="utf-8-sig") as fh:          # kèm BOM như tệp ghi từ Windows
+            json.dump({"gateway_url": " https://shop.example.com/api/tool/farm/ ", "gateway_key": "farm_abc", "ai_key": "sk-khong-duoc-nhan", "x": 1}, fh)
+        got_s = store.get_settings()
+        ok(got_s == {"gateway_url": "https://shop.example.com/api/tool/farm/", "gateway_key": "farm_abc"},
+           "máy mới (chưa có settings.json): nạp ĐÚNG hai ô địa chỉ + khoá (bỏ khoảng trắng thừa), ô khác trong tệp bị bỏ", sorted(got_s))
+        ok(json.load(open(store.SETTINGS_FILE, encoding="utf-8")) == got_s, "cài đặt mặc định đã thành dữ liệu của người dùng (ghi vào settings.json)")
+        store.save_settings({"gateway_url": "https://khac.example.com", "gateway_key": "farm_cua_toi", "theme": "dark"})
+        ok(store.get_settings()["gateway_key"] == "farm_cua_toi" and store.get_settings()["theme"] == "dark",
+           "đã có settings.json (người dùng đã nhập) → KHÔNG bị cài đặt mặc định ghi đè")
+        json.dump({}, open(store.SETTINGS_FILE, "w"))
+        ok(store.get_settings() == {}, "settings.json rỗng (người dùng xoá kết nối) → KHÔNG nạp lại cài đặt mặc định")
+        for bad, why in (("{hỏng", "tệp hỏng"), ('["x"]', "không phải đối tượng"), ('{"gateway_key": "farm_abc"}', "có khoá mà không có địa chỉ"),
+                         ('{"gateway_url": "ftp://x", "gateway_key": "k"}', "địa chỉ không phải http(s)"), ('{"gateway_url": 5, "gateway_key": ["k"]}', "sai kiểu")):
+            fresh()
+            with open(sfile, "w", encoding="utf-8") as fh:
+                fh.write(bad)
+            ok(store.get_settings() == {} and not os.path.exists(store.SETTINGS_FILE), "cài đặt mặc định %s → bỏ qua, app vẫn mở, không tạo settings.json" % why)
+        fresh()
+        with open(sfile, "w", encoding="utf-8") as fh:
+            json.dump({"gateway_url": "http://127.0.0.1:8101"}, fh)
+        ok(store.get_settings() == {"gateway_url": "http://127.0.0.1:8101"}, "chỉ có địa chỉ (không kèm khoá) → nạp địa chỉ")
+        fresh(); os.remove(sfile)
         store.DEFAULTS_DIR = old_def
 
         print("== 1. Nhóm cũ ==")
@@ -895,7 +927,7 @@ def main():
             gui.store.get_group = old_get
             gui.RUNNER.workers.clear(); gui.RUNNER.workers.update(saved_workers)
     finally:
-        store.DATA_DIR, store.GROUPS_FILE, store.DEVICES_FILE = old
+        store.DATA_DIR, store.GROUPS_FILE, store.DEVICES_FILE, store.SETTINGS_FILE = old
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0

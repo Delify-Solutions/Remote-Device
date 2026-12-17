@@ -110,6 +110,22 @@ if [ "$PLATFORM" = windows ]; then
   fi
 fi
 
+step "cài đặt mặc định → nối sẵn web nạp ngay lần mở đầu"
+if [ -f app/defaults/settings.json ]; then
+  must "$PY" -c "
+import json, sys
+sys.path.insert(0, 'app')
+import store
+want = json.load(open('app/defaults/settings.json', encoding='utf-8'))
+assert set(want) <= {'gateway_url', 'gateway_key'} and want.get('gateway_url', '').startswith('http'), 'tệp cài đặt mặc định sai dạng'
+got = store.get_settings()                     # lần đọc đầu tiên: chưa có app/data/settings.json → nạp từ cài đặt mặc định
+assert {k: got.get(k) for k in want} == want, 'cài đặt mặc định không được nạp'
+assert json.load(open(store.SETTINGS_FILE, encoding='utf-8')) == got, 'chưa ghi thành cài đặt của người dùng'
+print('  nối sẵn web nạp: địa chỉ' + (' + khoá' if got.get('gateway_key') else ''))"
+else
+  echo "  (bản dựng này không kèm cài đặt mặc định)"
+fi
+
 step "dữ liệu mặc định → nhóm + kịch bản có sẵn ngay lần mở đầu"
 if [ -f app/defaults/groups.json ]; then
   must "$PY" -c "

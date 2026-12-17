@@ -51,6 +51,7 @@ jobs:
         shell: bash
         env:
           IPF_DEFAULT_GROUPS_B64: ${{ secrets.IPF_DEFAULT_GROUPS_B64 }}
+          IPF_DEFAULT_SETTINGS_B64: ${{ secrets.IPF_DEFAULT_SETTINGS_B64 }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then export IPF_VERSION="$RELEASE_TAG"; else export IPF_VERSION="dev-${GITHUB_SHA::7}"; fi
           bash packaging/build.sh ${{ matrix.platform }}

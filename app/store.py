@@ -64,6 +64,16 @@ def _ensure():
         except (OSError, ValueError):
             seed = []
         _write(GROUPS_FILE, seed)
+    if not os.path.exists(SETTINGS_FILE):
+        # máy mới cài từ bản phát hành có kèm app/defaults/settings.json → nối sẵn web nạp (địa chỉ + khoá tool). Chỉ khi CHƯA có tệp cài đặt:
+        # cài đè lên máy đang dùng không bao giờ đổi địa chỉ / khoá người dùng đã nhập. Chỉ nhận đúng hai ô đó, dạng chữ; tệp hỏng → bỏ qua.
+        seed = default_settings()
+        if seed:
+            _write(SETTINGS_FILE, seed)
+            try:
+                os.chmod(SETTINGS_FILE, 0o600)      # có khoá → chỉ chủ máy đọc được
+            except OSError:
+                pass
 
 
 def _read(path):
@@ -164,6 +174,25 @@ def rename_device(old_name, new_name):
 
 
 # ---- settings (dict) ----
+DEFAULT_SETTING_KEYS = ("gateway_url", "gateway_key")     # những ô bản phát hành được phép điền sẵn
+
+
+def default_settings() -> dict:
+    """Cài đặt đi kèm bản phát hành (app/defaults/settings.json): chỉ địa chỉ + khoá web nạp, chỉ khi địa chỉ là http(s). Không có / hỏng → {}."""
+    try:
+        with open(os.path.join(DEFAULTS_DIR, "settings.json"), "r", encoding="utf-8-sig") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {k: raw[k].strip() for k in DEFAULT_SETTING_KEYS if isinstance(raw.get(k), str) and raw[k].strip() and len(raw[k]) <= 500}
+    url = out.get("gateway_url", "")
+    if not url.lower().startswith(("https://", "http://")):
+        return {}                                   # không có địa chỉ hợp lệ thì khoá cũng vô nghĩa
+    return out
+
+
 def get_settings():
     _ensure()
     try:

@@ -12,6 +12,8 @@
 #   IPF_VERSION              tên bản (mặc định: git describe)
 #   IPF_DEFAULT_GROUPS_B64   nội dung groups.json mặc định, mã hoá base64  (nhóm + kịch bản có sẵn khi cài máy mới)
 #   IPF_DEFAULT_GROUPS       hoặc đường dẫn tới file đó; không đặt gì thì dùng app/defaults/groups.json nếu có (file này không vào git)
+#   IPF_DEFAULT_SETTINGS_B64 / IPF_DEFAULT_SETTINGS   cài đặt mặc định {gateway_url, gateway_key} (base64 / đường dẫn; KHÔNG tự lấy tệp trong
+#                            app/defaults của máy dựng) — bộ cài sẽ MANG KHOÁ, ai tải được bộ cài là có khoá
 set -euo pipefail
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8      # Python kèm theo in tiếng Việt: máy dựng Windows mặc định cp1252 → lỗi mã hoá
 
@@ -87,6 +89,35 @@ print("Dữ liệu mặc định: %d nhóm, %d kịch bản" % (len(data), sum(l
 PY
 else
   echo "Dữ liệu mặc định: KHÔNG có (bản cài sẽ trống nhóm / kịch bản)"
+fi
+
+# ---- 3b. cài đặt mặc định (địa chỉ + khoá web nạp): không nằm trong git, đưa vào lúc dựng. Bộ cài mang khoá → ai tải được bộ cài là có khoá ----
+SET_SRC=""
+if [ -n "${IPF_DEFAULT_SETTINGS_B64:-}" ]; then
+  SET_SRC="$BUILD/default-settings.json"
+  printf '%s' "$IPF_DEFAULT_SETTINGS_B64" | "$STAGE/$RT_PY" -c "import sys, base64; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))" > "$SET_SRC"
+elif [ -n "${IPF_DEFAULT_SETTINGS:-}" ]; then
+  SET_SRC="$IPF_DEFAULT_SETTINGS"
+fi
+if [ -n "$SET_SRC" ]; then
+  mkdir -p "$STAGE/app/defaults"
+  # chỉ nhận đúng hai ô gateway_url / gateway_key; KHÔNG in giá trị ra nhật ký dựng
+  "$STAGE/$RT_PY" - "$SET_SRC" "$STAGE/app/defaults/settings.json" <<'PY'
+import json, sys
+src, dst = sys.argv[1], sys.argv[2]
+data = json.load(open(src, encoding="utf-8-sig"))
+if not isinstance(data, dict):
+    sys.exit("✗ cài đặt mặc định không phải một đối tượng JSON")
+out = {k: data[k].strip() for k in ("gateway_url", "gateway_key") if isinstance(data.get(k), str) and data[k].strip()}
+if any(len(v) > 500 for v in out.values()):
+    sys.exit("✗ cài đặt mặc định: giá trị dài quá 500 ký tự (app sẽ bỏ qua)")
+if not out.get("gateway_url", "").lower().startswith(("https://", "http://")):
+    sys.exit("✗ cài đặt mặc định thiếu gateway_url hợp lệ (http/https)")
+json.dump(out, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+print("Cài đặt mặc định: địa chỉ web nạp%s" % (" + khoá tool" if out.get("gateway_key") else " (không kèm khoá)"))
+PY
+else
+  echo "Cài đặt mặc định: KHÔNG có (máy mới cài phải tự nhập địa chỉ + khoá web nạp)"
 fi
 
 # ---- 4. thư viện: gom thành wheel bằng CHÍNH Python kèm theo (đúng bản, đúng hệ máy) ----
