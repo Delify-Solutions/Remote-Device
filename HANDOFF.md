@@ -169,8 +169,13 @@
   theo lệnh + ảnh đổi > 8%). Chỉ tốn thời gian, có chặn trên (`REFRESH_MAX`); chưa gặp trên máy thật.
 - **Đích nằm TRONG banner nhỏ đang đổi slide: giả lập bấm trúng 9/12 lượt** (3 lượt còn lại từ chối bấm, không bấm sai). Trước là 0/12.
 - Mọi số đo bám con trỏ đợt này chỉ trên MỘT iPhone 8 (iOS 16.7) cắm laptop; chưa chạy lại trên máy phụ / máy khác đời.
-- **Chưa xác nhận luật `login_success` của pool trên shop khớp màn «Data Transferred»** — tool trên laptop trỏ tới shop chạy tại máy
-  (`localhost:8765`) và shop đó không bật; cần một đơn thử qua tool hoặc bật shop / nhập địa chỉ shop thật rồi đọc cấu hình pool.
+- **Luật pool `efootball-ios` đã đối chiếu với màn thật (2026-12-17) — nhưng bằng BẢN LƯU ở gateway cũ trên laptop**
+  (`Web-topup-gateway/storage/gateway.sqlite`, pool sửa lần cuối 2026-11-27), dùng đúng `stepexec.norm_text` + `jobflow.match_rule`:
+  «Data Transferred» (màn thật) → khớp `login_success`; «Two-Step Verification» (màn thật) → khớp `need_otp`; menu «Data Transfer» lúc
+  chưa đăng nhập và «Product Details» → không khớp luật nào (không nhận nhầm). Đủ luật bắt buộc. CHƯA đối chiếu với pool trên shop
+  đang chạy thật (tool trên laptop trỏ `localhost:8765`, không có gì nghe ở đó; shop dev trong WSL cổng 8101 không có pool eFootball) —
+  nếu luật trên shop thật đã sửa khác bản lưu này thì phải so lại. Luật `logged_out` («KONAMI ID / E-mail address») chưa so với chữ
+  đọc từ trang đăng nhập thật.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
