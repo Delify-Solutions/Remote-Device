@@ -70,6 +70,10 @@
     - Luồng đăng nhập thật lần ba trên code này (`47c7f9b`, chạy bằng mã nguồn, KHÔNG mua): đăng nhập 19/19 bước 143 s → «Data
       Transferred» (KONAMI lại KHÔNG hỏi OTP, hộp thư không có thư mới); chặng nav 9/9 bước 111 s tới «Product Details». Đã dùng hết
       3 lượt đăng nhập thử được duyệt (còn 7 lượt Data Transfer trong tháng).
+    - **Chặng OTP chạy thật trên code này (2026-12-17 chiều, tài khoản thử 1, KHÔNG mua):** đăng nhập 19/19 bước 152 s → «Two-Step
+      Verification» → mã lấy từ hộp thư → chặng «Nhập OTP» 4/4 bước 16 s → nav 9/9 bước 123 s tới «Product Details»; cả luồng 298 s.
+      Mẹo để KONAMI hỏi OTP lại trên máy đã được nhớ 180 ngày: Cài đặt → Safari → Advanced → Website Data → xoá riêng mục
+      `konami.net` (đã làm bằng tool, các trang khác giữ nguyên). Tài khoản thử 2: KONAMI có hỏi OTP nhưng hộp thư của nó không đọc được.
     - Vòng 60 phút TRỌN trên bản `2eee40b` (2026-12-17, 02:01–03:00): eFootball → shop 17/17 (106–156 s, trung vị 115 s), «Con trỏ»
       16/16 (99–100 s). Không lượt hỏng.
     - Luồng đăng nhập THẬT theo kịch bản «nạp Efootball» (chạy từ mã nguồn, không mua): chặng login 19/19 bước 152 s; lần này KONAMI
@@ -165,8 +169,8 @@
   theo lệnh + ảnh đổi > 8%). Chỉ tốn thời gian, có chặn trên (`REFRESH_MAX`); chưa gặp trên máy thật.
 - **Đích nằm TRONG banner nhỏ đang đổi slide: giả lập bấm trúng 9/12 lượt** (3 lượt còn lại từ chối bấm, không bấm sai). Trước là 0/12.
 - Mọi số đo bám con trỏ đợt này chỉ trên MỘT iPhone 8 (iOS 16.7) cắm laptop; chưa chạy lại trên máy phụ / máy khác đời.
-- **Chặng OTP của đăng nhập eFootball chưa chạy lại trên code mới** (hai lần chạy thật 2026-12-17 KONAMI đều không hỏi OTP — máy đã quen). Chưa xác nhận luật
-  `login_success` của pool trên shop khớp màn «Data Transferred» — cần một đơn thử qua tool hoặc được phép đọc cấu hình pool.
+- **Chưa xác nhận luật `login_success` của pool trên shop khớp màn «Data Transferred»** — tool trên laptop trỏ tới shop chạy tại máy
+  (`localhost:8765`) và shop đó không bật; cần một đơn thử qua tool hoặc bật shop / nhập địa chỉ shop thật rồi đọc cấu hình pool.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
