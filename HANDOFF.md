@@ -182,13 +182,23 @@
     `wallet_events_more` → hoãn đặt. `report()` báo lại `web_rev` / `web_balance_rev`. Bỏ ví / đổi tên máy ở tool → dấu `gone` (cấu hình cũ không
     dựng ví ma); sửa ví khai-trên-web ở tool → nhịp sau web áp lại (mật khẩu Apple ID giữ; đổi sang tài khoản KHÁC thì mật khẩu bị xoá).
     `runner` hiện «ví khai trên web chưa đồng bộ xong» khi web trả `wallet_sync`. test_wallets 94.
-  - Shop (repo shopgame_v7, nhánh `feat/farm-wallet-web`, commit cục bộ ở worktree `shopgame-wallet`, **CHƯA push / CHƯA lên VPS — chờ chủ dự án
-    duyệt**): bảng `farm_wallet_config`, `tool_jobs.apple_account`, form ở trang tool nạp tự động, `docs/FARM-TOOL.md` §6. Máy có ví khai
-    trên web chỉ nhận đơn khi tool đã áp đúng cấu hình ⇒ **tool bản cũ (kể cả rc2) không nhận đơn cho máy đã khai ví trên web**.
+  - Shop (repo shopgame_v7): PR #126 + #127 đã merge (`98ad4b3`) và **đã lên VPS** (migration `2026_12_17_farm_wallet_config.sql` đã áp; sao
+    lưu DB trước đó ở `/root/backups/…-pre-wallet-web*.sql.gz`). Bảng `farm_wallet_config`, `tool_jobs.apple_account`, form khai / sửa / bỏ
+    khai ví ở trang tool nạp tự động, `docs/FARM-TOOL.md` §6. Chưa có ví nào được khai trên web. Máy có ví khai trên web chỉ nhận đơn khi tool
+    đã áp đúng cấu hình ⇒ **tool bản cũ (kể cả rc2) không nhận đơn cho máy đã khai ví trên web** — cần bản tool mới (chưa ra rc3).
+  - CI của repo shop bị chặn vì lỗi thanh toán GitHub; mở công khai tạm để chạy (được chủ dự án đồng ý) rồi khoá lại: test PHP + PHPStan +
+    schema xanh; e2e chạm giới hạn 25 phút ở bài «tool nạp tự động» (các bài trước xanh). Chạy riêng trên máy: flow-topup-tool 57/58,
+    flow-tool-admin 13/18 — lỗi y hệt trên code trước 2 PR (do môi trường Windows/WSL, không do thay đổi).
   - Đã thử: vòng thật web dev ⇄ tool 18/18; shop 2781/2782 (lỗi còn lại: bài kiểm docker-compose của image dev cũ, không liên quan). Hai lượt
     kiểm độc lập (lượt 1: 1 nghiêm trọng + 5 cảnh báo → đã sửa; lượt 2: 5 cảnh báo → đã sửa, CHƯA kiểm lượt 3). Chưa làm: PHPStan, xem trang
     quản trị bằng trình duyệt, trang «Ví & Apple» của tool chưa ghi chú «ví này khai trên web».
-  - Giá gói theo từng loại tiền đã có sẵn ở form gói của shop — còn phải nhập giá ¥ cho 15 gói thật (mục trên).
+  - **Giá ¥ đã nhập trên shop thật (2026-12-17):** pool `goi-in-game-ios` có loại tiền CHF + JPY; 9 gói thường có giá ¥ (¥120 … ¥14,800, chữ giá
+    dạng «¥1,160» — đã mô phỏng trên ảnh thật, mỗi gói đúng 1 ô). Ảnh chụp cấu hình trước khi đổi: `/root/backups/farm-goi-in-game-ios-truoc-jpy-*.json`.
+    CHƯA có giá ¥: sale_500 / sale_4500 (không có trong cửa hàng của máy này), sale_1500 và 2 Starter Set (số coin khớp game, mô phỏng
+    khớp đúng ô + còn lượt — chờ chủ dự án chốt). Máy trả bằng ví ¥ sẽ không nhận đơn có các gói đó (đơn để máy khác / nạp tay).
+  - **Kế hoạch nhận diện gói chắc chắn** (gói trùng số coin + giá, gói không có coin, kiểm tra danh mục): `openspec/changes/package-identity-v2/`
+    — chỉ là kế hoạch, chờ chủ dự án trả lời 4 câu hỏi ở cuối `design.md`. Ảnh cửa hàng thật + nguyên mẫu: `shots/efootball-shop-jpy-20261217/`
+    (thư mục không commit).
 
 ## 4. Việc đang dở / bước tiếp theo
 
