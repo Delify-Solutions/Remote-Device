@@ -177,6 +177,9 @@
   nếu luật trên shop thật đã sửa khác bản lưu này thì phải so lại. Luật `logged_out` («KONAMI ID / E-mail address») cũng khớp chữ
   đọc từ trang đăng nhập KONAMI thật (mở trang rồi bấm Cancel, không đăng nhập).
   Chủ dự án (2026-12-17) chấp nhận bản lưu này là luật hiện hành và chốt phạm vi kiểm là iPhone 8 trên laptop («máy này luôn»).
+  `localhost:8765` chính là GATEWAY CŨ (đã bỏ 2026-12-07): khoá tool đang lưu trên laptop khớp khoá tool trong `gateway.sqlite` đó, mã nguồn
+  gateway không còn (chỉ còn `storage/`). Tức bản luật đã so là dữ liệu của đúng nơi tool đang trỏ tới — nhưng tool trên laptop CHƯA
+  được trỏ sang shop (shopgame_v7); muốn nhận đơn thật ở máy này phải nhập địa chỉ + khoá shop trong Cài đặt.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
