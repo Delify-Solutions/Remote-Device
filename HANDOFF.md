@@ -183,6 +183,10 @@
   Hợp đồng tool ⇄ shop đã chạy lại trên code này với shop dev THẬT (stack Docker trong WSL của laptop, cổng 8101, `smoke_shop.py` +
   fixture): 20/20 — khoá sai 401, pools / pool (ô đăng nhập, gói, giá, luật), sync, claim, xin + đọc OTP, ảnh bill, done, ví. Shop dev
   này không có pool `efootball-ios` (fixture dựng game «smoke-efootball» rồi dọn).
+  **Đối chiếu trên VPS (2026-12-17, qua SSH từ laptop, chỉ đọc):** cơ sở dữ liệu gateway trên VPS có đúng pool `efootball-ios` với 10 luật
+  GIỐNG HỆT bản trên laptop → khớp màn thật như trên (logged_out / need_otp / login_success; không nhận nhầm). Gateway trên VPS không còn
+  phục vụ (tên miền không trả lời, sqlite sửa lần cuối 2026-11-28). Shop đang chạy trên VPS chỉ có game nối tool `idv`, CHƯA có game
+  nối farm nào → pool eFootball chưa tồn tại trên shop; khi tạo bên shop phải nhập lại luật (chép 10 luật này) rồi so lại.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
