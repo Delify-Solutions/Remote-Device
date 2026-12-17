@@ -187,6 +187,16 @@
   GIỐNG HỆT bản trên laptop → khớp màn thật như trên (logged_out / need_otp / login_success; không nhận nhầm). Gateway trên VPS không còn
   phục vụ (tên miền không trả lời, sqlite sửa lần cuối 2026-11-28). Shop đang chạy trên VPS chỉ có game nối tool `idv`, CHƯA có game
   nối farm nào → pool eFootball chưa tồn tại trên shop; khi tạo bên shop phải nhập lại luật (chép 10 luật này) rồi so lại.
+  **Nối tool ⇄ shop thật (2026-12-17 chiều, theo yêu cầu chủ dự án):** web shop trên VPS (thư mục `shopgame`) cập nhật từ `5e6dd6c` lên
+  `e1068be` (sao lưu DB + uploads trước; migration áp hết, 0 còn treo; reload PHP-FPM; trang chủ 200, `/api/tool/farm/ping` 401 khi sai khoá).
+  Game «eFootball Coin In-Game IOS» (slug = mã pool `goi-in-game-ios`) nối farm bằng đúng hàm của website (`FarmTool::configFromInput` /
+  `packageFromInput`, `ToolConnector::generateKey`): 10 luật chép từ pool cũ, OTP 300 s × 3, ảnh bill bắt buộc, tiền CHF, 14 gói gắn mã +
+  chữ OCR + giá CHF theo bảng gói của gateway cũ; **`tool_auto = 0`** (đơn KHÔNG tự sang tool — admin phải bấm «Giao cho tool»).
+  Tool trên laptop: Cài đặt trỏ sang shop + khoá farm mới (bản cũ: `settings.json.bak-gw-*`); kịch bản «nạp Efootball» đổi pool
+  `efootball-ios` → `goi-in-game-ios` (bản cũ: `groups.json.bak-pool-*`). Kiểm bằng client của tool: ping ok; pools thấy pool; pool trả đủ ô
+  đăng nhập (username / password), OTP, 14 gói, 10 luật — `jobflow.validate` «đủ cấu hình»; luật lấy TỪ SHOP khớp màn thật (logged_out /
+  need_otp / login_success, không nhận nhầm); sync + heartbeat ok; claim khi không có đơn → `job: null`. CHƯA chạy một đơn thật qua
+  shop (cần đơn đã thanh toán; bước MUA không chạy).
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
