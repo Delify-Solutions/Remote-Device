@@ -169,9 +169,12 @@
     game là 190 / 800 / 1,500 (shop bán «500 / 1.500 / 4.500 Coin Sale»). Luật `package_unavailable` / `purchase_fail` của pool còn là chữ tiếng
     Việt, chữ thật của màn mua xong / mua hỏng chưa thấy (không chạy bước MUA). Game đang `tool_auto = 0` nên chưa có đơn nào đi theo cấu hình
     này. Chờ chủ dự án chốt: gói sale của shop ứng với gói nào trong game; các máy dùng loại tiền nào.
-- **Bộ cài mang cài đặt mặc định (2026-12-17):** secret `IPF_DEFAULT_SETTINGS_B64` = {gateway_url, gateway_key} → `app/defaults/settings.json`; máy mới
-  chưa có `settings.json` thì nối sẵn web nạp, máy đang dùng không bị ghi đè. Chủ dự án chọn kèm cả KHOÁ dù repo public (ai tải bộ cài là có
-  khoá — lộ thì đổi khoá ở trang tool của shop). Bản thử `v2026.12.17-rc1` (chưa kèm) / `rc2` (kèm). **Bài học:** `test_groups.py` mục 0b lúc đầu
+- **Bộ cài mang cài đặt mặc định — CHỈ địa chỉ web nạp, KHÔNG BAO GIỜ có khoá (đổi 2026-12-18).** secret `IPF_DEFAULT_SETTINGS_B64` = {gateway_url}
+  → `app/defaults/settings.json`; máy mới chưa có `settings.json` thì điền sẵn địa chỉ, khoá nhập trong app («Nối web nạp»). `build.sh` DỪNG nếu
+  nguồn có ô nào khác ngoài `gateway_url` hoặc địa chỉ có user/mật khẩu/tham số; app bỏ qua khoá trong tệp mặc định. Lịch sử: 2026-12-17 chủ dự án
+  cho kèm khoá (rc2); 2026-12-18 phát hiện repo công khai ⇒ ai tải bộ cài là có khoá, xin được đơn kèm mật khẩu game của khách ⇒ đã gỡ release
+  + artifact rc1/rc2, ĐỔI khoá farm trên shop (khoá cũ trả 401; nhật ký truy cập: không ai ngoài mình dùng khoá cũ, shop chưa có job farm nào),
+  đặt lại secret chỉ còn địa chỉ. **Bài học:** `test_groups.py` mục 0b lúc đầu
   xoá `app/data/settings.json` THẬT (test chưa trỏ `SETTINGS_FILE` sang thư mục tạm) — đã khôi phục từ `settings.json.bak-gw-*` + nhập lại địa
   chỉ / khoá shop, test nay dùng tệp tạm.
 

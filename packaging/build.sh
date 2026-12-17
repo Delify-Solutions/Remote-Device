@@ -12,8 +12,10 @@
 #   IPF_VERSION              tên bản (mặc định: git describe)
 #   IPF_DEFAULT_GROUPS_B64   nội dung groups.json mặc định, mã hoá base64  (nhóm + kịch bản có sẵn khi cài máy mới)
 #   IPF_DEFAULT_GROUPS       hoặc đường dẫn tới file đó; không đặt gì thì dùng app/defaults/groups.json nếu có (file này không vào git)
-#   IPF_DEFAULT_SETTINGS_B64 / IPF_DEFAULT_SETTINGS   cài đặt mặc định {gateway_url, gateway_key} (base64 / đường dẫn; KHÔNG tự lấy tệp trong
-#                            app/defaults của máy dựng) — bộ cài sẽ MANG KHOÁ, ai tải được bộ cài là có khoá
+#   IPF_DEFAULT_SETTINGS_B64 / IPF_DEFAULT_SETTINGS   cài đặt mặc định {gateway_url} (base64 / đường dẫn; KHÔNG tự lấy tệp trong app/defaults
+#                            của máy dựng). CHỈ địa chỉ web nạp: khoá tool KHÔNG BAO GIỜ vào bộ cài (repo công khai — ai tải bộ cài là có
+#                            khoá, xin được đơn kèm mật khẩu game của khách; 2026-12-18 đã phải gỡ rc1/rc2 và đổi khoá). Có khoá trong
+#                            nguồn → DỪNG dựng.
 set -euo pipefail
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8      # Python kèm theo in tiếng Việt: máy dựng Windows mặc định cp1252 → lỗi mã hoá
 
@@ -91,7 +93,8 @@ else
   echo "Dữ liệu mặc định: KHÔNG có (bản cài sẽ trống nhóm / kịch bản)"
 fi
 
-# ---- 3b. cài đặt mặc định (địa chỉ + khoá web nạp): không nằm trong git, đưa vào lúc dựng. Bộ cài mang khoá → ai tải được bộ cài là có khoá ----
+# ---- 3b. cài đặt mặc định (CHỈ địa chỉ web nạp): không nằm trong git, đưa vào lúc dựng. Khoá tool nhập trong app («Nối web nạp»), không bao
+#      giờ nằm trong bộ cài ----
 SET_SRC=""
 if [ -n "${IPF_DEFAULT_SETTINGS_B64:-}" ]; then
   SET_SRC="$BUILD/default-settings.json"
@@ -101,21 +104,31 @@ elif [ -n "${IPF_DEFAULT_SETTINGS:-}" ]; then
 fi
 if [ -n "$SET_SRC" ]; then
   mkdir -p "$STAGE/app/defaults"
-  # chỉ nhận đúng hai ô gateway_url / gateway_key; KHÔNG in giá trị ra nhật ký dựng
+  # chỉ nhận ô gateway_url; nguồn có gateway_key → dừng (không lặng lẽ bỏ: người cấu hình secret phải biết khoá đã nằm trong secret);
+  # KHÔNG in giá trị ra nhật ký dựng
   "$STAGE/$RT_PY" - "$SET_SRC" "$STAGE/app/defaults/settings.json" <<'PY'
 import json, sys
 src, dst = sys.argv[1], sys.argv[2]
 data = json.load(open(src, encoding="utf-8-sig"))
 if not isinstance(data, dict):
     sys.exit("✗ cài đặt mặc định không phải một đối tượng JSON")
-out = {k: data[k].strip() for k in ("gateway_url", "gateway_key") if isinstance(data.get(k), str) and data[k].strip()}
+from urllib.parse import urlsplit
+extra = sorted(k for k, v in data.items() if k != "gateway_url" and v not in (None, "", [], {}) and not (isinstance(v, str) and not v.strip()))
+if extra:
+    sys.exit("✗ cài đặt mặc định chỉ được có gateway_url (thấy thêm ô: %s) — bộ cài KHÔNG được mang khoá tool hay cài đặt khác (repo công khai)."
+             % ", ".join(str(k)[:30] for k in extra))
+out = {k: data[k].strip() for k in ("gateway_url",) if isinstance(data.get(k), str) and data[k].strip()}
+u = urlsplit(out.get("gateway_url", ""))
+if u.username or u.password or u.query or u.fragment:
+    sys.exit("✗ gateway_url mặc định có tên người dùng / mật khẩu / tham số — có thể đang nhúng khoá. Chỉ để địa chỉ trần.")
 if any(len(v) > 500 for v in out.values()):
     sys.exit("✗ cài đặt mặc định: giá trị dài quá 500 ký tự (app sẽ bỏ qua)")
 if not out.get("gateway_url", "").lower().startswith(("https://", "http://")):
     sys.exit("✗ cài đặt mặc định thiếu gateway_url hợp lệ (http/https)")
 json.dump(out, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-print("Cài đặt mặc định: địa chỉ web nạp%s" % (" + khoá tool" if out.get("gateway_key") else " (không kèm khoá)"))
+print("Cài đặt mặc định: địa chỉ web nạp (khoá tool nhập trong app: «Nối web nạp»)")
 PY
+  if [ -n "${IPF_DEFAULT_SETTINGS_B64:-}" ]; then rm -f "$SET_SRC"; fi      # bản giải mã của secret: không để lại trong build/
 else
   echo "Cài đặt mặc định: KHÔNG có (máy mới cài phải tự nhập địa chỉ + khoá web nạp)"
 fi

@@ -65,13 +65,13 @@ def _ensure():
             seed = []
         _write(GROUPS_FILE, seed)
     if not os.path.exists(SETTINGS_FILE):
-        # máy mới cài từ bản phát hành có kèm app/defaults/settings.json → nối sẵn web nạp (địa chỉ + khoá tool). Chỉ khi CHƯA có tệp cài đặt:
-        # cài đè lên máy đang dùng không bao giờ đổi địa chỉ / khoá người dùng đã nhập. Chỉ nhận đúng hai ô đó, dạng chữ; tệp hỏng → bỏ qua.
+        # máy mới cài từ bản phát hành có kèm app/defaults/settings.json → điền sẵn ĐỊA CHỈ web nạp (khoá tool người dùng nhập trong app). Chỉ khi
+        # CHƯA có tệp cài đặt: cài đè lên máy đang dùng không bao giờ đổi địa chỉ / khoá người dùng đã nhập. Chỉ nhận ô địa chỉ; tệp hỏng → bỏ qua.
         seed = default_settings()
         if seed:
             _write(SETTINGS_FILE, seed)
             try:
-                os.chmod(SETTINGS_FILE, 0o600)      # có khoá → chỉ chủ máy đọc được
+                os.chmod(SETTINGS_FILE, 0o600)      # tệp này sẽ chứa khoá người dùng nhập → chỉ chủ máy đọc được
             except OSError:
                 pass
 
@@ -174,11 +174,13 @@ def rename_device(old_name, new_name):
 
 
 # ---- settings (dict) ----
-DEFAULT_SETTING_KEYS = ("gateway_url", "gateway_key")     # những ô bản phát hành được phép điền sẵn
+# những ô bản phát hành được phép điền sẵn: CHỈ địa chỉ web nạp. Khoá tool không bao giờ đi kèm bộ cài (repo công khai: ai tải bộ cài là có khoá
+# → xin được đơn kèm mật khẩu game của khách). Tệp mặc định lỡ có khoá → khoá bị bỏ qua.
+DEFAULT_SETTING_KEYS = ("gateway_url",)
 
 
 def default_settings() -> dict:
-    """Cài đặt đi kèm bản phát hành (app/defaults/settings.json): chỉ địa chỉ + khoá web nạp, chỉ khi địa chỉ là http(s). Không có / hỏng → {}."""
+    """Cài đặt đi kèm bản phát hành (app/defaults/settings.json): CHỈ địa chỉ web nạp, chỉ khi là http(s). Không có / hỏng → {}."""
     try:
         with open(os.path.join(DEFAULTS_DIR, "settings.json"), "r", encoding="utf-8-sig") as f:
             raw = json.load(f)
@@ -189,7 +191,7 @@ def default_settings() -> dict:
     out = {k: raw[k].strip() for k in DEFAULT_SETTING_KEYS if isinstance(raw.get(k), str) and raw[k].strip() and len(raw[k]) <= 500}
     url = out.get("gateway_url", "")
     if not url.lower().startswith(("https://", "http://")):
-        return {}                                   # không có địa chỉ hợp lệ thì khoá cũng vô nghĩa
+        return {}
     return out
 
 

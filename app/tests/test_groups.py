@@ -65,7 +65,7 @@ def main():
         os.remove(store.GROUPS_FILE); os.remove(dfile)
         ok(store.get_groups() == [], "không có tệp mặc định → bắt đầu trống")
 
-        print("== 0b. Cài đặt mặc định đi kèm bản cài (app/defaults/settings.json: địa chỉ + khoá web nạp) ==")
+        print("== 0b. Cài đặt mặc định đi kèm bản cài (app/defaults/settings.json: CHỈ địa chỉ web nạp, không bao giờ có khoá) ==")
         sfile = os.path.join(ddir, "settings.json")
         def fresh():
             if os.path.exists(store.SETTINGS_FILE):
@@ -75,8 +75,8 @@ def main():
         with open(sfile, "w", encoding="utf-8-sig") as fh:          # kèm BOM như tệp ghi từ Windows
             json.dump({"gateway_url": " https://shop.example.com/api/tool/farm/ ", "gateway_key": "farm_abc", "ai_key": "sk-khong-duoc-nhan", "x": 1}, fh)
         got_s = store.get_settings()
-        ok(got_s == {"gateway_url": "https://shop.example.com/api/tool/farm/", "gateway_key": "farm_abc"},
-           "máy mới (chưa có settings.json): nạp ĐÚNG hai ô địa chỉ + khoá (bỏ khoảng trắng thừa), ô khác trong tệp bị bỏ", sorted(got_s))
+        ok(got_s == {"gateway_url": "https://shop.example.com/api/tool/farm/"},
+           "máy mới (chưa có settings.json): nạp ĐÚNG ô địa chỉ (bỏ khoảng trắng thừa); KHOÁ trong tệp mặc định bị bỏ (bộ cài không được mang khoá), ô khác bị bỏ", sorted(got_s))
         ok(json.load(open(store.SETTINGS_FILE, encoding="utf-8")) == got_s, "cài đặt mặc định đã thành dữ liệu của người dùng (ghi vào settings.json)")
         store.save_settings({"gateway_url": "https://khac.example.com", "gateway_key": "farm_cua_toi", "theme": "dark"})
         ok(store.get_settings()["gateway_key"] == "farm_cua_toi" and store.get_settings()["theme"] == "dark",
