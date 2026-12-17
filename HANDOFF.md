@@ -180,6 +180,9 @@
   `localhost:8765` chính là GATEWAY CŨ (đã bỏ 2026-12-07): khoá tool đang lưu trên laptop khớp khoá tool trong `gateway.sqlite` đó, mã nguồn
   gateway không còn (chỉ còn `storage/`). Tức bản luật đã so là dữ liệu của đúng nơi tool đang trỏ tới — nhưng tool trên laptop CHƯA
   được trỏ sang shop (shopgame_v7); muốn nhận đơn thật ở máy này phải nhập địa chỉ + khoá shop trong Cài đặt.
+  Hợp đồng tool ⇄ shop đã chạy lại trên code này với shop dev THẬT (stack Docker trong WSL của laptop, cổng 8101, `smoke_shop.py` +
+  fixture): 20/20 — khoá sai 401, pools / pool (ô đăng nhập, gói, giá, luật), sync, claim, xin + đọc OTP, ảnh bill, done, ví. Shop dev
+  này không có pool `efootball-ios` (fixture dựng game «smoke-efootball» rồi dọn).
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
