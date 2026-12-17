@@ -187,8 +187,11 @@
     khai ví ở trang tool nạp tự động, `docs/FARM-TOOL.md` §6. Chưa có ví nào được khai trên web. Máy có ví khai trên web chỉ nhận đơn khi tool
     đã áp đúng cấu hình ⇒ **tool bản cũ (kể cả rc2) không nhận đơn cho máy đã khai ví trên web** — cần bản tool mới (chưa ra rc3).
   - CI của repo shop bị chặn vì lỗi thanh toán GitHub; mở công khai tạm để chạy (được chủ dự án đồng ý) rồi khoá lại: test PHP + PHPStan +
-    schema xanh; e2e chạm giới hạn 25 phút ở bài «tool nạp tự động» (các bài trước xanh). Chạy riêng trên máy: flow-topup-tool 57/58,
-    flow-tool-admin 13/18 — lỗi y hệt trên code trước 2 PR (do môi trường Windows/WSL, không do thay đổi).
+    schema xanh; e2e của CẢ #126 lẫn #127 chạm giới hạn 25 phút ở bài «tool nạp tự động» (các bài trước xanh) — merge khi e2e chưa chạy
+    hết. Chạy riêng trên máy (Windows + stack WSL): flow-topup-tool 57/58 (bước hỏng duy nhất là bước dọn cuối gọi `docker compose` trực tiếp);
+    flow-tool-admin 13/18 — 5 lỗi y hệt trên code `e1068be` trước 2 PR (Manager giả không tới được từ Docker trong WSL); flow-idv-role tự bỏ
+    qua (cần IDV_ROLE_API_BASE). Form ví bấm thật bằng Playwright trên dev: khai / sửa để trống số dư / chặn đổi loại tiền thiếu số dư / bỏ
+    khai — 7/7 (kịch bản tạm, không commit).
   - Đã thử: vòng thật web dev ⇄ tool 18/18; shop 2781/2782 (lỗi còn lại: bài kiểm docker-compose của image dev cũ, không liên quan). Hai lượt
     kiểm độc lập (lượt 1: 1 nghiêm trọng + 5 cảnh báo → đã sửa; lượt 2: 5 cảnh báo → đã sửa, CHƯA kiểm lượt 3). Chưa làm: PHPStan, xem trang
     quản trị bằng trình duyệt, trang «Ví & Apple» của tool chưa ghi chú «ví này khai trên web».
@@ -196,6 +199,9 @@
     dạng «¥1,160» — đã mô phỏng trên ảnh thật, mỗi gói đúng 1 ô). Ảnh chụp cấu hình trước khi đổi: `/root/backups/farm-goi-in-game-ios-truoc-jpy-*.json`.
     CHƯA có giá ¥: sale_500 / sale_4500 (không có trong cửa hàng của máy này), sale_1500 và 2 Starter Set (số coin khớp game, mô phỏng
     khớp đúng ô + còn lượt — chờ chủ dự án chốt). Máy trả bằng ví ¥ sẽ không nhận đơn có các gói đó (đơn để máy khác / nạp tay).
+    **Giá ¥ chỉ có tác dụng khi máy CÓ ví ¥** (khai trên web, tool bản mới): đơn giao cho máy KHÔNG có ví mang chữ giá mặc định «CHF …» → trên
+    cửa hàng ¥ tool sẽ không thấy ô gói SAU KHI đã đăng nhập tài khoản khách (tốn OTP / Data Transfer của khách). iPhoneFarm-06 hiện chưa có ví.
+    Trang tool của shop sẽ cảnh báo 5 gói thiếu giá JPY — đúng như dự kiến.
   - **Kế hoạch nhận diện gói chắc chắn** (gói trùng số coin + giá, gói không có coin, kiểm tra danh mục): `openspec/changes/package-identity-v2/`
     — chỉ là kế hoạch, chờ chủ dự án trả lời 4 câu hỏi ở cuối `design.md`. Ảnh cửa hàng thật + nguyên mẫu: `shots/efootball-shop-jpy-20261217/`
     (thư mục không commit).
