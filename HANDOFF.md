@@ -174,8 +174,8 @@
   «Data Transferred» (màn thật) → khớp `login_success`; «Two-Step Verification» (màn thật) → khớp `need_otp`; menu «Data Transfer» lúc
   chưa đăng nhập và «Product Details» → không khớp luật nào (không nhận nhầm). Đủ luật bắt buộc. CHƯA đối chiếu với pool trên shop
   đang chạy thật (tool trên laptop trỏ `localhost:8765`, không có gì nghe ở đó; shop dev trong WSL cổng 8101 không có pool eFootball) —
-  nếu luật trên shop thật đã sửa khác bản lưu này thì phải so lại. Luật `logged_out` («KONAMI ID / E-mail address») chưa so với chữ
-  đọc từ trang đăng nhập thật.
+  nếu luật trên shop thật đã sửa khác bản lưu này thì phải so lại. Luật `logged_out` («KONAMI ID / E-mail address») cũng khớp chữ
+  đọc từ trang đăng nhập KONAMI thật (mở trang rồi bấm Cancel, không đăng nhập).
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
