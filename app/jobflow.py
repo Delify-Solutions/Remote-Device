@@ -625,7 +625,11 @@ class JobFlow:
         if not w and lines:
             w = max(int(ln["x"]) + int(ln.get("w") or 0) for ln in lines) or 1
             h = max(int(ln["y"]) + int(ln.get("h") or 0) for ln in lines) or 1
-        if stepexec.once_left_in_card(lines, pos, left_alts, (w or 1, h or 1)):
+        # giá của gói (bước mua tìm ô theo «chữ gói + giá NGAY DƯỚI») — để dòng giá bị đọc mất ký hiệu tiền không bị coi là số coin ô khác
+        # (bước mua tìm giá ở BÊN CẠNH chứ không phải ngay dưới thì không truyền: không biết dòng giá nằm đâu trong ô — giá bị đọc thành số
+        # thuần lúc đó vẫn có thể làm gói bị coi là «đã mua»: sai về phía an toàn, không mua nhầm)
+        price_alts = card.get("near_alts") if str(card.get("dir") or "below") == "below" else None
+        if stepexec.once_left_in_card(lines, pos, left_alts, (w or 1, h or 1), price_alts):
             return True, ""
         # ô gói còn mà không có chữ «còn 1 lượt»
         return False, "ô gói «1 lần» «%s» không có chữ «%s» — gói đã mua / hết lượt" % (name, (vals[0] if vals else "Remaining: 1"))

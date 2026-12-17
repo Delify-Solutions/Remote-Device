@@ -227,6 +227,41 @@ def main():
         print("== 9. Gói «1 lần»: giá yên, máy ở sai màn hình, thiếu mật khẩu Apple ID ==")
         yen = [L("500", 200, 300), L("¥160", 200, 420), L("Remaining: 1", 200, 460, 120), L("500", 800, 300), L("¥320", 800, 420)]
         ok(stepexec.once_left_in_card(yen, (200, 300), left, (1334, 750)), "giá «¥160» không bị coi là số coin của ô khác → «Remaining: 1» vẫn thuộc đúng ô")
+        # Danh sách gói eFootball THẬT (iPhone 8 ngang, cửa hàng ¥, 2026-12-17): bộ đọc chữ bỏ mất «¥» → dòng giá «120» là số thuần, nằm sát
+        # «Remaining: 1» hơn dòng số coin «190». Hai ô sale cạnh nhau (190 · ¥120 và 800 · ¥590), đều còn 1 lượt.
+        real = [L("27 day(s) 11 hr(s)", 393, 113, 200), L("190", 197, 406), L("Paid: 97", 173, 451, 90), L("Free: 93", 173, 490, 90), L("120", 160, 550),
+                L("Remaining: 1", 198, 590, 150), L("27 day(s) 11 hr(s)", 980, 113, 200), L("800", 789, 406), L("Paid: 477", 769, 452, 100),
+                L("Free: 323", 768, 489, 100), L("590", 752, 550), L("Remaining: 1", 788, 591, 150)]
+        ok(stepexec.once_left_in_card(real, (197, 406), left, (1334, 750), ["120"]) and stepexec.once_left_in_card(real, (789, 406), left, (1334, 750), ["590"]),
+           "giá bị đọc mất ký hiệu tiền («120», «590») + biết giá của gói → «Remaining: 1» vẫn thuộc đúng ô (cả hai ô sale)")
+        ok(not stepexec.once_left_in_card(real, (197, 406), left, (1334, 750)),
+           "(ghi lại) không cho biết giá thì dòng giá số thuần vẫn bị coi là số coin ô khác — vì vậy bộ chạy đơn luôn truyền giá của gói")
+        gone = [ln for ln in real if not (ln["text"] == "Remaining: 1" and ln["x"] < 500)]
+        ok(not stepexec.once_left_in_card(gone, (197, 406), left, (1334, 750), ["120"]) and stepexec.once_left_in_card(gone, (789, 406), left, (1334, 750), ["590"]),
+           "ô 190 đã hết lượt (mất «Remaining: 1»), ô 800 bên cạnh còn → chữ của ô bên cạnh KHÔNG được tính cho ô 190")
+        # giá của ô này trùng SỐ COIN của ô bên cạnh (Starter Set 50 coin giá ¥100 cạnh Starter Set 100 coin giá ¥300): số coin ô kia không bị bỏ nhầm
+        sets = [L("50", 189, 406), L("100", 161, 550), L("Remaining: 1", 198, 590, 150), L("100", 786, 406), L("300", 751, 550)]
+        ok(stepexec.once_left_in_card(sets, (189, 406), left, (1334, 750), ["100"]) and not stepexec.once_left_in_card(sets, (786, 406), left, (1334, 750), ["300"]),
+           "giá ô này («100») trùng số coin ô bên cạnh: ô 50 coin còn lượt; ô 100 coin (không có chữ) KHÔNG được hưởng «Remaining: 1» của ô kia")
+        # Danh sách 2 HÀNG, cùng cột: ô trên 300 coin · giá 100 · «Remaining: 1»; ô dưới 50 coin · giá 100, ĐÃ MUA (không có chữ). Chữ của ô
+        # trên nằm sát số coin ô dưới (100 px) hơn số coin của chính nó (185 px).
+        for tag, pr in (("giá đọc mất ký hiệu tiền", "100"), ("giá còn ký hiệu tiền", "¥100")):
+            grid = [L("300", 200, 136), L(pr, 170, 281), L("Remaining: 1", 200, 321, 150), L("50", 200, 421), L(pr, 170, 566)]
+            ok(stepexec.once_left_in_card(grid, (200, 136), left, (1334, 750), ["100"]), "2 hàng cùng cột (%s): ô TRÊN có «Remaining: 1» → còn mua được" % tag)
+            ok(not stepexec.once_left_in_card(grid, (200, 421), left, (1334, 750), ["100"]),
+               "2 hàng cùng cột (%s): ô DƯỚI đã mua KHÔNG được hưởng «Remaining: 1» của ô trên (không mua lại gói đã mua)" % tag)
+            ok(not stepexec.once_left_in_card(grid, (200, 421), left, (1334, 750)), "2 hàng cùng cột (%s), không cho biết giá: ô dưới vẫn KHÔNG được tính" % tag)
+        # giá của gói (100) cũng xuất hiện ở ô KHÁC cùng cột, không nằm ngay dưới chữ của gói → dòng đó không bị bỏ khỏi phép so
+        far = [L("300", 200, 136), L("360", 170, 281), L("Remaining: 1", 200, 321, 150), L("50", 200, 421), L("100", 170, 566)]
+        ok(not stepexec.once_left_in_card(far, (200, 421), left, (1334, 750), ["360"]),
+           "giá khai cho gói trùng dòng giá của ô TRÊN (không nằm dưới chữ của gói) → không bị bỏ nhầm, ô dưới vẫn không được tính")
+        pv9 = {"package.ocr_text": "190", "package.price_text": "120", "package.name": "Coin Sale 190", "package.code": "sale_190"}
+        it9 = {"code": "sale_190", "name": "Coin Sale 190", "limit_type": "once"}
+        f9 = mk(real); f9.pool = {"rules": [], "packages": [{"code": "sale_190", "ocr_text": "190"}, {"code": "sale_800", "ocr_text": "800"}]}
+        ok(f9._once_left(it9, pv9) == (True, ""), "bộ chạy đơn, màn thật: gói «1 lần» 190 · ¥120 (giá đọc thành «120») → CÒN mua được", f9._once_left(it9, pv9))
+        f9b = mk(gone); f9b.pool = f9.pool
+        r9b = f9b._once_left(it9, pv9)
+        ok(r9b[0] is False and "hết lượt" in r9b[1], "bộ chạy đơn, màn thật: ô 190 không còn «Remaining: 1» → «đã mua / hết lượt», không mua", r9b)
         f6 = mk([L("Trang chủ", 600, 100), L("Sự kiện", 600, 200)])
         f6.pool = {"rules": [], "packages": [{"code": "coin_500", "ocr_text": "500"}, {"code": "sale_500", "ocr_text": "500"}]}
         r6 = f6._once_left(item, pv)

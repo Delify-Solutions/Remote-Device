@@ -622,10 +622,13 @@ def _line_kind(t) -> str:
     return "#" if f.isdigit() else re.sub(r"[0-9]+", "9", f)
 
 
-def once_left_in_card(lines: list, pos, left_flat: list, size) -> bool:
+def once_left_in_card(lines: list, pos, left_flat: list, size, price_alts=None) -> bool:
     """Trong CÙNG ô với chữ của gói (dòng nằm ở `pos`) có dòng chứa chữ «còn 1 lượt» (`left_flat` đã chuẩn hoá)? «Cùng ô» = cách chữ của
     gói trong khung ô (≤ 15% bề ngang, ≤ 35% bề cao) VÀ chữ của gói là dòng «cùng loại» GẦN NHẤT với nó (dòng số coin của ô bên cạnh
-    gần hơn = chữ đó thuộc ô bên cạnh)."""
+    gần hơn = chữ đó thuộc ô bên cạnh).
+    `price_alts` = các cách viết GIÁ của gói (bước mua tìm ô theo «số coin + giá ngay dưới»): dòng giá của chính ô này không phải «số coin
+    của ô khác». Cần vì bộ đọc chữ có lúc bỏ mất ký hiệu tiền («¥120» đọc thành «120» — đo trên danh sách gói eFootball thật, iPhone 8):
+    dòng giá thành số thuần, lại nằm sát «Remaining: 1» hơn dòng số coin → gói «1 lần» còn lượt bị coi là đã mua."""
     W, H = size
     if not lines or not left_flat:
         return False
@@ -635,6 +638,11 @@ def once_left_in_card(lines: list, pos, left_flat: list, size) -> bool:
         # chữ của gói là số thuần (số coin): «cùng loại» = dòng chỉ có chữ số + dấu phân cách TRÊN CHỮ GỐC — giá «¥160» / «$9.99» sau khi
         # chuẩn hoá cũng thành số thuần nhưng KHÔNG phải số coin của ô khác
         peers = [ln for ln in lines if _NUMERIC.match(str(ln.get("text") or "").strip())]
+        if price_alts:
+            # dòng đúng bằng GIÁ của gói, nằm NGAY DƯỚI chữ của gói trong khung ô = giá của chính ô này (không phải số coin ô khác)
+            own = [q for q in _line_hits(lines, price_alts, size) if q is not a
+                   and abs(float(q["x"]) - float(a["x"])) <= 0.15 * W and 0 < float(q["y"]) - float(a["y"]) <= 0.35 * H]
+            peers = [p for p in peers if not any(p is q for q in own)]
     else:
         peers = [ln for ln in lines if _line_kind(ln.get("text")) == ka]
     if a not in peers:
@@ -645,8 +653,16 @@ def once_left_in_card(lines: list, pos, left_flat: list, size) -> bool:
             continue
         if abs(float(ln["x"]) - float(a["x"])) > 0.15 * W or abs(float(ln["y"]) - float(a["y"])) > 0.35 * H:
             continue
-        near = min(peers, key=lambda p: (float(p["x"]) - float(ln["x"])) ** 2 + (float(p["y"]) - float(ln["y"])) ** 2)
-        if near is a:
+        # Chữ «còn 1 lượt» thuộc ô nào: trong một ô, chữ đọc từ trên xuống là «số coin → giá → còn 1 lượt» ⇒ chủ của nó là dòng cùng loại
+        # GẦN NHẤT PHÍA TRÊN trong cùng cột (danh sách 2 hàng: chữ của ô hàng trên nằm sát số coin ô hàng dưới hơn số coin của chính nó —
+        # tính theo khoảng cách thì ô hàng dưới, đã mua rồi, bị coi là còn lượt). Không có dòng nào phía trên trong khung ô (bố cục chữ nằm
+        # TRÊN số coin) thì mới lấy dòng gần nhất.
+        above = [p for p in peers if abs(float(p["x"]) - float(ln["x"])) <= 0.15 * W and 0 < float(ln["y"]) - float(p["y"]) <= 0.35 * H]
+        if above:
+            owner = max(above, key=lambda p: float(p["y"]))
+        else:
+            owner = min(peers, key=lambda p: (float(p["x"]) - float(ln["x"])) ** 2 + (float(p["y"]) - float(ln["y"])) ** 2)
+        if owner is a:
             return True
     return False
 

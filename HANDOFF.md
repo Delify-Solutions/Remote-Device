@@ -153,6 +153,28 @@
 
 **Trạng thái test lúc bàn giao:** 20/20 file đạt trên Windows. Cả bộ ~10 phút; test_nav chiếm ~5–6 phút.
 
+- **Danh sách gói eFootball thật + cấu hình gói (2026-12-17 tối, iPhone 8 trên laptop, cửa hàng ¥):** vào «Product Details», lướt hết danh sách.
+  - Gói «1 lần» (một hàng, có «Remaining: 1» + đồng hồ): Sale 190 · ¥120, Sale 800 · ¥590, Sale 1,500 · ¥1,160, Starter Set Bambang Pamungkas
+    10 coin · ¥90, Luis Suárez 50 · ¥100, Iker Casillas 100 · ¥300. Gói thường (lưới 2 hàng): 100 · ¥120, 300 · ¥360, 500 · ¥590, 1,000 · ¥1,160,
+    2,000 · ¥2,280, 3,000 · ¥3,300, 5,000 · ¥5,300, 10,000 · ¥10,000, 15,000 · ¥14,800.
+  - Số coin trùng nhau («100»: gói thường và Starter Casillas) và giá trùng nhau (¥120 / ¥590 / ¥1,160: sale và thường) — chỉ CẶP «số coin + giá»
+    là duy nhất. Mô phỏng `stepexec.pick_card` trên ảnh thật: 15/15 gói ra đúng một ô. Starter Set khoá bằng TÊN thì không chọn được ô → dùng số
+    coin của bộ + giá. Quy ước đề xuất: mã `coin_<n>` / `sale_<n>` / `starter_<tên>`; chữ nhận diện = dòng số coin (kèm cách viết không dấu phẩy);
+    chữ giá = số trên thẻ theo loại tiền của máy; «1 lần» = thẻ có «Remaining: 1».
+  - **Sửa `stepexec.once_left_in_card`:** bộ đọc chữ trên máy này bỏ mất «¥» (giá đọc thành «120») → dòng giá bị coi là số coin ô khác → MỌI gói
+    «1 lần» bị báo «đã mua» oan. Nay: `JobFlow._once_left` truyền giá của gói (dòng giá ngay dưới chữ của gói không tính là ô khác); và chữ «còn 1
+    lượt» thuộc về dòng số coin GẦN NHẤT PHÍA TRÊN trong cùng cột (lưới 2 hàng: ô dưới đã mua không còn hưởng chữ của ô trên — lỗi có từ
+    trước, chưa gặp trên máy). Ảnh thật: 6/6 gói «1 lần» ra «còn lượt», gói thường thì không. test_wallets 62.
+  - **Cấu hình gói trên shop ĐANG SAI với máy này:** đã nhập giá CHF + mã theo bảng gói của gateway cũ; máy này là cửa hàng ¥ và gói sale trong
+    game là 190 / 800 / 1,500 (shop bán «500 / 1.500 / 4.500 Coin Sale»). Luật `package_unavailable` / `purchase_fail` của pool còn là chữ tiếng
+    Việt, chữ thật của màn mua xong / mua hỏng chưa thấy (không chạy bước MUA). Game đang `tool_auto = 0` nên chưa có đơn nào đi theo cấu hình
+    này. Chờ chủ dự án chốt: gói sale của shop ứng với gói nào trong game; các máy dùng loại tiền nào.
+- **Bộ cài mang cài đặt mặc định (2026-12-17):** secret `IPF_DEFAULT_SETTINGS_B64` = {gateway_url, gateway_key} → `app/defaults/settings.json`; máy mới
+  chưa có `settings.json` thì nối sẵn web nạp, máy đang dùng không bị ghi đè. Chủ dự án chọn kèm cả KHOÁ dù repo public (ai tải bộ cài là có
+  khoá — lộ thì đổi khoá ở trang tool của shop). Bản thử `v2026.12.17-rc1` (chưa kèm) / `rc2` (kèm). **Bài học:** `test_groups.py` mục 0b lúc đầu
+  xoá `app/data/settings.json` THẬT (test chưa trỏ `SETTINGS_FILE` sang thư mục tạm) — đã khôi phục từ `settings.json.bak-gw-*` + nhập lại địa
+  chỉ / khoá shop, test nay dùng tệp tạm.
+
 ## 4. Việc đang dở / bước tiếp theo
 
 - **Vì sao đường chụp nhanh hỏng rồi lệnh chụp dự phòng treo (2026-12-16, ngay sau khi iPhone khởi động lại + mount DDI) — chưa rõ.**
