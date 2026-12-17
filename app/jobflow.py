@@ -369,7 +369,7 @@ class JobFlow:
         try:
             call_retry(lambda: self.gw.progress(self.jid, stage, message), tries=3)
         except GatewayError as e:
-            if e.status in (404, 409):
+            if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
                 raise JobGone(e.body.get("status") or e.error)
             raise
 
@@ -807,7 +807,7 @@ class JobFlow:
                     return self._finalize("Hết số lần xin OTP (khách nhập sai hoặc không kịp nhập)")
                 if e.error == "otp_disabled":
                     return self._finalize("Game đòi OTP nhưng pool chưa bật OTP", fault=True)
-                if e.status in (404, 409):
+                if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
                     raise JobGone(e.body.get("status") or e.error)
                 raise
             self._status("Chờ khách nhập OTP")
@@ -820,7 +820,7 @@ class JobFlow:
                     r = self.gw.otp_read(self.jid, wait=self.otp_wait)
                     net_since = None
                 except GatewayError as e:
-                    if e.status in (404, 409):
+                    if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
                         raise JobGone(e.body.get("status") or e.error)
                     if not e.retryable:
                         raise

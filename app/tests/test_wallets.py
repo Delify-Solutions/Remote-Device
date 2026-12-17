@@ -317,9 +317,10 @@ def main():
         chf = C(rev=6, apple_account="khac@example.com", currency="CHF", balance=6350, balance_rev=3)
         ok(wallets.apply_config([chf])["applied"] == 0 and wallets.get("W1")["currency"] == "JPY", "đổi loại tiền khi vừa nhận tiền của đơn mà web chưa xác nhận → chờ nhịp sau, chưa đổi")
         wallets.acked([9001, 9002])
-        r = wallets.apply_config([chf])
-        ok(r["applied"] == 0 and len(r["errors"]) == 1 and "tạm giữ" in r["errors"][0] and wallets.get("W1")["currency"] == "JPY" and rep()["web_rev"] == 5,
-           "đổi loại tiền khi ví còn TẠM GIỮ (đơn chờ đối soát) → không đổi, báo lỗi cho người vận hành", r)
+        r = wallets.apply_config([dict(chf, balance_rev=2)])
+        ok(r["applied"] == 0 and len(r["errors"]) == 1 and "tạm giữ" in r["errors"][0] and "nhập lại số dư" in r["errors"][0]
+           and wallets.get("W1")["currency"] == "JPY" and rep()["web_rev"] == 5,
+           "đổi loại tiền KHÔNG kèm số dư mới khi sổ còn TẠM GIỮ (có thể là thật) → không đổi, báo cách gỡ (chốt đơn / nhập lại số dư)", r)
         wallets.apply_events([{"id": 9003, "device": "W1", "kind": "release", "currency": "JPY", "d_balance": 0, "d_held": -50000, "job": "78"}])
         wallets.acked([9003])
         r = wallets.apply_config([chf])
@@ -327,6 +328,28 @@ def main():
         ok(r == {"applied": 1, "errors": []} and w["currency"] == "CHF" and w["balance"] == 6350 and w["held"] == 0 and rep()["web_rev"] == 6 and rep()["web_balance_rev"] == 3
            and wallets._totals(wallets._ledger(), "W1", "JPY") == (0, 0), "hết tạm giữ → đổi sang CHF: số dư JPY về 0, số dư CHF = số admin nhập", w)
         ok(wallets.claim_info("W1")["currency"] == "CHF" and wallets.claim_info("W1")["available"] == 6350, "xin đơn: gửi đúng loại tiền + số còn dùng được mới")
+        # sổ lệch tạm giữ (bản tool khác nhận mất «tạm giữ», chỉ nhận «nhả») + đổi loại tiền KÈM số dư mới (web nạp chỉ cho nhập khi không có đơn
+        # chờ đối soát) → đưa số dư + tạm giữ loại tiền cũ về 0, áp loại tiền mới — không kẹt mãi với lời báo «chốt đơn» không có thật
+        w6 = C(device="W6", apple_account="vi.w6@example.com", balance=200000, balance_rev=1)
+        wallets.apply_config([chf, w6])
+        wallets.apply_events([{"id": 9301, "device": "W6", "kind": "release", "currency": "JPY", "d_balance": 0, "d_held": -120000, "job": "91"}])
+        wallets.acked([9301])
+        ok(wallets.get("W6")["held"] == -120000, "(chuẩn bị) sổ lệch: tạm giữ âm")
+        r = wallets.apply_config([chf, dict(w6, rev=2, currency="CHF", balance=5000, balance_rev=2, balance_after_event=9301)])
+        w6v = wallets.get("W6")
+        ok(r["errors"] == [] and w6v["currency"] == "CHF" and w6v["balance"] == 5000 and w6v["held"] == 0 and wallets._totals(wallets._ledger(), "W6", "JPY") == (0, 0),
+           "đổi loại tiền kèm số dư mới khi sổ lệch tạm giữ → đổi được, loại tiền cũ về 0 cả số dư lẫn tạm giữ", [r, w6v])
+        w7 = C(device="W7", apple_account="vi.w7@example.com", balance=200000, balance_rev=1)
+        wallets.apply_config([chf, w6, w7])
+        wallets.apply_events([{"id": 9401, "device": "W7", "kind": "hold", "currency": "JPY", "d_balance": 0, "d_held": 70000, "job": "92"}])
+        wallets.acked([9401])
+        w7chf = dict(w7, rev=2, currency="CHF", balance=4000, balance_rev=2, balance_after_event=9401)
+        r = wallets.apply_config([chf, w6, w7chf], defer_balance=True)
+        ok(r["errors"] == [] and wallets.get("W7")["currency"] == "JPY" and wallets.get("W7")["held"] == 70000,
+           "đổi loại tiền kèm số dư mới nhưng web còn gửi dở tiền của đơn → chờ nhịp sau, KHÔNG báo lỗi «nhập lại số dư» (vừa nhập rồi)", r)
+        r = wallets.apply_config([chf, w6, w7chf])
+        ok(r["errors"] == [] and wallets.get("W7")["currency"] == "CHF" and wallets.get("W7")["balance"] == 4000 and wallets._totals(wallets._ledger(), "W7", "JPY") == (0, 0),
+           "nhịp sau: tạm giữ DƯƠNG lệch của loại tiền cũ cũng về 0 cùng số dư", wallets.get("W7"))
         # nhiều máy, mỗi máy một loại tiền; một dòng hỏng không chặn dòng khác
         r = wallets.apply_config([chf, C(device="W2", apple_account="vi.w2@example.com", currency="kr", balance=10000), {"device": "W3"}, C(device="W4", apple_account="vi.w4@example.com", balance=None, balance_rev=0)])
         ok(r["applied"] == 2 and wallets.get("W2")["currency"] == "KR" and wallets.get("W2")["balance"] == 10000 and wallets.get("W4")["balance"] == 0 and wallets.get("W3") is None,
@@ -383,6 +406,18 @@ def main():
         wallets.apply_config(ALL + [nxt2])
         ok(wallets.get("W5")["balance"] == 880000 and rep("W5")["web_balance_rev"] == 13 and sum(1 for e in wallets._ledger() if e.get("web_balance_rev") == 13) == 1,
            "nhịp sau: KHÔNG đặt lại lần nữa (dòng sổ là bằng chứng) → đơn 9103 vẫn bị trừ: 8.800", wallets.get("W5"))
+        # sổ lệch TẠM GIỮ (sự kiện «tạm giữ» bị bản tool khác nhận mất trước khi có mã bản tool, chỉ nhận được «nhả»): đặt số dư từ web cũng
+        # đặt lại tạm giữ — không thì «còn dùng được» cao hơn thật / ví kẹt tạm giữ
+        wallets.apply_events([{"id": 9201, "device": "W5", "kind": "release", "currency": "JPY", "d_balance": 0, "d_held": -120000, "job": "88"}])
+        ok(wallets.get("W5")["held"] == -120000 and wallets.get("W5")["available"] == 1000000, "(chuẩn bị) sổ lệch: tạm giữ âm → còn dùng được cao hơn số dư")
+        wallets.apply_config(ALL + [dict(nxt2, rev=5, balance=880000, balance_rev=14, balance_after_event=9201)])
+        ok(wallets.get("W5")["held"] == 0 and wallets.get("W5")["balance"] == 880000 and wallets.get("W5")["available"] == 880000,
+           "nhập lại số dư trên web → tạm giữ về 0 (không có đơn chờ đối soát lúc nhập), còn dùng được = đúng số nhập", wallets.get("W5"))
+        wallets.apply_events([{"id": 9202, "device": "W5", "kind": "hold", "currency": "JPY", "d_balance": 0, "d_held": 50000, "job": "89"},
+                              {"id": 9203, "device": "W5", "kind": "hold", "currency": "JPY", "d_balance": 0, "d_held": 30000, "job": "90"}])
+        wallets.apply_config(ALL + [dict(nxt2, rev=6, balance=880000, balance_rev=15, balance_after_event=9202)])
+        ok(wallets.get("W5")["held"] == 30000 and wallets.get("W5")["available"] == 850000,
+           "tạm giữ của đơn SAU mốc vẫn giữ (30.000), tạm giữ trước mốc (đã nằm trong số admin nhập) bỏ", wallets.get("W5"))
         # admin bỏ khai trên web: ví ở tool giữ nguyên, thôi là ví khai-trên-web
         wallets.apply_config(ALL)
         ok(wallets.get("W5")["balance"] == 880000 and rep("W5")["web_rev"] == 0 and wallets.apply_config([])["applied"] == 0 and wallets.get("W1") is not None and rep()["web_rev"] == 0,

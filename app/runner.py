@@ -968,34 +968,17 @@ class Runner:
             except GatewayError as e:
                 if e.status == 401:
                     return halt(e.vi())
-                status(e.vi())
+                self._claim_error(name, e, w, say, status)
                 stop.wait(self.NOT_READY_WAIT)
                 continue
+            w["owned_elsewhere"] = False
             if r.get("paused"):
                 status("Pool đang tạm dừng trên web nạp")
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             job = r.get("job")
             if not job:
-                short = r.get("wallet_short") if isinstance(r.get("wallet_short"), dict) else None
-                if short:
-                    # Có đơn nhưng gateway không giao cho máy này vì VÍ (tài khoản Apple trên máy) không đủ tiền / gói chưa có giá theo loại
-                    # tiền của ví: đơn để máy khác nhận. Báo admin MỘT lần cho mỗi tình trạng (không báo lại mỗi lần xin đơn).
-                    why = self._wallet_why(short, name)
-                    status("Chờ đơn — " + why)
-                    sig = (short.get("reason"), short.get("account"), short.get("currency"), tuple(short.get("package_codes") or ()))
-                    if w.get("wallet_short") != sig:
-                        w["wallet_short"] = sig
-                        say("Không nhận đơn: " + why, "warn")
-                        self._alert(name, "wallet", why + " — đơn để máy khác nhận; nạp thêm tiền vào ví của máy (trang «Ví & Apple» của app tool) hoặc khai giá gói ở web nạp", w)
-                elif r.get("wallet_sync") is True:
-                    # ví của máy khai trên web nạp mà tool chưa áp đúng (vừa sửa trên web — chờ một nhịp đồng bộ; hoặc ví ở tool đã bị bỏ /
-                    # không áp được): web chưa giao đơn cho máy này
-                    w["wallet_short"] = None
-                    status("Chờ đơn — ví của máy khai trên web nạp chưa đồng bộ xong về tool (xem trang «Ví & Apple»; bỏ ví ở tool thì bỏ khai trên web)")
-                else:
-                    w["wallet_short"] = None
-                    status("Chờ đơn")
+                self._no_job(name, r, w, say, status)
                 stop.wait(self.POLL_IDLE)
                 continue
             w["wallet_short"] = None
@@ -1177,6 +1160,14 @@ class Runner:
             r = call_retry(lambda: gw.result(jid, out.result, out.message, out.items),
                            tries=self.RESULT_TRIES, base=self.RESULT_BASE)
         except GatewayError as e:
+            if e.error == "job_other_install":
+                # web nạp nói đơn này do BẢN TOOL KHÁC nhận (mã bản tool của máy tính này đã đổi / máy đã «Chuyển máy»): gửi lại cũng không được,
+                # nhưng KHÔNG im lặng bỏ — kết quả tool đang giữ là bằng chứng để admin đối soát
+                why = "Đơn %s: web nạp báo đơn thuộc bản tool khác — KHÔNG gửi được kết quả «%s»%s. Báo admin đối soát đơn này." % (
+                    ref, out.result, (" (" + out.message + ")") if out.message else "")
+                say(why, "bad")
+                self._alert(name, "review", why)
+                return done()
             if e.status in (404, 409):      # gateway đã chốt trạng thái khác → không gửi lại
                 say("Đơn %s: tool báo %s nhưng web nạp đã chốt «%s»" % (ref, out.result, e.body.get("status") or e.error), "bad")
                 return done()
@@ -1186,6 +1177,43 @@ class Runner:
         kind = "ok" if final == "done" else "bad"
         say("Đơn %s → %s%s" % (ref, RESULT_LABEL.get(final, final), (" — " + out.message) if out.message else ""), kind)
         return done()
+
+    # ---------- xin đơn: các câu trả lời KHÔNG có đơn ----------
+    def _claim_error(self, name, e, w, say, status):
+        """Xin đơn bị web nạp từ chối (không phải sai khoá): hiện lý do; máy cùng tên đang thuộc BẢN TOOL KHÁC dùng cùng khoá → không nhận đơn nào
+        cho tới khi đổi tên máy / admin «Chuyển máy» — báo admin MỘT lần (không báo lại mỗi lần xin đơn)."""
+        status(e.vi())
+        if e.error == "device_owned_elsewhere" and not w.get("owned_elsewhere"):
+            w["owned_elsewhere"] = True
+            say("Không nhận đơn: " + e.vi(), "warn")
+            self._alert(name, "paused", e.vi(), w)
+
+    def _no_job(self, name, r, w, say, status):
+        """Web nạp trả «không có đơn cho máy này»: hiện đúng lý do (ví không đủ / chưa đồng bộ ví / chờ nhập lại số dư / không có đơn)."""
+        short = r.get("wallet_short") if isinstance(r.get("wallet_short"), dict) else None
+        if short:
+            # Có đơn nhưng gateway không giao cho máy này vì VÍ (tài khoản Apple trên máy) không đủ tiền / gói chưa có giá theo loại
+            # tiền của ví: đơn để máy khác nhận. Báo admin MỘT lần cho mỗi tình trạng (không báo lại mỗi lần xin đơn).
+            why = self._wallet_why(short, name)
+            status("Chờ đơn — " + why)
+            sig = (short.get("reason"), short.get("account"), short.get("currency"), tuple(short.get("package_codes") or ()))
+            if w.get("wallet_short") != sig:
+                w["wallet_short"] = sig
+                say("Không nhận đơn: " + why, "warn")
+                self._alert(name, "wallet", why + " — đơn để máy khác nhận; nạp thêm tiền vào ví của máy (trang «Ví & Apple» của app tool) hoặc khai giá gói ở web nạp", w)
+        elif r.get("wallet_sync") is True and r.get("balance_required") is True:
+            # web nạp giữ máy «chờ nhập lại số dư» (vừa «Chuyển máy»: sổ ví ở bản cũ không đi theo; hoặc ví từ trước khi có mã bản tool)
+            w["wallet_short"] = None
+            status("Chờ đơn — web nạp giữ máy «chờ nhập lại số dư» (vừa «Chuyển máy» / ví có từ trước khi nâng cấp): admin nhập lại số dư ví"
+                   " của máy ở trang tool của web nạp, tool nhận xong mới nhận đơn")
+        elif r.get("wallet_sync") is True:
+            # ví của máy khai trên web nạp mà tool chưa áp đúng (vừa sửa trên web — chờ một nhịp đồng bộ; hoặc ví ở tool đã bị bỏ /
+            # không áp được): web chưa giao đơn cho máy này
+            w["wallet_short"] = None
+            status("Chờ đơn — ví của máy khai trên web nạp chưa đồng bộ xong về tool (xem trang «Ví & Apple»; bỏ ví ở tool thì bỏ khai trên web)")
+        else:
+            w["wallet_short"] = None
+            status("Chờ đơn")
 
     # ====================== nhịp tim ======================
     def _ensure_heartbeat(self):

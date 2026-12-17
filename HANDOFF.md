@@ -209,6 +209,21 @@
     — chỉ là kế hoạch, chờ chủ dự án trả lời 4 câu hỏi ở cuối `design.md`. Ảnh cửa hàng thật + nguyên mẫu: `shots/efootball-shop-jpy-20261217/`
     (thư mục không commit).
 
+- **Nhiều bản tool dùng chung một khoá shop — mã bản tool (2026-12-18, chủ dự án chọn «Sửa tận gốc ngay»).** Lỗi gốc (kiểm độc lập tìm ra): bản tool
+  không giữ máy vẫn nhận + báo «đã áp» tiền của đơn của máy khác ⇒ bản giữ máy tưởng còn nhiều tiền hơn thật; cấu hình ví khai trên web tới mọi bản.
+  - Tool: `store.install_id()` — mã 32 hex trong `app/data/install.json` kèm dấu MÃ MÁY TÍNH đã băm (`machine_fingerprint`: Windows MachineGuid,
+    macOS IOPlatformUUID, Linux machine-id; dự phòng tên máy), đọc MỘT lần mỗi tiến trình, tạo / thay dưới khoá tệp; thư mục dữ liệu chép sang máy
+    tính khác (mã máy khác) → mã mới; tạm không đọc được mã máy → GIỮ mã. `Gateway` gửi header `X-Farm-Install` mọi lời gọi. Sync hiện
+    `conflicts` (máy trùng tên thuộc bản khác); runner báo 1 lần khi xin đơn bị 409 `device_owned_elsewhere`, hiện «chờ nhập lại số dư»; 403
+    `job_other_install` → dừng đơn (không mua) / kết quả không gửi được thì báo admin. Ví: đặt số dư từ web đặt lại cả TẠM GIỮ; đổi loại tiền kèm
+    số dư mới đưa loại tiền cũ (số dư + tạm giữ) về 0. test_install 29, test_wallets 99.
+  - Shop (nhánh `fix/farm-install-identity`, migration `2026_12_18_farm_install_identity.sql`; **CHƯA merge / CHƯA lên VPS**): header bắt buộc
+    (thiếu → 426, KHÔNG làm tool «còn sống»); máy thuộc một bản tool (`farm_device_owners`); job + tiền của đơn theo bản đã nhận job; «Chuyển
+    máy» ở trang tool (chọn bản nhận máy) → máy «chờ nhập lại số dư» (`farm_device_rebalance`) — cờ chỉ gỡ khi bản GIỮ MÁY báo đã áp lần nhập số dư
+    mới; migration giữ «chờ nhập lại số dư» mọi máy có dấu vết ví từ trước; job / tiền của đơn cũ (install_id rỗng) do bản đầu tiên giữ máy nhận
+    về. `docs/FARM-TOOL.md` §7. Shop 2828/2829, PHPStan sạch, smoke_shop (2 bản tool) 26/26, vòng ví 18/18; 5 lượt kiểm độc lập.
+  - **Cập nhật shop thì PHẢI cập nhật tool cùng lúc** (shop mới từ chối tool không gửi mã). Tool trên laptop chạy từ mã nguồn thì chỉ cần kéo code.
+
 ## 4. Việc đang dở / bước tiếp theo
 
 - **Vì sao đường chụp nhanh hỏng rồi lệnh chụp dự phòng treo (2026-12-16, ngay sau khi iPhone khởi động lại + mount DDI) — chưa rõ.**

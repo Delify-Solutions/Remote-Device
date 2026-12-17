@@ -49,10 +49,16 @@ def main() -> int:
         return 0
     setup = json.loads(fixture("setup"))
     order = setup["order"]
-    gw = Gateway(url + "/api/tool/farm/", setup["key"])       # dán cả đường dẫn API cũng nhận
+    A, B = "a1" * 16, "b2" * 16                          # hai bản tool của bài thử (không dùng / tạo mã bản tool thật trong app/data)
+    gw = Gateway(url + "/api/tool/farm/", setup["key"], install=A)       # dán cả đường dẫn API cũng nhận
     print("Hợp đồng tool ⇄ web nạp (" + url + ")")
     try:
-        bad = Gateway(url, "farm_sai")
+        Gateway(url, setup["key"], install="khong-hop-le").ping()
+        ok(False, "thiếu / sai mã bản tool → 426")
+    except GatewayError as e:
+        ok(e.status == 426 and e.error == "install_required" and "cập nhật tool" in e.vi(), "đúng khoá nhưng mã bản tool sai dạng → 426 install_required, bảo cập nhật tool", e.vi())
+    try:
+        bad = Gateway(url, "farm_sai", install=A)
         bad.ping()
         ok(False, "sai khoá → 401")
     except GatewayError as e:
@@ -79,6 +85,20 @@ def main() -> int:
        and job["items"][0]["price_text"] == "¥1,200", "claim: máy nhận đúng đơn, kèm đăng nhập + chi phí theo ví", r)
     r2 = gw.claim("smoke-01", "smoke-efootball", {"currency": "JPY", "available": 500000, "applied": []})
     ok(r2.get("resumed") is True and (r2.get("job") or {}).get("id") == jid, "claim lại khi còn giữ job → resumed đúng job", r2)
+    # bản tool THỨ HAI dùng cùng khoá: không giành được máy, không thấy job của bản A
+    gb = Gateway(url, setup["key"], install=B)
+    sb = gb.sync({"tool": {"app": "smoke-b", "mode": "desktop"}, "scripts_rev": "b" * 16, "devices": [{"name": "smoke-01", "status": "orders"}], "wallets": []})
+    ok([c.get("device") for c in sb.get("conflicts") or []] == ["smoke-01"], "bản B báo máy cùng tên → web nạp trả conflicts (máy thuộc bản A)", sb.get("conflicts"))
+    try:
+        gb.claim("smoke-01", "smoke-efootball", None)
+        ok(False, "bản B xin đơn bằng máy của A → 409")
+    except GatewayError as e:
+        ok(e.status == 409 and e.error == "device_owned_elsewhere" and "bản tool khác" in e.vi(), "bản B xin đơn bằng máy của A → 409, câu báo tiếng Việt", e.vi())
+    try:
+        gb.job(jid)
+        ok(False, "bản B xem job của A → 403")
+    except GatewayError as e:
+        ok(e.status == 403 and e.error == "job_other_install", "bản B xem / báo job của A → 403 job_other_install (không lộ đăng nhập của khách; khác «không có đơn»)", e.status)
     ok(gw.heartbeat([{"name": "smoke-01", "state": "busy", "job": jid}], [jid]).get("ok") is True, "heartbeat")
     ok(gw.progress(jid, "login", "mở game").get("status") == "running", "progress")
     o = gw.otp_request(jid, "first", "game đòi mã", attempt=1)
@@ -106,9 +126,13 @@ def main() -> int:
     ok(st["order"]["status"] == "completed" and st["order"]["password_kept"] is False and st["job"]["wallet_state"] == "charged"
        and st["job"]["otp_cleared"] in (1, "1", True) and [e["kind"] for e in st["events"]] == ["purchase"],
        "web nạp: đơn hoàn tất, mật khẩu khách đã xoá, OTP đã xoá, ví máy có sự kiện «mua»", st)
+    sb2 = gb.sync({"tool": {"app": "smoke-b"}})
+    ok(not [e for e in sb2.get("wallet_events") or [] if e.get("job") == jid], "bản B KHÔNG nhận tiền của đơn do bản A làm", sb2.get("wallet_events"))
     s2 = gw.sync({"tool": {"app": "smoke"}})
     ev = [e for e in s2.get("wallet_events") or [] if e.get("job") == jid]
     ok(len(ev) == 1 and ev[0]["d_balance"] == -120000, "sync trả sự kiện trừ ¥1.200 cho tool áp vào sổ ví", s2.get("wallet_events"))
+    gb.sync({"wallet_acks": [e["id"] for e in ev]})
+    ok([e for e in gw.sync({}).get("wallet_events") or [] if e.get("job") == jid], "bản B «ack» thay sự kiện của A → bị bỏ qua, A vẫn nhận")
     gw.sync({"wallet_acks": [e["id"] for e in ev]})
     ok(not [e for e in gw.sync({}).get("wallet_events") or [] if e.get("job") == jid], "ack xong không gửi lại")
     print("cleanup:", fixture("cleanup"))

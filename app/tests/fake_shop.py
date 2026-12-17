@@ -7,7 +7,9 @@ Ngữ nghĩa chép theo mã PHP của shop (nguồn chuẩn — đọc khi cần
   app/Repositories/FarmJobRepository.php   claim / nhận lại đơn đang giữ / kiểm ví, view + tên trạng thái, nhịp tim, tiến độ, OTP, ảnh, kết quả
   app/Repositories/FarmSyncRepository.php  sync: danh mục kịch bản (scripts_rev / need_scripts), máy, ví, wallet_events / wallet_acks
   app/Tools/FarmTool.php · FarmWallets.php pool nhìn từ API, báo giá theo loại tiền, ví không đủ, tiền của đơn (mua / tạm giữ / admin chốt)
-  app/Controllers/FarmApiController.php    đường dẫn, khoá (401 / 429), lỗi dạng {ok:false, error, message}
+  app/Controllers/FarmApiController.php    đường dẫn, khoá (401 / 429), mã bản tool bắt buộc (header X-Farm-Install, thiếu → 426), lỗi dạng
+                                           {ok:false, error, message}. (Quyền sở hữu máy giữa NHIỀU bản tool không giả lập ở đây — kiểm ở test PHP của
+                                           shop và bài thử thật với stack dev.)
   app/Repositories/ToolJobRepository.php   expireStale: job im lặng 30 phút → review (timeout)
 
 Khác Topup Gateway cũ: không có API cho shop / webhook; mã job là chuỗi số; đơn không máy nào nhận thì KHÔNG «hết hạn» mà chỉ rơi khỏi
@@ -98,6 +100,7 @@ class ApiError(Exception):
 class FakeShop:
     def __init__(self, key: str = "farm_test_0123456789abcdef"):
         self.key = key
+        self.installs = set()                               # các mã bản tool đã gọi (header X-Farm-Install)
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)       # báo cho lượt chờ OTP: khách vừa nhập mã / đơn vừa đổi
         self.shift = 0.0                                    # dời đồng hồ của web nạp (giây) — để thử «quá hạn» mà không phải chờ thật
@@ -191,6 +194,10 @@ class FakeShop:
         bearer = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
         with self.lock:
             if bearer and bearer == self.key:              # khoá ĐÚNG luôn qua (kể cả IP đang bị chặn)
+                inst = str(headers.get("X-Farm-Install") or "").strip().lower()
+                if not re.fullmatch(r"[0-9a-f]{32}", inst):
+                    raise ApiError(426, "install_required", "Tool thiếu mã bản tool (header X-Farm-Install) — cập nhật tool iPhone Farm lên bản mới.")
+                self.installs.add(inst)
                 return
             if self.fails.get(ip, 0) >= RATE_MAX:
                 raise ApiError(429, "rate_limited", "Sai khoá quá nhiều lần, thử lại sau.")

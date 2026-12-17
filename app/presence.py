@@ -219,7 +219,8 @@ class Reporter:
         self._last_try = None                 # lúc (đồng hồ) GỌI gateway lần gần nhất, dù được hay lỗi
         self._kicks = 0                       # số lần «báo ngay» — để một lời «báo ngay» tới GIỮA lúc đang gọi gateway không bị lỗi của lần gọi đó nuốt mất
         self._off = ""                        # khác rỗng = tiến trình này không báo (lý do), xem disable()
-        self._state = {"configured": None, "ok": None, "at": None, "error": "", "devices": 0, "idle": 0, "scripts": 0, "sent": 0, "wallet_warn": "", "wallet_error": ""}
+        self._state = {"configured": None, "ok": None, "at": None, "error": "", "devices": 0, "idle": 0, "scripts": 0, "sent": 0, "wallet_warn": "", "wallet_error": "",
+                       "conflicts": []}
 
     # ---------- điều khiển ----------
     def disable(self, reason: str):
@@ -349,8 +350,11 @@ class Reporter:
             except Exception as e:
                 # để riêng (không bị lời «gửi được» xoá): tiền của đơn KHÔNG vào được sổ — người vận hành phải thấy
                 wallet_error = "lỗi khi áp tiền của đơn vào ví (%s)" % e
+        # máy cùng tên đang thuộc BẢN TOOL KHÁC dùng cùng khoá: web nạp không nhận máy này từ bản này (không giao đơn) — người vận hành phải thấy
+        conflicts = [str(c.get("device") or "")[:80] for c in (r.get("conflicts") or []) if isinstance(c, dict) and c.get("device")][:50]
         with self._lock:
-            self._state.update(configured=True, ok=True, error="", wallet_warn=wallet_warn, wallet_error=wallet_error, at=time.time(), devices=len(body["devices"]),
+            self._state.update(configured=True, ok=True, error="", wallet_warn=wallet_warn, wallet_error=wallet_error, conflicts=conflicts,
+                               at=time.time(), devices=len(body["devices"]),
                                idle=sum(1 for d in body["devices"] if d["status"] == IDLE), scripts=len(rows),
                                sent=self._state["sent"] + 1)
         return self.TICK

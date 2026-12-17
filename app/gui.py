@@ -378,7 +378,9 @@ def _presence_facts():
 
 def _presence_tool():
     """Tool này là gì và có đang nhận đơn của khách không (bản web dev thì KHÔNG — web nạp phải biết để không trông vào máy của nó)."""
-    return {"app": "iphone-farm", "mode": "web" if WEBDEV is not None else "desktop", "accepting": bool(RUNNER.allow_api)}
+    import socket
+    # host: tên máy tính — trang tool của web nạp hiện kèm mã bản tool để người quản trị nhận ra máy tính nào
+    return {"app": "iphone-farm", "mode": "web" if WEBDEV is not None else "desktop", "accepting": bool(RUNNER.allow_api), "host": (socket.gethostname() or "")[:80]}
 
 
 # Luồng tự báo cho gateway: máy nào rảnh ở kịch bản nào + danh mục kịch bản (chạy trong main()).

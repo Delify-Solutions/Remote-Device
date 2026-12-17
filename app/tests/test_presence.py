@@ -474,9 +474,12 @@ def wiring_tests():
             gui.CLAIMS.release("M1", "ui")
 
         gui.WEBDEV, gui.RUNNER.allow_api = None, True
-        ok(gui._presence_tool() == {"app": "iphone-farm", "mode": "desktop", "accepting": True}, "app cửa sổ: đang nhận đơn")
+        tool_info = gui._presence_tool()
+        ok({k: v for k, v in tool_info.items() if k != "host"} == {"app": "iphone-farm", "mode": "desktop", "accepting": True}
+           and isinstance(tool_info.get("host"), str) and len(tool_info["host"]) <= 80, "app cửa sổ: đang nhận đơn (kèm tên máy tính cho trang tool của web nạp)")
         gui.WEBDEV, gui.RUNNER.allow_api = object(), False
-        ok(gui._presence_tool() == {"app": "iphone-farm", "mode": "web", "accepting": False}, "bản web dev: báo rõ KHÔNG nhận đơn của khách")
+        ok({k: v for k, v in gui._presence_tool().items() if k != "host"} == {"app": "iphone-farm", "mode": "web", "accepting": False},
+           "bản web dev: báo rõ KHÔNG nhận đơn của khách")
         ok("gateway_sync" in gui.WEB_SAFE_WITH_CUSTOMERS and gui._web_gate("gateway_sync") is None, "bản web xem được trạng thái tự báo")
 
         gw = FakeGW()
@@ -550,7 +553,8 @@ def shop_tests():
                 sent.append(body)
                 return super().sync(body, timeout)
         clock, world = Clock(), {"devs": [fact("M1", label="iPhone số 1"), fact("M2"), fact("M3", ios_connected=False)], "groups": GROUPS}
-        rp = presence.Reporter(lambda: Spy(shop.url, shop.key), lambda: (world["devs"], world["groups"]),
+        TEST_INSTALL = "e" * 32                             # mã bản tool của bài thử — KHÔNG để Gateway tạo app/data/install.json thật
+        rp = presence.Reporter(lambda: Spy(shop.url, shop.key, install=TEST_INSTALL), lambda: (world["devs"], world["groups"]),
                                lambda: {"app": "iphone-farm", "mode": "web", "accepting": False}, clock=clock)
         rp.once()
         st = rp.state()
@@ -584,7 +588,7 @@ def shop_tests():
         ok("scripts" not in sent[-2] and "scripts" in sent[-1] and len(shop.catalog()) == 3 and rp.state()["ok"] is True,
            "web nạp mất danh mục → đòi lại (need_scripts) và tool gửi ngay", [("scripts" in b) for b in sent])
 
-        bad = presence.Reporter(lambda: Gateway(shop.url, "farm_khoa_sai_hoan_toan"), lambda: (world["devs"], world["groups"]), clock=clock)
+        bad = presence.Reporter(lambda: Gateway(shop.url, "farm_khoa_sai_hoan_toan", install=TEST_INSTALL), lambda: (world["devs"], world["groups"]), clock=clock)
         bad.once()
         ok(bad.state()["ok"] is False and "khoá" in bad.state()["error"] and bad._not_before - clock.t == presence.Reporter.AUTH_WAIT, "khoá sai → web nạp từ chối, tool lùi hẳn", bad.state())
     finally:

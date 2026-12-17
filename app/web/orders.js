@@ -228,7 +228,10 @@ function gwSyncHtml(st) {
   if (st.ok === false) return `<span class="text-danger">Chưa báo được cho web nạp:</span> ${esc(st.error || "?")} ·${link}`;
   if (st.ok !== true) return `Đang báo cho web nạp…`;
   const at = st.at ? new Date(st.at * 1000).toLocaleTimeString("vi-VN", { hour12: false }) : "";
-  return `<span class="text-success">●</span> Đã báo web nạp lúc <b>${esc(at)}</b>: ${st.devices} máy (<b>${st.idle} rảnh</b>) · ${st.scripts} kịch bản ·${link}`;
+  const clash = (st.conflicts || []).length
+    ? ` <span class="text-danger">· Máy đang thuộc bản tool khác dùng cùng khoá: ${st.conflicts.map(esc).join(", ")} — web nạp không giao đơn cho các máy này ở bản tool này (đổi tên máy, hoặc «Chuyển máy» ở trang tool của web nạp)</span>`
+    : "";
+  return `<span class="text-success">●</span> Đã báo web nạp lúc <b>${esc(at)}</b>: ${st.devices} máy (<b>${st.idle} rảnh</b>) · ${st.scripts} kịch bản ·${link}${clash}`;
 }
 async function refreshGwSync(now = false) {
   const el = $("#gw-sync");

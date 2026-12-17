@@ -173,6 +173,171 @@ def rename_device(old_name, new_name):
     return save_devices(devs)
 
 
+# ---- mã bản tool (install id) ----
+_INSTALL_IDS = {}            # thư mục dữ liệu → mã đã đọc: MỘT mã cho cả đời tiến trình (luồng nhận đơn, nhịp tim, đồng bộ dùng chung)
+_INSTALL_LOCK = threading.Lock()
+
+
+def machine_fingerprint() -> str:
+    """Dấu của MÁY TÍNH (băm, không lộ mã gốc): «m:…» từ Windows MachineGuid / macOS IOPlatformUUID / Linux machine-id; không đọc được → «h:…» từ
+    tên máy tính (chỉ là dự phòng — tên có thể tự đổi, macOS đổi theo mạng). Dùng để biết thư mục dữ liệu có bị chép sang máy tính khác không."""
+    import hashlib, platform, socket, subprocess
+    raw = ""
+    try:
+        if os.name == "nt":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                                winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)) as k:
+                raw = str(winreg.QueryValueEx(k, "MachineGuid")[0])
+        elif platform.system() == "Darwin":
+            ioreg = "/usr/sbin/ioreg" if os.path.exists("/usr/sbin/ioreg") else "ioreg"
+            out = subprocess.run([ioreg, "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True, text=True, timeout=5).stdout
+            for line in out.splitlines():
+                if "IOPlatformUUID" in line:
+                    raw = line.split("=", 1)[-1].strip().strip('"')
+                    break
+        else:
+            for fn in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+                try:
+                    with open(fn, "r", encoding="utf-8") as f:
+                        raw = f.read().strip()
+                except OSError:
+                    continue
+                if raw:
+                    break
+    except Exception:
+        raw = ""
+    if raw:
+        return "m:" + hashlib.sha256(("ipf-install:" + raw).encode("utf-8")).hexdigest()[:24]
+    return _host_fingerprint()
+
+
+def _host_fingerprint() -> str:
+    import hashlib, socket
+    return "h:" + hashlib.sha256(("ipf-install-host:" + (socket.gethostname() or "?")).encode("utf-8")).hexdigest()[:24]
+
+
+def _same_machine(stored: str, now: str) -> bool:
+    """Thư mục dữ liệu vẫn ở máy tính đã tạo mã? CHỈ kết luận «khác máy» khi cả hai lần đều đọc được MÃ MÁY (m:) và khác nhau. Lần này chỉ đọc
+    được tên máy (h: — đọc mã máy lỗi tạm thời) hay lần tạo chỉ có tên máy → KHÔNG đổi mã (đổi mã = mọi máy iPhone bị coi là của bản tool khác,
+    admin phải «Chuyển máy» + nhập lại số dư từng máy). Giới hạn đã biết: thư mục tạo mã lúc chỉ đọc được tên máy, rồi bị chép sang máy khác
+    TRƯỚC khi máy cũ đọc được mã máy (để ghi lại dấu m:) — hoặc tên máy đã đổi nên không nâng lên m: được — thì hai máy tính CÙNG MÃ: web nạp
+    coi là một bản tool (không tự phát hiện được). Trang tool của web nạp cảnh báo khi một mã bản tool báo từ hai tên máy tính khác nhau."""
+    if stored == now:
+        return True
+    return not (stored.startswith("m:") and now.startswith("m:"))
+
+
+def install_id() -> str:
+    """Mã RIÊNG của bản tool này (32 hex), gửi web nạp ở mọi lời gọi (header X-Farm-Install): web nạp biết máy / đơn / tiền của đơn thuộc bản
+    tool nào khi nhiều máy tính dùng chung một khoá. Tạo một lần trong app/data/install.json, kèm dấu máy tính (machine_fingerprint): thư mục
+    dữ liệu bị CHÉP sang máy tính khác → mã mới (xem _same_machine cho giới hạn khi không đọc được mã máy). Đọc MỘT lần mỗi tiến trình (không đổi giữa chừng). Tạo / thay
+    mã dưới khoá tệp (O_EXCL): các tiến trình của cùng bản tool (app + máy chủ MCP) mở cùng lúc vẫn ra MỘT mã."""
+    import secrets
+    ddir = DATA_DIR
+    with _INSTALL_LOCK:
+        if ddir in _INSTALL_IDS:
+            return _INSTALL_IDS[ddir]
+        path = os.path.join(ddir, "install.json")
+        mach = machine_fingerprint()
+
+        def read():
+            """(id, machine) | None (chưa có) | False (có tệp mà chưa đọc được / sai dạng)."""
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+            except FileNotFoundError:
+                return None
+            except (OSError, ValueError):
+                return False                           # Windows: tiến trình khác đang ghi → bị từ chối đọc; hoặc đang ghi dở
+            i = str(d.get("id") or "") if isinstance(d, dict) else ""
+            return (i, str(d.get("machine") or "")) if len(i) == 32 and all(c in "0123456789abcdef" for c in i) else False
+
+        def settled():
+            got = read()
+            for _ in range(20):                        # có tệp mà chưa đọc được → chờ tối đa ~1 giây, không vội coi là hỏng
+                if got is not False:
+                    return got
+                time.sleep(0.05)
+                got = read()
+            return got
+
+        got = settled()
+        # mã tạo lúc chỉ đọc được TÊN máy (h:), nay đọc được MÃ máy (m:) và tên máy vẫn như cũ → cùng máy tính: ghi dấu m: vào tệp (giữ mã) để
+        # từ nay chép thư mục sang máy khác thì nhận ra (không thì mã tạo bằng tên máy theo thư mục đi mãi)
+        upgrade = bool(got) and got[1].startswith("h:") and mach.startswith("m:") and got[1] == _host_fingerprint()
+        if upgrade or not (got and _same_machine(got[1], mach)):
+            os.makedirs(ddir, exist_ok=True)
+            lock = path + ".lock"
+            fd = None
+            for _ in range(400):                       # ~20 giây (> thời hạn khoá bỏ lại 15 giây): tiến trình khác đang tạo / thay mã
+                try:
+                    fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    break
+                except FileExistsError:
+                    try:
+                        if time.time() - os.path.getmtime(lock) > 15:
+                            # khoá bỏ lại của tiến trình đã chết: ĐỔI TÊN rồi mới xoá — hai tiến trình cùng thấy khoá cũ thì chỉ một bên đổi
+                            # tên được (bên kia FileNotFoundError), không bên nào xoá nhầm khoá mới của bên còn lại
+                            dead = lock + ".%d.dead" % os.getpid()
+                            os.rename(lock, dead)
+                            os.remove(dead)
+                            continue
+                    except OSError:
+                        pass
+                    time.sleep(0.05)
+            if fd is None:
+                raise OSError("không lấy được khoá tạo mã bản tool (app/data/install.json.lock)")
+            try:
+                got = settled()                        # tiến trình giữ khoá trước có thể đã tạo xong
+                upgrade = bool(got) and got[1].startswith("h:") and mach.startswith("m:") and got[1] == _host_fingerprint()
+                if upgrade or not (got and _same_machine(got[1], mach)):
+                    keep = got[0] if upgrade else secrets.token_hex(16)
+                    created = time.strftime("%Y-%m-%dT%H:%M:%S")
+                    if upgrade:
+                        try:
+                            with open(path, "r", encoding="utf-8") as f:
+                                created = str(json.load(f).get("created") or created)
+                        except (OSError, ValueError, AttributeError):
+                            pass
+                    data = json.dumps({"id": keep, "machine": mach, "created": created}).encode("utf-8")
+                    tmp = path + ".%d.tmp" % os.getpid()
+                    try:
+                        with open(tmp, "wb") as f:
+                            f.write(data)
+                            f.flush()
+                            os.fsync(f.fileno())
+                        for i in range(20):
+                            try:
+                                os.replace(tmp, path)
+                                break
+                            except PermissionError:    # Windows: tiến trình khác đang đọc tệp → thử lại
+                                if i == 19:
+                                    raise
+                                time.sleep(0.05)
+                    finally:
+                        if os.path.exists(tmp):
+                            try:
+                                os.remove(tmp)
+                            except OSError:
+                                pass
+                    try:
+                        os.chmod(path, 0o600)
+                    except OSError:
+                        pass
+                    got = settled()
+            finally:
+                os.close(fd)
+                try:
+                    os.remove(lock)
+                except OSError:
+                    pass
+        if not got:
+            raise OSError("không tạo / đọc được app/data/install.json (mã bản tool)")
+        _INSTALL_IDS[ddir] = got[0]
+        return got[0]
+
+
 # ---- settings (dict) ----
 # những ô bản phát hành được phép điền sẵn: CHỈ địa chỉ web nạp. Khoá tool không bao giờ đi kèm bộ cài (repo công khai: ai tải bộ cài là có khoá
 # → xin được đơn kèm mật khẩu game của khách). Tệp mặc định lỡ có khoá → khoá bị bỏ qua.

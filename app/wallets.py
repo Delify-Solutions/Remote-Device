@@ -537,9 +537,11 @@ def apply_config(configs, defer_balance: bool = False) -> dict:
     """Áp các ví admin khai trên web nạp (`wallet_config` của /sync):
     [{device, apple_account, currency, active, note, rev, balance, balance_rev, balance_after_event}] — danh sách ĐẦY ĐỦ mỗi lần.
       - `rev` khác số đã áp → ghi tài khoản / loại tiền / bật-tắt / ghi chú. Mật khẩu Apple ID giữ nguyên, TRỪ KHI đổi tài khoản (mật khẩu cũ
-        là của tài khoản khác — gõ vào bảng mua sẽ sai) → xoá, nhập lại ở tool. Đổi loại tiền: số dư loại tiền cũ đưa về 0; ví còn tạm giữ
-        (đơn chờ đối soát) hoặc vừa nhận tiền của đơn mà web chưa xác nhận → CHƯA áp, thử lại ở nhịp sau.
-      - `balance_rev` lớn hơn số đã áp → ĐẶT số dư, đúng một lần cho mỗi số. Con số admin nhập là số dư TẠI mốc `balance_after_event` (id sự
+        là của tài khoản khác — gõ vào bảng mua sẽ sai) → xoá, nhập lại ở tool. Đổi loại tiền KÈM số dư mới: số dư + tạm giữ loại tiền cũ
+        đưa về 0 (web nạp chỉ cho nhập số dư khi máy không có đơn chờ đối soát). Không kèm số dư mới mà sổ còn tạm giữ, hoặc vừa nhận tiền của
+        đơn mà web chưa xác nhận → CHƯA áp (báo cách gỡ / thử lại nhịp sau).
+      - `balance_rev` lớn hơn số đã áp → ĐẶT số dư VÀ tạm giữ (tạm giữ = phần của đơn sau mốc; lúc nhập web nạp không cho máy có đơn chờ
+        đối soát ⇒ tạm giữ tại mốc = 0 — sổ lệch tạm giữ được sửa luôn), đúng một lần cho mỗi số. Con số admin nhập là số dư TẠI mốc `balance_after_event` (id sự
         kiện tiền lớn nhất lúc nhập): tiền của đơn có id lớn hơn mốc (đơn xong SAU lúc nhập) vẫn được trừ tiếp — dù nó tới trước hay sau lần
         đặt này. Bằng chứng «đã đặt» là DÒNG SỔ (ghi kèm số balance_rev), không phải wallets.json: lưu tệp hỏng sau khi ghi sổ thì nhịp sau
         không đặt lại lần nữa (đặt lại sẽ xoá mất tiền của các đơn tới trong lúc đó).
@@ -551,6 +553,11 @@ def apply_config(configs, defer_balance: bool = False) -> dict:
     if not isinstance(configs, list):
         return out
     is_int = lambda v: isinstance(v, int) and not isinstance(v, bool)
+
+    def new_balance(c, st):
+        """Cấu hình này mang một lần NHẬP SỐ DƯ mới chưa áp (cùng điều kiện cho bước đổi loại tiền và bước đặt số dư)."""
+        b, t = c.get("balance_rev"), c.get("balance")
+        return is_int(b) and b > int(st.get("balance_rev") or 0) and is_int(t) and 0 <= t <= MAX
     with _flock():
         d = _load()
         dirty = False
@@ -579,13 +586,20 @@ def apply_config(configs, defer_balance: bool = False) -> dict:
                     if any(e.get("machine") == machine and e.get("event") in pend for e in entries):
                         continue                                # vừa nhận tiền của đơn, web chưa xác nhận → nhịp sau
                     bal, held = _totals(entries, machine, old["currency"])
-                    if held:
-                        out["errors"].append("máy «%s»: ví đang tạm giữ %s cho đơn chờ đối soát — chốt đơn đó rồi loại tiền mới khai trên web mới được áp"
-                                             % (machine, fmt(held, old["currency"])))
+                    # Lần đổi loại tiền này KÈM số dư mới vừa nhập (web nạp bắt nhập số dư khi đổi loại tiền, và không cho nhập khi máy còn đơn
+                    # chờ đối soát) ⇒ tạm giữ thật của loại tiền cũ = 0: số trong sổ (nếu có) là sổ lệch → đưa về 0 cùng số dư. Không kèm số dư mới
+                    # (vd người vận hành đổi loại tiền ngay ở tool, web áp lại) thì tạm giữ có thể là THẬT → không đụng, báo cách gỡ.
+                    fresh = new_balance(c, st) and not defer_balance
+                    if held and not fresh:
+                        if new_balance(c, st):
+                            continue                            # chỉ đang chờ web gửi hết tiền của đơn — nhịp sau áp (không báo lỗi)
+                        out["errors"].append("máy «%s»: sổ ví đang tạm giữ %s — có đơn chờ đối soát thì chốt đơn đó; không có thì nhập lại số dư ví của máy"
+                                             " ở trang tool của web nạp (sổ được đặt lại) rồi loại tiền mới mới được áp" % (machine, fmt(held, old["currency"])))
                         continue
-                    if bal:
-                        _append({"t": time.time(), "machine": machine, "kind": "adjust", "currency": old["currency"], "d_balance": -bal, "d_held": 0,
-                                 "note": "Đổi loại tiền (khai trên web nạp): đưa số dư %s về 0" % old["currency"], "actor": "web"})
+                    if bal or held:
+                        _append({"t": time.time(), "machine": machine, "kind": "adjust", "currency": old["currency"], "d_balance": -bal, "d_held": -held,
+                                 "note": "Đổi loại tiền (khai trên web nạp): đưa số dư%s %s về 0" % (" + tạm giữ" if held else "", old["currency"]),
+                                 "actor": "web"})
                 w = dict(old or {})
                 if old and str(old.get("apple_account") or "").strip().lower() != acc.lower():
                     w.pop("pw", None)
@@ -595,18 +609,22 @@ def apply_config(configs, defer_balance: bool = False) -> dict:
                 st.pop("gone", None)
                 changed = True
             target = c.get("balance")
-            if (is_int(brev) and brev > int(st.get("balance_rev") or 0) and is_int(target) and 0 <= target <= MAX
-                    and not defer_balance and d["wallets"][machine]["currency"] == cur):
+            if new_balance(c, st) and not defer_balance and d["wallets"][machine]["currency"] == cur:
                 entries = _ledger()
                 if not any(e.get("machine") == machine and e.get("web_balance_rev") == brev for e in entries):
                     cut = c.get("balance_after_event")
                     cut = cut if is_int(cut) and cut >= 0 else None
                     # tiền của đơn sinh ra SAU mốc đã nằm trong sổ → cộng vào đích (không thì lần đặt này xoá mất chúng)
-                    later = 0 if cut is None else sum(int(e.get("d_balance") or 0) for e in entries if e.get("machine") == machine
-                                                      and e.get("currency") == cur and is_int(e.get("event")) and e["event"] > cut)
-                    bal, _ = _totals(entries, machine, cur)
-                    _append({"t": time.time(), "machine": machine, "kind": "adjust", "currency": cur, "d_balance": target + later - bal, "d_held": 0,
-                             "note": "Đặt số dư từ web nạp: %s" % fmt(target, cur), "actor": "web", "web_balance_rev": brev})
+                    after = [e for e in entries if cut is not None and e.get("machine") == machine and e.get("currency") == cur
+                             and is_int(e.get("event")) and e["event"] > cut]
+                    later = sum(int(e.get("d_balance") or 0) for e in after)
+                    # TẠM GIỮ cũng đặt lại: lúc admin nhập số dư, web nạp không cho nhập khi máy còn đơn chờ đối soát ⇒ tạm giữ thật tại mốc = 0; chỉ
+                    # còn phần tạm giữ của đơn sinh SAU mốc. Sổ có thể đang lệch tạm giữ (sự kiện «tạm giữ» / «nhả» bị bản tool khác nhận mất trước
+                    # khi có mã bản tool) — để nguyên thì «còn dùng được» sai (âm → cao hơn thật; dương → ví kẹt, không đổi loại tiền / bỏ ví được).
+                    later_held = sum(int(e.get("d_held") or 0) for e in after)
+                    bal, held = _totals(entries, machine, cur)
+                    _append({"t": time.time(), "machine": machine, "kind": "adjust", "currency": cur, "d_balance": target + later - bal,
+                             "d_held": later_held - held, "note": "Đặt số dư từ web nạp: %s" % fmt(target, cur), "actor": "web", "web_balance_rev": brev})
                 st["balance_rev"] = brev
                 changed = True
             if changed:

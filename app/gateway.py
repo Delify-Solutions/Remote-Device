@@ -52,6 +52,8 @@ class GatewayError(Exception):
             return "Web nạp từ chối khoá Tool (sai hoặc đã bị khoá)"
         if self.status == 429:
             return "Web nạp tạm chặn vì sai khoá quá nhiều lần"
+        if self.error == "device_owned_elsewhere":
+            return self.message or "Máy này đang thuộc một bản tool khác dùng cùng khoá"
         return self.message or f"Web nạp trả lỗi {self.status} ({self.error})"
 
 
@@ -80,13 +82,25 @@ def base_of(url: str) -> str:
     return u
 
 
+INSTALL_HEADER = "X-Farm-Install"
+
+
 class Gateway:
-    def __init__(self, base_url: str, key: str, timeout: float = 30.0):
+    def __init__(self, base_url: str, key: str, timeout: float = 30.0, install: str | None = None):
         self.base = base_of(base_url)
         self.key = (key or "").strip()
         self.timeout = timeout
         if not self.base or not self.key:
             raise GatewayError(0, "not_configured", "Chưa cấu hình địa chỉ / khoá web nạp")
+        if install is None:
+            import store
+            try:
+                install = store.install_id()
+            except OSError as e:
+                # không đọc / tạo được mã bản tool (đĩa đầy, quyền thư mục…): báo như lỗi kết nối web nạp — mọi nơi gọi đã xử lý GatewayError
+                raise GatewayError(0, "install_id", "Không đọc / tạo được mã bản tool (app/data/install.json): %s" % e)
+        # mã bản tool: web nạp chỉ giao máy / đơn / tiền của đơn / ví khai trên web cho đúng bản tool giữ máy (nhiều máy tính dùng chung khoá)
+        self.install = install
 
     # ---------- lõi ----------
     def _call(self, method: str, path: str, body=None, raw: bytes | None = None,
@@ -95,7 +109,7 @@ class Gateway:
         if query:
             url += "?" + urllib.parse.urlencode(query)
         headers = {"Authorization": "Bearer " + self.key, "Accept": "application/json",
-                   "User-Agent": "farm-tool/1.0"}
+                   "User-Agent": "farm-tool/1.0", INSTALL_HEADER: self.install}
         data = None
         if raw is not None:
             data = raw
