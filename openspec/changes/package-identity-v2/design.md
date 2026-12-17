@@ -1,0 +1,104 @@
+## Context
+
+**How a package is bought today.** The shop sends each job item with `ocr_text` (anchor, usually the coin amount, `|` separates spellings), a `price_text` (the per-currency display of the device's wallet, or the default) and `limit_type`. The purchase step `tap_text {{package.ocr_text}}` with `near {{package.price_text}}` and `scroll left` calls `stepexec._find_card`, which calls `pick_card` on every screen:
+
+- `_line_hits` keeps lines whose whole normalised text equals one alternative (`ocr.whole_line`: letters and digits only, so `Starter Set: Luis Suärez` equals `Starter Set: Luis Suárez`, but a fragment such as `Luis Su` never matches).
+- A candidate pair is anchor line + price line below it, within 15 % of the width and 35 % of the height, with no line of the anchor's "kind" in between.
+- `pick_card` refuses when two different anchor lines qualify **on the same screen**.
+- `_find_card` swipes until the first screen with a match and returns it. It never looks further, so a second identical card on another screen is invisible to it.
+- `once_left_in_card` and `JobFlow._once_left` re-derive card membership with their own geometry (owner = nearest same-kind line above), which is where both bugs fixed on 2026-12-17 came from.
+
+**Evidence gathered (2026-12-17, iPhone 8 landscape, 1334×750, ¥ store, one game account).** Seven screenshots cover the whole list (kept locally in the git-ignored `shots/efootball-shop-jpy-20261217/` with the prototype scripts `cards_proto.py` and `cards_check.py`):
+
+- 15 cards: 6 once-only in a single row (Sale 190 / 800 / 1,500; Starter Sets Bambang Pamungkas 10, Luis Suárez 50, Iker Casillas 100) and 9 regular cards in a two-row grid.
+- Every card has a `Paid: N` and a `Free: N` line; once-only cards add `Remaining: 1`; Starter Sets add a title line about 100 px left of the coin column and player rating numbers (`99`, `100`, `95`) above it.
+- OCR always drops the `¥`, so prices are plain numbers.
+- Coin amounts collide (`100` regular / Casillas), prices collide (¥120, ¥590, ¥1,160 sale / regular), `Paid: 97` appears on Sale 190 **and** regular 100 (they differ only by `Free: 93` / `Free: 3`). Only the pair anchor + price is unique.
+- Prototype results:
+  - Grouping lines into cards by the `Paid:` marker (cards = column band × marker row, vertical band −16 % … +22 % of the height around the marker) gives clean cards on all seven screens.
+  - Stitching the screens by neighbour order gives exactly 15 distinct cards (the 5,000 / 10,000 / 15,000 cards appear on 2–3 screens each and are counted once).
+  - Old matcher + grouped card + word-bounded extra texts: every one of the 15 packages selects exactly one card; the six once-only cards show `Remaining: 1` and no regular card does; `need Free: 3` does not match `Free: 323`; a title-anchored package (`Starter Set: Luis Suárez` + ¥100) matches; a wrong `need` (`Casillas` on coin 100) refuses.
+  - The earlier "Starter Sets by name fail" result came from using a **fragment** of the title as the anchor. The full title line works; fragments need the new word-bounded `need`.
+- A full list scan took about 95 s (seven screens, 21:54:00 → 21:55:35, including a 2 s settle per screen).
+
+**Constraints.**
+- No tapping inside the store unless the item is certain. A refusal after the customer's login has already cost the customer an OTP and possibly one monthly Data Transfer, so the plan must catch problems before dispatch wherever it can.
+- The shop, not the tool, picks orders. Anything the tool learns about catalogue problems must reach the shop to change dispatch.
+- Tools in the field update late (the installed app is still older code). An old tool must never be handed an order whose safety depends on the new checks.
+- This repo is public: fixtures may hold OCR line text and geometry only, with any account identifier removed.
+
+## Goals / Non-Goals
+
+**Goals:**
+- One shared definition of "card" for selection, once-only checks and counting.
+- Packages that share coin amount and price can be sold safely when an extra text separates them, and are refused (never guessed) when nothing does.
+- Packages without a coin number can be identified by title words plus price.
+- Identity problems are found before an order is dispatched (catalogue check + shop validation), with in-order refusal as the last line of defence.
+- No behaviour change for packages that declare nothing new; rollout in independently shippable phases where the new logic can only refuse more.
+
+**Non-Goals:**
+- Image-based card matching (template or visual similarity).
+- Selecting cards by position or index.
+- Auto-generating package configuration from the scan (the check reports; a human configures).
+- Running the purchase step or learning purchase-result texts (still forbidden).
+- Other games, stores or screen sizes beyond making the marker and thresholds configurable; they need their own screenshots before being trusted.
+
+## Decisions
+
+### D1. Group lines into cards by a per-pool marker, then decide per card
+Cards are built once per screenshot from a marker text present exactly once in every card (`Paid:` for eFootball), configured as a pool rule (`card_marker`). Columns are clustered by the marker's left edge; a card spans from its column's left edge to the next column's, and vertically from 16 % of the height above the marker to 22 % below, each line going to the nearest marker of its column. Lines touching the screen edge make the card partial.
+- *Alternative: add a third text to the pairwise `pick_card` logic.* Rejected: every new check would re-derive membership with its own geometry, which is exactly what produced the two once-left defects.
+- *Alternative: infer cards from layout without a marker (clustering all lines).* Rejected for now: headers, footers and player ratings sit close to cards; the marker gave clean results on all seven screens with no tuning per screen.
+- The band values come from one device size; they are parameters with the measured values as defaults and are re-validated by the catalogue check on any new device.
+
+### D2. Keep the anchor + price pair; add `need`, `deny`, `scan`
+A package's card = the grouped card containing a line equal to the anchor (today's whole-line rule) and, below it in the same card, a line equal to the price for the wallet currency, plus all `need` and no `deny` texts. `need` / `deny` match a run of whole words within one line, on normalised text that keeps spaces and joins thousands separators (`1,500` → `1500`).
+- *Alternative: make the anchor itself a substring match.* Rejected: `500` would match `1,500` and `Paid: 97` would match `Paid: 977`.
+- *Alternative: a free-form "card must contain" list replacing anchor and price.* Rejected: anchor + price gives the tap point and is the pair already proven unique on the real store.
+
+### D3. Count distinct cards across screens by neighbour stitching
+A sighting is the same card as an earlier one when its text fingerprint is equal and its known left / right neighbours are equal; partial neighbours are unknown. When this cannot be proven, the sightings count as two. During an order, the tool keeps the distinct matching cards it has seen while scrolling; two = refuse. With `scan: all`, the tool scans the whole list first, requires exactly one, scrolls back, and re-checks that the card under the pointer has the same fingerprint and neighbours before tapping.
+- *Alternative: scan the whole list for every package.* Rejected as default: about 95 s per item and more swipes on a live customer session. It is opt-in per package, and the catalogue check covers the rest before dispatch.
+
+### D4. Identity travels with the job item
+`need`, `deny`, `scan` and the pool's `card_marker` come from the shop (`pools` / job items) and are applied by the tool to the purchase step that taps `{{package.ocr_text}}`. No script field changes, so `groups.json`, the default-groups secret, the script editor and the AI script generator stay as they are.
+- *Alternative: new step fields in the script.* Rejected: four places hold scripts, and a script edited without the new fields would silently buy on coin + price alone.
+
+### D5. Capability gate at claim time
+The tool sends `caps: ["ident2"]` in `sync` and `claim`. The shop dispatches an order with any identity-v2 item only to claims announcing `ident2`. This mirrors the `web_rev` gate used for web-declared wallets.
+- *Alternative: rely on everyone updating.* Rejected: an old tool ignores `need` / `deny` and would buy on anchor + price exactly for the packages that need more.
+
+### D6. Catalogue check is read-only and feeds dispatch
+A tool action scans the list on an idle device (never during or holding an order), builds the distinct cards, matches every package for the device's currency, and reports 0 / 1 / 2+ per package plus the unclaimed cards. The result is shown in the app and sent with the next `sync`; the shop keeps the latest result per device and pool, shows it per currency, and does not dispatch a package reported 2+ to devices of that currency. 0 and "not checked" are warnings only (default; see Open Questions).
+- *Alternative: run the check automatically before each order.* Rejected: the store differs per customer account (bought once-only cards disappear), and the check needs about 1.5 minutes. The in-order duplicate rule (D3) covers per-account differences.
+
+### D7. Rollout: the new matcher can only refuse more
+Phase 1 computes the grouped-card decision next to the existing one; the purchase proceeds only when both select the same line (and, for once-only items, both say "left"). Disagreements are logged with the screenshot. After the phase has run on real orders without unexplained disagreements, the old path is removed in a separate change.
+
+### D8. Fixtures from real screens, scrubbed
+Tests use the OCR lines (text + geometry) of the seven screenshots, stored as JSON fixtures in `app/tests/fixtures/`, with any line that could identify an account removed. Screenshots themselves stay out of the public repo.
+
+## Risks / Trade-offs
+
+- [Only one store, one account and one screen size observed] → marker and band are pool / device parameters; the catalogue check is required on each new device and currency before enabling identity-v2 packages there.
+- [A card type without the marker (e.g. a future non-coin bundle without `Paid:`)] → such cards are reported as "not grouped" by the catalogue check; packages for them cannot be identity-v2 until the pool marker rule lists an extra marker (the rule accepts alternatives).
+- [Refusals after login still cost the customer an OTP / Data Transfer] → validation at save time and the 2+ dispatch gate catch configuration and store problems before dispatch; in-order refusals remain only for per-account differences.
+- [Stitching cannot tell two truly identical cards with identical neighbours apart] → it counts uncertain sightings as two, so the error direction is a refusal, never a wrong tap.
+- [Whole-list scan doubles the time of an item] → opt-in per package; the shop shows the extra time on the package form.
+- [Old shop with new tool] → the tool sees no `need` / `deny` / `scan` and behaves as today; nothing breaks.
+- [OCR reading a word differently (e.g. `Suärez`)] → matching is accent-insensitive and the catalogue check shows the exact text read, so the admin can add a spelling with `|`.
+
+## Migration Plan
+
+1. **Phase 1, tool only:** card grouping, word-bounded matching, fixtures, shadow decision (D7). Ships with a tool release; no shop change.
+2. **Phase 2, tool only:** catalogue check in the app and the MCP / command line, local report. Useful immediately for configuring the ¥ prices.
+3. **Phase 3, shop + tool:** package identity fields, `card_marker` rule, duplicate validation, capability gate, item fields in jobs; tool applies `need` / `deny` / `scan` and the in-order duplicate rule. Shop migration: none for fields (stored in `tool_meta` JSON).
+4. **Phase 4, shop + tool:** catalogue results in `sync`, shop table `farm_catalog_results` (migration + `schema.sql` + «Cập nhật DB»), admin display, 2+ dispatch gate.
+- **Rollback:** each phase is behind data the admin controls. Clearing `need` / `deny` / `scan` returns a package to today's behaviour; the dispatch gate ignores results once the table is emptied; the shadow phase can be turned back to the old matcher alone by a tool release.
+
+## Open Questions
+
+1. Should a package that the latest catalogue check found **0** times (or never checked) for a currency also stop dispatch to that currency, or only warn? (Default in this plan: warn.)
+2. Who runs the catalogue check and when (after each store rotation, daily, per currency on one device)? Should the shop require a check younger than N days before dispatching identity-v2 packages?
+3. Is `scan: all` acceptable for the packages that need it, at about 1.5 extra minutes per item on the customer's session?
+4. Priority against pending work (VPS deploy of the web-declared wallet, ¥ prices for the 9 regular packages, the three once-only packages whose coin amount matches the game).
