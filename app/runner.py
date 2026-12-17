@@ -988,6 +988,11 @@ class Runner:
                         w["wallet_short"] = sig
                         say("Không nhận đơn: " + why, "warn")
                         self._alert(name, "wallet", why + " — đơn để máy khác nhận; nạp thêm tiền vào ví của máy (trang «Ví & Apple» của app tool) hoặc khai giá gói ở web nạp", w)
+                elif r.get("wallet_sync") is True:
+                    # ví của máy khai trên web nạp mà tool chưa áp đúng (vừa sửa trên web — chờ một nhịp đồng bộ; hoặc ví ở tool đã bị bỏ /
+                    # không áp được): web chưa giao đơn cho máy này
+                    w["wallet_short"] = None
+                    status("Chờ đơn — ví của máy khai trên web nạp chưa đồng bộ xong về tool (xem trang «Ví & Apple»; bỏ ví ở tool thì bỏ khai trên web)")
                 else:
                     w["wallet_short"] = None
                     status("Chờ đơn")

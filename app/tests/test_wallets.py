@@ -65,7 +65,7 @@ def main():
         ok("password" not in wallets.apple("M1") and not wallets.get("M1")["has_password"], "xoá mật khẩu đã lưu")
         wallets.save("M1", "apple01@example.com", "JPY", "vùng Nhật", password="Mk-Apple#1")
         r = wallets.report()
-        ok(r == [{"device": "M1", "apple_account": "apple01@example.com", "currency": "JPY", "balance": 0, "held": 0, "active": True, "note": "vùng Nhật"}]
+        ok(r == [{"device": "M1", "apple_account": "apple01@example.com", "currency": "JPY", "balance": 0, "held": 0, "active": True, "note": "vùng Nhật", "web_rev": 0, "web_balance_rev": 0}]
            and "Mk-Apple" not in json.dumps(r), "bản sao gửi gateway: tài khoản, loại tiền, số dư — KHÔNG có mật khẩu", r)
 
         print("== 3. Nạp / chỉnh số dư ==")
@@ -279,6 +279,150 @@ def main():
                 ok("apple.password" in str(e), "bước mua cần {{apple.password}} mà máy chưa lưu → dừng NGAY trước khi đăng nhập (trường «apple.password» của khách không thay được)", str(e))
         finally:
             jobflow.validate = real_validate
+
+        print("== 10. Ví khai trên web nạp → đồng bộ về tool ==")
+        for fn in ("wallets.json", "wallet-ledger.jsonl"):          # các mục trên để lại tệp ví hỏng (bài thử «tệp hỏng») → bắt đầu sạch
+            if os.path.exists(os.path.join(tmp, fn)):
+                os.remove(os.path.join(tmp, fn))
+        C = lambda **kw: dict({"device": "W1", "apple_account": "vi.w1@example.com", "currency": "¥", "active": True, "note": "máy w1", "rev": 1,
+                               "balance": 500000, "balance_rev": 1}, **kw)
+        rep = lambda m="W1": next((w for w in wallets.report() if w["device"] == m), None)
+        ok(wallets.apply_config(None) == {"applied": 0, "errors": []} and wallets.apply_config([None, {"device": "W0"}, C(rev=0), C(currency="12"), C(apple_account=""), C(rev=True)])["applied"] == 0
+           and wallets.get("W1") is None, "dòng lạ / thiếu tài khoản / loại tiền sai / rev sai → không khai gì")
+        r = wallets.apply_config([C()])
+        w = wallets.get("W1")
+        ok(r == {"applied": 1, "errors": []} and w["apple_account"] == "vi.w1@example.com" and w["currency"] == "JPY" and w["balance"] == 500000 and w["active"] and w["note"] == "máy w1",
+           "khai ví từ web: tài khoản + loại tiền (¥ → JPY) + số dư đặt đúng bằng số admin nhập", w)
+        ok(rep()["web_rev"] == 1 and rep()["web_balance_rev"] == 1, "bản sao ví báo lại hai số rev đã áp (web mới giao đơn cho máy)")
+        n0 = len(wallets.ledger("W1"))
+        ok(wallets.apply_config([C()])["applied"] == 0 and len(wallets.ledger("W1")) == n0, "web gửi lại đúng cấu hình cũ (mỗi nhịp đồng bộ) → không ghi thêm gì vào sổ")
+        wallets.apply_events([{"id": 9001, "device": "W1", "kind": "purchase", "currency": "JPY", "d_balance": -120000, "d_held": 0, "job": "77"}])
+        ok(wallets.get("W1")["balance"] == 380000 and wallets.apply_config([C()])["applied"] == 0 and wallets.get("W1")["balance"] == 380000,
+           "tiền của đơn trừ vào ví; web gửi lại lần đặt số dư CŨ → KHÔNG đặt lại (số dư không bật về con số đã nhập)")
+        wallets.save("W1", "vi.w1@example.com", "JPY", note="máy w1", password="mat-khau-w1")
+        ok(wallets.apply_config([C(rev=2, note="đổi ghi chú", active=False)])["applied"] == 1 and wallets.get("W1")["note"] == "đổi ghi chú" and not wallets.get("W1")["active"]
+           and wallets.get("W1")["balance"] == 380000 and wallets.get("W1")["has_password"] and wallets.claim_info("W1") is None,
+           "sửa thông tin (rev mới, balance_rev cũ): đổi ghi chú / tắt ví, số dư + mật khẩu Apple ID giữ nguyên; ví tắt → không kiểm tiền")
+        ok(wallets.apply_config([C(rev=3, balance=900000, balance_rev=2)], defer_balance=True)["applied"] == 1 and wallets.get("W1")["balance"] == 380000
+           and rep()["web_rev"] == 3 and rep()["web_balance_rev"] == 1, "web còn tiền của đơn chưa gửi hết → áp thông tin nhưng CHƯA đặt số dư (và chưa báo đã đặt)")
+        ok(wallets.apply_config([C(rev=3, balance=900000, balance_rev=2)])["applied"] == 1 and wallets.get("W1")["balance"] == 900000 and rep()["web_balance_rev"] == 2
+           and wallets.ledger("W1")[0]["kind"] == "adjust" and wallets.ledger("W1")[0]["d_balance"] == 520000 and wallets.ledger("W1")[0]["actor"] == "web",
+           "nhịp sau: đặt số dư = số mới (một dòng «chỉnh số dư» +5.200 ¥ do web)", wallets.ledger("W1")[:1])
+        ok(wallets.apply_config([C(rev=4, apple_account="VI.W1@example.com", balance=900000, balance_rev=2)])["applied"] == 1 and wallets.get("W1")["has_password"],
+           "tài khoản chỉ khác HOA/thường → vẫn là tài khoản đó, giữ mật khẩu")
+        ok(wallets.apply_config([C(rev=5, apple_account="khac@example.com", balance=900000, balance_rev=2)])["applied"] == 1 and not wallets.get("W1")["has_password"]
+           and wallets.get("W1")["apple_account"] == "khac@example.com", "đổi sang tài khoản Apple KHÁC → xoá mật khẩu đã lưu (là của tài khoản cũ)")
+        # đổi loại tiền
+        wallets.apply_events([{"id": 9002, "device": "W1", "kind": "hold", "currency": "JPY", "d_balance": 0, "d_held": 50000, "job": "78"}])
+        chf = C(rev=6, apple_account="khac@example.com", currency="CHF", balance=6350, balance_rev=3)
+        ok(wallets.apply_config([chf])["applied"] == 0 and wallets.get("W1")["currency"] == "JPY", "đổi loại tiền khi vừa nhận tiền của đơn mà web chưa xác nhận → chờ nhịp sau, chưa đổi")
+        wallets.acked([9001, 9002])
+        r = wallets.apply_config([chf])
+        ok(r["applied"] == 0 and len(r["errors"]) == 1 and "tạm giữ" in r["errors"][0] and wallets.get("W1")["currency"] == "JPY" and rep()["web_rev"] == 5,
+           "đổi loại tiền khi ví còn TẠM GIỮ (đơn chờ đối soát) → không đổi, báo lỗi cho người vận hành", r)
+        wallets.apply_events([{"id": 9003, "device": "W1", "kind": "release", "currency": "JPY", "d_balance": 0, "d_held": -50000, "job": "78"}])
+        wallets.acked([9003])
+        r = wallets.apply_config([chf])
+        w = wallets.get("W1")
+        ok(r == {"applied": 1, "errors": []} and w["currency"] == "CHF" and w["balance"] == 6350 and w["held"] == 0 and rep()["web_rev"] == 6 and rep()["web_balance_rev"] == 3
+           and wallets._totals(wallets._ledger(), "W1", "JPY") == (0, 0), "hết tạm giữ → đổi sang CHF: số dư JPY về 0, số dư CHF = số admin nhập", w)
+        ok(wallets.claim_info("W1")["currency"] == "CHF" and wallets.claim_info("W1")["available"] == 6350, "xin đơn: gửi đúng loại tiền + số còn dùng được mới")
+        # nhiều máy, mỗi máy một loại tiền; một dòng hỏng không chặn dòng khác
+        r = wallets.apply_config([chf, C(device="W2", apple_account="vi.w2@example.com", currency="kr", balance=10000), {"device": "W3"}, C(device="W4", apple_account="vi.w4@example.com", balance=None, balance_rev=0)])
+        ok(r["applied"] == 2 and wallets.get("W2")["currency"] == "KR" and wallets.get("W2")["balance"] == 10000 and wallets.get("W4")["balance"] == 0 and wallets.get("W3") is None,
+           "nhiều máy mỗi máy một loại tiền; dòng hỏng bị bỏ qua, các máy khác vẫn được khai", r)
+        # bỏ ví ở tool / đổi tên máy: cấu hình cũ trên web KHÔNG dựng lại ví ma với số dư cũ
+        wallets.apply_events([{"id": 9004, "device": "W2", "kind": "purchase", "currency": "KR", "d_balance": -4000, "d_held": 0, "job": "79"}])
+        w2 = C(device="W2", apple_account="vi.w2@example.com", currency="kr", balance=10000)
+        w4 = C(device="W4", apple_account="vi.w4@example.com", balance=None, balance_rev=0)
+        ALL = [chf, w2, w4]
+        wallets.remove("W2")
+        ok(wallets.apply_config(ALL)["applied"] == 0 and wallets.get("W2") is None and rep("W2") is None,
+           "bỏ ví ở tool: web gửi lại cấu hình CŨ → không dựng lại (web thấy máy chưa nhận → chưa giao đơn)")
+        wallets.save("W2", "tu.khai.o.tool@example.com", "KR")
+        ok(rep("W2")["web_rev"] == 0 and rep("W2")["web_balance_rev"] == 0 and wallets.apply_config(ALL)["applied"] == 0 and wallets.get("W2")["apple_account"] == "tu.khai.o.tool@example.com",
+           "bỏ ví rồi khai lại NGAY Ở TOOL (tài khoản khác): báo web «chưa áp» (0/0) → web không giao đơn rồi ghi nhầm tài khoản", rep("W2"))
+        ok(wallets.apply_config([chf, dict(w2, rev=2), w4])["applied"] == 1 and wallets.get("W2")["balance"] == 6000 and rep("W2")["web_rev"] == 2,
+           "admin LƯU LẠI trên web (rev mới) → ví trở lại, số dư theo SỔ (6.000), không bật về số đã nhập cũ")
+        ALL[1] = dict(w2, rev=2)
+        wallets.rename("W2", "W2b")
+        r = wallets.apply_config(ALL)
+        ok(r["applied"] == 0 and wallets.get("W2") is None and wallets.get("W2b")["balance"] == 6000 and rep("W2b")["web_rev"] == 0 and rep("W2") is None,
+           "máy đổi tên: ví + sổ sang tên mới; cấu hình web của TÊN CŨ không dựng ví ma (không có ví 2 nơi cùng số dư)", [r, wallets.report()])
+        # sửa ví khai-trên-web ngay ở tool → nhịp sau web áp lại (mật khẩu vừa nhập giữ nguyên)
+        wallets.save("W1", "khac@example.com", "CHF", note="sửa ở tool", active=False, password="mk-moi")
+        ok(rep()["web_rev"] == 0 and wallets.claim_info("W1") is None, "sửa ví khai-trên-web ở tool (tắt ví): báo web «chưa khớp» ngay (web_rev 0) → web chưa giao đơn")
+        r = wallets.apply_config(ALL)
+        ok(r["applied"] == 1 and wallets.get("W1")["active"] and wallets.get("W1")["note"] == "máy w1" and wallets.get("W1")["has_password"] and rep()["web_rev"] == 6
+           and wallets.get("W1")["balance"] == 6350 and wallets.claim_info("W1") is not None, "nhịp sau: web áp lại thông tin (bật lại ví), mật khẩu mới giữ, số dư không đổi → máy không đứng chờ mãi", wallets.get("W1"))
+        # ĐẶT SỐ DƯ quanh lúc có đơn: mốc balance_after_event
+        base = C(device="W5", apple_account="vi.w5@example.com", balance=500000, balance_rev=10, balance_after_event=9100)
+        wallets.apply_config(ALL + [base])
+        ev = lambda i, d: {"id": i, "device": "W5", "kind": "purchase", "currency": "JPY", "d_balance": d, "d_held": 0, "job": str(i)}
+        wallets.apply_events([ev(9101, -120000)])
+        ok(wallets.get("W5")["balance"] == 380000, "đơn xong sau lần đặt → trừ vào số dư (3.800)")
+        nxt = dict(base, rev=2, balance=900000, balance_rev=11, balance_after_event=9101)
+        wallets.apply_events([ev(9102, -120000)])                # đơn đang mua dở lúc admin nhập: sự kiện sinh SAU mốc nhưng tới CÙNG nhịp, trước cấu hình
+        wallets.apply_config(ALL + [nxt])
+        ok(wallets.get("W5")["balance"] == 780000, "admin nhập 9.000 (mốc 9101), đơn 9102 xong sau mốc nhưng tới TRƯỚC lần đặt → vẫn bị trừ: 7.800 (không bật lên 9.000)", wallets.get("W5"))
+        ok(wallets.apply_config(ALL + [dict(nxt, rev=3, balance=900000, balance_rev=12, balance_after_event=9102)])["applied"] == 1 and wallets.get("W5")["balance"] == 900000,
+           "nhập lại 9.000 sau khi đơn 9102 đã tính (mốc 9102) → đúng 9.000")
+        # lưu wallets.json hỏng NGAY SAU khi ghi dòng sổ «đặt số dư»: nhịp sau không đặt lần nữa (đặt lại sẽ xoá tiền của đơn tới trong lúc đó)
+        nxt2 = dict(nxt, rev=4, balance=1000000, balance_rev=13, balance_after_event=9102)
+        real_save = wallets._save
+        def boom(d): raise OSError("đĩa bận")
+        wallets._save = boom
+        try:
+            try:
+                wallets.apply_config(ALL + [nxt2]); ok(False, "lưu hỏng phải báo lỗi")
+            except OSError:
+                ok(wallets.get("W5")["balance"] == 1000000 and rep("W5")["web_balance_rev"] == 12, "lưu tệp ví hỏng sau khi đã ghi sổ: sổ đã có dòng đặt 10.000, tệp chưa ghi nhận")
+        finally:
+            wallets._save = real_save
+        wallets.apply_events([ev(9103, -120000)])
+        wallets.apply_config(ALL + [nxt2])
+        ok(wallets.get("W5")["balance"] == 880000 and rep("W5")["web_balance_rev"] == 13 and sum(1 for e in wallets._ledger() if e.get("web_balance_rev") == 13) == 1,
+           "nhịp sau: KHÔNG đặt lại lần nữa (dòng sổ là bằng chứng) → đơn 9103 vẫn bị trừ: 8.800", wallets.get("W5"))
+        # admin bỏ khai trên web: ví ở tool giữ nguyên, thôi là ví khai-trên-web
+        wallets.apply_config(ALL)
+        ok(wallets.get("W5")["balance"] == 880000 and rep("W5")["web_rev"] == 0 and wallets.apply_config([])["applied"] == 0 and wallets.get("W1") is not None and rep()["web_rev"] == 0,
+           "admin bỏ khai trên web (máy không còn trong danh sách, kể cả danh sách rỗng) → ví ở tool giữ nguyên, hết gắn với web")
+
+        # luồng nền đồng bộ: áp tiền của đơn TRƯỚC rồi mới áp cấu hình; đủ một lô sự kiện thì hoãn đặt số dư
+        calls = []
+
+        class FakeW:
+            def report(self): return []
+            def pending_acks(self): return []
+            def acked(self, ids): pass
+            def apply_events(self, ev): calls.append(("events", len(ev))); return len(ev)
+            def apply_config(self, cfg, defer_balance=False): calls.append(("config", len(cfg), defer_balance)); return {"applied": 1, "errors": list(self.errs)}
+            errs = []
+
+        class FakeGw:
+            def __init__(self, resp): self.resp = resp
+            def sync(self, body, timeout=12): return dict(self.resp, scripts_rev=body.get("scripts_rev"), need_scripts=False)
+        def tick(resp, w):
+            rp = presence.Reporter(lambda: FakeGw(resp), lambda: ([], []), wallets=w)
+            rp.once()
+            return rp
+        evs = [{"id": i} for i in range(1, 4)]
+        fw = FakeW()
+        rp = tick({"ok": True, "wallet_events": evs, "wallet_config": [C()]}, fw)
+        ok(calls == [("events", 3), ("config", 1, False)], "đồng bộ: áp tiền của đơn trước, rồi áp ví khai trên web", calls)
+        del calls[:]
+        tick({"ok": True, "wallet_events": evs, "wallet_events_more": True, "wallet_config": [C()]}, fw)
+        ok(calls == [("events", 3), ("config", 1, True)], "web báo còn sự kiện chưa gửi hết (wallet_events_more) → hoãn đặt số dư", calls)
+        del calls[:]
+        tick({"ok": True, "wallet_events": [], "wallet_config": []}, fw)
+        ok(calls == [("config", 0, False)], "web bỏ khai hết (danh sách rỗng) → vẫn báo cho ví biết", calls)
+        del calls[:]
+        tick({"ok": True, "wallet_events": []}, fw)
+        ok(calls == [], "web nạp bản cũ (không có wallet_config) → không đụng tới ví khai trên web", calls)
+        del calls[:]
+        fw.errs = ["máy «W1»: ví đang tạm giữ"]
+        rp = tick({"ok": True, "wallet_events": [], "wallet_config": [C()]}, fw)
+        ok("ví khai trên web nạp chưa áp được" in (rp.state().get("wallet_error") or ""), "ví khai trên web không áp được → hiện lỗi ở trạng thái đồng bộ", rp.state())
     finally:
         store.DATA_DIR = real
         shutil.rmtree(tmp, ignore_errors=True)

@@ -339,6 +339,13 @@ class Reporter:
                 events = r.get("wallet_events")
                 if isinstance(events, list) and events:
                     self._wallets.apply_events(events)            # tiền của các đơn: áp mỗi id một lần; id vừa áp sẽ được báo ở nhịp sau
+                # ví admin khai trên web nạp (máy nào · tài khoản Apple nào · loại tiền · số dư): áp SAU tiền của đơn; web còn sự kiện chưa
+                # gửi hết (`wallet_events_more`) → chưa đặt số dư, để nhịp sau. Danh sách RỖNG cũng áp (web vừa bỏ khai máy cuối cùng).
+                cfg = r.get("wallet_config")
+                if isinstance(cfg, list) and hasattr(self._wallets, "apply_config"):
+                    res = self._wallets.apply_config(cfg, defer_balance=r.get("wallet_events_more") is True)
+                    if res.get("errors"):
+                        wallet_error = "ví khai trên web nạp chưa áp được: " + "; ".join(res["errors"][:3])
             except Exception as e:
                 # để riêng (không bị lời «gửi được» xoá): tiền của đơn KHÔNG vào được sổ — người vận hành phải thấy
                 wallet_error = "lỗi khi áp tiền của đơn vào ví (%s)" % e

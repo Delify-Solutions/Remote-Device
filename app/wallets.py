@@ -10,6 +10,8 @@ Mỗi máy (tên máy trong tool) trả tiền mua gói bằng MỘT tài khoả
 Tiền của từng ĐƠN (mua / tạm giữ / admin chốt / hoàn) do web nạp tính và gửi về thành sự kiện qua /api/tool/farm/sync (`wallet_events`):
 tool áp MỖI id MỘT lần (nhớ trong `applied`), rồi báo lại trong `wallet_acks` ở lần đồng bộ sau. Nạp tiền / chỉnh số dư thì làm ở tool.
 Khi xin đơn, tool gửi «loại tiền + còn dùng được» (claim_info) — web nạp tự trừ thêm các khoản tool chưa kịp nhận.
+Ví cũng KHAI ĐƯỢC TRÊN WEB NẠP (máy nào · tài khoản Apple nào · loại tiền · số dư): web gửi về trong `wallet_config` của /sync, tool áp theo
+số `rev` (thông tin) và `balance_rev` (đặt lại số dư — mỗi số một lần) rồi báo lại hai số đã áp trong bản sao ví (apply_config). Sổ vẫn ở đây.
 
 Mật khẩu Apple ID KHÔNG BAO GIỜ ra khỏi máy tính này: không gửi web nạp / Telegram / AI, không trả về giao diện (chỉ «có / chưa có»).
 """
@@ -216,6 +218,8 @@ def _load() -> dict:
     d.setdefault("wallets", {})
     d.setdefault("applied", [])
     d.setdefault("acks", [])
+    if not isinstance(d.get("web"), dict):
+        d["web"] = {}                    # {máy: {rev, balance_rev}} — cấu hình ví khai trên web nạp đã áp tới số nào
     return d
 
 
@@ -358,8 +362,14 @@ def apple(machine: str) -> dict:
 
 def report() -> list:
     """Bản sao ví gửi web nạp (sync). KHÔNG có mật khẩu."""
+    with _lock:
+        web = _load()["web"]
+        rows = all_wallets()
+    # ví đã bỏ / máy đã đổi tên ở tool (dấu «gone») rồi được khai lại TẠI TOOL: không phải ví theo cấu hình web → báo 0, web chưa giao đơn theo cấu hình đó
+    num = lambda m, k: 0 if (web.get(m) or {}).get("gone") else int((web.get(m) or {}).get(k) or 0)
     return [{"device": w["machine"], "apple_account": w["apple_account"], "currency": w["currency"], "balance": w["balance"],
-             "held": w["held"], "active": w["active"], "note": w["note"]} for w in all_wallets()]
+             "held": w["held"], "active": w["active"], "note": w["note"],
+             "web_rev": num(w["machine"], "rev"), "web_balance_rev": num(w["machine"], "balance_rev")} for w in rows]
 
 
 # ---------- ghi ----------
@@ -394,6 +404,10 @@ def save(machine: str, apple_account: str, cur: str, note: str = "", active: boo
         elif password:
             w["pw"] = _enc(str(password))
         d["wallets"][machine] = w
+        # ví khai trên web nạp: tài khoản / loại tiền / bật-tắt do WEB quyết — nhịp đồng bộ tới áp lại theo web (mật khẩu vừa nhập ở đây giữ
+        # nguyên nếu vẫn là tài khoản đó). Không thì tool chạy một đằng, web ghi «đơn dùng tài khoản» một nẻo, máy đứng chờ đơn mãi.
+        if isinstance(d["web"].get(machine), dict) and not d["web"][machine].get("gone"):
+            d["web"][machine].pop("rev", None)
         _save(d)
     return get(machine)
 
@@ -409,6 +423,10 @@ def remove(machine: str) -> bool:
         if held:
             raise WalletError("Ví đang tạm giữ %s cho đơn chờ đối soát — chờ admin chốt đơn đó rồi mới bỏ ví." % fmt(held, w["currency"]))
         del d["wallets"][machine]
+        # ví này có khai trên web nạp: đánh dấu «đã bỏ ở tool» — cấu hình cũ trên web không dựng lại ví (apply_config) cho tới khi admin lưu lại
+        # ở web; web thấy máy «chờ tool nhận» và chưa giao đơn cho nó
+        if isinstance(d["web"].get(machine), dict):
+            d["web"][machine]["gone"] = True
         _save(d)
     return True
 
@@ -434,6 +452,8 @@ def rename(old: str, new: str) -> bool:
             f.flush()
             os.fsync(f.fileno())
         d["wallets"][new] = d["wallets"].pop(old)
+        if isinstance(d["web"].get(old), dict):
+            d["web"][old]["gone"] = True  # cấu hình trên web nạp gắn với TÊN CŨ: không dựng lại ví ma ở tên cũ; tên mới khai lại ở web
         _save(d)
         try:
             _replace(tmp, path)
@@ -510,6 +530,95 @@ def apply_events(events) -> int:
         d["acks"] = acks[-2000:]
         _save(d)
     return n
+
+
+# ---------- ví khai trên web nạp ----------
+def apply_config(configs, defer_balance: bool = False) -> dict:
+    """Áp các ví admin khai trên web nạp (`wallet_config` của /sync):
+    [{device, apple_account, currency, active, note, rev, balance, balance_rev, balance_after_event}] — danh sách ĐẦY ĐỦ mỗi lần.
+      - `rev` khác số đã áp → ghi tài khoản / loại tiền / bật-tắt / ghi chú. Mật khẩu Apple ID giữ nguyên, TRỪ KHI đổi tài khoản (mật khẩu cũ
+        là của tài khoản khác — gõ vào bảng mua sẽ sai) → xoá, nhập lại ở tool. Đổi loại tiền: số dư loại tiền cũ đưa về 0; ví còn tạm giữ
+        (đơn chờ đối soát) hoặc vừa nhận tiền của đơn mà web chưa xác nhận → CHƯA áp, thử lại ở nhịp sau.
+      - `balance_rev` lớn hơn số đã áp → ĐẶT số dư, đúng một lần cho mỗi số. Con số admin nhập là số dư TẠI mốc `balance_after_event` (id sự
+        kiện tiền lớn nhất lúc nhập): tiền của đơn có id lớn hơn mốc (đơn xong SAU lúc nhập) vẫn được trừ tiếp — dù nó tới trước hay sau lần
+        đặt này. Bằng chứng «đã đặt» là DÒNG SỔ (ghi kèm số balance_rev), không phải wallets.json: lưu tệp hỏng sau khi ghi sổ thì nhịp sau
+        không đặt lại lần nữa (đặt lại sẽ xoá mất tiền của các đơn tới trong lúc đó).
+        defer_balance=True (web còn sự kiện chưa gửi hết) → chưa đặt, để nhịp sau.
+      - Ví đã BỎ ở tool / máy đã đổi tên: cấu hình cũ của tên đó không dựng lại ví (kẻo ví ma với số dư cũ) cho tới khi admin lưu lại trên web.
+      - Máy không còn trong danh sách (admin bỏ khai trên web): ví ở tool giữ nguyên, thôi coi là ví khai trên web.
+    Trả {"applied": số ví vừa đổi, "errors": [câu]} — không ném lỗi vì một ví hỏng (các ví khác vẫn được áp)."""
+    out = {"applied": 0, "errors": []}
+    if not isinstance(configs, list):
+        return out
+    is_int = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    with _flock():
+        d = _load()
+        dirty = False
+        seen = set()
+        for c in configs[:500]:
+            if not isinstance(c, dict):
+                continue
+            machine = str(c.get("device") or "").strip()[:80]
+            if machine:
+                seen.add(machine)                               # dòng hỏng vẫn tính là «web còn khai máy này» — không vì thế mà bỏ trạng thái
+            acc = str(c.get("apple_account") or "").strip()[:160]
+            cur = currency(c.get("currency"))
+            rev, brev = c.get("rev"), c.get("balance_rev")
+            if not machine or not acc or not cur or not is_int(rev) or rev <= 0:
+                continue                                        # dòng lạ: không đoán
+            st = d["web"].get(machine)
+            st = dict(st) if isinstance(st, dict) else {}
+            old = d["wallets"].get(machine)
+            if st.get("gone") and st.get("rev") == rev:
+                continue                                        # ví đã bỏ / máy đã đổi tên ở tool, web chưa lưu lại → không dựng lại
+            changed = False
+            if old is None or st.get("rev") != rev:
+                if old and old["currency"] != cur:
+                    pend = set(int(x) for x in d["acks"] if isinstance(x, int))
+                    entries = _ledger()
+                    if any(e.get("machine") == machine and e.get("event") in pend for e in entries):
+                        continue                                # vừa nhận tiền của đơn, web chưa xác nhận → nhịp sau
+                    bal, held = _totals(entries, machine, old["currency"])
+                    if held:
+                        out["errors"].append("máy «%s»: ví đang tạm giữ %s cho đơn chờ đối soát — chốt đơn đó rồi loại tiền mới khai trên web mới được áp"
+                                             % (machine, fmt(held, old["currency"])))
+                        continue
+                    if bal:
+                        _append({"t": time.time(), "machine": machine, "kind": "adjust", "currency": old["currency"], "d_balance": -bal, "d_held": 0,
+                                 "note": "Đổi loại tiền (khai trên web nạp): đưa số dư %s về 0" % old["currency"], "actor": "web"})
+                w = dict(old or {})
+                if old and str(old.get("apple_account") or "").strip().lower() != acc.lower():
+                    w.pop("pw", None)
+                w.update(apple_account=acc, currency=cur, note=str(c.get("note") or "").strip()[:200], active=bool(c.get("active", True)))
+                d["wallets"][machine] = w
+                st["rev"] = rev
+                st.pop("gone", None)
+                changed = True
+            target = c.get("balance")
+            if (is_int(brev) and brev > int(st.get("balance_rev") or 0) and is_int(target) and 0 <= target <= MAX
+                    and not defer_balance and d["wallets"][machine]["currency"] == cur):
+                entries = _ledger()
+                if not any(e.get("machine") == machine and e.get("web_balance_rev") == brev for e in entries):
+                    cut = c.get("balance_after_event")
+                    cut = cut if is_int(cut) and cut >= 0 else None
+                    # tiền của đơn sinh ra SAU mốc đã nằm trong sổ → cộng vào đích (không thì lần đặt này xoá mất chúng)
+                    later = 0 if cut is None else sum(int(e.get("d_balance") or 0) for e in entries if e.get("machine") == machine
+                                                      and e.get("currency") == cur and is_int(e.get("event")) and e["event"] > cut)
+                    bal, _ = _totals(entries, machine, cur)
+                    _append({"t": time.time(), "machine": machine, "kind": "adjust", "currency": cur, "d_balance": target + later - bal, "d_held": 0,
+                             "note": "Đặt số dư từ web nạp: %s" % fmt(target, cur), "actor": "web", "web_balance_rev": brev})
+                st["balance_rev"] = brev
+                changed = True
+            if changed:
+                d["web"][machine] = st
+                dirty = True
+                out["applied"] += 1
+        for m in [m for m in d["web"] if m not in seen]:        # admin đã bỏ khai trên web
+            del d["web"][m]
+            dirty = True
+        if dirty:
+            _save(d)
+    return out
 
 
 def pending_acks() -> list:

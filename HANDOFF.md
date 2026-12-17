@@ -175,6 +175,21 @@
   xoá `app/data/settings.json` THẬT (test chưa trỏ `SETTINGS_FILE` sang thư mục tạm) — đã khôi phục từ `settings.json.bak-gw-*` + nhập lại địa
   chỉ / khoá shop, test nay dùng tệp tạm.
 
+- **Ví của máy KHAI TRÊN WEB → đồng bộ về tool (2026-12-17 đêm; chủ dự án yêu cầu: mỗi máy một loại tiền, chọn tay máy nào đăng nhập tài khoản
+  nào, nhập số dư, lưu đơn nào dùng tài khoản nào; «web chỉ lưu log»).** Sổ ví VẪN ở tool (`wallets.py`), web chỉ ghi + gửi đi.
+  - Tool (đã push): `wallets.apply_config` áp `wallet_config` của `/sync` theo `rev` (thông tin) và `balance_rev` (đặt số dư, mỗi số một lần —
+    bằng chứng là dòng sổ có `web_balance_rev`); số admin nhập là số dư tại mốc `balance_after_event`, sự kiện sau mốc trừ tiếp;
+    `wallet_events_more` → hoãn đặt. `report()` báo lại `web_rev` / `web_balance_rev`. Bỏ ví / đổi tên máy ở tool → dấu `gone` (cấu hình cũ không
+    dựng ví ma); sửa ví khai-trên-web ở tool → nhịp sau web áp lại (mật khẩu Apple ID giữ; đổi sang tài khoản KHÁC thì mật khẩu bị xoá).
+    `runner` hiện «ví khai trên web chưa đồng bộ xong» khi web trả `wallet_sync`. test_wallets 94.
+  - Shop (repo shopgame_v7, nhánh `feat/farm-wallet-web`, commit cục bộ ở worktree `shopgame-wallet`, **CHƯA push / CHƯA lên VPS — chờ chủ dự án
+    duyệt**): bảng `farm_wallet_config`, `tool_jobs.apple_account`, form ở trang tool nạp tự động, `docs/FARM-TOOL.md` §6. Máy có ví khai
+    trên web chỉ nhận đơn khi tool đã áp đúng cấu hình ⇒ **tool bản cũ (kể cả rc2) không nhận đơn cho máy đã khai ví trên web**.
+  - Đã thử: vòng thật web dev ⇄ tool 18/18; shop 2781/2782 (lỗi còn lại: bài kiểm docker-compose của image dev cũ, không liên quan). Hai lượt
+    kiểm độc lập (lượt 1: 1 nghiêm trọng + 5 cảnh báo → đã sửa; lượt 2: 5 cảnh báo → đã sửa, CHƯA kiểm lượt 3). Chưa làm: PHPStan, xem trang
+    quản trị bằng trình duyệt, trang «Ví & Apple» của tool chưa ghi chú «ví này khai trên web».
+  - Giá gói theo từng loại tiền đã có sẵn ở form gói của shop — còn phải nhập giá ¥ cho 15 gói thật (mục trên).
+
 ## 4. Việc đang dở / bước tiếp theo
 
 - **Vì sao đường chụp nhanh hỏng rồi lệnh chụp dự phòng treo (2026-12-16, ngay sau khi iPhone khởi động lại + mount DDI) — chưa rõ.**
