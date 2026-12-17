@@ -197,6 +197,11 @@
   đăng nhập (username / password), OTP, 14 gói, 10 luật — `jobflow.validate` «đủ cấu hình»; luật lấy TỪ SHOP khớp màn thật (logged_out /
   need_otp / login_success, không nhận nhầm); sync + heartbeat ok; claim khi không có đơn → `job: null`. CHƯA chạy một đơn thật qua
   shop (cần đơn đã thanh toán; bước MUA không chạy).
+  Sau đó (cùng ngày): đối chiếu hợp đồng với mã shop mới nhất (`e1068be`, 12 lệnh `/api/tool/farm/*` trong `public/index.php`) — client
+  `app/gateway.py` khớp, không phải sửa code. Hai chỗ CẤU HÌNH khiến laptop chưa nhận đơn được đã sửa: iPhoneFarm-06 chưa nằm trong nhóm
+  «Efootball ip8» (đã thêm; bản cũ `groups.json.bak-dev06-*`), và pool của kịch bản (ở trên). `presence.Reporter.once()` thật báo lên shop:
+  shop ghi máy iPhoneFarm-06 «rảnh» ở pool `goi-in-game-ios` + kịch bản «nạp Efootball» (orders, 36 bước). Máy chưa khai ví → tool xin đơn
+  không kèm kiểm tiền (`wallets.claim_info` trả None) — muốn shop chỉ giao đơn vừa túi thì khai ví CHF cho máy trong tool.
 - Máy phụ: game eFootball đã được thiết lập lại từ đầu (quốc gia United Kingdom, năm sinh mặc định, tài khoản game mới — theo lời chủ dự án
   «điền bừa tạo tk mới»); đang dừng ở trang nhập OTP.
 
