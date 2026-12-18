@@ -177,7 +177,8 @@ def build(devices, groups, tool=None) -> tuple:
             entry["running"] = run
         out.append(entry)
     out.sort(key=lambda d: d["name"])
-    body = {"tool": dict(tool or {}), "scripts_rev": rev, "devices": out[:MAX_DEVICES]}
+    from gateway import CAPS
+    body = {"tool": dict(tool or {}), "scripts_rev": rev, "devices": out[:MAX_DEVICES], "caps": list(CAPS)}
     return body, rows
 
 
@@ -285,6 +286,14 @@ class Reporter:
                 read_error = "không đọc được ví của các máy (%s)" % e
             if acks:
                 body["wallet_acks"] = acks
+        catalog_sent = []
+        try:
+            import catalog
+            catalog_sent = catalog.report()             # kết quả «Kiểm tra danh mục» chưa gửi (web nạp không giao gói khớp từ 2 ô)
+        except Exception:
+            catalog_sent = []
+        if catalog_sent:
+            body["catalog"] = catalog_sent
         sig = signature(body)
         if sig == self._last_sig and self._last_ok is not None and now - self._last_ok < self.EVERY:
             return self.TICK
@@ -352,6 +361,15 @@ class Reporter:
                 wallet_error = "lỗi khi áp tiền của đơn vào ví (%s)" % e
         # máy cùng tên đang thuộc BẢN TOOL KHÁC dùng cùng khoá: web nạp không nhận máy này từ bản này (không giao đơn) — người vận hành phải thấy
         conflicts = [str(c.get("device") or "")[:80] for c in (r.get("conflicts") or []) if isinstance(c, dict) and c.get("device")][:50]
+        if catalog_sent and isinstance(r.get("catalog_ack"), list):
+            try:
+                import catalog
+                # chỉ thôi gửi các kết quả web nạp báo ĐÃ XỬ LÝ XONG (lưu, hoặc bỏ hẳn); mục web nạp lỗi tạm thời → gửi lại nhịp sau.
+                # Web nạp chưa có trường này (bản cũ) → gửi lại nhịp sau.
+                done = {(str(a.get("device")), str(a.get("checked_at"))) for a in r["catalog_ack"] if isinstance(a, dict)}
+                catalog.mark_sent([e for e in catalog_sent if (str(e["device"]), str(e["checked_at"])) in done])
+            except Exception:
+                pass
         with self._lock:
             self._state.update(configured=True, ok=True, error="", wallet_warn=wallet_warn, wallet_error=wallet_error, conflicts=conflicts,
                                at=time.time(), devices=len(body["devices"]),

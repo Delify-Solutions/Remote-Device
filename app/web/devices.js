@@ -188,6 +188,7 @@ function renderDevices() {
           ${(d.board_online && d.ble === true) ? `<button class="btn btn-sm btn-primary" data-probe="${esc(d.name)}" title="Rung chuột để nhận diện iPhone đang nối board này">Dò máy</button>` : ""}
           ${d.udid ? `<button class="btn btn-sm btn-label-secondary" data-ready="${esc(d.udid)}" data-rname="${esc(d.label || d.name)}">Kiểm tra</button>` : ""}
           ${(d.board_online && d.ble === true && d.udid && !d.running) ? `<button class="btn btn-sm btn-label-secondary" data-pointer="${esc(d.name)}" title="Tự vào Cài đặt iPhone: bật Tăng độ tương phản, tắt Tự động ẩn con trỏ, viền con trỏ màu xanh lá — con trỏ nổi trên nền game tối (2–4 phút)">Con trỏ</button>` : ""}
+          ${(d.board_online && d.ble === true && d.udid && !d.running && !d.hold) ? `<button class="btn btn-sm btn-label-secondary" data-catalog="${esc(d.name)}" title="Quét CẢ danh sách gói đang mở trên iPhone (chỉ lướt, không bấm ô nào): mỗi gói của web nạp khớp mấy ô — gói trùng / khai sai chữ hiện ra trước khi bán">Danh mục</button>` : ""}
           ${d.board_online ? `<button class="btn btn-sm btn-label-secondary" data-boardmenu="${esc(d.name)}" title="Nạp lại / xoá firmware của board, cài lại driver">Board ▾</button>` : ""}
           <button class="btn btn-sm btn-label-secondary" data-edit="${esc(d.name)}">Sửa</button>
           ${d.configured ? `<button class="btn btn-sm btn-label-danger" data-del="${esc(d.name)}">Xoá</button>` : ""}
@@ -204,6 +205,7 @@ function renderDevices() {
   $$("[data-del]", tb).forEach(b => b.onclick = () => deleteDevice(b.dataset.del));
   $$("[data-probe]", tb).forEach(b => b.onclick = () => probeMatch(b.dataset.probe));
   $$("[data-pointer]", tb).forEach(b => b.onclick = () => pointerFix(b.dataset.pointer, b));
+  $$("[data-catalog]", tb).forEach(b => b.onclick = () => catalogOpen(b.dataset.catalog, b));
   $$("[data-boardmenu]", tb).forEach(b => b.onclick = () => {
     const box = $(`[data-boardbox="${CSS.escape(b.dataset.boardmenu)}"]`, tb);
     if (box) box.hidden = !box.hidden;
@@ -212,6 +214,53 @@ function renderDevices() {
   bindRunControls(tb);
   wireCopyUdid(tb);
   renderPager("dev-pager", list.length, DEV_PAGE, p => { DEV_PAGE = p; renderDevices(); });
+}
+
+// «Kiểm tra danh mục»: quét cả danh sách gói trên máy, đếm mỗi gói khớp mấy ô (0 = khai sai / không có; 1 = đúng; 2+ = trùng → web nạp không giao)
+// Nút «Danh mục»: máy đã có kết quả → mở kết quả lần trước (có nút «Kiểm tra lại»); chưa có → kiểm luôn.
+async function catalogOpen(name, btn) {
+  let last = null;
+  try { const r = await API().catalog_results(); last = r && r.results && r.results[name]; } catch (e) { last = null; }
+  if (last && last.ok) { showCatalog(name, last, btn); return; }
+  catalogCheck(name, btn);
+}
+
+async function catalogCheck(name, btn, currency) {
+  if (!currency && !confirmBox(`Kiểm tra danh mục gói trên iPhone của «${name}»?
+
+Mở sẵn DANH SÁCH GÓI trong game trước. Tool chỉ lướt danh sách (không bấm ô nào), khoảng 1–2 phút.`)) return;
+  busy(btn, true);
+  toast("Đang quét danh sách gói… (1–2 phút)", "", 8000);
+  let r;
+  try { r = await API().catalog_check(name, null, currency || null); } catch (e) { r = { ok: false, msg: String(e) }; }
+  busy(btn, false);
+  if (r && r.need_currency) {
+    const f = await askForm("Loại tiền của cửa hàng", r.msg || "", [{ key: "cur", label: "Loại tiền (như máy hiện: ¥, CHF, kr…)", value: "¥" }]);
+    if (f && f.cur) return catalogCheck(name, btn, f.cur);
+    return;
+  }
+  if (!r || !r.ok) { toast((r && r.msg) || "Không kiểm được", "bad", 10000); return; }
+  showCatalog(name, r, btn);
+}
+
+function showCatalog(name, r, btn) {
+  const rows = Object.entries(r.packages || {}).map(([code, v]) => {
+    const n = v.count;
+    const cls = n === 1 ? "ok" : n === null || n === undefined ? "mut" : n === 0 ? "warn" : "bad";
+    const txt = n === 1 ? "đúng 1 ô" : n === null || n === undefined ? (v.why || "—") : n === 0 ? "không thấy" : `${n} ô — TRÙNG`;
+    const seen = (v.cards || []).map(c => `<div class="small text-muted mono">${esc(c)}</div>`).join("");
+    return `<tr><td class="mono">${esc(code)}</td><td>${esc(v.name || "")}${seen}</td><td><span class="pill ${cls}">${esc(txt)}</span></td></tr>`;
+  }).join("");
+  const extra = (r.unclaimed || []).length ? `<div class="mt-3 small"><b>Ô không gói nào nhận (${r.unclaimed.length}):</b><ul class="mb-0">${r.unclaimed.map(u => `<li class="mono">${esc(u)}</li>`).join("")}</ul></div>` : "";
+  const when = r.at ? new Date(r.at * 1000).toLocaleString() : "";
+  const html = `<div class="small text-muted mb-2">Máy «${esc(name)}» · pool <span class="mono">${esc(r.pool)}</span> · ${esc(r.currency)} · ${r.cards} ô trên ${r.screens} màn${when ? " · kiểm lúc " + esc(when) : ""}</div>
+    <table class="table table-sm mb-0"><thead><tr><th>Mã gói</th><th>Tên</th><th>Kết quả</th></tr></thead><tbody>${rows}</tbody></table>${extra}
+    <div class="small text-muted mt-2">«TRÙNG»: web nạp không giao gói này cho máy dùng ${esc(r.currency)} — thêm chữ phụ cho gói ở trang sửa game. «Không thấy»: chữ gói / giá khai sai, hoặc cửa hàng của tài khoản này không có gói.</div>`;
+  const ov = $("#catalog-modal");
+  $("#catalog-body").innerHTML = html;
+  ov.hidden = false;
+  $("#catalog-close").onclick = () => { ov.hidden = true; };
+  $("#catalog-again").onclick = () => { ov.hidden = true; catalogCheck(name, btn); };
 }
 
 async function pointerFix(name, btn) {

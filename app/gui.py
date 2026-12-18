@@ -143,6 +143,18 @@ def _customer_conflict(name):
     return None
 
 
+def _customer_hold(name):
+    """`name` đang (hoặc trỏ vào cùng iPhone / board với) một máy làm đơn của khách / DỪNG CHỜ NGƯỜI KIỂM TRA → câu từ chối; không → None.
+    Mọi thao tác thử trên giao diện (chạy bước, «Con trỏ», «Setup», «Danh mục») đều chạm màn hình — màn hình đang giữ để đối soát phải giữ nguyên."""
+    hit = _customer_conflict(name)
+    if not hit:
+        return None
+    why = RUNNER.hold_reason(hit)
+    return "Máy «%s» %s%s — không thao tác lên máy này cho tới khi người vận hành xử lý xong." % (
+        name, ("đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s)" % why) if why else "đang làm đơn của khách",
+        "" if hit == name else " (cùng iPhone / board với máy «%s»)" % hit)
+
+
 def _web_privacy(name):
     """Chế độ WEB (`--web`): trang có thể đang được AI điều khiển qua trình duyệt → áp CÙNG luật riêng tư với cầu nối AI (control.AppHost.eyes):
     không chụp màn hình máy đang làm đơn của khách / đang giữ chờ kiểm tra. Trả câu từ chối, hoặc None nếu chụp được.
@@ -540,7 +552,7 @@ class _Using:
         parked = None
         if RUNNER.is_parked(self.name) and not self.board_only:
             parked = "Máy «%s» đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó rồi mới thử." % self.name
-        self.why = parked or _web_hold(self.name) or CLAIMS.acquire(self.name, "ui")
+        self.why = parked or _web_hold(self.name) or (None if self.board_only else _customer_hold(self.name)) or CLAIMS.acquire(self.name, "ui")
         return self.why
 
     def __exit__(self, *exc):
@@ -1080,6 +1092,52 @@ class Api:
                 return {"ok": False, "msg": "đã dừng"}
             except Exception as e:
                 return {"ok": False, "msg": "lỗi: %s" % e}
+
+    def catalog_check(self, name, pool_code=None, currency=None):
+        """Nút «Danh mục» (trang Máy): quét CẢ danh sách gói đang mở trên máy (chỉ đọc + lướt, không bấm ô nào) → mỗi gói của pool khớp
+        bao nhiêu ô (catalog.py). Máy phải rảnh và đang mở sẵn danh sách gói. Pool: tham số, hoặc pool của kịch bản nhận đơn của máy;
+        loại tiền: tham số, hoặc loại tiền ví của máy."""
+        import catalog, wallets
+        pool_code = str(pool_code or "").strip()
+        if not pool_code:
+            for g in store.groups_of_device(name):
+                for s in g.get("scripts") or []:
+                    if s.get("mode") == "orders" and str(s.get("pool") or "").strip():
+                        pool_code = str(s["pool"]).strip()
+                        break
+                if pool_code:
+                    break
+        if not pool_code:
+            return {"ok": False, "msg": "Máy «%s» chưa có kịch bản nhận đơn gắn pool — không biết kiểm danh mục của game nào" % name}
+        w = wallets.get(name)
+        cur = wallets.currency(currency) if currency else (w["currency"] if w else None)
+        if not cur:
+            return {"ok": False, "msg": "Máy «%s» chưa có ví — chọn loại tiền của cửa hàng trên máy (vd ¥, CHF) để đối chiếu giá" % name, "need_currency": True}
+        with _Using(name) as why:                       # máy bận / đang làm hoặc giữ đơn của khách → từ chối TRƯỚC mọi việc khác
+            if why:
+                return {"ok": False, "msg": why}
+            try:
+                pool = _gateway().pool(pool_code)
+            except Exception as e:
+                return {"ok": False, "msg": "Không đọc được pool «%s» từ web nạp: %s" % (pool_code, e.vi() if isinstance(e, GatewayError) else e)}
+            try:
+                nav = MGR.session(name)
+                r = catalog.check(nav, name, pool, cur)
+            except stepexec.Aborted:
+                return {"ok": False, "msg": "đã dừng"}
+            except Exception as e:
+                return {"ok": False, "msg": "lỗi: %s" % e}
+        if r.get("ok"):
+            try:
+                PRESENCE.kick()                         # gửi kết quả cho web nạp ngay
+            except Exception:
+                pass
+            return dict(r, msg="Đã kiểm %d ô trên %d màn" % (r["cards"], r["screens"]))
+        return {"ok": False, "msg": r.get("error") or "không kiểm được"}
+
+    def catalog_results(self):
+        import catalog
+        return {"ok": True, "results": catalog.load()}
 
     def iphone_setup(self, name):
         """Nút «Setup» (bảng iPhone cắm USB): con trỏ rõ + chỉ bàn phím English + ngôn ngữ English (đổi qua USB, phải khởi động lại máy) —

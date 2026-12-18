@@ -46,11 +46,15 @@ The tool SHALL treat a card as the package's card only when all of these hold: a
 - **THEN** the card satisfies the text
 
 ### Requirement: Once-only packages are checked on the grouped card
-For a package limited to one purchase, the tool SHALL require the pool's remaining-count text (default `Remaining: 1`) inside the same grouped card before buying. During the first rollout phase the previous ownership check and the grouped-card check MUST both say "left" for the purchase to proceed; a disagreement MUST be treated as "not left" and logged.
+For a package limited to one purchase, the tool SHALL require the pool's remaining-count text (default `Remaining: 1`) inside the same grouped card before buying. During the first rollout phase the previous ownership check and the grouped-card check MUST both say "left" for the purchase to proceed; a disagreement MUST stop the item as a tool error (never reported to the shop as "already bought"), with the screenshot saved for review.
 
 #### Scenario: Six once-only cards of the real store
 - **WHEN** the check runs for Sale 190, Sale 800, Sale 1,500 and the three Starter Sets on the saved screenshots
 - **THEN** each is reported as still purchasable
+
+#### Scenario: The two checks disagree
+- **WHEN** the previous check says "left" and the grouped card has no remaining-count text (or the reverse)
+- **THEN** the item stops as a tool error, nothing is tapped, the screenshot is saved, and the order is not marked as already bought
 
 #### Scenario: Regular card next to a once-only card
 - **WHEN** the check runs for a regular package whose neighbour card shows `Remaining: 1`

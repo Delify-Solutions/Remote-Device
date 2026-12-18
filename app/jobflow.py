@@ -326,6 +326,21 @@ class Outcome:
                        bool(d.get("halt")), d.get("session") or "unknown")
 
 
+def ident_problem(pool: dict, steps: dict, scan_all: bool = False) -> str:
+    """Lý do tool KHÔNG áp được nhận diện gói thêm (chữ phụ / quét hết) với pool + kịch bản này; "" = áp được. Cần: luật «card_marker»
+    của pool có chữ, và bước bấm gói trong «Mua» tìm theo Ô (bấm chữ {{package.ocr_text}} kèm chữ giá đi kèm hoặc lướt danh sách)."""
+    if not any(r.get("when") == "card_marker" and str(r.get("value") or "").strip() for r in (pool or {}).get("rules") or []):
+        return "pool chưa khai dòng mốc của ô gói (luật «card_marker»)"
+    for st in (steps or {}).get("purchase") or []:
+        if st.get("type") == "tap_text" and stepexec.uses_var(st.get("text"), "package.ocr_text"):
+            if scan_all and not str(st.get("scroll") or "").strip():
+                return "gói bật «quét hết danh sách» mà bước bấm gói trong «Mua» không có «lướt danh sách»"
+            if str(st.get("near") or "").strip() or str(st.get("scroll") or "").strip():
+                return ""
+            return "bước bấm gói trong «Mua» không tìm theo ô (cần «chữ giá» đi kèm hoặc «lướt danh sách»)"
+    return "kịch bản không có bước bấm chữ {{package.ocr_text}} trong «Mua»"
+
+
 class JobFlow:
     """Chạy trọn 1 đơn. `run()` luôn trả Outcome, không ném lỗi ra ngoài."""
 
@@ -410,6 +425,10 @@ class JobFlow:
         return out
 
     def _finalize(self, reason: str = "", fault: bool = False) -> Outcome:
+        try:
+            self.nav.card_ident = None                   # nhận diện gói chỉ dùng trong đơn này
+        except Exception:
+            pass
         items = self._items()
         total = sum(int(it.get("qty") or 1) for it in self.job.get("items") or [])
         done = sum(i["qty_done"] for i in items)
@@ -423,7 +442,13 @@ class JobFlow:
 
     # ---------- luồng chính ----------
     def run(self) -> Outcome:
-        out = self._run()
+        try:
+            out = self._run()
+        finally:
+            try:
+                self.nav.card_ident = None               # nhận diện gói chỉ dùng trong đơn này (mọi lối ra, kể cả web nạp đóng đơn)
+            except Exception:
+                pass
         out.session = self.session
         return out
 
@@ -470,6 +495,14 @@ class JobFlow:
         missing = validate(self.pool, self.steps)
         if missing:
             raise stepexec.ConfigError("pool chưa đủ cấu hình (%s)" % "; ".join(missing))
+        # gói cần nhận diện THÊM (chữ phụ / quét hết): kiểm TRƯỚC khi đăng nhập tài khoản khách (đăng nhập tốn OTP / lượt chuyển dữ liệu của
+        # khách) — thiếu dòng mốc hoặc bước mua không tìm theo ô thì tool không thể áp nhận diện đó
+        v2 = [it for it in (self.job.get("items") or []) if stepexec.strict_ident(self._ident(it))]
+        if v2:
+            why = ident_problem(self.pool, self.steps, any(self._ident(it)["scan"] == "all" for it in v2))
+            if why:
+                raise stepexec.ConfigError("gói %s cần nhận diện thêm (chữ phụ / quét hết danh sách) nhưng %s" % (
+                    ", ".join("«%s»" % (it.get("name") or it.get("code")) for it in v2[:3]), why))
 
         # 1) đăng nhập
         self._progress("login", "Đang đăng nhập")
@@ -548,6 +581,8 @@ class JobFlow:
             pv.update({"package.ocr_text": item.get("ocr_text") or item.get("name") or "",
                        "package.price_text": item.get("price_text") or "",
                        "package.name": item.get("name") or "", "package.code": item.get("code") or ""})
+            # nhận diện ô của gói (cards.py): dòng mốc của pool + chữ phụ / quét hết của gói — bước tìm ô gói (kiểm «còn 1 lượt», bấm mua) dùng
+            self.nav.card_ident = self._ident(item)
             if str(item.get("limit_type") or "multi") == "once":
                 # gói «1 lần»: ô gói phải CÒN trên cửa hàng và trong ô có chữ «Remaining: 1» — mua rồi thì game ẩn ô / hết lượt → báo luôn,
                 # không bấm gì (chưa mất tiền)
@@ -587,6 +622,19 @@ class JobFlow:
                 return self._finalize("%s: %s" % (name, why), fault=verdict in ("failed_tool", "stale"))
         return self._finalize()
 
+    # ---------- nhận diện ô của gói ----------
+    def _ident(self, item: dict) -> dict:
+        """{marker, need, deny, scan} cho gói `item` (openspec package-identity-v2): `marker` = các cách viết của luật «card_marker» của pool
+        (dòng có đúng một lần trong mọi ô, vd «Paid:»); need / deny / scan do web nạp gửi theo từng gói. Gói không khai gì thêm và pool chưa
+        có mốc → nhận diện như cũ."""
+        marker = []
+        for r in self.rules:
+            if r.get("when") == "card_marker" and str(r.get("value") or "").strip():
+                marker += stepexec.alternatives(str(r.get("value")))
+        lst = lambda v: [str(x).strip()[:120] for x in (v if isinstance(v, list) else []) if str(x).strip()][:3]
+        return {"marker": marker, "need": lst(item.get("need")), "deny": lst(item.get("deny")),
+                "scan": "all" if item.get("scan") == "all" else "first"}
+
     # ---------- gói «1 lần»: còn mua được không ----------
     ONCE_LEFT_DEFAULT = "Remaining: 1|Remaining:1|Remaining 1"
 
@@ -597,17 +645,21 @@ class JobFlow:
         vals = [str(r.get("value")) for r in self.rules if r.get("when") == "once_left" and str(r.get("value") or "").strip()]
         left_alts = [stepexec._flat(a) for a in stepexec.alternatives("|".join(vals) if vals else self.ONCE_LEFT_DEFAULT) if stepexec._flat(a)]
         tmpl = next((st for st in self.steps.get("purchase") or []
-                     if st.get("type") in ("tap_text", "assert_text") and "{{package.ocr_text}}" in str(st.get("text") or "")), None)
+                     if st.get("type") in ("tap_text", "assert_text") and stepexec.uses_var(st.get("text"), "package.ocr_text")), None)
         alts = stepexec.alternatives(stepexec.subst(str(tmpl.get("text")) if tmpl else "{{package.ocr_text}}", pv))
         card = stepexec.card_opts(tmpl, pv) if tmpl else None
         if card is None:
             price = stepexec.alternatives(str(pv.get("package.price_text") or ""))
             card = {"near_alts": price, "near_label": str(pv.get("package.price_text") or ""), "dir": "below", "scroll": None, "scrolls": 0}
         card["label"] = item.get("name") or item.get("code")
+        card["ident"] = getattr(self.nav, "card_ident", None)
         name = item.get("name") or item.get("code")
         # lỗi của MÁY (board / cổng serial / đọc chữ) không bắt ở đây: lên tới run() thành «Lỗi tool» (lỗi máy, máy tự dừng nếu lặp lại) —
         # không được nói với khách là «đã mua»
         pos, why, _ = stepexec._find_card(self.nav, alts, card, stepexec._text_wait(tmpl or {}, "Bấm vào chữ") if tmpl else 5.0, self.abort)
+        if card.get("doubt"):
+            # nhận diện ô KHÔNG CHẮC (ô trùng / hai cách chọn khác nhau / thiếu dòng mốc): lỗi máy — không bấm, KHÔNG báo khách «đã mua»
+            return None, why
         img = self.nav.e.screenshot()
         lines = self.nav.e.text_lines(img)
         if not pos:
@@ -629,7 +681,17 @@ class JobFlow:
         # (bước mua tìm giá ở BÊN CẠNH chứ không phải ngay dưới thì không truyền: không biết dòng giá nằm đâu trong ô — giá bị đọc thành số
         # thuần lúc đó vẫn có thể làm gói bị coi là «đã mua»: sai về phía an toàn, không mua nhầm)
         price_alts = card.get("near_alts") if str(card.get("dir") or "below") == "below" else None
-        if stepexec.once_left_in_card(lines, pos, left_alts, (w or 1, h or 1), price_alts):
+        old_left = stepexec.once_left_in_card(lines, pos, left_alts, (w or 1, h or 1), price_alts)
+        matched = card.get("matched")
+        if matched is not None:
+            # ô đã gom theo dòng mốc (cards.py): chữ «còn 1 lượt» phải nằm TRONG ô đó. Giai đoạn chạy song song: hai cách phải cùng kết luận —
+            # khác nhau thì là lỗi máy (không mua, không báo khách «đã mua»), ghi lại để dò
+            import cards
+            new_left = cards.card_has(matched, "|".join(vals) if vals else self.ONCE_LEFT_DEFAULT)
+            if new_left != old_left:
+                stepexec._doubt_shot(self.nav, img, "once_left")
+                return None, "kiểm «còn 1 lượt» của gói «%s» không chắc (hai cách nhận diện ô cho hai kết quả) — chưa mua" % name
+        if old_left:
             return True, ""
         # ô gói còn mà không có chữ «còn 1 lượt»
         return False, "ô gói «1 lần» «%s» không có chữ «%s» — gói đã mua / hết lượt" % (name, (vals[0] if vals else "Remaining: 1"))

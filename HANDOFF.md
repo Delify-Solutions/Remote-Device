@@ -18,7 +18,8 @@
 | File | Vai trò |
 |---|---|
 | `app/gui.py` | Cửa sổ app + lớp `Api` (mọi nút trên giao diện), `RUNNER` chạy kịch bản |
-| `app/stepexec.py` | Chạy từng bước kịch bản: bấm chữ, lướt tìm (`_find_card`), chờ chữ, AI cứu bước (`ai_rescue`) |
+| `app/stepexec.py` | Chạy từng bước kịch bản: bấm chữ, lướt tìm (`_find_card`, `_decide`, `_scan_all`, `sweep`), chờ chữ, AI cứu bước (`ai_rescue`) |
+| `app/cards.py`, `app/catalog.py` | Gom chữ thành ô gói theo dòng mốc (`card_marker`), sổ ô khác nhau (`CardBook`); nút «Danh mục» (kiểm tra danh mục gói) |
 | `app/jobflow.py` | Luồng một đơn thật: kiểm gói → mua (`_buy_one`) → đọc kết quả. **Phần tiền thật: cẩn thận tối đa** |
 | `app/nav.py` | Điều khiển con trỏ: `tap_at`, `swipe`, `flick`, theo dõi con trỏ trên ảnh |
 | `app/eyes.py` | Chụp màn hình, `find_text`, `text_lines`, tìm con trỏ |
@@ -30,6 +31,23 @@
 | `app/tests/test_*.py` | 20 file test, chạy độc lập (không cần iPhone) |
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
+
+- **Nhận diện gói chắc chắn — package-identity-v2 (2026-12-18, chủ dự án chọn «làm cả 4 giai đoạn»; 0 ô / chưa kiểm = chỉ cảnh báo; «quét hết»
+  bật theo từng gói).** Kế hoạch + ghi chú triển khai: `openspec/changes/package-identity-v2/` (design.md cuối tệp).
+  - Tool: `cards.py` gom chữ thành ô theo dòng mốc của pool (luật `card_marker`, eFootball «Paid:»); gói = ô có chữ gói + giá cùng ô + chữ phụ
+    `need` / không `deny`. Giai đoạn 1 chạy SONG SONG cách cũ (`pick_card`) — chỉ được từ chối nhiều hơn; khác nhau = lỗi tool, ảnh lưu ở
+    `app/data/debug/ident/`. Mọi trường hợp không chắc (lướt hỏng, dòng mốc không đọc được, ô chỉ thấy bị cắt, hai ô khớp trên màn / khi lướt)
+    = lỗi tool, KHÔNG BAO GIỜ thành «khách đã mua». Gói cần nhận diện thêm mà pool thiếu mốc / bước mua không tìm theo ô → từ chối TRƯỚC khi
+    đăng nhập (`jobflow.ident_problem`). Tool báo `caps: ["ident2"]` khi xin đơn / đồng bộ.
+  - Nút **«Danh mục»** (trang Máy; MCP `catalog_check`; `farm catalog`): máy đang mở danh sách gói, chỉ LƯỚT (không bấm) cả danh sách, đếm mỗi
+    gói khớp mấy ô ở loại tiền ví của máy; kết quả ở `app/data/catalog.json`, gửi web nạp ở lần đồng bộ sau. Máy đang làm / giữ đơn khách
+    → từ chối (`gui._customer_hold`, áp cho MỌI thao tác thử trên giao diện).
+  - Shop (nhánh `feat/farm-package-identity`, CHƯA merge — chờ chủ dự án duyệt): chữ phụ / «quét hết» ở form gói, chặn lưu hai gói trùng nhận
+    diện, chỉ giao gói cần nhận diện mới cho tool «ident2» + pool có mốc, bảng `farm_catalog_results`, gói «từ 2 ô» ở loại tiền nào thì không
+    giao cho máy loại tiền đó (sửa gói sau lần kiểm thì hết chặn). Đã kiểm (chỉ đọc) 14 gói đang bán của shop thật: không cặp nào trùng.
+  - Bài thử: `app/tests/test_cards.py` (ảnh chữ của 7 màn cửa hàng thật, `fixtures/efootball-shop-jpy/regen.py` dựng lại từ `shots/`).
+  - **Chưa làm (cần chủ dự án):** khai `card_marker | Paid:` cho pool `goi-in-game-ios`, chạy «Danh mục» trên iPhone thật (mở sẵn danh sách
+    gói ¥) rồi xem kết quả cùng chủ dự án TRƯỚC khi bật chữ phụ / quét hết cho gói nào (task 6.2).
 
 - **Kiểm ổn định dài trên máy thật (2026-12-16, iPhone 8 cắm laptop, eFootball đã đăng nhập sẵn — KHÔNG mua):** mỗi vòng = mở game →
   «Product Details» của shop, rồi «Con trỏ» đổi viền.
@@ -206,7 +224,7 @@
     cửa hàng ¥ tool sẽ không thấy ô gói SAU KHI đã đăng nhập tài khoản khách (tốn OTP / Data Transfer của khách). iPhoneFarm-06 hiện chưa có ví.
     Trang tool của shop sẽ cảnh báo 5 gói thiếu giá JPY — đúng như dự kiến.
   - **Kế hoạch nhận diện gói chắc chắn** (gói trùng số coin + giá, gói không có coin, kiểm tra danh mục): `openspec/changes/package-identity-v2/`
-    — chỉ là kế hoạch, chờ chủ dự án trả lời 4 câu hỏi ở cuối `design.md`. Ảnh cửa hàng thật + nguyên mẫu: `shots/efootball-shop-jpy-20261217/`
+    — đã triển khai ngày 2026-12-18 (xem mục đầu §3). Ảnh cửa hàng thật + nguyên mẫu: `shots/efootball-shop-jpy-20261217/`
     (thư mục không commit).
 
 - **Nhiều bản tool dùng chung một khoá shop — mã bản tool (2026-12-18, chủ dự án chọn «Sửa tận gốc ngay»).** Lỗi gốc (kiểm độc lập tìm ra): bản tool

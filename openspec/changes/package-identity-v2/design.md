@@ -73,7 +73,7 @@ A tool action scans the list on an idle device (never during or holding an order
 - *Alternative: run the check automatically before each order.* Rejected: the store differs per customer account (bought once-only cards disappear), and the check needs about 1.5 minutes. The in-order duplicate rule (D3) covers per-account differences.
 
 ### D7. Rollout: the new matcher can only refuse more
-Phase 1 computes the grouped-card decision next to the existing one; the purchase proceeds only when both select the same line (and, for once-only items, both say "left"). Disagreements are logged with the screenshot. After the phase has run on real orders without unexplained disagreements, the old path is removed in a separate change.
+Phase 1 computes the grouped-card decision next to the existing one; the purchase proceeds only when both select the same line (and, for once-only items, both say "left"). A disagreement (different card, or different "left" answer) stops the item as a tool error — never as "already bought" — and saves the screenshot under `debug/ident/`. After the phase has run on real orders without unexplained disagreements, the old path is removed in a separate change.
 
 ### D8. Fixtures from real screens, scrubbed
 Tests use the OCR lines (text + geometry) of the seven screenshots, stored as JSON fixtures in `app/tests/fixtures/`, with any line that could identify an account removed. Screenshots themselves stay out of the public repo.
@@ -96,9 +96,44 @@ Tests use the OCR lines (text + geometry) of the seven screenshots, stored as JS
 4. **Phase 4, shop + tool:** catalogue results in `sync`, shop table `farm_catalog_results` (migration + `schema.sql` + «Cập nhật DB»), admin display, 2+ dispatch gate.
 - **Rollback:** each phase is behind data the admin controls. Clearing `need` / `deny` / `scan` returns a package to today's behaviour; the dispatch gate ignores results once the table is emptied; the shadow phase can be turned back to the old matcher alone by a tool release.
 
-## Open Questions
+## Decisions from the owner (2026-12-18)
 
-1. Should a package that the latest catalogue check found **0** times (or never checked) for a currency also stop dispatch to that currency, or only warn? (Default in this plan: warn.)
-2. Who runs the catalogue check and when (after each store rotation, daily, per currency on one device)? Should the shop require a check younger than N days before dispatching identity-v2 packages?
-3. Is `scan: all` acceptable for the packages that need it, at about 1.5 extra minutes per item on the customer's session?
-4. Priority against pending work (VPS deploy of the web-declared wallet, ¥ prices for the 9 regular packages, the three once-only packages whose coin amount matches the game).
+1. A package found **0** times (or never checked) in the latest catalogue check for a currency is **only warned about**, not blocked. Packages found 2+ times are never dispatched (D6).
+2. `scan: all` is allowed and is enabled **per package** by the admin (extra ~1.5 minutes per item on the customer's session).
+3. Implement **all four phases** now.
+4. Who runs the catalogue check and how often: not decided; the admin page shows the age of the latest check per currency so it can be judged.
+
+## Implementation notes (2026-12-18, after the first verification)
+
+- **Cut cards.** A card is cut when a line touches the screen edge, or (right-most column) when the text width of a full card measured on the
+  other columns would run past the right edge. When the old matcher points into a cut card, the screen counts as "not yet seen" and the search
+  goes on; a search that ends having seen the package only in cut cards is a doubt (tool error), never "not found".
+- **Marker not readable.** When the old matcher finds "anchor + price" but no grouped card contains that point (marker text wrong for the store,
+  or misread on that card), the result is a doubt — never "not found" and so never "already bought".
+- **Swipe failures** during any package search (normal search, full scan, scroll back) are doubts.
+- **Two cards while scrolling.** One search keeps a CardBook of every screen it looks at; two matches that the book cannot prove to be the same
+  card (different text, or identical text with different neighbours) stop the item. Two identical cards on the same screen are always two.
+- **Screens compared by cards.** End-of-list detection compares the grouped cards (fingerprints exclude countdown lines such as
+  "27 day(s) 11 hr(s)"), and requires two unchanged swipes in a row.
+- **Identity cannot be switched off silently.** Before logging in, an order with an identity-v2 item is refused (tool configuration error) when
+  the pool has no `card_marker` rule, when the purchase step does not search by card (no price text and no scroll), or when `scan: all` is set
+  and the step does not scroll. `{{ package.ocr_text }}` with spaces is recognised everywhere.
+- **Card band and cut rule (second verification).** The band is −0.18 / +0.22 of the screen height (measured on the real store: furthest card
+  lines at −119 / +139 px, nearest foreign lines at −153 / +184 px on 750 px), so a line read a few pixels off never moves in or out of a card
+  (tested with ±3 px). The right-most column is cut when its slot (column pitch) or the text width of a full card runs past the right edge;
+  a marker touching the edge still forms a (cut) card. The real eFootball list snaps to pages (columns at 120 / 708 px), so cards are never cut
+  at rest; a stress test over every scroll offset (734 / 450 px swipes, both search modes, once-only check) finds the right card every time.
+- **Normal search end of list.** Like the full scan, the normal search needs two unchanged swipes in a row to accept a list end, and a search
+  that runs out of swipes before reaching both ends is reported as "not searched completely" (a tool error), not "not found". This applies to
+  pools without a marker too (one extra swipe at each end; never a false "already bought").
+- **Catalogue results** are acknowledged per entry by the shop (`catalog_ack`); entries the shop failed to store are sent again.
+- **Shop gate (second verification).** Besides packages with need / deny / scan, every package that shares anchor + price (a pool currency or
+  the default price text) with another active package needs `ident2` and the marker — an old tool would tap the first match, which may be the
+  sibling. A held job with such items is not handed back to a claim without `ident2`. A "2+" catalogue result keeps blocking until a newer
+  check, even after the package is edited. Results are stored per (device, game, currency); resent / older results never override newer ones.
+- **Known limit (accepted).** With `qty > 1` and `scan: first`, later purchases of the same item search again from the current list position;
+  an unconfigured identical card elsewhere in the list is caught by the catalogue check (2+ blocks the package for that currency) and by the
+  same-screen / while-scrolling refusals, not by pinning the first card (a "Remaining: N" line changing after each purchase would make pinning
+  refuse legitimate repeats).
+- **Catalogue check matching** uses "price below the anchor" and the plain package text, like the shop's package fields; a script whose purchase
+  step uses another direction is not reflected in the catalogue counts.

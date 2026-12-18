@@ -97,6 +97,8 @@ class FakeGW:
         self.rev = None             # mã băm danh mục «web nạp» đang giữ
         self.fail = None            # GatewayError sẽ ném ở lần gọi kế
         self.forget = False         # True: lần gọi kế coi như web nạp vừa mất danh mục
+        self.catalog_saved = False  # True: web nạp mới — trả catalog_ack (các kết quả «Kiểm tra danh mục» đã xử lý xong)
+        self.catalog_drop = set()   # máy mà web nạp lỗi tạm thời khi lưu (không có trong ack)
 
     def sync(self, body, timeout=12.0):
         self.calls.append(json.loads(json.dumps(body)))
@@ -106,7 +108,11 @@ class FakeGW:
             self.forget, self.rev = False, None
         if "scripts" in body:
             self.rev = body["scripts_rev"]
-        return {"ok": True, "scripts_rev": self.rev, "need_scripts": self.rev != body["scripts_rev"], "devices": len(body["devices"]), "scripts": 0}
+        r = {"ok": True, "scripts_rev": self.rev, "need_scripts": self.rev != body["scripts_rev"], "devices": len(body["devices"]), "scripts": 0}
+        if self.catalog_saved and "catalog" in body:
+            ack = [{"device": e["device"], "checked_at": e["checked_at"]} for e in body["catalog"] if e["device"] not in self.catalog_drop]
+            r["catalog_saved"], r["catalog_ack"] = len(ack), ack
+        return r
 
 
 class Clock:
@@ -238,6 +244,36 @@ def unit_tests():
     gw.fail = None
     rp.kick(); rp.once()
     ok(len(gw.calls) == n + 1 and rp.state()["ok"] is True, "«báo ngay» (kick) bỏ qua thời gian lùi")
+    ok(gw.calls[-1].get("caps") == ["ident2"], "lời báo kèm năng lực tool «ident2» (hiểu nhận diện gói mới)", gw.calls[-1].get("caps"))
+
+    import catalog, store
+    tmpc, real_dd = tempfile.mkdtemp(prefix="ipf-pres-cat-"), store.DATA_DIR
+    store.DATA_DIR = tmpc                                # kết quả kiểm danh mục ghi vào thư mục tạm, không đụng dữ liệu thật
+    try:
+        catalog.save("M1", {"ok": True, "device": "M1", "pool": "p1", "currency": "JPY", "at": 1000.0, "cards": 3, "screens": 1, "unclaimed": [], "sent": False,
+                            "packages": {"a": {"count": 2, "name": "A", "ident": {"ocr": "100", "price": "¥120", "need": [], "deny": []}},
+                                         "b": {"count": None, "name": "B", "why": "chưa có giá JPY"}}})
+        gap = presence.Reporter.MIN_GAP + 0.1                # giữa hai lần gửi phải cách tối thiểu MIN_GAP
+        clock.t += gap; rp.kick(); rp.once()
+        c = gw.calls[-1].get("catalog") or []
+        ok(len(c) == 1 and c[0]["device"] == "M1" and c[0]["currency"] == "JPY" and c[0]["packages"] == {"a": {"count": 2, "ocr": "100", "price": "¥120", "need": [], "deny": []}},
+           "kết quả «Kiểm tra danh mục» chưa gửi → gửi kèm lời báo (chỉ gói đã đếm, kèm nhận diện đã dùng)", c)
+        clock.t += gap; rp.kick(); rp.once()
+        ok("catalog" in gw.calls[-1], "web nạp chưa xác nhận (bản cũ không trả catalog_ack) → nhịp sau gửi lại")
+        catalog.save("M2", {"ok": True, "device": "M2", "pool": "p1", "currency": "CHF", "at": 1001.0, "cards": 3, "screens": 1, "unclaimed": [], "sent": False,
+                            "packages": {"a": {"count": 1, "name": "A", "ident": {"ocr": "100", "price": "CHF 1.00", "need": [], "deny": []}}}})
+        gw.catalog_saved, gw.catalog_drop = True, {"M2"}
+        clock.t += gap; rp.kick(); rp.once()
+        clock.t += gap; rp.kick(); rp.once()
+        ok([e["device"] for e in gw.calls[-1].get("catalog") or []] == ["M2"] and [e["device"] for e in catalog.report()] == ["M2"],
+           "web nạp xác nhận M1, M2 lỗi tạm thời (không có trong catalog_ack) → chỉ M2 còn được gửi lại", gw.calls[-1].get("catalog"))
+        gw.catalog_drop = set()
+        clock.t += gap; rp.kick(); rp.once()
+        clock.t += gap; rp.kick(); rp.once()
+        ok("catalog" not in gw.calls[-1] and catalog.report() == [], "web nạp xác nhận hết → thôi gửi")
+    finally:
+        store.DATA_DIR = real_dd
+        shutil.rmtree(tmpc, ignore_errors=True)
     n = len(gw.calls)
     for _ in range(5):
         rp.kick(); wait = rp.once()

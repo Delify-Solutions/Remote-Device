@@ -2605,9 +2605,15 @@ def run_all(shop, rigs):
            "máy đang đứng CUỐI danh sách: lướt sang trái không đổi gì (hết danh sách) → tự lướt ngược lại tìm, bấm đúng gói sale 500", (s2.taps, s2.swipes))
         s3 = Shop(2)
         q3 = stepexec.exec_step(s3, dict(tc, scrolls=2), {"package.ocr_text": "7,777", "package.price_text": "CHF 1.00"})
-        ok(q3[0] is False and q3[2] is False and s3.taps == [] and "không thấy ô «7,777» có «CHF 1.00» ngay dưới" in q3[1] and len(s3.swipes) <= 2 + 4,
-           "gói không có trong danh sách → lướt hết số lần cho phép theo cả hai chiều rồi báo hỏng, KHÔNG bấm gì; lướt xong xuôi không tính là «đã chạm» "
-           "(gói hết hạn = «chưa mua», không thành đối soát)", (q3, s3.swipes))
+        ok(q3[0] is False and q3[2] is False and s3.taps == [] and "chưa thấy ô «7,777» có «CHF 1.00» ngay dưới" in q3[1] and "chưa tới cả hai đầu" in q3[1]
+           and len(s3.swipes) <= 3 + 5,
+           "gói không có + hết số lần lướt cho phép mà CHƯA tới cả hai đầu danh sách → báo «chưa tìm hết» (không kết luận «không có gói»), KHÔNG bấm gì; "
+           "lướt xong xuôi không tính là «đã chạm» (không thành đối soát)", (q3, s3.swipes))
+        s3c = Shop(2)
+        q3c = stepexec.exec_step(s3c, dict(tc, scrolls=8), {"package.ocr_text": "7,777", "package.price_text": "CHF 1.00"})
+        ok(q3c[0] is False and q3c[2] is False and s3c.taps == [] and "không thấy ô «7,777» có «CHF 1.00» ngay dưới" in q3c[1]
+           and s3c.swipes.count("left") >= 2 and s3c.swipes[-2:] == ["right", "right"],
+           "gói không có, đủ lượt lướt: tới HẾT cả hai đầu (mỗi đầu: hai lần lướt liên tiếp không đổi) rồi mới báo «không thấy»", (q3c[1], s3c.swipes))
         s3b = Shop(2)
         q3b = stepexec.exec_step(s3b, {"type": "tap_text", "text": "{{otp}}", "near": "{{password}}", "scroll": "left", "scrolls": 1}, {"otp": "135790", "password": "MatKhau-Bi-Mat"})
         ok(q3b[0] is False and "135790" not in q3b[1] and "MatKhau-Bi-Mat" not in q3b[1] and "{{otp}}" in q3b[1] and "{{password}}" in q3b[1],

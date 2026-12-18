@@ -601,6 +601,24 @@ class Control:
             ("máy " + name) if name else "nhóm «%s»" % group,
             " NGAY (bỏ dở)" if force else " (chế độ nhận đơn: làm nốt đơn đang dở rồi dừng)"), r)
 
+    def catalog_check(self, device=None, currency=None):
+        """«Kiểm tra danh mục»: quét cả danh sách gói đang mở trên máy (chỉ lướt, không bấm ô nào) → mỗi gói của pool khớp mấy ô."""
+        name = self._resolve(device)
+        fn = getattr(self.host, "catalog_check", None)
+        if fn is None:
+            raise ToolError("Kiểm tra danh mục cần app iPhone Farm đang mở (dùng kết nối web nạp của app).")
+        r = fn(name, currency)
+        if not r.get("ok"):
+            raise ToolError(r.get("msg") or "không kiểm được")
+        pk = r.get("packages") or {}
+        lines = ["Máy %s · pool %s · %s: %d ô khác nhau trên %d màn." % (name, r.get("pool"), r.get("currency"), r.get("cards", 0), r.get("screens", 0))]
+        for code, v in sorted(pk.items()):
+            n = v.get("count")
+            lines.append("  • %s: %s" % (code, "đúng 1 ô" if n == 1 else (v.get("why") or "—") if n is None else "KHÔNG THẤY" if n == 0 else "%d ô — TRÙNG" % n))
+        if r.get("unclaimed"):
+            lines.append("Ô không gói nào nhận: " + "; ".join(r["unclaimed"][:10]))
+        return Result("\n".join(lines), {k: r.get(k) for k in ("device", "pool", "currency", "cards", "screens", "packages", "unclaimed")})
+
     def rescan_boards(self):
         r = self.host.rescan()
         if not r.get("ok"):
@@ -721,6 +739,12 @@ def build_tools(c: Control) -> list:
              {"device": dict(_DEV, description="Machine to stop."), "group": {"type": "string", "description": "Or: group name / id to stop."},
               "force": {"type": "boolean", "description": "Abort immediately (default false)."}},
              fn=c.stop_run, destructive=True, cli="stop", positional=("device",), help="Dừng một máy (hoặc --group nhóm); --force = dừng ngay"),
+        Tool("catalog_check", "Check the package catalogue",
+             "Scan the WHOLE package list currently open in the game on a phone (only swipes, never taps a card) and report, for every package "
+             "of the device's pool, how many distinct cards match it in the device's wallet currency: exactly 1 = fine, 0 = text/price wrong or "
+             "not in this store, 2+ = duplicate (the shop will not dispatch it to that currency). Open the package list first. Needs the app.",
+             {"device": _DEV, "currency": {"type": "string", "description": "Store currency (e.g. \"¥\", \"CHF\") when the device has no wallet."}},
+             fn=c.catalog_check, destructive=False, cli="catalog", positional=("device",), help="Kiểm tra danh mục gói trên máy (chỉ lướt, không bấm)"),
         Tool("rescan_boards", "Rescan boards", "Re-detect the Bluetooth boards on USB (after plugging/unplugging), then list devices.",
              fn=c.rescan_boards, destructive=False, idempotent=True, cli="rescan", help="Quét lại các board đang cắm"),
     ]
@@ -1022,6 +1046,9 @@ class AppHost:
 
     def rescan(self):
         return self.api.rescan()
+
+    def catalog_check(self, name, currency=None):
+        return self.api.catalog_check(name, None, currency)
 
 
 class AppServer:

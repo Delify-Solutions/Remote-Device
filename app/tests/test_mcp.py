@@ -926,6 +926,23 @@ def run_all(tmp, real_ocr):
         with gui._Using("A") as why:
             ok(why is None and "giao diện app" in (gui.CLAIMS.acquire("A", "ai") or ""), "giao diện đang chạy thử trên máy A → AI xin máy bị từ chối")
         ok(gui.CLAIMS.names() == [] and api2.esp_chip("/dev/cu.A").get("ok") is True, "chạy thử xong thì máy được nhả")
+        # máy DỪNG CHỜ NGƯỜI KIỂM TRA (đơn của khách): màn hình giữ để đối soát → mọi thao tác thử (kể cả «Kiểm tra danh mục») bị từ chối;
+        # thao tác chỉ đụng board (board_only) vẫn được
+        saved_conf, saved_hr = gui.RUNNER.conflict, gui.RUNNER.hold_reason
+        gui.RUNNER.conflict = lambda n, u, p: "A" if n == "A" else None
+        gui.RUNNER.hold_reason = lambda n: "chạm luồng mua" if n == "A" else None
+        try:
+            with gui._Using("A") as why:
+                held_ui = why
+            with gui._Using("A", board_only=True) as why:
+                held_board = why
+            rc = api2.catalog_check("A", "pool-x", "JPY")
+        finally:
+            gui.RUNNER.conflict, gui.RUNNER.hold_reason = saved_conf, saved_hr
+        ok(held_ui and "DỪNG CHỜ NGƯỜI KIỂM TRA" in held_ui and held_board is None and gui.CLAIMS.names() == [],
+           "máy dừng chờ kiểm tra → thao tác thử trên giao diện bị từ chối (thao tác chỉ đụng board vẫn được)", held_ui)
+        ok(rc.get("ok") is False and "DỪNG CHỜ" in rc.get("msg", ""),
+           "«Kiểm tra danh mục» trên máy dừng chờ kiểm tra → không quét", rc)
 
         # --- nút «Khởi động lại» / «Huỷ kết nối BT» của thẻ board ---
         import test_board as TB

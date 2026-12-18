@@ -83,6 +83,9 @@ def base_of(url: str) -> str:
 
 
 INSTALL_HEADER = "X-Farm-Install"
+# năng lực tool báo web nạp (claim + sync): «ident2» = hiểu nhận diện gói mới (dòng mốc, chữ phụ need / deny, quét hết danh sách) — web nạp chỉ
+# giao gói cần nhận diện mới cho tool có năng lực này (tool cũ sẽ mua theo «số coin + giá» đơn thuần đúng ở chỗ không an toàn)
+CAPS = ["ident2"]
 
 
 class Gateway:
@@ -168,7 +171,7 @@ class Gateway:
     def claim(self, device: str, pool: str, wallet: dict | None = None) -> dict:
         """Máy trống xin việc. `wallet` = ví của máy ở tool {currency, available ×100} (None = máy không có ví, không kiểm tiền).
         Trả nguyên phản hồi: {job|None, paused, resumed?, wallet_short?}."""
-        body = {"device": device, "pool": pool}
+        body = {"device": device, "pool": pool, "caps": list(CAPS)}
         if wallet:
             body["wallet"] = {"currency": str(wallet["currency"]), "available": int(wallet["available"]),
                               "applied": [int(x) for x in (wallet.get("applied") or [])][-300:]}

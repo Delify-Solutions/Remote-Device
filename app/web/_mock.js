@@ -137,6 +137,11 @@
     sys_install_pip: (n) => P({ ok: true, log: "Collecting pytesseract…\nSuccessfully installed pytesseract-0.3.13" }),
     sys_install_tool: (n) => P({ ok: true, log: "==> Pouring tesseract…\n🍺  tesseract installed" }),
     sys_uninstall_tool: (n) => P({ ok: true, log: "Uninstalling tesseract… done" }),
+    catalog_check: (name) => P({ ok: true, device: name, pool: "goi-in-game-ios", currency: "JPY", cards: 15, screens: 6, msg: "Đã kiểm 15 ô trên 6 màn",
+      packages: { coin_100: { count: 1, name: "100 Coin" }, coin_500: { count: 1, name: "500 Coin" }, sale_1500: { count: 1, name: "1.500 Coin Sale" },
+                  sale_500: { count: 0, name: "500 Coin Sale" }, sale_4500: { count: null, name: "4.500 Coin Sale", why: "chưa có giá JPY" } },
+      unclaimed: ["190 · paid 97 · free 93 · 120", "800 · paid 477 · free 323 · 590"] }),
+    catalog_results: () => P({ ok: true, results: {} }),
     cleanup_scan: () => P({ ok: true, categories: [
       { key: "debug", title: "Ảnh chụp gỡ lỗi", desc: "Ảnh màn hình app tự lưu khi bấm trượt.", default: true, files: 64, bytes: 37748736 },
       { key: "backups", title: "Bản sao lưu cũ", desc: "Tệp *.bak trong thư mục dữ liệu.", default: true, files: 12, bytes: 409600 },
