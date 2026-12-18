@@ -2,6 +2,9 @@
 ;   ISCC /DIpfVer=<ban> /DIpfStage=<thu muc da gom> /DIpfOutDir=<thu muc ra> /DIpfOutName=<ten tep> installer.iss
 ; (ten bien co tien to Ipf: "Ver" la bien co san cua bo tien xu ly Inno Setup, dat de len la hong)
 ; Cai vao %LOCALAPPDATA%\iPhoneFarm (khong can quyen admin; app ghi du lieu vao app\data ngay trong thu muc cai).
+; CAI / CAI LAI: XOA app\data cu (nhom + kich ban cu, vi, cai dat, ma ban tool...). Lan mo dau, app tu gieo lai du lieu mac dinh
+; trong app\defaults (nhom «Efootball ip8» + kich ban «nap Efootball» 42 buoc, dia chi web nap). Khoa web nap / khoa AI / mat khau
+; Apple ID nguoi dung nhap lai trong app. Quyet dinh cua chu du an 2026-12-18: «cai vao may khac la xoa data cu thay the, cu the chay».
 ; Chu trong tep nay viet khong dau de khong phu thuoc bang ma cua may dung.
 
 #ifndef IpfVer
@@ -47,7 +50,9 @@ Name: "drivers"; Description: "Cai driver cho board ESP32 - CP210x / CH340 (Wind
 #endif
 
 [InstallDelete]
-; moi truong cu duoc dung lai tu dau; du lieu nguoi dung (app\data) KHONG bi dong toi
+; moi truong cu duoc dung lai tu dau; va du lieu cu cua lan cai truoc (app\data: nhom / kich ban, vi, cai dat, ma ban tool, anh debug)
+; bi XOA de ban moi gieo lai dung bo du lieu mac dinh kem theo (chu du an 2026-12-18: cai vao may khac la xoa data cu thay the)
+Type: filesandordirs; Name: "{app}\app\data"
 Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\wheels"

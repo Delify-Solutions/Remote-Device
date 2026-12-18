@@ -38,6 +38,9 @@
   2026-11-28), không phải kịch bản hiện tại (42 bước, pool `goi-in-game-ios`).
   - Sửa: `gh secret set IPF_DEFAULT_GROUPS_B64` = `groups.json` hiện tại (1 nhóm / 1 kịch bản «nạp Efootball», 42 bước, pool `goi-in-game-ios`, bỏ
     `devices`); phát hành lại bộ cài `v2026.12.18.3` (bộ cài vẫn gieo dữ liệu mặc định từ secret này).
+  - Đã đưa `app/defaults/groups.json` (nhóm «Efootball ip8» + kịch bản «nạp Efootball» 42 bước, pool `goi-in-game-ios`, KHÔNG có danh sách máy) vào repo và bỏ
+    `app/defaults/` khỏi `.gitignore` (chỉ còn `settings.json` bị bỏ qua — không bao giờ vào repo). Bản dựng thủ công lẫn người clone mã nguồn giờ có sẵn kịch
+    bản đúng; secret `IPF_DEFAULT_GROUPS_B64` vẫn dùng khi dựng qua CI (cùng nội dung).
   - Máy ĐÃ cài trước đó không bị ghi đè nhóm / kịch bản khi cài lại (`store._ensure` chỉ gieo khi chưa có `groups.json`) → phải tự chọn lại pool
     «eFootball Coin In-Game IOS» ở trạm «Chờ đơn từ web nạp» (hoặc sửa `orders.pool` trong `groups.json` thành `goi-in-game-ios`).
   - Gateway đời cũ trên VPS (`gw.hoanganhefootball.com/storage/gateway.sqlite`) vẫn còn pool `efootball-ios` nhưng tên miền đã chết (không trả lời);

@@ -3,7 +3,8 @@
 #
 # Lần mở đầu, hoặc sau khi cài bản mới: chép mã app + Python kèm theo vào ~/Library/iPhoneFarm, tạo .venv ở đó rồi cài thư viện từ
 # các wheel nằm sẵn trong app (không cần mạng). Những lần sau mở thẳng. Dữ liệu của người dùng (app/data: nhóm, kịch bản, ví, cài đặt)
-# nằm trong ~/Library/iPhoneFarm và KHÔNG bị ghi đè khi cập nhật.
+# nằm trong ~/Library/iPhoneFarm và ĐƯỢC XÓA mỗi lần cài / cập nhật (chu dự án 2026-12-18: «cài vào máy khác là xóa data cũ thay thế»):
+# script xóa app/data rồi app tự gieo lại dữ liệu mặc định (nhóm + kịch bản + địa chỉ web nạp); khoá / ví nhập lại trong app.
 #
 #   IPF_HOME=<thư mục>   cài vào chỗ khác (dùng khi thử)
 #   IPF_SETUP_ONLY=1     chỉ cài, không mở cửa sổ app, không hiện hộp thoại
@@ -26,7 +27,9 @@ fail() {
 
 setup() {
   echo "== iPhone Farm $VER → $DST ($(date))"
-  # mã app: chép đè bản mới; GIỮ NGUYÊN app/data (dữ liệu người dùng). runtime / wheels / models xử lý riêng bên dưới.
+  # mã app: chép đè bản mới. Dữ liệu cũ (app/data) bị XÓA — lần mở đầu app gieo lại mặc định kèm theo (nhóm + kịch bản + địa chỉ web nạp).
+  # runtime / wheels / models xử lý riêng bên dưới.
+  rm -rf "$DST/app/data" || return 1
   /usr/bin/rsync -a --exclude '/runtime' --exclude '/wheels' --exclude '/models' --exclude '/app/data' "$SRC/" "$DST/" || return 1
   rm -rf "$DST/runtime" "$DST/.venv" "$DST/.ipf-installed" || return 1
   /usr/bin/rsync -a "$SRC/runtime/" "$DST/runtime/" || return 1

@@ -1,0 +1,355 @@
+[
+ {
+  "id": "42f7d39e",
+  "name": "Efootball ip8",
+  "scripts": [
+   {
+    "id": "okhkbe",
+    "name": "nạp Efootball",
+    "steps": [],
+    "mode": "orders",
+    "loops": 1,
+    "orders": {
+     "pool": "goi-in-game-ios",
+     "steps": {
+      "login": [
+       {
+        "type": "home"
+       },
+       {
+        "type": "launch",
+        "app": "efootball",
+        "fresh": true
+       },
+       {
+        "type": "tap_if",
+        "timeout": 5,
+        "cases": [
+         {
+          "text": "Tính năng mới|What's New",
+          "tap": "Tiếp tục|Continue"
+         },
+         {
+          "text": "Chào mừng đến|Welcome to",
+          "tap": "Hủy|Cancel"
+         },
+         {
+          "text": "mật khẩu|Enter the password",
+          "tap": "Hủy|Cancel|Not Now|Để sau"
+         }
+        ]
+       },
+       {
+        "type": "wait_text",
+        "text": "Konami Digital Entertainment",
+        "timeout": 60,
+        "note": "màn tiêu đề (dòng bản quyền góc dưới) — bản «2027»: nút menu đổi hình / màu nên không dùng ảnh mẫu nữa (đo thật 2026-12-16: chỉ giống 27%)"
+       },
+       {
+        "type": "wait",
+        "seconds": 3,
+        "note": "chữ hiện rồi game còn tải (vòng xoay giữa màn hình): bấm sớm thì game bỏ qua cú bấm"
+       },
+       {
+        "type": "tap",
+        "x": 1257,
+        "y": 682,
+        "note": "nút menu (≡) góc dưới-phải màn tiêu đề, ảnh ngang 1334×750"
+       },
+       {
+        "type": "tap_text",
+        "text": "Data Transfer",
+        "timeout": 20
+       },
+       {
+        "type": "tap_text",
+        "text": "Transfer data linked to KONAMI ID account",
+        "timeout": 20
+       },
+       {
+        "type": "tap_if",
+        "timeout": 40,
+        "text": "\"konami.net\" để đăng nhập|\"konami.net\" to Sign In",
+        "tap": "Tiếp tục|Continue",
+        "note": "hộp «konami.net» hiện sau 13–19 giây → chờ tối đa 40 giây; iOS có lúc bỏ qua cú bấm → bấm lại tới khi đóng (tối đa 8 lần)",
+        "repeat": 8
+       },
+       {
+        "type": "wait_text",
+        "text": "E-mail address",
+        "timeout": 25
+       },
+       {
+        "type": "tap_if",
+        "text": "Log In with Another KONAMI ID",
+        "timeout": 3
+       },
+       {
+        "type": "tap_text",
+        "text": "E-mail address",
+        "timeout": 5
+       },
+       {
+        "type": "type",
+        "text": "{{username}}",
+        "gap": 0.12,
+        "clear": true
+       },
+       {
+        "type": "tap_text",
+        "text": "Login",
+        "timeout": 5
+       },
+       {
+        "type": "wait_text",
+        "text": "Password",
+        "timeout": 25
+       },
+       {
+        "type": "tap_text",
+        "text": "Password",
+        "timeout": 5
+       },
+       {
+        "type": "type",
+        "text": "{{password}}",
+        "gap": 0.12,
+        "clear": true
+       },
+       {
+        "type": "tap_text",
+        "text": "Login",
+        "timeout": 5
+       },
+       {
+        "type": "tap_if",
+        "text": "lưu mật khẩu này|save this password",
+        "key": "esc",
+        "timeout": 8
+       }
+      ],
+      "otp": [
+       {
+        "type": "wait_text",
+        "text": "Two-Step Verification",
+        "timeout": 20
+       },
+       {
+        "type": "tap",
+        "x": 366,
+        "y": 690
+       },
+       {
+        "type": "type",
+        "text": "{{otp}}",
+        "gap": 0.4
+       },
+       {
+        "type": "key",
+        "name": "enter"
+       }
+      ],
+      "nav": [
+       {
+        "type": "tap_if",
+        "text": "To Title Screen",
+        "timeout": 4
+       },
+       {
+        "type": "tap_if",
+        "timeout": 60,
+        "cases": [
+         {
+          "text": "Purpose of Data Processing for Digital Advertising",
+          "tap": "Refusal"
+         }
+        ],
+        "until": "Konami Digital Entertainment",
+        "note": "màn «Purpose of Data Processing for Digital Advertising» (hiện lúc game tải) → bấm Refusal"
+       },
+       {
+        "type": "wait_text",
+        "text": "Konami Digital Entertainment",
+        "timeout": 60
+       },
+       {
+        "type": "tap",
+        "x": 665,
+        "y": 645
+       },
+       {
+        "type": "tap_if",
+        "timeout": 60,
+        "cases": [
+         {
+          "text": "Download Latest Data",
+          "tap": "Download"
+         },
+         {
+          "text": "Login Bonus",
+          "tap": "Continue"
+         },
+         {
+          "text": "Tap to Close",
+          "tap": "Tap to Close",
+          "note": "hộp «Campaign Reward — Rewards added to Inbox» (đo thật 2026-12-16): nút là chữ «Tap to Close», không có «Continue»"
+         },
+         {
+          "text": "Campaign",
+          "tap": "Continue"
+         },
+         {
+          "text": "Sign Players",
+          "at": [
+           667,
+           571
+          ]
+         },
+         {
+          "text": "Show Ad Rewards",
+          "tap": "Don't Show"
+         },
+         {
+          "text": "Purpose of Data Processing for Digital Advertising",
+          "tap": "Refusal"
+         }
+        ],
+        "until": "Shop"
+       },
+       {
+        "type": "tap_text",
+        "text": "Shop",
+        "timeout": 10
+       },
+       {
+        "type": "tap_text",
+        "text": "You can purchase",
+        "timeout": 8
+       },
+       {
+        "type": "tap_if",
+        "text": "Show Ad Rewards",
+        "tap": "Don't Show",
+        "timeout": 5
+       },
+       {
+        "type": "wait_text",
+        "text": "Product Details",
+        "timeout": 15
+       }
+      ],
+      "purchase": [
+       {
+        "type": "tap_text",
+        "text": "{{package.ocr_text}}",
+        "near": "{{package.price_text}}",
+        "scroll": "left",
+        "timeout": 5
+       },
+       {
+        "type": "tap_text",
+        "text": "Purchase",
+        "timeout": 20,
+        "note": "nút xanh «Purchase» của bảng mua App Store — đo thật 2026-12-18 (iPhone 8, iOS 16, Apple ID vùng ¥): bảng mua App Store nằm XOAY DỌC ở nửa phải màn hình"
+       },
+       {
+        "type": "wait_text",
+        "text": "Sign in with Apple ID|Enter the password for",
+        "timeout": 20,
+        "note": "hộp mật khẩu Apple. KHÔNG thấy thì dừng tại đây — không bao giờ gõ mật khẩu vào chỗ khác (máy để «Always Require» thì lần nào cũng hỏi)"
+       },
+       {
+        "type": "tap_text",
+        "text": "Password",
+        "timeout": 5,
+        "note": "ô mật khẩu (dòng đúng chữ «Password», không phải «Forgot Password?»)"
+       },
+       {
+        "type": "type",
+        "text": "{{apple.password}}",
+        "note": "mật khẩu Apple ID của MÁY (trang «Ví & Apple» của tool)"
+       },
+       {
+        "type": "tap_text",
+        "text": "Sign In",
+        "timeout": 10,
+        "note": "xác nhận mua — từ đây là đã trừ tiền nếu Apple chấp nhận"
+       },
+       {
+        "type": "tap_if",
+        "timeout": 40,
+        "optional": true,
+        "until": "Purchase Successful",
+        "cases": [
+         {
+          "text": "Require password for",
+          "tap": "Always Require",
+          "note": "iOS hỏi sau lần mua có mật khẩu: luôn hỏi mật khẩu để luồng mua lần nào cũng như nhau"
+         },
+         {
+          "text": "Confirmation",
+          "tap": "Buy",
+          "note": "hộp xác nhận «tapping 'Buy'» (thấy ở tài liệu của chủ dự án, có tài khoản không hiện)"
+         },
+         {
+          "text": "You're all set",
+          "tap": "OK"
+         }
+        ]
+       }
+      ],
+      "after": [
+       {
+        "type": "tap_text",
+        "text": "OK|0K|Đóng|Close",
+        "optional": true,
+        "note": "đóng thông báo «Purchase Successful — eFootball Coins were added to your balance» (OCR hay đọc «OK» thành «0K»)"
+       }
+      ],
+      "finish": [
+       {
+        "type": "tap_text",
+        "text": "Đóng|OK|Close",
+        "optional": true,
+        "note": "còn hộp thoại nào thì đóng"
+       },
+       {
+        "type": "home",
+        "note": "eFootball không có «Đăng xuất»: đơn sau «Data Transfer» sang tài khoản khác sẽ thay tài khoản này"
+       }
+      ]
+     },
+     "login_wait": 45,
+     "purchase_wait": 60,
+     "check_keyboard": true,
+     "gw_steps_copied": true,
+     "gw_copied_phases": [
+      "after",
+      "finish"
+     ]
+    },
+    "rules": [
+     {
+      "text": "Update Available",
+      "tap": "Update"
+     },
+     {
+      "text": "Có gì mới|What's New",
+      "tap": "Cập nhật|Update",
+      "then": "Mở|Open",
+      "then_max": 1200
+     },
+     {
+      "text": "Upgrade",
+      "tap": ""
+     },
+     {
+      "text": "Download",
+      "tap": ""
+     }
+    ]
+   }
+  ],
+  "updated": 1797587355.7872975
+ }
+]

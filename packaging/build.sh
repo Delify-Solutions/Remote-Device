@@ -11,7 +11,8 @@
 # Chạy trên đúng hệ điều hành đích (Windows: Git Bash; macOS: máy Apple Silicon). Biến môi trường:
 #   IPF_VERSION              tên bản (mặc định: git describe)
 #   IPF_DEFAULT_GROUPS_B64   nội dung groups.json mặc định, mã hoá base64  (nhóm + kịch bản có sẵn khi cài máy mới)
-#   IPF_DEFAULT_GROUPS       hoặc đường dẫn tới file đó; không đặt gì thì dùng app/defaults/groups.json nếu có (file này không vào git)
+#   IPF_DEFAULT_GROUPS       hoặc đường dẫn tới file đó; không đặt gì thì dùng app/defaults/groups.json (CÓ trong git — nhóm «Efootball ip8» +
+#                            kịch bản «nạp Efootball» 42 bước, pool goi-in-game-ios, không có tên máy)
 #   IPF_DEFAULT_SETTINGS_B64 / IPF_DEFAULT_SETTINGS   cài đặt mặc định {gateway_url} (base64 / đường dẫn; KHÔNG tự lấy tệp trong app/defaults
 #                            của máy dựng). CHỈ địa chỉ web nạp: khoá tool KHÔNG BAO GIỜ vào bộ cài (repo công khai — ai tải bộ cài là có
 #                            khoá, xin được đơn kèm mật khẩu game của khách; 2026-12-18 đã phải gỡ rc1/rc2 và đổi khoá). Có khoá trong
@@ -64,7 +65,7 @@ tar -xzf "$CACHE/$ASSET" -C "$STAGE"
 mv "$STAGE/python" "$STAGE/runtime"
 "$STAGE/$RT_PY" -c "import sys, venv, ensurepip; print('Python kèm theo:', sys.version.split()[0])"
 
-# ---- 3. dữ liệu mặc định (nhóm + kịch bản): không nằm trong git, đưa vào lúc dựng ----
+# ---- 3. dữ liệu mặc định (nhóm + kịch bản): app/defaults/groups.json trong git; secret IPF_DEFAULT_GROUPS_B64 (nếu đặt) thì đè lên ----
 DEF_SRC=""
 if [ -n "${IPF_DEFAULT_GROUPS_B64:-}" ]; then
   DEF_SRC="$BUILD/default-groups.json"

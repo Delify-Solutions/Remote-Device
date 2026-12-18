@@ -13,8 +13,9 @@ tmp/
 app/data/
 # backup/test artifacts
 app/web/_backup_precustom/
-# dữ liệu mặc định chỉ đi kèm GÓI PHÁT HÀNH (repo public — không commit)
-app/defaults/
+# dữ liệu mặc định: settings.json (địa chỉ web nạp) KHÔNG vào repo; groups.json (nhóm + kịch bản mặc định, không có tên máy) CÓ trong repo
+app/defaults/*
+!app/defaults/groups.json
 # driver USB-serial của hãng cho bản dựng RIÊNG (không được phát hành lại công khai)
 /packaging/windows/drivers/
 # bộ cài dựng bằng packaging/build.sh

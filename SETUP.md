@@ -993,4 +993,4 @@ Bộ cài mang sẵn Python 3.12 (python-build-standalone, ghim bản + mã ki�
 
 - Dựng: `bash packaging/build.sh windows|macos` (chạy trên đúng hệ máy đích) → `dist/`. Cài thử + kiểm tra: `bash packaging/smoke.sh windows|macos`.
 - GitHub tự dựng cả hai khi đẩy tag `v*` (`.github/workflows/release.yml`), cài thử ngay trên máy dựng rồi gắn vào bản phát hành.
-- **Dữ liệu mặc định** (nhóm + kịch bản có sẵn khi cài máy mới) không nằm trong repo: lúc dựng lấy từ `app/defaults/groups.json` (không vào git), biến `IPF_DEFAULT_GROUPS`, hoặc secret `IPF_DEFAULT_GROUPS_B64` trên GitHub. Tên máy trong từng nhóm bị bỏ. App chỉ nạp khi **chưa có** `app/data/groups.json`.
+- **Dữ liệu mặc định** (nhóm + kịch bản có sẵn khi cài máy mới): `app/defaults/groups.json` CÓ trong repo (nhóm «Efootball ip8» + kịch bản «nạp Efootball» 42 bước, pool `goi-in-game-ios`, không có tên máy); lúc dựng, secret `IPF_DEFAULT_GROUPS_B64` (nếu đặt) đè lên tệp này — giữ hai bên trùng nhau. Cài đặt mặc định vẫn chỉ có địa chỉ web nạp (secret `IPF_DEFAULT_SETTINGS_B64`, không bao giờ có khoá).
