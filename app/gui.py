@@ -409,6 +409,7 @@ def _presence_tool():
 # Luồng tự báo cho gateway: máy nào rảnh ở kịch bản nào + danh mục kịch bản (chạy trong main()).
 PRESENCE = presence.Reporter(_gateway, _presence_facts, _presence_tool, wallets=wallets)     # kèm ví của các máy (tool quản lý)
 _PRESENCE_LOCK = None           # tệp khoá đang giữ: mỗi bản cài chỉ MỘT tiến trình được báo cho gateway
+PRESENCE_RETRY = 5.0            # tiến trình chưa lấy được khoá thử lại mỗi bấy nhiêu giây (xem _watch_presence_lock)
 
 
 LINK_EVERY = 20.0               # giây: nhịp hỏi board của các máy đang mở (rảnh) xem board / Bluetooth còn không
@@ -522,13 +523,39 @@ def _start_presence():
                 grab(f)
             except OSError:
                 f.close()
-                PRESENCE.disable("Một cửa sổ / tiến trình khác của app đang báo cho web nạp — tiến trình này không báo (tránh ghi đè lẫn nhau).")
+                PRESENCE.disable("Một cửa sổ / tiến trình khác của app đang báo cho web nạp — tiến trình này chưa báo (tránh ghi đè lẫn nhau); "
+                                 "khi tiến trình đó thoát, tiến trình này sẽ tự tiếp quản.")
+                _watch_presence_lock(grab)
                 return False
             _PRESENCE_LOCK = f            # giữ tệp mở suốt đời tiến trình; tiến trình tắt thì hệ điều hành tự nhả khoá
         except OSError:
             pass                          # không tạo được tệp khoá (đĩa chỉ đọc…): vẫn báo
     PRESENCE.start()
     return True
+
+
+def _watch_presence_lock(grab):
+    """Tiến trình KHÔNG lấy được khoá báo thì thử lại định kỳ: khi tiến trình đang giữ thoát (vd đóng cửa sổ rồi mở lại trong vài giây — tiến trình
+    cũ chưa kịp nhả khoá lúc tiến trình mới khởi động) thì tiến trình này tiếp quản việc báo. Trước đây bỏ cuộc vĩnh viễn: shop coi tool đã ngắt
+    kết nối, trang đơn không hiện «xếp hàng», máy không nhận đơn cho tới khi khởi động lại app."""
+    global _PRESENCE_LOCK
+
+    def run():
+        global _PRESENCE_LOCK
+        while _PRESENCE_LOCK is None:
+            time.sleep(PRESENCE_RETRY)
+            try:
+                f = open(os.path.join(store.DATA_DIR, "presence.lock"), "a+")
+            except OSError:
+                continue
+            try:
+                grab(f)
+            except OSError:
+                f.close()
+                continue
+            _PRESENCE_LOCK = f
+            PRESENCE.enable()
+    threading.Thread(target=run, daemon=True, name="presence-lock-watch").start()
 
 
 class _ai_helper:

@@ -229,6 +229,12 @@ class Reporter:
         self._off = str(reason or "không báo")
         self._set(configured=True, ok=False, error=self._off)
 
+    def enable(self):
+        """Gỡ trạng thái «không báo» (tiến trình này vừa lấy được quyền báo) và chạy luồng báo."""
+        self._off = ""
+        self._set(error="")
+        self.start()
+
     def start(self):
         with self._lock:
             if self._off or (self._thread and self._thread.is_alive()):

@@ -244,6 +244,12 @@ def unit_tests():
     gw.fail = None
     rp.kick(); rp.once()
     ok(len(gw.calls) == n + 1 and rp.state()["ok"] is True, "«báo ngay» (kick) bỏ qua thời gian lùi")
+    rpe = presence.Reporter(lambda: gw, lambda: ([], []), clock=clock)
+    rpe.disable("tiến trình khác đang báo")
+    ok(rpe._off and rpe.state()["error"], "disable: ghi lý do «không báo»")
+    rpe.enable()
+    ok(not rpe._off and rpe.state()["error"] == "" and rpe._thread is not None and rpe._thread.is_alive(), "enable: gỡ «không báo» và chạy luồng báo")
+    rpe.stop(); rpe._thread.join(2)
     ok(gw.calls[-1].get("caps") == ["ident2"], "lời báo kèm năng lực tool «ident2» (hiểu nhận diện gói mới)", gw.calls[-1].get("caps"))
 
     import catalog, store
@@ -532,7 +538,9 @@ def wiring_tests():
         lockdir = tempfile.mkdtemp(prefix="presence-lock-")
         store.DATA_DIR = lockdir
         started = []
-        mk = lambda: types.SimpleNamespace(start=lambda: started.append("start"), disable=lambda why: started.append("disable: " + why), kick=lambda: None, state=lambda: {})
+        mk = lambda: types.SimpleNamespace(start=lambda: started.append("start"), disable=lambda why: started.append("disable: " + why),
+                                           enable=lambda: started.append("enable"), kick=lambda: None, state=lambda: {})
+        real_retry, gui.PRESENCE_RETRY = gui.PRESENCE_RETRY, 0.05
         try:
             other = open(os.path.join(lockdir, "presence.lock"), "a+")      # «tiến trình khác» đang giữ khoá
             ok(try_lock(other), "(tiến trình khác giữ khoá)")
@@ -540,14 +548,22 @@ def wiring_tests():
             r1 = gui._start_presence()
             ok(r1 is False and len(started) == 1 and started[0].startswith("disable: ") and gui._PRESENCE_LOCK is None, "tiến trình khác của app đang báo → tiến trình này KHÔNG báo, nói rõ lý do", started)
             unlock(other); other.close()
+            # tiến trình giữ khoá thoát (vd đóng cửa sổ rồi mở lại trong vài giây: tiến trình cũ chưa kịp nhả lúc tiến trình mới khởi động) →
+            # tiến trình này TỰ TIẾP QUẢN (trước đây bỏ cuộc vĩnh viễn: shop coi tool đã ngắt, trang đơn không hiện «xếp hàng»)
+            for _ in range(60):
+                if gui._PRESENCE_LOCK is not None:
+                    break
+                time.sleep(0.05)
+            ok(gui._PRESENCE_LOCK is not None and started[-1] == "enable", "khoá được nhả → tiến trình này TỰ tiếp quản việc báo (không phải khởi động lại app)", started)
             started.clear()
             r2 = gui._start_presence()
-            ok(r2 is True and started == ["start"] and gui._PRESENCE_LOCK is not None, "không ai giữ khoá → tiến trình này báo và giữ khoá", started)
+            ok(r2 is True and started == ["start"] and gui._PRESENCE_LOCK is not None, "đã giữ khoá → báo tiếp (gọi lại an toàn)", started)
             again = open(os.path.join(lockdir, "presence.lock"), "a+")
             held = not try_lock(again)
             again.close()
             ok(held, "…khoá được giữ thật (tiến trình thứ hai không lấy được)")
         finally:
+            gui.PRESENCE_RETRY = real_retry
             if gui._PRESENCE_LOCK is not None:
                 gui._PRESENCE_LOCK.close()
             gui._PRESENCE_LOCK = None
