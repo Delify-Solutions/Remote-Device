@@ -127,6 +127,26 @@ def main():
            "rảnh → xoá địa chỉ + khoá web nạp, cài đặt khác giữ nguyên", s)
         rows = {r["key"]: r for r in cleanup.scan(DEV)}
         ok(all(rows[k]["files"] == 0 for k in rows), "quét lại: không còn gì để dọn", {k: v["files"] for k, v in rows.items()})
+        if os.name == "nt":
+            print("== 4. Windows: đường dẫn rút gọn 8.3 + junction ==")
+            import ctypes, subprocess
+            buf = ctypes.create_unicode_buffer(1024)
+            ctypes.windll.kernel32.GetShortPathNameW(tmp, buf, 1024)
+            longdir = os.path.join(tmp, "Thu muc co ten rat dai")
+            put(os.path.join(longdir, "data", "debug", "tap", "a.png"), "x" * 10)
+            ctypes.windll.kernel32.GetShortPathNameW(longdir, buf, 1024)
+            short_data = os.path.join(buf.value or longdir, "data")
+            store.DATA_DIR = short_data                     # máy dựng GitHub: thư mục tạm dạng «RUNNER~1» — realpath khác đường dẫn
+            r = cleanup.run(["debug"], DEV)
+            ok(r["ok"] and not os.path.exists(os.path.join(longdir, "data", "debug")),
+               "thư mục thường gọi qua đường dẫn rút gọn 8.3 KHÔNG bị coi là liên kết — vẫn dọn được", r)
+            target = os.path.join(tmp, "ngoai")
+            put(os.path.join(target, "giu.txt"), "giữ")
+            subprocess.run(["cmd", "/c", "mklink", "/J", os.path.normpath(os.path.join(longdir, "data", "debug")), os.path.normpath(target)], capture_output=True)
+            r = cleanup.run(["debug"], DEV)
+            ok(r["ok"] and not os.path.lexists(os.path.join(longdir, "data", "debug")) and os.path.exists(os.path.join(target, "giu.txt")),
+               "«debug» là junction trỏ ra ngoài → chỉ gỡ junction, tệp ở thư mục đích còn nguyên", r)
+            store.DATA_DIR = data
     finally:
         store.DATA_DIR, cleanup.ROOT = real, real_root
         shutil.rmtree(tmp, ignore_errors=True)

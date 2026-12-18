@@ -35,11 +35,17 @@ def _root() -> str:
 
 
 def _link(path: str) -> bool:
-    """Liên kết (symlink / junction của Windows): không đi vào — chỉ gỡ chính liên kết, không đụng thứ nó trỏ tới."""
+    """Liên kết (symlink, hoặc junction / mọi reparse point của Windows): không đi vào — chỉ gỡ chính liên kết, không đụng thứ nó trỏ tới.
+    Đọc THUỘC TÍNH của mục (lstat), không so đường dẫn: trên Windows thư mục thường có thể có hai cách viết (tên rút gọn 8.3 kiểu «RUNNER~1»)
+    nên so realpath với đường dẫn sẽ coi nhầm thư mục thường là liên kết."""
     try:
-        return os.path.islink(path) or bool(getattr(os.path, "isjunction", lambda _p: False)(path)) or             (os.name == "nt" and os.path.isdir(path) and os.path.realpath(path) != os.path.abspath(path))
+        if os.path.islink(path):
+            return True
+        st = os.lstat(path)
     except OSError:
-        return True
+        return False                                    # không còn / không đọc được → không phải liên kết (xoá sẽ tự báo lỗi nếu có)
+    import stat as _stat
+    return bool(getattr(st, "st_file_attributes", 0) & getattr(_stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
 
 
 def _size(path: str) -> int:
