@@ -217,12 +217,14 @@
     `conflicts` (máy trùng tên thuộc bản khác); runner báo 1 lần khi xin đơn bị 409 `device_owned_elsewhere`, hiện «chờ nhập lại số dư»; 403
     `job_other_install` → dừng đơn (không mua) / kết quả không gửi được thì báo admin. Ví: đặt số dư từ web đặt lại cả TẠM GIỮ; đổi loại tiền kèm
     số dư mới đưa loại tiền cũ (số dư + tạm giữ) về 0. test_install 29, test_wallets 99.
-  - Shop (nhánh `fix/farm-install-identity`, migration `2026_12_18_farm_install_identity.sql`; **CHƯA merge / CHƯA lên VPS**): header bắt buộc
+  - Shop (PR #128 merge `726a6e3`, **đã lên VPS 2026-12-18**, sao lưu DB trước đó `/root/backups/…-pre-install-identity.sql.gz`; migration
+    `2026_12_18_farm_install_identity.sql`): header bắt buộc
     (thiếu → 426, KHÔNG làm tool «còn sống»); máy thuộc một bản tool (`farm_device_owners`); job + tiền của đơn theo bản đã nhận job; «Chuyển
     máy» ở trang tool (chọn bản nhận máy) → máy «chờ nhập lại số dư» (`farm_device_rebalance`) — cờ chỉ gỡ khi bản GIỮ MÁY báo đã áp lần nhập số dư
     mới; migration giữ «chờ nhập lại số dư» mọi máy có dấu vết ví từ trước; job / tiền của đơn cũ (install_id rỗng) do bản đầu tiên giữ máy nhận
     về. `docs/FARM-TOOL.md` §7. Shop 2828/2829, PHPStan sạch, smoke_shop (2 bản tool) 26/26, vòng ví 18/18; 5 lượt kiểm độc lập.
-  - **Cập nhật shop thì PHẢI cập nhật tool cùng lúc** (shop mới từ chối tool không gửi mã). Tool trên laptop chạy từ mã nguồn thì chỉ cần kéo code.
+  - Shop thật nay TỪ CHỐI tool không gửi mã (426): tool trên laptop (mã nguồn `393ce07`+) đã thử ping / đọc pool được. **Bản cài trong
+    `%LOCALAPPDATA%\iPhoneFarm` (code cũ) và mọi bộ cài cũ không kết nối được nữa** — cần bộ cài mới (chưa dựng rc3).
 
 ## 4. Việc đang dở / bước tiếp theo
 
