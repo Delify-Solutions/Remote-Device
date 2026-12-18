@@ -2,9 +2,6 @@
 ;   ISCC /DIpfVer=<ban> /DIpfStage=<thu muc da gom> /DIpfOutDir=<thu muc ra> /DIpfOutName=<ten tep> installer.iss
 ; (ten bien co tien to Ipf: "Ver" la bien co san cua bo tien xu ly Inno Setup, dat de len la hong)
 ; Cai vao %LOCALAPPDATA%\iPhoneFarm (khong can quyen admin; app ghi du lieu vao app\data ngay trong thu muc cai).
-; CAI / CAI LAI: XOA app\data cu (nhom + kich ban cu, vi, cai dat, ma ban tool...). Lan mo dau, app tu gieo lai du lieu mac dinh
-; trong app\defaults (nhom «Efootball ip8» + kich ban «nap Efootball» 42 buoc, dia chi web nap). Khoa web nap / khoa AI / mat khau
-; Apple ID nguoi dung nhap lai trong app. Quyet dinh cua chu du an 2026-12-18: «cai vao may khac la xoa data cu thay the, cu the chay».
 ; Chu trong tep nay viet khong dau de khong phu thuoc bang ma cua may dung.
 
 #ifndef IpfVer
@@ -50,9 +47,8 @@ Name: "drivers"; Description: "Cai driver cho board ESP32 - CP210x / CH340 (Wind
 #endif
 
 [InstallDelete]
-; moi truong cu duoc dung lai tu dau; va du lieu cu cua lan cai truoc (app\data: nhom / kich ban, vi, cai dat, ma ban tool, anh debug)
-; bi XOA de ban moi gieo lai dung bo du lieu mac dinh kem theo (chu du an 2026-12-18: cai vao may khac la xoa data cu thay the)
-Type: filesandordirs; Name: "{app}\app\data"
+; Khong xoa app\data. Thay cau hinh sau khi cai thanh cong.
+Type: files; Name: "{app}\app\defaults\settings.json"
 Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\wheels"
@@ -60,6 +56,7 @@ Type: filesandordirs; Name: "{app}\models"
 ; (thu muc {app}\drivers KHONG bi xoa khi cai de: nguoi dung co the da tu giai nen driver cua hang vao do)
 
 [Files]
+Source: "{#IpfStage}\app\install_defaults.py"; Flags: dontcopy
 Source: "{#IpfStage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
@@ -120,6 +117,19 @@ begin
     RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', PathWithout(P, ExpandConstant('{app}\bin')));
 end;
 
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  rc: Integer;
+  py: String;
+begin
+  Result := '';
+  if not DirExists(ExpandConstant('{app}\app\data')) then exit;
+  ExtractTemporaryFile('install_defaults.py');
+  py := ExpandConstant('{app}\runtime\python.exe');
+  if not Exec(py, '-I "' + ExpandConstant('{tmp}\install_defaults.py') + '" --check "' + ExpandConstant('{app}\app') + '"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
+    Result := 'Dong iPhone Farm va kiem tra don dang do truoc khi cai lai.';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   rc: Integer;
@@ -144,7 +154,8 @@ begin
     WizardForm.FilenameLabel.Caption := '';
     rc := -1;
     if (not Exec(ExpandConstant('{cmd}'), '/c ""' + ExpandConstant('{app}\install-env.bat') + '""', ExpandConstant('{app}'),
-                 SW_HIDE, ewWaitUntilTerminated, rc)) or (rc <> 0) or (not FileExists(ExpandConstant('{app}\.venv\ipf-ok'))) then
+                 SW_HIDE, ewWaitUntilTerminated, rc)) or (rc <> 0) or (not FileExists(ExpandConstant('{app}\.venv\ipf-ok')))
+       or (not Exec(ExpandConstant('{app}\.venv\Scripts\python.exe'), '-I app\install_defaults.py --apply', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, rc)) or (rc <> 0) then
     begin
       EnvFailed := True;
       Log('install-env.bat that bai, ma ' + IntToStr(rc));

@@ -10,9 +10,6 @@
 #
 # Chạy trên đúng hệ điều hành đích (Windows: Git Bash; macOS: máy Apple Silicon). Biến môi trường:
 #   IPF_VERSION              tên bản (mặc định: git describe)
-#   IPF_DEFAULT_GROUPS_B64   nội dung groups.json mặc định, mã hoá base64  (nhóm + kịch bản có sẵn khi cài máy mới)
-#   IPF_DEFAULT_GROUPS       hoặc đường dẫn tới file đó; không đặt gì thì dùng app/defaults/groups.json (CÓ trong git — nhóm «Efootball ip8» +
-#                            kịch bản «nạp Efootball» 42 bước, pool goi-in-game-ios, không có tên máy)
 #   IPF_DEFAULT_SETTINGS_B64 / IPF_DEFAULT_SETTINGS   cài đặt mặc định {gateway_url} (base64 / đường dẫn; KHÔNG tự lấy tệp trong app/defaults
 #                            của máy dựng). CHỈ địa chỉ web nạp: khoá tool KHÔNG BAO GIỜ vào bộ cài (repo công khai — ai tải bộ cài là có
 #                            khoá, xin được đơn kèm mật khẩu game của khách; 2026-12-18 đã phải gỡ rc1/rc2 và đổi khoá). Có khoá trong
@@ -65,34 +62,8 @@ tar -xzf "$CACHE/$ASSET" -C "$STAGE"
 mv "$STAGE/python" "$STAGE/runtime"
 "$STAGE/$RT_PY" -c "import sys, venv, ensurepip; print('Python kèm theo:', sys.version.split()[0])"
 
-# ---- 3. dữ liệu mặc định (nhóm + kịch bản): app/defaults/groups.json trong git; secret IPF_DEFAULT_GROUPS_B64 (nếu đặt) thì đè lên ----
-DEF_SRC=""
-if [ -n "${IPF_DEFAULT_GROUPS_B64:-}" ]; then
-  DEF_SRC="$BUILD/default-groups.json"
-  printf '%s' "$IPF_DEFAULT_GROUPS_B64" | "$STAGE/$RT_PY" -c "import sys, base64; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))" > "$DEF_SRC"
-elif [ -n "${IPF_DEFAULT_GROUPS:-}" ]; then
-  DEF_SRC="$IPF_DEFAULT_GROUPS"
-elif [ -f app/defaults/groups.json ]; then
-  DEF_SRC=app/defaults/groups.json
-fi
-if [ -n "$DEF_SRC" ]; then
-  mkdir -p "$STAGE/app/defaults"
-  # chỉ nhận danh sách nhóm hợp lệ; BỎ tên máy của từng nhóm (máy là của riêng từng nơi cài)
-  "$STAGE/$RT_PY" - "$DEF_SRC" "$STAGE/app/defaults/groups.json" <<'PY'
-import json, sys
-src, dst = sys.argv[1], sys.argv[2]
-data = json.load(open(src, encoding="utf-8-sig"))
-if not isinstance(data, list) or not all(isinstance(g, dict) and isinstance(g.get("id"), str) and g["id"] for g in data):
-    sys.exit("✗ dữ liệu mặc định không phải danh sách nhóm hợp lệ")
-for g in data:
-    if "devices" in g:
-        g["devices"] = []
-json.dump(data, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-print("Dữ liệu mặc định: %d nhóm, %d kịch bản" % (len(data), sum(len(g.get("scripts") or []) for g in data)))
-PY
-else
-  echo "Dữ liệu mặc định: KHÔNG có (bản cài sẽ trống nhóm / kịch bản)"
-fi
+# ---- 3. Kịch bản chỉ lấy từ chính commit đang dựng ----
+"$STAGE/$RT_PY" -I "$STAGE/app/install_defaults.py" --validate
 
 # ---- 3b. cài đặt mặc định (CHỈ địa chỉ web nạp): không nằm trong git, đưa vào lúc dựng. Khoá tool nhập trong app («Nối web nạp»), không bao
 #      giờ nằm trong bộ cài ----

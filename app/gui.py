@@ -1967,4 +1967,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from install_defaults import exclusive
+    root = pathlib.Path(__file__).resolve().parent
+    if not (root.parent / "VERSION").is_file():
+        sys.exit(main())
+    with exclusive(root):
+        sys.exit(main())

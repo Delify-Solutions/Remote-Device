@@ -23,11 +23,11 @@ OFFLINE=(env HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 http_p
 if [ "$PLATFORM" = windows ]; then
   SETUP="$(ls dist/iPhoneFarm-Setup-*.exe | head -1)"
   # dữ liệu cũ giả lập của một lần cài trước: bộ cài PHẢI xóa app\data (chu dự án 2026-12-18: cài lại là xóa dữ liệu cũ thay thế)
-  mkdir -p "$INST/app/data" && printf 'cu' > "$INST/app/data/old-sentinel.json"
   step "cài im lặng (không mạng): $SETUP"
-  MSYS2_ARG_CONV_EXCL='*' "${OFFLINE[@]}" "$SETUP" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$INST")" "/LOG=$(cygpath -w "$WORK/ipf-setup.log")"
-  echo "  mã thoát của bộ cài: $?"
+  MSYS2_ARG_CONV_EXCL='*' "${OFFLINE[@]}" "$SETUP" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$INST")" "/LOG=$(cygpath -w "$WORK/ipf-setup.log")" || exit 1
   must test ! -e "$INST/app/data/old-sentinel.json"      # dữ liệu cũ bị xóa khi cài lại
+  mkdir -p "$INST/app/data" && printf 'cu' > "$INST/app/data/old-sentinel.json" || exit 1
+  MSYS2_ARG_CONV_EXCL='*' "${OFFLINE[@]}" "$SETUP" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$INST")" || exit 1
   PY="$INST/.venv/Scripts/python.exe"; PMD="$INST/.venv/Scripts/pymobiledevice3.exe"; FARM=(cmd //c "$(cygpath -w "$INST/farm.bat")")
   must test -f "$INST/.venv/ipf-ok"
   # bộ cài thêm <thư mục cài>\bin (chỉ có lệnh «farm») vào PATH của người dùng; lệnh đó chạy được từ thư mục khác
@@ -40,17 +40,15 @@ elif [ "$PLATFORM" = macos ]; then
   step "mở $DMG rồi cài (không mạng)"
   hdiutil attach "$DMG" -nobrowse -readonly -quiet -mountpoint "$MNT" || { echo "✗ không mở được dmg"; exit 1; }
   must test -L "$MNT/Applications"
-  IPF_HOME="$INST" IPF_SETUP_ONLY=1 "${OFFLINE[@]}" "$MNT/iPhone Farm.app/Contents/MacOS/iPhoneFarm"
-  echo "  mã thoát của trình mở: $?"
+  must env IPF_HOME="$INST" IPF_SETUP_ONLY=1 "${OFFLINE[@]}" "$MNT/iPhone Farm.app/Contents/MacOS/iPhoneFarm"
   # chạy lần hai: đã cài đúng bản → không cài lại (tệp đánh dấu giữ nguyên thời điểm)
   stamp1="$(stat -f %m "$INST/.ipf-installed" 2>/dev/null)"
-  IPF_HOME="$INST" IPF_SETUP_ONLY=1 "$MNT/iPhone Farm.app/Contents/MacOS/iPhoneFarm"
+  must env IPF_HOME="$INST" IPF_SETUP_ONLY=1 "${OFFLINE[@]}" "$MNT/iPhone Farm.app/Contents/MacOS/iPhoneFarm"
   must test "$stamp1" = "$(stat -f %m "$INST/.ipf-installed" 2>/dev/null)"
   # cài bản mới / cài lại (đánh dấu bản cũ): dữ liệu cũ trong app/data bị XÓA, app gieo lại mặc định kèm theo
   mkdir -p "$INST/app/data" && printf 'cu' > "$INST/app/data/old-sentinel.json"
-  printf 'ban-cu
-' > "$INST/.ipf-installed"
-  IPF_HOME="$INST" IPF_SETUP_ONLY=1 "$MNT/iPhone Farm.app/Contents/MacOS/iPhoneFarm"
+  echo ban-cu > "$INST/.ipf-installed"
+  must env IPF_HOME="$INST" IPF_SETUP_ONLY=1 "${OFFLINE[@]}" "$MNT/iPhone Farm.app/Contents/MacOS/iPhoneFarm"
   must test ! -e "$INST/app/data/old-sentinel.json" && must test "$(cat "$INST/.ipf-installed")" = "$(cat "$MNT/iPhone Farm.app/Contents/Resources/payload/VERSION")"
   hdiutil detach "$MNT" -quiet
   PY="$INST/.venv/bin/python"; PMD="$INST/.venv/bin/pymobiledevice3"; FARM=("$INST/farm")

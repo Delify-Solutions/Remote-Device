@@ -1,7 +1,6 @@
 # Dựng bộ cài iPhone Farm: Windows (Setup .exe) + macOS Apple Silicon (.dmg), cài thử ngay trên máy dựng rồi gắn vào bản phát hành.
 #   • đẩy tag v*              → dựng + gắn vào bản phát hành của tag đó
 #   • chạy tay (Run workflow) → nhập «tag» để gắn vào bản phát hành; bỏ trống thì chỉ dựng + lưu thành artifact
-# Dữ liệu mặc định: app/defaults/groups.json trong repo (nhóm + kịch bản 42 bước); secret IPF_DEFAULT_GROUPS_B64 (nếu đặt) đè lên — giữ secret trùng tệp repo.
 # Cài đặt mặc định CHỈ địa chỉ web nạp: secret IPF_DEFAULT_SETTINGS_B64 (không bao giờ có khoá).
 #
 # Việc dựng chạy mã của bên thứ ba (thư viện tải từ PyPI) nên KHÔNG được cầm quyền ghi vào repo: job «build» chỉ có quyền đọc và không
@@ -51,7 +50,6 @@ jobs:
       - name: Dựng bộ cài
         shell: bash
         env:
-          IPF_DEFAULT_GROUPS_B64: ${{ secrets.IPF_DEFAULT_GROUPS_B64 }}
           IPF_DEFAULT_SETTINGS_B64: ${{ secrets.IPF_DEFAULT_SETTINGS_B64 }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then export IPF_VERSION="$RELEASE_TAG"; else export IPF_VERSION="dev-${GITHUB_SHA::7}"; fi
