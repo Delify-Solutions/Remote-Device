@@ -224,7 +224,8 @@
     mới; migration giữ «chờ nhập lại số dư» mọi máy có dấu vết ví từ trước; job / tiền của đơn cũ (install_id rỗng) do bản đầu tiên giữ máy nhận
     về. `docs/FARM-TOOL.md` §7. Shop 2828/2829, PHPStan sạch, smoke_shop (2 bản tool) 26/26, vòng ví 18/18; 5 lượt kiểm độc lập.
   - Shop thật nay TỪ CHỐI tool không gửi mã (426): tool trên laptop (mã nguồn `393ce07`+) đã thử ping / đọc pool được. **Bản cài trong
-    `%LOCALAPPDATA%\iPhoneFarm` (code cũ) và mọi bộ cài cũ không kết nối được nữa** — cần bộ cài mới (chưa dựng rc3).
+    `%LOCALAPPDATA%\iPhoneFarm` (code cũ) và mọi bộ cài cũ không kết nối được nữa** — cài bản `v2026.12.18` (Latest, 2026-12-18: Windows
+    .exe + macOS .dmg, đã cài thử trên máy dựng; bộ cài KHÔNG kèm khoá — nhập ở «Nối web nạp»).
 
 - **«Dọn dữ liệu cũ» (Cài đặt → Hệ thống, 2026-12-18, chủ dự án yêu cầu):** `app/cleanup.py` + thẻ ở trang Hệ thống. Loại: ảnh gỡ lỗi, bản sao lưu
   *.bak (trừ cài đặt / ví / khoá / mã bản tool / sổ đơn), tệp của phiên bản cũ (flows.json, kich-ban-log, tệp tạm bỏ lại, nhật ký iproxy / WDA),
