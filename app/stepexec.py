@@ -197,6 +197,26 @@ def money(nav) -> bool:
     return bool(getattr(nav, "buying", False) or getattr(getattr(nav, "e", None), "careful", False))
 
 
+def settle_still(nav, abort=None, cap=None):
+    """Như settle() nhưng trả (ảnh, đứng_yên): đứng_yên = True khi thấy hai ảnh liên tiếp gần như y hệt; False khi hết giờ mà màn vẫn đổi,
+    hoặc ở giai đoạn MUA (chỉ ngủ cố định, không biết màn đã đứng chưa — ảnh là None)."""
+    e = getattr(nav, "e", None)
+    if money(nav) or LOOK_SETTLE < SETTLE_MIN or not hasattr(e, "changed_fraction"):
+        _sleep(LOOK_SETTLE, abort)
+        return None, False
+    end = time.time() + (LOOK_SETTLE if cap is None else cap)
+    _sleep(SETTLE_MIN, abort)
+    a = e.screenshot()
+    while True:
+        if time.time() >= end:
+            return a, False
+        _sleep(SETTLE_STEP, abort)
+        b = e.screenshot()
+        if e.changed_fraction(a, b) < SETTLE_STILL:
+            return b, True
+        a = b
+
+
 def settle(nav, abort=None, cap=None):
     """Chờ màn hình ĐỨNG YÊN, tối đa LOOK_SETTLE giây (như trước). Trả ảnh chụp cuối cùng (bên gọi dùng luôn làm lần nhìn, khỏi chụp lại)
     hoặc None khi chỉ ngủ đủ LOOK_SETTLE. Trước đây luôn ngủ cố định 0,9 giây — đo thật 2026-12-09 (máy phụ, «Con trỏ» từ trang gốc): 20
@@ -728,7 +748,7 @@ def _decide(lines, size, alts, card):
     new, why, c = cards.pick_package_card(lines, size, alts, card["near_alts"], card["dir"], ident, grouped=cs)
     if why:
         return None, why
-    if new is not None and ident.get("fp") and c["fp"] != tuple(ident["fp"]):
+    if new is not None and ident.get("fp") and not cards.same_fp(c["fp"], ident["fp"]):
         new = None                                       # không phải ô đã quét (quét hết danh sách) → coi như chưa thấy ở màn này
     if new is None:
         if old is None:
@@ -740,8 +760,9 @@ def _decide(lines, size, alts, card):
             return None, "không gom được ô chứa «chữ gói + giá» (dòng mốc «%s» không thấy ở ô đó)" % ident["marker"][0]
         if oc["partial"]:
             card["partial_seen"] = True                  # ô bị mép màn hình cắt: chưa thấy đủ — lướt tiếp; hết tìm mà chỉ thấy ô cắt = không chắc
+            card["partial_hits"] = card.get("partial_hits", 0) + 1
             return None, ""
-        if strict and (not ident.get("fp") or oc["fp"] != tuple(ident["fp"])):
+        if strict and (not ident.get("fp") or not cards.same_fp(oc["fp"], ident["fp"])):
             return None, ""                             # ô đủ, đã xét: thiếu chữ phụ / có chữ cấm / không phải ô đã chốt = không phải ô của gói
         return None, "cách nhận diện mới không xác nhận được ô cách cũ chọn"
     card["matched"] = c
@@ -860,6 +881,29 @@ def _find_card(nav, alts, card, wait: float, abort=None):
     def screen_key(now):                                 # so hai màn theo các ô khi có dòng mốc (chữ đếm ngược / đầu trang đọc lệch không tính)
         cs = card.get("last_cards")
         return tuple((c["fp"], c["partial"]) for c in cs) if cs else now
+
+    def stable_look():
+        """Nhìn SAU MỘT CÚ LƯỚT. Có dòng mốc (nhận diện gói): chỉ dùng lần nhìn khi các ô y hệt lần nhìn trước (danh sách đã đứng — đo thật:
+        tự trượt về trang lâu hơn 0,9 s); lần nhìn lúc còn trượt KHÔNG ghi vào sổ, kết luận «không chắc» của nó cũng không tính. Tối đa 4 lần
+        nhìn rồi dùng lần cuối. Không có mốc → một lần nhìn như cũ."""
+        prev_key, res = None, None
+        for _i in range(4):
+            card.pop("matched", None)
+            card.pop("last_cards", None)
+            img, still = settle_still(nav, abort)
+            res = _card_look(nav, alts, card, img)
+            cs = card.get("last_cards")
+            if cs is None:                               # pool không có mốc / không có nhận diện gói: như cũ
+                break
+            key = tuple((c["fp"], c["partial"]) for c in cs)
+            if key == prev_key or (still and not any(c["partial"] for c in cs)):
+                break
+            prev_key = key
+            _sleep(0.6, abort)
+            park(nav)
+        now = screen_key(res[1])
+        note()
+        return res[0], now, res[2]
     while True:
         card.pop("matched", None)
         pos, seen, why = _card_look(nav, alts, card, ready)
@@ -889,17 +933,13 @@ def _find_card(nav, alts, card, wait: float, abort=None):
                 return doubt("lướt danh sách không được (%s) — chưa tìm hết" % (why or "lỗi lướt"), a)
             swipes += 1
             park(nav)
-            card.pop("matched", None)
-            pos, now, why = _card_look(nav, alts, card, settle(nav, abort))
-            now = screen_key(now)
-            note()
+            pos, now, why = stable_look()
             if why:
                 return doubt(why, acted)
             if pos:
-                # danh sách có thể còn trôi → chờ đứng yên rồi lấy lại vị trí
-                card.pop("matched", None)
-                pos2, _, why2 = _card_look(nav, alts, card, settle(nav, abort))
-                note()
+                # nhìn lại lần nữa để lấy vị trí bấm (danh sách có thể còn nhích)
+                park(nav)
+                pos2, _, why2 = stable_look()
                 if why2:
                     return doubt(why2, acted)
                 if pos2:
@@ -919,6 +959,30 @@ def _find_card(nav, alts, card, wait: float, abort=None):
         return None, "lướt %d lần chưa tới cả hai đầu danh sách, chưa thấy ô %s — chưa tìm hết (tăng «số lần lướt» của bước nếu danh sách dài)" % (
             swipes, what), acted
     return not_found("lướt hết danh sách (%d lần) không thấy ô %s" % (swipes, what), acted)
+
+
+SCAN_SETTLE = 3.0       # quét cả danh sách: chờ màn đứng yên tối đa bao lâu (danh sách eFootball tự trượt về trang sau cú lướt, lâu hơn LOOK_SETTLE)
+
+
+def _look_cards(nav, marker, abort=None):
+    """Nhìn màn danh sách gói khi quét cả danh sách («quét hết», «Danh mục»): chờ màn đứng yên (tối đa SCAN_SETTLE); còn ô bị cắt mà các ô vẫn
+    đổi giữa hai lần nhìn (danh sách còn trượt về trang) → nhìn lại, tối đa 3 lần. Đo thật 2026-12-18: chụp lúc danh sách còn trượt làm cột
+    phải bị cắt ở mọi trang → 3 gói «không thấy»."""
+    import cards
+    prev = None
+    for _ in range(4):
+        park(nav)
+        img, still = settle_still(nav, abort, cap=SCAN_SETTLE)
+        lines, size, txt = _look_lines(nav, img)
+        cs = cards.group_cards(lines, size, marker)
+        key = tuple((c["fp"], c["partial"]) for c in cs)
+        # settle THẤY màn đứng yên + không ô nào bị cắt → xong. Giai đoạn MUA (chỉ ngủ cố định), hết giờ mà màn còn đổi, hoặc còn ô bị cắt
+        # → phải thấy CÙNG các ô ở hai lần nhìn liền nhau
+        if key == prev or (still and not any(c["partial"] for c in cs)):
+            break
+        prev = key
+        _sleep(0.6, abort)
+    return lines, size, txt
 
 
 def sweep(look, swipe, direction, limit, on_screen=None, key=None):
@@ -955,8 +1019,7 @@ def _scan_all(nav, alts, card, what, doubt, abort=None):
     acted = False
 
     def look():
-        park(nav)
-        return _look_lines(nav, settle(nav, abort))
+        return _look_cards(nav, ident["marker"], abort)
 
     def swipe(direction):
         nonlocal acted
@@ -994,15 +1057,18 @@ def _scan_all(nav, alts, card, what, doubt, abort=None):
         return None, "quét hết danh sách không thấy ô %s" % what, acted
     target = book.cards[hits.pop()]
     ident["fp"] = list(target["fp"])                     # các bước sau (kiểm «còn 1 lượt», bấm mua) chỉ nhận đúng ô này
+    # (cả danh sách chỉ có MỘT ô khớp gói — sổ tính «không chứng minh được là cùng ô» thành hai — nên lúc lướt lại, ô khớp gói không mâu thuẫn
+    # hàng xóm chính là ô đó)
     for _ in range(limit):                               # 3) lướt ngược lại tới ô đã quét
         lines, size, txt = look()
         cs = cards.group_cards(lines, size, ident["marker"])
         for i, c in enumerate(cs):
-            if c["partial"] or c["fp"] != target["fp"]:
+            if c["partial"] or not any(cards.same_fp(f, c["fp"]) for f in target["fps"]):
                 continue
             pv = cs[i - 1]["fp"] if i > 0 and not cs[i - 1]["partial"] else None
             nx = cs[i + 1]["fp"] if i + 1 < len(cs) and not cs[i + 1]["partial"] else None
-            if (pv and target["prev"] and pv != target["prev"]) or (nx and target["next"] and nx != target["next"]):
+            if (pv and target["prevs"] and not any(cards.same_fp(p, pv) for p in target["prevs"])) \
+                    or (nx and target["nexts"] and not any(cards.same_fp(n, nx) for n in target["nexts"])):
                 continue
             pos = cards.matches(c, alts, card["near_alts"], size, card["dir"], ident.get("need") or (), ident.get("deny") or ())
             if pos:

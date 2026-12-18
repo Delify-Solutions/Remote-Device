@@ -941,6 +941,14 @@ def run_all(tmp, real_ocr):
             gui.RUNNER.conflict, gui.RUNNER.hold_reason = saved_conf, saved_hr
         ok(held_ui and "DỪNG CHỜ NGƯỜI KIỂM TRA" in held_ui and held_board is None and gui.CLAIMS.names() == [],
            "máy dừng chờ kiểm tra → thao tác thử trên giao diện bị từ chối (thao tác chỉ đụng board vẫn được)", held_ui)
+        saved_gd = gui.store.groups_of_device
+        gui.store.groups_of_device = lambda n: [{"id": "g", "scripts": [{"id": "a", "mode": "once", "steps": []},
+                                                                        {"id": "b", "mode": "orders", "orders": {"pool": " goi-in-game-ios "}}]}]
+        try:
+            pool_found = gui._orders_pool_of("A")
+        finally:
+            gui.store.groups_of_device = saved_gd
+        ok(pool_found == "goi-in-game-ios", "«Danh mục» tìm pool ở khối «orders» của kịch bản nhận đơn của máy", pool_found)
         ok(rc.get("ok") is False and "DỪNG CHỜ" in rc.get("msg", ""),
            "«Kiểm tra danh mục» trên máy dừng chờ kiểm tra → không quét", rc)
 

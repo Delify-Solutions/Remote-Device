@@ -40,5 +40,5 @@
 ## 6. Documentation and rollout
 
 - [x] 6.1 `docs/FARM-TOOL.md` (shop) and `HANDOFF.md` (tool): identity fields, marker rule, catalogue check, capability gate, operator routine
-- [ ] 6.2 Configure the eFootball pool: `card_marker = Paid:`; run the catalogue check on the laptop iPhone for ¥; review the report with the owner before enabling any identity-v2 package
+- [x] 6.2 Configure the eFootball pool: `card_marker = Paid:`; run the catalogue check on the laptop iPhone for ¥; review the report with the owner before enabling any identity-v2 package
 - [ ] 6.3 After phase 1 has run on real orders with no unexplained disagreement, open a follow-up change to remove the old selection path ← (verify: disagreement log reviewed and empty or explained before the old path is removed)

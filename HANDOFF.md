@@ -46,8 +46,25 @@
     diện, chỉ giao gói cần nhận diện mới cho tool «ident2» + pool có mốc, bảng `farm_catalog_results`, gói «từ 2 ô» ở loại tiền nào thì không
     giao cho máy loại tiền đó (sửa gói sau lần kiểm thì hết chặn). Đã kiểm (chỉ đọc) 14 gói đang bán của shop thật: không cặp nào trùng.
   - Bài thử: `app/tests/test_cards.py` (ảnh chữ của 7 màn cửa hàng thật, `fixtures/efootball-shop-jpy/regen.py` dựng lại từ `shots/`).
-  - **Chưa làm (cần chủ dự án):** khai `card_marker | Paid:` cho pool `goi-in-game-ios`, chạy «Danh mục» trên iPhone thật (mở sẵn danh sách
-    gói ¥) rồi xem kết quả cùng chủ dự án TRƯỚC khi bật chữ phụ / quét hết cho gói nào (task 6.2).
+  - Shop đã lên VPS (`cc81313`, migration `2026_12_18_farm_package_identity.sql`); pool `goi-in-game-ios` đã có luật `card_marker | Paid:`.
+  - **Chạy thật (2026-12-18, iPhone 8 laptop, cửa hàng ¥, app chạy từ repo `--web` — không nhận đơn):** «Danh mục» 15 ô, 12 gói có giá ¥ mỗi gói
+    đúng 1 ô (hai lần liền), 3 ô shop chưa bán (sale 190, sale 800, Starter Bambang), 2 gói chưa có giá ¥ (sale 500, sale 4.500 — không có ở
+    cửa hàng ¥). Kết quả đã lên shop. Lần chạy đầu thiếu 3 gói vì chụp khi danh sách còn trượt về trang → đã sửa (`_look_cards`), cùng lỗi OCR
+    đọc lệch một dòng thành ô ảo (`cards.same_fp` + gộp hai lần thấy chỉ khi có hàng xóm chung chứng minh). Kết quả đã báo chủ dự án.
+    Máy iPhoneFarm-06 trên shop giờ thuộc bản tool chạy từ repo trên laptop — chạy bản cài khác cho máy này thì phải «Chuyển máy» ở trang tool
+    của shop.
+  - Chưa bật chữ phụ / «quét hết» cho gói nào (chưa cần: không gói nào trùng).
+  - **Đơn thật đầu tiên (2026-12-18, đơn eFootball 100 coin ¥120, máy iPhoneFarm-06):** đăng nhập thành công, bấm mua, rồi Apple chặn bằng hộp
+    thoại «Insufficient Remaining Store Credit — Payment information is required to continue purchasing» (Apple ID của máy hết số dư; số dư
+    ¥1.000 khai trên web chỉ là số tool tự trừ). Tool lúc đó không nhận ra màn này → chờ 60 giây → «chờ đối soát» + máy dừng. Đã thêm kết quả
+    mua `payment_problem` có sẵn trong tool (`jobflow.BUILTIN_RULES`): đơn báo THẤT BẠI (chưa trừ tiền, về nhân viên) và máy DỪNG với lý do
+    «Apple ID của máy không trả được» — không nhận đơn tiếp (mỗi đơn kế tiếp sẽ đăng nhập tài khoản khách, tốn 1 lượt Data Transfer của họ).
+    Cần admin chốt «chưa nạp» cho đơn cũ để nhả ¥120 tạm giữ; nạp tiền / thêm thanh toán cho Apple ID rồi sửa số dư ví ở web cho khớp thật.
+  - Kịch bản «nạp Efootball» đã có bước mua đo thật: Purchase → «Sign in with Apple ID» → gõ `{{apple.password}}` → Sign In → (iOS hỏi «Require
+    password for…» thì chọn «Always Require») → OK. Luật pool đã thêm trên shop: `card_marker | Paid:`, `logged_out | Konami Digital
+    Entertainment` (màn tiêu đề = sẵn sàng đăng nhập; eFootball đổi tài khoản bằng Data Transfer).
+  - Trang đơn của khách (shop `460e97c`): «đang xếp hàng chờ máy» + vị trí + đếm ngược hạn chờ (hết hạn → nhân viên), hộp nổi «Ở lại trang để
+    nhập mã», ô OTP + đếm ngược.
 
 - **Kiểm ổn định dài trên máy thật (2026-12-16, iPhone 8 cắm laptop, eFootball đã đăng nhập sẵn — KHÔNG mua):** mỗi vòng = mở game →
   «Product Details» của shop, rồi «Con trỏ» đổi viền.

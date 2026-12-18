@@ -131,6 +131,30 @@ Tests use the OCR lines (text + geometry) of the seven screenshots, stored as JS
   the default price text) with another active package needs `ident2` and the marker — an old tool would tap the first match, which may be the
   sibling. A held job with such items is not handed back to a claim without `ident2`. A "2+" catalogue result keeps blocking until a newer
   check, even after the package is edited. Results are stored per (device, game, currency); resent / older results never override newer ones.
+- **First real run (2026-12-18, laptop iPhone 8, ¥ store).** The list snaps to pages of two columns, but the snap takes longer than the normal
+  0.9 s settle: the first run looked while the list was still sliding, every right column was cut, and 3 packages came out as "not found".
+  Full-list scans now settle up to 3 s and look again while cut cards keep changing; in the purchase phase (fixed sleep, stillness unknown)
+  they need the same cards on two consecutive looks (`stepexec._look_cards`). The normal search looks again before swiping on when the package
+  card was seen cut. The same card seen twice with one OCR-misread line («190» read as «0») counted as two cards; fingerprints now count as
+  similar when they differ by at most one line and share at least three (`cards.same_fp`). After the fix: 15 cards, every ¥ package exactly
+  1, twice in a row; the result reached the shop.
+- **Merging sightings needs proof (third and fourth verification).** Similar fingerprints are not enough — two cards of the same package are
+  similar too. `cards.same_fp` only accepts the same number of lines with at most ONE misread line (a line added or missing, such as the
+  «Remaining: 1» of a once-only sale card, means a different card). `CardBook` links a sighting only to cards of the immediately previous
+  recorded screen, and only when, on at least one side (previous / next card on the screen), both sightings know a neighbour, the
+  neighbours are similar and no known side contradicts. On a paged list a card seen once at the end of a page and once at the start of
+  another has no comparable side, so it counts as two (a false "2+" at worst). The catalogue matches a package against every sighting of a
+  card, not only the first.
+- **Looking at a list that is still sliding.** After every swipe of a package search, `stable_look` repeats the look until the cards are
+  unchanged (or `settle_still` saw the screen stop and no card is cut), at most 4 looks; only the final look is recorded in the card book and
+  only its doubt counts. In the purchase phase the settle is a fixed sleep and cannot tell, so two identical looks are required (about 2–2.5×
+  more OCR per swipe than before). Without a marker it stays a single look.
+- **Known limit (accepted, found by the fourth verification).** Two different cards that look alike (same lines, or one line changed) sitting
+  side by side, in the same order, on two consecutive screens can still be merged by text alone: text cannot tell "the list moved one column"
+  (the end page really overlaps one column) from "a repeated column". Today's ¥ store does not have such a pair (coin cards differ in two or
+  more lines, sale cards carry «Remaining: 1»), and `scan: all` is enabled for no package. Before enabling `scan: all` for a package, or if a
+  store ever gets such a repeated column, position evidence must be added (row y and the measured column shift) — the catalogue check is the
+  place where it would show first.
 - **Known limit (accepted).** With `qty > 1` and `scan: first`, later purchases of the same item search again from the current list position;
   an unconfigured identical card elsewhere in the list is caught by the catalogue check (2+ blocks the package for that currency) and by the
   same-screen / while-scrolling refusals, not by pinning the first card (a "Remaining: N" line changing after each purchase would make pinning

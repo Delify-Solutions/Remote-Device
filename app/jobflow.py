@@ -46,7 +46,14 @@ PHASE_LABEL = {"login": "Đăng nhập", "otp": "Nhập OTP", "nav": "Vào danh 
 DEFAULT_OTP_STEPS = [{"type": "type", "text": "{{otp}}"}, {"type": "key", "name": "enter"}]
 
 
-RESULT_RULES = ("purchase_success", "purchase_fail", "package_unavailable")
+RESULT_RULES = ("purchase_success", "purchase_fail", "package_unavailable", "payment_problem")
+
+# Chữ của màn Apple báo Apple ID của MÁY không trả được (đo thật 2026-12-18, iOS 16, bảng mua của App Store): «Insufficient Remaining Store
+# Credit — Payment information is required to continue purchasing. Please sign in to your Apple Account and click Billing Info…». Có sẵn trong
+# tool (không cần khai ở web nạp) vì đây là chữ của Apple, không phải của game. Khác «purchase_fail» ở chỗ lỗi là của MÁY (ví Apple hết tiền /
+# thiếu thẻ), không phải của đơn: đơn báo thất bại (chưa trừ tiền, về nhân viên) và MÁY DỪNG — nếu cứ nhận đơn tiếp thì mỗi đơn lại đăng nhập
+# tài khoản khách (tốn 1 lượt Data Transfer của họ) rồi lỗi y hệt.
+BUILTIN_RULES = {"payment_problem": "Insufficient Remaining Store Credit|Payment information is required to continue purchasing"}
 
 
 REQUIRED_RULES = {"logged_out": "Màn hình CHƯA đăng nhập", "login_success": "Đăng nhập THÀNH CÔNG",
@@ -165,7 +172,8 @@ def legacy_blocked_text(blocked: dict) -> str:
 
 # ====================== nhận diện trạng thái bằng luật ======================
 def match_rule(text_norm: str, rules: list, when: str):
-    for r in rules:
+    extra = [{"when": when, "value": BUILTIN_RULES[when]}] if when in BUILTIN_RULES else []
+    for r in list(rules) + extra:
         if r.get("when") != when:
             continue
         for alt in stepexec.alternatives(str(r.get("value") or "")):
@@ -618,6 +626,12 @@ class JobFlow:
                 res["message"] = why
                 if verdict == "uncertain":
                     return self._finalize(why)          # self.risky đang True → review
+                if verdict == "failed_pay":
+                    # lỗi của MÁY (Apple ID không trả được): đơn báo thất bại (chưa trừ tiền → về nhân viên) và máy DỪNG chờ người xử lý
+                    out = self._finalize("%s: %s" % (name, why), fault=True)
+                    out.halt = out.result != "review"
+                    out.message = "%s: %s" % (name, why)
+                    return out
                 # không mua được gói này (chắc chắn chưa tốn tiền) → dừng, không mò tiếp từ màn hình lạ
                 return self._finalize("%s: %s" % (name, why), fault=verdict in ("failed_tool", "stale"))
         return self._finalize()
@@ -699,7 +713,7 @@ class JobFlow:
     # ---------- mua 1 gói ----------
     def _buy_one(self, item: dict, pv: dict):
         """Mua 1 lần gói `item` (pv = biến đã gồm thông tin gói).
-        Trả (verdict, lý do): ok | unavailable | failed | failed_tool | stale | uncertain."""
+        Trả (verdict, lý do): ok | unavailable | failed | failed_tool | failed_pay | stale | uncertain."""
         # (1) Màn hình phải SẠCH chữ kết quả trước khi mua. Nếu chữ «nạp thành công» của lần trước còn đó
         #     (hộp thoại chưa đóng) thì sau khi bấm mua không thể biết nó là của lần nào → đếm nhầm
         #     «đã mua» cho lần chưa mua. Chờ một chút cho hộp thoại tự tắt; còn thì DỪNG, không mua.
@@ -802,6 +816,10 @@ class JobFlow:
         if w == "package_unavailable":
             self.risky = False
             return "unavailable", "gói không mua được (đã mua / hết lượt)" + self._note(rule)
+        if w == "payment_problem":
+            self.risky = False                       # Apple chưa cho mua (hộp thoại chặn trước khi trừ tiền)
+            return "failed_pay", ("Apple ID của máy không trả được (hết số dư / thiếu phương thức thanh toán — màn «Insufficient Remaining Store "
+                                  "Credit») — nạp tiền / thêm thanh toán cho Apple ID của máy, sửa số dư ví trên web cho khớp rồi bấm Chạy lại")
         return "uncertain", "Không xác nhận được kết quả mua «%s» sau %d giây%s" % (
             item.get("name") or item.get("code"), self.purchase_wait, (" (" + fail_why + ")") if failed else "")
 

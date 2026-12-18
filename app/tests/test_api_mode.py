@@ -75,6 +75,8 @@ SCREENS = {
     "result_fail": "Thanh toán thất bại. Đóng",
     "owned": "Đã mua gói này rồi. Đóng",
     "frozen": "Đang xử lý",
+    "pay_problem": "Insufficient Remaining Store Credit Payment information is required to continue purchasing. Please sign in to "
+                   "your Apple Account and click Billing Info to supply your payment information. Cancel Continue",
 }
 
 
@@ -221,6 +223,8 @@ class FakeGame:
                 self.screen = "frozen"              # treo: không biết đã trừ tiền hay chưa
             elif self.behavior.get("fail_payment"):
                 self.screen = "result_fail"
+            elif self.behavior.get("apple_credit"):
+                self.screen = "pay_problem"            # Apple ID của máy hết số dư: hộp thoại chặn, chưa trừ tiền
             else:
                 self.purchases.append((self.user, self.pending_pkg))
                 if self.pending_pkg == "starter":
@@ -1098,6 +1102,18 @@ def run_all(shop, rigs):
     ok(wait_until(lambda: not r7.running(), 8) and "liên tiếp" in r7.status()["status"], "lỗi máy 2 đơn liên tiếp → TỰ DỪNG", r7.status())
     ok(g7.purchases == [], "không mua gì")
 
+    print("\n== 8b. Apple ID của máy hết số dư («Insufficient Remaining Store Credit») → đơn thất bại + máy DỪNG ==")
+    g8b = FakeGame(accounts(), apple_credit=True)
+    r8b = rig(g8b)
+    j8bb = shop.create_order("T-008c", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    r8b.start()
+    job = shop.wait_job(j8bb, ("done", "failed", "review"))
+    ok(job["status"] == "failed" and "Apple ID của máy không trả được" in (job["message"] or ""),
+       "báo failed (chưa trừ tiền) kèm lý do cụ thể về Apple ID", job["message"])
+    ok(g8b.purchases == [], "không mua được gì")
+    ok(wait_until(lambda: not r8b.running(), 8) and "Apple ID" in (r8b.status().get("status") or ""),
+       "máy DỪNG chờ người xử lý (không nhận đơn tiếp)", r8b.status())
+
     print("\n== 9. Dừng thường khi đang làm dở: làm nốt đơn, KHÔNG nhận đơn mới ==")
     g9 = FakeGame(accounts())
     r9 = rig(g9)
@@ -1450,6 +1466,12 @@ def run_all(shop, rigs):
     ok(reader(["Thanh toán thất bại", "Đang xử lý", "Đang xử lý", "Mua thành công!"]) == "purchase_success", "chữ báo lỗi chỉ lóe lên một lần (OCR nhầm) → không kết luận, chờ tiếp tới khi có kết quả thật")
     ok(reader(["Đang xử lý"], wait=0.6) is None, "hết giờ mà không có chữ kết quả nào → «không xác nhận được» (đơn sẽ chuyển đối soát)")
     ok(reader(["Đã mua gói này rồi"], wait=1.0) == "package_unavailable", "«không mua được» hiện ổn định → kết luận đúng loại")
+    apple_dlg = ("Insufficient Remaining\nStore Credit\nPayment information is required to\ncontinue purchasing. Please sign in to\n"
+                 "your Apple Account and click Billing Info Cancel Continue")
+    ok(reader(["Đang xử lý", apple_dlg, apple_dlg, apple_dlg], wait=2.0) == "payment_problem",
+       "màn Apple «Insufficient Remaining Store Credit» (chữ ngắt dòng như OCR thật) hiện ổn định → «payment_problem»")
+    ok(reader(["Đang xử lý", apple_dlg, "Mua thành công! Đóng"], wait=2.0) == "purchase_success",
+       "thoáng thấy màn Apple rồi «thành công» → vẫn thành công (không kết luận ở lần nhìn đầu)")
 
     # --- hằng số THẬT (NEG_GRACE mặc định) trên đồng hồ giả: game chậm không được làm báo sai «không mua được» sau khi đã mua (verify vòng 6, W-5) ---
     import types

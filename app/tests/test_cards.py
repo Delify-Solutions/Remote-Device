@@ -6,7 +6,7 @@ app/tests/fixtures/efootball-shop-jpy/*.json (chỉ chữ + toạ độ, không 
     python app/tests/test_cards.py
 """
 from __future__ import annotations
-import json, os, sys
+import json, os, types, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -138,15 +138,67 @@ def main():
     dup += [dict(ln, x=float(ln["x"]) + dx) for ln in top0]
     pd, whyd, _ = cards.pick_package_card(dup, size, ["100"], ["¥120"], "below", {"marker": MARKER})
     ok(pd is None and "2 ô" in whyd, "hai ô giống hệt (số coin + giá) trên cùng màn hình → không chọn, báo lý do", [pd, whyd])
+    F = lambda *fps: [{"fp": (f,), "partial": False} for f in fps]
     b2 = cards.CardBook()
-    s1 = [{"fp": ("a",), "partial": False}, {"fp": ("x",), "partial": False}]
-    s2 = [{"fp": ("x",), "partial": False}, {"fp": ("b",), "partial": False}]
-    s3 = [{"fp": ("c",), "partial": False}, {"fp": ("x",), "partial": False}, {"fp": ("d",), "partial": False}]
-    b2.add_screen(s1)
-    b2.add_screen(s2)
-    ok(len(b2) == 3, "cùng một ô thấy ở hai màn liền nhau (hàng xóm khớp) → một ô")
-    b2.add_screen(s3)
-    ok(len(b2) == 6, "ô giống hệt nhưng hàng xóm KHÁC → tính là ô khác (không gộp nhầm hai gói trùng): a, x, b, c, x, d", [s["fp"] for s in b2.cards])
+    b2.add_screen(F("a", "x", "y"))
+    b2.add_screen(F("x", "y", "b"))
+    ok(len(b2) == 4, "cùng một ô thấy ở hai màn liền nhau, có hàng xóm CHUNG chứng minh (x → y ở cả hai màn) → một ô: a, x, y, b", [s["fp"] for s in b2.cards])
+    b2.add_screen(F("c", "x", "d"))
+    ok(len(b2) == 7, "ô giống hệt nhưng hàng xóm KHÁC → tính là ô khác (không gộp nhầm hai ô trùng)", [s["fp"] for s in b2.cards])
+    b3b = cards.CardBook()
+    b3b.add_screen(F("w", "x"))                          # x ở CUỐI trang (chỉ biết hàng xóm trước)
+    b3b.add_screen(F("x", "z"))                          # x ở ĐẦU trang sau (chỉ biết hàng xóm sau)
+    ok(len(b3b) == 4, "hai lần thấy ở hai mép trang (không phía nào so được) → KHÔNG chứng minh được là một ô → tính là hai (danh sách theo trang: "
+       "có thể là hai ô trùng ở hai chỗ)", [s["fp"] for s in b3b.cards])
+
+    # ô TRÙNG thật ở mép trang (dựng từ ảnh thật): không bao giờ được đếm thành một ô
+    import catalog
+
+    def count_on(screens, pkg):
+        bk = cards.CardBook()
+        for L, S0 in screens:
+            cs = cards.group_cards(L, S0, MARKER)
+            for c in cs:
+                c["size"] = S0
+            bk.add_screen(cs)
+        found = [dict(s["card"], seen=list(s["seen"])) for s in bk.cards]
+        return catalog.match(found, [pkg], "JPY")["packages"][pkg["code"]]["count"]
+    raw = [(lines, size) for _k, lines, size in shots]
+    suarez = {"code": "starter_suarez", "ocr_text": "50", "prices": {"JPY": {"display": "¥100"}}}
+    twin_counts = []
+    for title in ("Starter Set: Kylian Test", "Starter Set: Luis Suärez"):     # Starter Set KHÁC tên / GIỐNG HỆT, cùng 50 coin · ¥100, thay ô Bambang
+        rep = {"Starter Set: Bambang Pamungkas": title, "10": "50", "Paid: 10": "Paid: 50", "90": "100"}
+        scr = list(raw)
+        scr[1] = ([dict(ln, text=rep.get(ln["text"], ln["text"])) if 600 < ln["x"] < 1000 else dict(ln) for ln in raw[1][0]], raw[1][1])
+        twin_counts.append(count_on(scr, suarez))
+    ok(twin_counts == [2, 2], "hai ô Starter Set cùng 50 coin · ¥100 ở hai trang (khác tên / giống hệt, ở mép trang) → gói báo 2 ô (TRÙNG), không gộp",
+       twin_counts)
+    Fx = lambda *t: {"fp": tuple(t), "partial": False}
+    A190 = ("190", "paid 97", "free 93", "120", "remaining 1")
+    pages = [[Fx(*A190), Fx("800", "paid 477", "free 323", "590", "remaining 1")],
+             [Fx("1500", "paid 937", "free 563", "1160", "remaining 1"), Fx("starter set bambang pamungkas", "10", "paid 10", "free 0", "90", "remaining 1")],
+             [Fx("100", "paid 97", "free 3", "120"), Fx("300", "paid 291", "free 9", "360"), Fx("500", "paid 477", "free 23", "590"), None]]
+    near = []
+    for last in (("190", "paid 97", "free 93", "120"), A190):    # ô thường 190 · ¥120 (không «Remaining») / ô y hệt — ở mép đối diện, cách 2 trang
+        pages[2][3] = Fx(*last)
+        bk = cards.CardBook()
+        hits = set()
+        for scr in pages:
+            for c, k in zip(scr, bk.add_screen(scr)):
+                if c["fp"][0] == "190":
+                    hits.add(k)
+        near.append(len(hits))
+    ok(near == [2, 2], "ô 190 · ¥120 có / không «Remaining» (hoặc y hệt) ở mép đối diện của hai trang xa nhau → 2 ô khác nhau", near)
+    # «khu soi gương»: trang đầu là ô sale CÙNG gói với lưới coin (100 · ¥120, 300 · ¥360) + «Remaining: 1» → mỗi gói thật sự có 2 ô
+    rep = {"190": "100", "Free: 93": "Free: 3", "800": "300", "Paid: 477": "Paid: 291", "Free: 323": "Free: 9", "590": "360"}
+    mir = [dict(ln, text=rep.get(ln["text"], ln["text"])) if ln["x"] < 1200 else dict(ln) for ln in raw[0][0]]
+    scr_m = [(mir, raw[0][1])] + raw[1:]
+    cm = [count_on(scr_m, {"code": c, "ocr_text": x, "prices": {"JPY": {"display": pr}}}) for c, x, pr in (("coin_100", "100", "¥120"), ("coin_300", "300", "¥360"))]
+    ok(cm == [2, 2], "khu ô sale «soi gương» lưới coin (cùng chữ gói + giá, thêm «Remaining: 1», ở trang xa) → coin_100 / coin_300 mỗi gói 2 ô (TRÙNG)", cm)
+    d0l, d0s = raw[0]
+    misread = [dict(ln, text=("0" if ln["text"] == "190" else ln["text"])) for ln in d0l]
+    ok(count_on([(misread, d0s), (d0l, d0s)], {"code": "sale_190", "ocr_text": "190", "prices": {"JPY": {"display": "¥120"}}}) == 1,
+       "OCR đọc sai chữ gói ở LẦN THẤY ĐẦU («190» → «0»), lần sau đọc đúng → «Danh mục» vẫn nhận ra gói (đối chiếu mọi lần thấy), đúng 1 ô")
 
     print("== 5. Nối vào bước tìm ô / luồng đơn (màn hình giả lướt qua 7 ảnh thật) ==")
     import jobflow
@@ -156,14 +208,21 @@ def main():
         """Danh sách gói giả: mỗi lần lướt trái sang ảnh kế, lướt phải về ảnh trước; đứng ở đầu / cuối thì lướt không đổi gì.
         `swallow`: các lần lướt (đếm từ 1) bị NUỐT — báo lướt được nhưng màn hình không đổi (máy chậm / con trỏ hụt); `fail`: các lần lướt
         HỎNG (báo lỗi); `jump`: {ảnh: ảnh mới} — ngay sau lần đọc chữ đầu tiên ở ảnh đó danh sách tự trôi sang ảnh mới (danh sách còn trôi)."""
-        def __init__(self, seq, at=0, swallow=(), fail=(), jump=None):
+        def __init__(self, seq, at=0, swallow=(), fail=(), jump=None, first=None):
             self.seq, self.at, self.swipes, self.swallow, self.fail, self.jump = seq, at, 0, set(swallow), set(fail), dict(jump or {})
+            self.first = dict(first or {})              # {ảnh: chữ} — lần đọc ĐẦU ở ảnh đó trả chữ này (danh sách còn đang trượt)
         def screenshot(self):
             return np.zeros((self.seq[self.at][1][1], self.seq[self.at][1][0], 3), np.uint8)
         def text_lines(self, img=None):
+            if self.at in self.first:
+                return [dict(ln) for ln in self.first.pop(self.at)]
             out = [dict(ln) for ln in self.seq[self.at][0]]
-            if self.at in self.jump:
-                self.at = self.jump.pop(self.at)
+            if self.at in self.jump:                     # {ảnh: ảnh mới} hoặc {ảnh: (ảnh mới, sau bao nhiêu lần đọc ở ảnh đó)}
+                to, after = self.jump[self.at] if isinstance(self.jump[self.at], tuple) else (self.jump[self.at], 1)
+                self.reads = getattr(self, "reads", 0) + 1
+                if self.reads >= after:
+                    self.jump.pop(self.at)
+                    self.at, self.reads = to, 0
             return out
 
     class H:
@@ -173,10 +232,11 @@ def main():
             self.sent.append(c)
 
     class Nav:
-        def __init__(self, seq, at=0, swallow=(), fail=(), jump=None):
-            self.e, self.h, self.card_ident = Screen(seq, at, swallow, fail, jump), H(), None
+        def __init__(self, seq, at=0, swallow=(), fail=(), jump=None, first=None):
+            self.e, self.h, self.card_ident = Screen(seq, at, swallow, fail, jump, first), H(), None
 
     real = (stepexec.settle, stepexec.park, stepexec._card_swipe, stepexec._sleep, stepexec._doubt_shot)
+    real_still = stepexec.settle_still
 
     def swipe(nav, direction):
         e = nav.e
@@ -188,6 +248,7 @@ def main():
         e.at = min(len(e.seq) - 1, e.at + 1) if direction == "left" else max(0, e.at - 1)
         return True, "", False
     stepexec.settle = lambda nav, abort=None, cap=None: nav.e.screenshot()
+    stepexec.settle_still = lambda nav, abort=None, cap=None: (nav.e.screenshot(), True)     # màn giả: chụp là đã đứng yên
     stepexec.park = lambda nav: None
     stepexec._card_swipe = swipe
     stepexec._sleep = lambda *a, **k: None
@@ -267,6 +328,18 @@ def main():
         ok(cards.fingerprint([{"text": "27 day(s) 11 hr(s)"}, {"text": "Paid: 97"}]) == cards.fingerprint([{"text": "27 day(s) 10 hr(s"}, {"text": "Paid: 97"}])
            and cards.fingerprint([{"text": "Free: 3"}]) != cards.fingerprint([{"text": "Free: 323"}]),
            "dòng đếm ngược («27 day(s) 11 hr(s)») không vào dấu vân tay ô — cùng ô thấy ở hai lúc vẫn là một ô")
+        # cùng một ô thấy hai lần mà OCR đọc lệch một dòng (đo thật: «190» đọc thành «0») vẫn là MỘT ô; ô khác gói không bị gộp
+        sale = ("190", "paid 97", "free 93", "120", "remaining 1")
+        ok(cards.same_fp(sale, ("0", "paid 97", "free 93", "120", "remaining 1")) and not cards.same_fp(sale, sale[:4])
+           and cards.same_fp(("10000", "paid 8078", "free 1922", "10000"), ("10000", "paid 8078", "free 1928", "10000"))
+           and not cards.same_fp(("100", "paid 97", "free 3", "120"), sale)
+           and not cards.same_fp(("startor set luis suarez", "50", "paid 50", "free 0", "100", "remaining 1"),
+                                 ("1 player", "starter set iker casillas", "100", "paid 100", "free 0", "300", "remaining 1")),
+           "OCR đọc SAI một dòng → vẫn giống (kể cả ô 10,000 có hai dòng «10000»); THÊM / THIẾU một dòng (vd «Remaining: 1») hay khác gói → khác ô")
+        b4 = cards.CardBook()
+        b4.add_screen([{"fp": sale, "partial": False}, {"fp": ("800", "paid 477", "free 323", "590", "remaining 1"), "partial": False}])
+        b4.add_screen([{"fp": ("0", "paid 97", "free 93", "120", "remaining 1"), "partial": False}, {"fp": ("800", "paid 477", "free 323", "590", "remaining 1"), "partial": False}])
+        ok(len(b4) == 2, "lướt không đổi trang mà OCR đọc «190» thành «0» → sổ vẫn 2 ô (không có ô ảo → không «TRÙNG» oan)", [s["fp"] for s in b4.cards])
         unstable = []
         for k, (L0, S0) in enumerate(seq):                    # chữ đọc lệch ±3 px theo chiều dọc (OCR mỗi lần mỗi khác) → dấu vân tay ô KHÔNG đổi
             base = [c["fp"] for c in cards.group_cards(L0, S0, MARKER)]
@@ -321,7 +394,7 @@ def main():
         r = f._once_left(it2, {"package.ocr_text": "50", "package.price_text": "¥100", "package.name": "x", "package.code": "starter_suarez"})
         ok(r[0] is None and "dòng mốc" in r[1], "dòng mốc không đọc được ở ô chứa «chữ gói + giá» → lỗi máy (không báo «đã mua»)", r)
         # hai ô GIỐNG HỆT ở hai chỗ khác nhau của danh sách, thấy lần lượt khi lướt (lần đầu danh sách còn trôi nên chưa bấm) → không bấm
-        nav = Nav(dup_seq, 2, jump={3: 4})
+        nav = Nav(dup_seq, 2, jump={3: 4})               # ở ảnh 3 thấy ô 100 coin (màn đã đứng), lúc nhìn lại để lấy vị trí thì danh sách đã trôi sang ảnh 4
         cd = stepexec.card_opts(step, {"package.ocr_text": "100", "package.price_text": "¥120"})
         cd["ident"] = {"marker": MARKER, "need": [], "deny": [], "scan": "first"}
         pos, why, acted = stepexec._find_card(nav, stepexec.alternatives("100"), cd, 0)
@@ -377,53 +450,56 @@ def main():
                  "coin_300": 6, "coin_500": 7, "coin_1000": 7, "coin_2000": 8, "coin_3000": 8, "coin_5000": 9, "coin_10000": 9, "coin_15000": 10}
 
         class StripScreen:
-            def __init__(self, off, step):
-                self.off, self.step, self.swipes = off, step, 0
+            def __init__(self, off, step, snap=False):
+                self.off, self.step, self.swipes, self.snap = off, step, 0, snap
             def screenshot(self):
                 return np.zeros((750, 1334, 3), np.uint8)
             def text_lines(self, img=None):
                 return view(self.off)
 
         class StripNav:
-            def __init__(self, off, step):
-                self.e, self.h, self.card_ident = StripScreen(off, step), H(), None
+            def __init__(self, off, step, snap=False):
+                self.e, self.h, self.card_ident = StripScreen(off, step, snap), H(), None
+
+        PAGE = 2 * 590                                   # máy thật (đo 2026-12-18): mỗi cú lướt danh sách tự trượt đúng MỘT trang = 2 cột
 
         def strip_swipe(nav_, direction):
             e = nav_.e
             e.swipes += 1
-            e.off = min(maxoff, e.off + e.step) if direction == "left" else max(0, e.off - e.step)
+            d = PAGE if e.snap else e.step
+            e.off = min(maxoff, e.off + d) if direction == "left" else max(0, e.off - d)
             return True, "", False
         seq_swipe, stepexec._card_swipe = stepexec._card_swipe, strip_swipe
         wrong, bought, bad, runs = [], [], [], 0
+        modes = [(True, 0, s) for s in list(range(0, maxoff, PAGE)) + [maxoff]] + [(False, w, s) for w in (734, 450) for s in list(range(0, maxoff + 1, 422)) + [maxoff]]
         try:
-            for stepw in (734, 450):                         # một cú lướt của tool ≈ 55% màn (734 px); 450: lướt ngắn
-                for start in list(range(0, maxoff + 1, 422)) + [maxoff]:
+            for snap, stepw, start in modes:                 # theo trang (như máy thật) + lướt tự do 734 / 450 px từ mọi chỗ
                     for code, txt, price, once in PACKAGES:
                         for scan in ("first", "all"):
-                            nv = StripNav(start, stepw)
+                            nv = StripNav(start, stepw, snap)
                             cd = stepexec.card_opts(dict(step, scrolls=12), {"package.ocr_text": txt, "package.price_text": price})
                             cd["ident"] = {"marker": MARKER, "need": [], "deny": [], "scan": scan}
                             pos, why, _a = stepexec._find_card(nv, stepexec.alternatives(txt), cd, 0)
                             runs += 1
                             if pos and col(nv.e.off, pos) != WHERE[code]:
                                 wrong.append((stepw, start, code, scan))
-                            elif not pos or cd.get("doubt"):
+                            elif (not pos or cd.get("doubt")) and snap:
                                 bad.append((stepw, start, code, scan, (why or "")[:60]))
                         if once:
-                            f = jobflow.JobFlow(StripNav(start, stepw), None, {"id": "J", "items": []}, {"rules": rules, "packages": [{"code": c, "ocr_text": x} for c, x, _p, _o in PACKAGES]},
+                            f = jobflow.JobFlow(StripNav(start, stepw, snap), None, {"id": "J", "items": []}, {"rules": rules, "packages": [{"code": c, "ocr_text": x} for c, x, _p, _o in PACKAGES]},
                                                 {"purchase": [dict(step, scrolls=12)]})
                             itx = {"code": code, "ocr_text": txt, "price_text": price, "limit_type": "once"}
                             f.nav.card_ident = f._ident(itx)
                             r = f._once_left(itx, {"package.ocr_text": txt, "package.price_text": price, "package.name": code, "package.code": code})
                             if r[0] is False:
                                 bought.append((stepw, start, code, r[1][:60]))
-                            elif r != (True, ""):
+                            elif r != (True, "") and snap:
                                 bad.append((stepw, start, code, "once", r[1][:60]))
         finally:
             stepexec._card_swipe = seq_swipe
-        ok(not wrong and not bought, "%d lần tìm (lướt 734 / 450 px, mọi chỗ bắt đầu, tìm thường + quét hết): KHÔNG bấm nhầm ô, KHÔNG báo nhầm «đã mua»" % runs,
-           [wrong[:3], bought[:3]])
-        ok(not bad, "…và lần nào cũng tìm ra đúng ô (không «không chắc» oan)", bad[:4])
+        ok(not wrong and not bought, "%d lần tìm (theo trang + lướt tự do 734 / 450 px, mọi chỗ bắt đầu, tìm thường + quét hết): KHÔNG bấm nhầm ô, "
+           "KHÔNG báo nhầm «đã mua»" % runs, [wrong[:3], bought[:3]])
+        ok(not bad, "…danh sách theo trang (như máy thật): lần nào cũng tìm ra đúng ô (lướt tự do được phép «không chắc» — phía an toàn)", bad[:4])
         stepexec._card_swipe = strip_swipe
         try:
             # «quét hết» + pool khai SAI chữ mốc → không ô đủ nào, nhưng thấy «chữ gói + giá» → không chắc (không phải «đã mua»)
@@ -455,15 +531,52 @@ def main():
                 poolx = {"code": "p", "rules": rules, "packages": [{"code": c, "name": c, "ocr_text": x, "prices": {"JPY": {"amount": 1, "display": pr}}}
                                                                     for c, x, pr, _o in PACKAGES]}
                 cnts = []
-                for start in (0, 1500, maxoff):
-                    rr = catalog.check(StripNav(start, 734), "M", poolx, "JPY")
+                for start in (0, 2 * PAGE, maxoff):
+                    rr = catalog.check(StripNav(start, 0, True), "M", poolx, "JPY")
                     cnts.append({k: v["count"] for k, v in (rr.get("packages") or {}).items() if v["count"] != 1} if rr.get("ok") else rr.get("error"))
             finally:
                 store.DATA_DIR = real_dd2
                 shutil.rmtree(tmpd2, ignore_errors=True)
-            ok(cnts == [{}, {}, {}], "kiểm danh mục trên dải liền (lướt 734 px, bắt đầu đầu / giữa / cuối): 15 gói mỗi gói đúng 1 ô", cnts)
+            ok(cnts == [{}, {}, {}], "kiểm danh mục trên dải liền lướt theo trang (như máy thật), bắt đầu đầu / giữa / cuối: 15 gói mỗi gói đúng 1 ô", cnts)
         finally:
             stepexec._card_swipe = seq_swipe
+
+        L3m, S3m = seq[3]
+        moving = [dict(ln, x=float(ln["x"]) + 250) for ln in L3m if float(ln["x"]) + 250 + float(ln.get("w") or 0) / 2 <= S3m[0]]
+
+        class Sliding:                                   # lần đọc chữ đầu: danh sách còn trượt (lệch 250 px, cột phải bị cắt); sau đó đứng đúng trang
+            def __init__(s):
+                s.n = 0
+            def screenshot(s):
+                return np.zeros((750, 1334, 3), np.uint8)
+            def text_lines(s, img=None):
+                s.n += 1
+                return [dict(ln) for ln in (moving if s.n == 1 else L3m)]
+        nvs = types.SimpleNamespace(e=Sliding(), h=H(), card_ident=None)
+        lines_s, size_s, _t = stepexec._look_cards(nvs, MARKER)
+        cs_s = cards.group_cards(lines_s, size_s, MARKER)
+        ok(nvs.e.n == 2 and len(cs_s) == 4 and not any(c["partial"] for c in cs_s),
+           "quét danh sách: lần nhìn đầu còn ô bị cắt (danh sách đang trượt về trang) → nhìn lại, lấy màn đã đứng (đủ 4 ô)", [nvs.e.n, len(cs_s)])
+
+        # giai đoạn MUA: settle chỉ ngủ cố định (không biết màn đã đứng) → quét phải thấy CÙNG các ô ở hai lần nhìn liền nhau
+        real_settle, real_st = stepexec.settle, stepexec.settle_still
+        stepexec.settle = lambda nav_, abort=None, cap=None: None
+        stepexec.settle_still = lambda nav_, abort=None, cap=None: (None, False)
+        try:
+            shifted = [dict(ln, x=float(ln["x"]) - 600) for ln in L3m if float(ln["x"]) - 600 - float(ln.get("w") or 0) / 2 >= 0]
+            nvm = Nav([(L3m, S3m)], 0, first={0: shifted})            # lần đọc đầu: danh sách còn trượt (một cột đã ra khỏi màn, không ô nào bị cắt)
+            lm, sm, _t = stepexec._look_cards(nvm, MARKER)
+            ok(len(cards.group_cards(lm, sm, MARKER)) == 4, "giai đoạn MUA: màn đổi giữa hai lần nhìn → nhìn tới khi các ô đứng yên (đủ 4 ô)")
+        finally:
+            stepexec.settle, stepexec.settle_still = real_settle, real_st
+        # tìm thường: ô gói thấy bị cắt ngay sau cú lướt (danh sách còn trượt) → nhìn lại, KHÔNG lướt qua mất ô
+        cut3 = [dict(ln, x=float(ln["x"]) + 250) for ln in seq[3][0] if float(ln["x"]) + 250 + float(ln.get("w") or 0) / 2 <= seq[3][1][0]]
+        nvc = Nav(seq, 2, first={3: cut3})
+        cdc = stepexec.card_opts(dict(step, scrolls=8), {"package.ocr_text": "500", "package.price_text": "¥590"})
+        cdc["ident"] = {"marker": MARKER, "need": [], "deny": [], "scan": "first"}
+        posc, whyc, _a = stepexec._find_card(nvc, stepexec.alternatives("500"), cdc, 0)
+        ok(posc and not whyc and nvc.e.at == 3 and nvc.e.swipes == 1, "tìm thường: ô gói bị cắt lúc danh sách còn trượt → nhìn lại (không lướt thêm), bấm đúng ô ở trang đó",
+           [posc, whyc, nvc.e.at, nvc.e.swipes])
 
         print("== 6. Kiểm tra danh mục (catalog.py) ==")
         import catalog, store, tempfile, shutil
@@ -506,6 +619,7 @@ def main():
             shutil.rmtree(tmpd, ignore_errors=True)
     finally:
         stepexec.settle, stepexec.park, stepexec._card_swipe, stepexec._sleep, stepexec._doubt_shot = real
+        stepexec.settle_still = real_still
 
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0

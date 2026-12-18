@@ -63,6 +63,24 @@ def fingerprint(lines) -> tuple:
     return tuple(" ".join(words(ln.get("text"))) for ln in lines if words(ln.get("text")) and not volatile(ln.get("text")))
 
 
+def same_fp(a, b) -> bool:
+    """Hai dấu vân tay GIỐNG NHAU (có thể là cùng một ô dù OCR đọc lệch): bằng nhau, hoặc cùng số dòng và chỉ MỘT dòng đọc khác chữ (vẫn còn
+    ít nhất 3 dòng giống). Dòng THÊM / THIẾU (vd «Remaining: 1» của ô sale so với ô thường) là khác ô. Đo thật 2026-12-18: cùng ô sale 190
+    thấy ở hai lần nhìn, một lần đọc «190» thành «0». Giống KHÔNG đủ để coi là cùng một ô — CardBook còn đòi màn ngay trước + hàng xóm."""
+    if a is None or b is None:
+        return False
+    if tuple(a) == tuple(b):
+        return True
+    # chỉ chịu MỘT dòng đọc SAI (cùng số dòng, một dòng khác chữ) — dòng THÊM / THIẾU (vd «Remaining: 1» của ô sale «1 lần» so với ô thường) là
+    # khác ô. So theo multiset: ô 10,000 coin có hai dòng «10000» (số coin + giá) vẫn đếm đủ.
+    from collections import Counter
+    ca, cb = Counter(a), Counter(b)
+    if sum(ca.values()) != sum(cb.values()):
+        return False
+    common = sum((ca & cb).values())
+    return common >= 3 and sum(ca.values()) - common <= 1
+
+
 def card_at(cards: list, pos):
     """Ô (trong `cards`, kể cả ô bị cắt) có dòng chữ chứa điểm `pos` (x, y) — để biết ô cách chọn cũ trỏ vào; None nếu điểm không thuộc ô nào."""
     if not pos:
@@ -171,15 +189,22 @@ def pick_package_card(lines: list, size, alts, near_alts, direction, ident: dict
 
 
 class CardBook:
-    """Sổ các ô KHÁC NHAU thấy được khi lướt cả danh sách. Hai lần thấy là cùng một ô khi dấu vân tay bằng nhau VÀ hàng xóm trái / phải (khi
-    biết) cũng bằng nhau; ô bị cắt chỉ là hàng xóm «không biết». Không chứng minh được thì tính là hai ô (sai về phía từ chối)."""
+    """Sổ các ô KHÁC NHAU thấy được khi lướt cả danh sách. Hai lần thấy là CÙNG một ô chỉ khi CHỨNG MINH được: dấu vân tay giống (same_fp —
+    cho phép OCR lệch một dòng), không phía nào mâu thuẫn, VÀ có ít nhất một phía (trước / sau trên màn) mà cả hai lần đều biết hàng xóm và
+    hàng xóm đó cũng giống. Không có phía nào so được — vd một lần là ô đầu trang (chỉ biết hàng xóm sau), một lần là ô cuối trang (chỉ biết
+    hàng xóm trước): danh sách tự trượt theo trang thì không phân biệt được «một ô thấy hai lần» với «hai ô giống nhau ở hai chỗ» → tính là
+    HAI ô (sai về phía từ chối: gói báo «TRÙNG», không bao giờ giấu một ô trùng). Hai ô trên CÙNG một màn không bao giờ gộp."""
 
     def __init__(self):
-        self.cards = []                     # [{fp, prev, next, card}]
+        self.cards = []                     # [{fp, fps, prevs, nexts, card, seen}] — fps / prevs / nexts: mọi cách đọc đã thấy; seen: mọi lần thấy
+        self.last = set()                   # mục trong sổ có mặt ở màn ghi NGAY TRƯỚC (chỉ được nối với các mục này)
+
+    @staticmethod
+    def _any(xs, y):
+        return any(same_fp(x, y) for x in xs)
 
     def add_screen(self, cards: list) -> list:
-        """Ghi các ô của một màn hình (theo thứ tự trên màn hình); trả chỉ số trong sổ của từng ô không bị cắt (None cho ô bị cắt). Hai ô thấy
-        trên CÙNG một màn là hai ô khác nhau (không bao giờ gộp), nên mỗi mục trong sổ nhận tối đa một ô của mỗi màn."""
+        """Ghi các ô của một màn hình (theo thứ tự trên màn hình); trả chỉ số trong sổ của từng ô không bị cắt (None cho ô bị cắt)."""
         ids, taken = [], set()
         for i, c in enumerate(cards):
             if c["partial"]:
@@ -187,19 +212,32 @@ class CardBook:
                 continue
             prev = cards[i - 1]["fp"] if i > 0 and not cards[i - 1]["partial"] else None
             nxt = cards[i + 1]["fp"] if i + 1 < len(cards) and not cards[i + 1]["partial"] else None
+            hit = None
             for k, s in enumerate(self.cards):
-                if k in taken:
+                # chỉ nối với ô đã thấy ở MÀN NGAY TRƯỚC (lướt lần lượt thì ô thấy lại nằm ở màn liền trước, hoặc là cùng màn nhìn lại) —
+                # một ô «giống» ở chỗ xa trong danh sách không bao giờ được coi là ô đã thấy
+                if k in taken or k not in self.last or not self._any(s["fps"], c["fp"]):
                     continue
-                if s["fp"] == c["fp"] and (s["prev"] is None or prev is None or s["prev"] == prev) and (s["next"] is None or nxt is None or s["next"] == nxt):
-                    s["prev"] = s["prev"] or prev
-                    s["next"] = s["next"] or nxt
-                    ids.append(k)
-                    taken.add(k)
+                # bằng chứng: một phía mà cả hai lần đều biết hàng xóm và hàng xóm giống (cũng chỉ chịu một dòng đọc sai); không phía nào mâu thuẫn
+                p_ok = prev is not None and bool(s["prevs"]) and self._any(s["prevs"], prev)
+                n_ok = nxt is not None and bool(s["nexts"]) and self._any(s["nexts"], nxt)
+                p_bad = prev is not None and bool(s["prevs"]) and not p_ok
+                n_bad = nxt is not None and bool(s["nexts"]) and not n_ok
+                if (p_ok or n_ok) and not p_bad and not n_bad:
+                    hit = k
                     break
-            else:
-                self.cards.append({"fp": c["fp"], "prev": prev, "next": nxt, "card": c})
-                ids.append(len(self.cards) - 1)
-                taken.add(len(self.cards) - 1)
+            if hit is None:
+                self.cards.append({"fp": c["fp"], "fps": [], "prevs": [], "nexts": [], "card": c, "seen": []})
+                hit = len(self.cards) - 1
+            s = self.cards[hit]
+            for lst, v in ((s["fps"], c["fp"]), (s["prevs"], prev), (s["nexts"], nxt)):
+                if v is not None and v not in lst:
+                    lst.append(v)
+            s["seen"].append(c)
+            ids.append(hit)
+            taken.add(hit)
+        if any(i is not None for i in ids):
+            self.last = {i for i in ids if i is not None}
         return ids
 
     def __len__(self):

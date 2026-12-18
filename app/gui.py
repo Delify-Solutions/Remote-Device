@@ -143,6 +143,17 @@ def _customer_conflict(name):
     return None
 
 
+def _orders_pool_of(name) -> str:
+    """Mã pool của kịch bản NHẬN ĐƠN đầu tiên có pool trong các nhóm của máy `name` (khối `orders` của kịch bản); "" nếu không có."""
+    for g in store.groups_of_device(name):
+        for s in g.get("scripts") or []:
+            if s.get("mode") == "orders":
+                code = store.api_defaults(s.get("orders"))["pool"].strip()
+                if code:
+                    return code
+    return ""
+
+
 def _customer_hold(name):
     """`name` đang (hoặc trỏ vào cùng iPhone / board với) một máy làm đơn của khách / DỪNG CHỜ NGƯỜI KIỂM TRA → câu từ chối; không → None.
     Mọi thao tác thử trên giao diện (chạy bước, «Con trỏ», «Setup», «Danh mục») đều chạm màn hình — màn hình đang giữ để đối soát phải giữ nguyên."""
@@ -1100,13 +1111,7 @@ class Api:
         import catalog, wallets
         pool_code = str(pool_code or "").strip()
         if not pool_code:
-            for g in store.groups_of_device(name):
-                for s in g.get("scripts") or []:
-                    if s.get("mode") == "orders" and str(s.get("pool") or "").strip():
-                        pool_code = str(s["pool"]).strip()
-                        break
-                if pool_code:
-                    break
+            pool_code = _orders_pool_of(name)
         if not pool_code:
             return {"ok": False, "msg": "Máy «%s» chưa có kịch bản nhận đơn gắn pool — không biết kiểm danh mục của game nào" % name}
         w = wallets.get(name)

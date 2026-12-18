@@ -34,7 +34,7 @@ def scan(nav, marker, direction: str = "left", abort=None) -> dict:
     lines, size, txt = _look(nav, abort)
     if not cards.group_cards(lines, size, marker):
         return {"ok": False, "error": "màn hình hiện tại không phải danh sách gói (không thấy ô nào có «%s») — mở danh sách gói rồi kiểm tra lại" % marker[0]}
-    look = lambda: _look(nav, abort)
+    look = lambda: stepexec._look_cards(nav, marker, abort)
     swipe = lambda d: stepexec._card_swipe(nav, d)[:2]
     # màn hình «không đổi» = cùng các ô (dòng đếm ngược / dòng đầu trang hay bị đọc lệch không tính)
     key = lambda lines, size, txt: tuple((c["fp"], c["partial"]) for c in cards.group_cards(lines, size, marker)) or txt
@@ -52,7 +52,8 @@ def scan(nav, marker, direction: str = "left", abort=None) -> dict:
     ended, why = stepexec.sweep(look, swipe, direction, LIMIT, record, key=key)
     if not ended:
         return {"ok": False, "error": "không thấy cuối danh sách: %s" % why}
-    return {"ok": True, "screens": screens[0], "cards": [s["card"] for s in book.cards]}
+    # mỗi ô khác nhau kèm MỌI lần thấy (đối chiếu gói trên mọi lần thấy: OCR đọc sai lần đầu thì lần sau vẫn nhận ra)
+    return {"ok": True, "screens": screens[0], "cards": [dict(s["card"], seen=list(s["seen"])) for s in book.cards]}
 
 
 def match(found: list, packages: list, currency: str | None) -> dict:
@@ -71,7 +72,8 @@ def match(found: list, packages: list, currency: str | None) -> dict:
         alts, near = stepexec.alternatives(str(p.get("ocr_text") or "")), stepexec.alternatives(disp)
         need = [x for x in (p.get("need") or []) if str(x).strip()]
         deny = [x for x in (p.get("deny") or []) if str(x).strip()]
-        hits = [i for i, c in enumerate(found) if cards.matches(c, alts, near, c.get("size") or (1, 1), "below", need, deny)]
+        hits = [i for i, c in enumerate(found)
+                if any(cards.matches(v, alts, near, v.get("size") or (1, 1), "below", need, deny) for v in (c.get("seen") or [c]))]
         claimed.update(hits)
         out[code] = {"count": len(hits), "name": p.get("name") or code,
                      "cards": [" · ".join(found[i]["fp"][:4]) for i in hits[:3]],          # chữ của các ô khớp (để người vận hành nhìn ra ô nào)
