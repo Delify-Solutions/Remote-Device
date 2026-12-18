@@ -316,7 +316,8 @@ function renderOverview(r, fresh) {
       <div class="card-body">${toolRows}</div>
     </div>`;
 
-  $("#ov-body").innerHTML = sysCard + pkgCard + toolCard;
+  $("#ov-body").innerHTML = sysCard + pkgCard + toolCard + `<div id="ov-cleanup"></div>`;
+  loadCleanup();
   // việc cài / gỡ do lần mở trước bấm (trang / app được mở lại giữa chừng, hay Windows vẫn đang làm sau khi app thôi chờ): hỏi lại vài
   // giây một lần tới khi xong để mở khoá — chỉ khi đang xem trang này (rời trang thì thôi; mở lại trang là kiểm lại)
   if (fresh) {                                         // chỉ sau kết quả MỚI — bản cũ vẽ lại lúc bắt đầu tải còn mang `job` cũ
@@ -329,6 +330,62 @@ function renderOverview(r, fresh) {
   $$("[data-tool]", $("#ov-body")).forEach(b => b.onclick = () => installTool(b.dataset.tool, b.dataset.title, b.textContent.trim()));
   $$("[data-untool]", $("#ov-body")).forEach(b => b.onclick = () => uninstallTool(b.dataset.untool, b.dataset.title, b.textContent.trim()));
   $$("[data-copy]", $("#ov-body")).forEach(b => b.onclick = () => copyText(b.dataset.copy));
+}
+
+// ---- Dọn dữ liệu cũ: quét (số tệp + dung lượng từng loại) → chọn → xác nhận → dọn ----
+function fmtBytes(n) {
+  if (!n) return "0 B";
+  const u = ["B", "KB", "MB", "GB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n) + " " + u[i];
+}
+let CLEAN_RUNNING = false;
+async function loadCleanup() {
+  const box = $("#ov-cleanup");
+  if (!box || CLEAN_RUNNING) return;                  // đang dọn: không vẽ lại (nút bật lại giữa chừng)
+  let r;
+  try { r = await API().cleanup_scan(); } catch (e) { r = { ok: false, error: String(e) }; }
+  if (!r || !r.ok) { box.innerHTML = `<div class="card mb-4"><div class="card-body text-danger">Không quét được dữ liệu cũ: ${esc((r && r.error) || "?")}</div></div>`; return; }
+  const cats = r.categories || [];
+  const rows = cats.map(c => {
+    const none = !c.files;
+    const size = c.why ? "không rõ" : c.key === "connection" ? (none ? "chưa nối" : "đang lưu") : (none ? "trống" : `${c.files} tệp · ${fmtBytes(c.bytes)}`);
+    return `<label class="d-flex align-items-start gap-2 mb-2" data-clean-row="${esc(c.key)}">
+        <input type="checkbox" class="form-check-input mt-1" data-clean="${esc(c.key)}" ${c.default && !none ? "checked" : ""} ${none ? "disabled" : ""}>
+        <span class="flex-grow-1"><span class="fw-medium" data-clean-title>${esc(c.title)}</span> <span class="text-muted small">— ${esc(size)}</span>
+          <div class="small text-muted">${esc(c.why || c.desc)}</div></span></label>`;
+  }).join("");
+  const total = cats.filter(c => c.key !== "connection").reduce((s, c) => s + (c.bytes || 0), 0);
+  box.innerHTML = `
+    <div class="card mb-4">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">Dọn dữ liệu cũ</h5><span class="pill mut">${esc(fmtBytes(total))}</span>
+      </div>
+      <div class="card-body">
+        <div class="small text-muted mb-3">Không bao giờ đụng: danh sách máy, nhóm + kịch bản, ví + sổ ví, mã bản tool, sổ đơn, lịch sử của máy hiện có.</div>
+        ${rows}
+        <button class="btn btn-sm btn-label-danger mt-2" id="btn-clean-run">Dọn mục đã chọn</button>
+      </div>
+    </div>`;
+  const runBtn = box.querySelector("#btn-clean-run");
+  if (runBtn) runBtn.onclick = runCleanup;
+}
+async function runCleanup() {
+  const box = $("#ov-cleanup");
+  const keys = $$("[data-clean]:checked", box).map(b => b.dataset.clean);
+  if (!keys.length) { toast("Chưa chọn mục nào", "warn"); return; }
+  const names = keys.map(k => { const t = box.querySelector(`[data-clean-row="${k}"] [data-clean-title]`); return t ? t.textContent : k; });
+  const conn = keys.includes("connection") ? "\n\nĐã chọn xoá KẾT NỐI WEB NẠP: phải nhập lại địa chỉ + khoá ở «Nối web nạp»." : "";
+  if (!confirmBox("Xoá hẳn (không khôi phục được):\n\n• " + names.join("\n• ") + conn)) return;
+  const btn = box.querySelector("#btn-clean-run"); if (btn) btn.disabled = true;
+  CLEAN_RUNNING = true;
+  let r;
+  try { r = await API().cleanup_run(keys); } catch (e) { r = { ok: false, errors: [String(e)], done: [], skipped: [] }; }
+  finally { CLEAN_RUNNING = false; }
+  (r.skipped || []).forEach(s => toast(s.why, "warn", 8000));
+  if (r.errors && r.errors.length) { logOv("Dọn dữ liệu cũ — lỗi:\n  " + r.errors.join("\n  ")); toast("Có tệp chưa xoá được — xem nhật ký bên dưới", "bad"); }
+  else if ((r.done || []).length) toast("Đã dọn — giải phóng " + fmtBytes(r.freed || 0), "ok");
+  loadCleanup();
 }
 
 function logOv(t) {

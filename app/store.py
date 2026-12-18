@@ -12,6 +12,25 @@ DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 DEVICES_FILE = os.path.join(DATA_DIR, "devices.json")
 GROUPS_FILE = os.path.join(DATA_DIR, "groups.json")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")     # địa chỉ + khoá gateway (KHÔNG vào git)
+_DEFAULT_DATA_DIR = DATA_DIR
+
+
+def _file(name: str, const: str) -> str:
+    """Đường dẫn tệp dữ liệu, tính LẠI theo DATA_DIR hiện tại (bài thử đổi thư mục dữ liệu thì mọi tệp đi theo — trước đây SETTINGS_FILE tính
+    một lần lúc nạp module nên bài thử chỉ đổi DATA_DIR vẫn ghi đè cài đặt THẬT, hai lần). Hằng *_FILE bị gán đè tường minh thì dùng giá trị đó."""
+    return os.path.join(DATA_DIR, name) if const == os.path.join(_DEFAULT_DATA_DIR, name) else const
+
+
+def _devices_file() -> str:
+    return _file("devices.json", DEVICES_FILE)
+
+
+def _groups_file() -> str:
+    return _file("groups.json", GROUPS_FILE)
+
+
+def _settings_file() -> str:
+    return _file("settings.json", SETTINGS_FILE)
 
 # Kịch bản NHẬN ĐƠN: các giai đoạn của 1 đơn nạp. Mỗi giai đoạn có danh sách bước riêng.
 #   login    đăng nhập tài khoản của khách
@@ -42,9 +61,9 @@ def _locked(fn):
 @_locked
 def _ensure():
     os.makedirs(DATA_DIR, exist_ok=True)
-    if not os.path.exists(DEVICES_FILE):
-        _write(DEVICES_FILE, [])
-    if not os.path.exists(GROUPS_FILE):
+    if not os.path.exists(_devices_file()):
+        _write(_devices_file(), [])
+    if not os.path.exists(_groups_file()):
         # máy mới cài từ bản phát hành có kèm app/defaults/groups.json → bắt đầu với nhóm + kịch bản có sẵn. Chỉ khi CHƯA có tệp nhóm:
         # giải nén bản mới đè lên máy đang dùng không bao giờ ghi đè nhóm / kịch bản hiện có.
         seed = []
@@ -63,15 +82,15 @@ def _ensure():
                 seed.append(g)
         except (OSError, ValueError):
             seed = []
-        _write(GROUPS_FILE, seed)
-    if not os.path.exists(SETTINGS_FILE):
+        _write(_groups_file(), seed)
+    if not os.path.exists(_settings_file()):
         # máy mới cài từ bản phát hành có kèm app/defaults/settings.json → điền sẵn ĐỊA CHỈ web nạp (khoá tool người dùng nhập trong app). Chỉ khi
         # CHƯA có tệp cài đặt: cài đè lên máy đang dùng không bao giờ đổi địa chỉ / khoá người dùng đã nhập. Chỉ nhận ô địa chỉ; tệp hỏng → bỏ qua.
         seed = default_settings()
         if seed:
-            _write(SETTINGS_FILE, seed)
+            _write(_settings_file(), seed)
             try:
-                os.chmod(SETTINGS_FILE, 0o600)      # tệp này sẽ chứa khoá người dùng nhập → chỉ chủ máy đọc được
+                os.chmod(_settings_file(), 0o600)      # tệp này sẽ chứa khoá người dùng nhập → chỉ chủ máy đọc được
             except OSError:
                 pass
 
@@ -104,16 +123,16 @@ def _write(path, data):
 
 # ---- devices ----
 def get_devices():
-    _ensure(); return _read(DEVICES_FILE)
+    _ensure(); return _read(_devices_file())
 
 
 def get_devices_strict():
-    _ensure(); return _read_strict(DEVICES_FILE)
+    _ensure(); return _read_strict(_devices_file())
 
 
 @_locked
 def save_devices(devices):
-    _ensure(); _write(DEVICES_FILE, devices); return devices
+    _ensure(); _write(_devices_file(), devices); return devices
 
 
 @_locked
@@ -363,7 +382,7 @@ def default_settings() -> dict:
 def get_settings():
     _ensure()
     try:
-        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+        with open(_settings_file(), "r", encoding="utf-8") as f:
             d = json.load(f)
             return d if isinstance(d, dict) else {}
     except (OSError, json.JSONDecodeError):
@@ -374,9 +393,9 @@ def get_settings():
 def save_settings(patch):
     s = get_settings()
     s.update(patch)
-    _write(SETTINGS_FILE, s)
+    _write(_settings_file(), s)
     try:
-        os.chmod(SETTINGS_FILE, 0o600)      # có khoá API → chỉ chủ máy đọc được
+        os.chmod(_settings_file(), 0o600)      # có khoá API → chỉ chủ máy đọc được
     except OSError:
         pass
     return s
@@ -502,11 +521,11 @@ def pick_script(group, ref=None):
 
 
 def get_groups():
-    _ensure(); return [norm_scripts(g) for g in _read(GROUPS_FILE)]
+    _ensure(); return [norm_scripts(g) for g in _read(_groups_file())]
 
 
 def get_groups_strict():
-    _ensure(); return [norm_scripts(g) for g in _read_strict(GROUPS_FILE)]
+    _ensure(); return [norm_scripts(g) for g in _read_strict(_groups_file())]
 
 
 def get_group(group_id):
@@ -548,7 +567,7 @@ def save_group(group):
             break
     else:
         groups.append(group)
-    _write(GROUPS_FILE, groups)
+    _write(_groups_file(), groups)
     return group
 
 
@@ -581,14 +600,14 @@ def adopt_gateway_steps(group_id, script_id, legacy, bad=None):
     o["gw_steps_copied"] = True
     o["gw_copied_phases"] = list(copied)
     g["updated"] = time.time()
-    _write(GROUPS_FILE, groups)
+    _write(_groups_file(), groups)
     return {"copied": copied, "blocked": {}, "already": False}
 
 
 @_locked
 def delete_group(group_id):
     groups = [g for g in get_groups() if g["id"] != group_id]
-    _write(GROUPS_FILE, groups)
+    _write(_groups_file(), groups)
     return True
 
 
@@ -606,7 +625,7 @@ def add_device_to_group(name, group_id):
         return False
     if name not in g.setdefault("devices", []):
         g["devices"].append(name)
-        _write(GROUPS_FILE, groups)
+        _write(_groups_file(), groups)
     return True
 
 
@@ -619,7 +638,7 @@ def remove_device_from_group(name, group_id):
         return False
     if name in g.get("devices", []):
         g["devices"] = [d for d in g["devices"] if d != name]
-        _write(GROUPS_FILE, groups)
+        _write(_groups_file(), groups)
     return True
 
 
@@ -641,4 +660,4 @@ def rename_in_groups(old_name, new_name):
             g["devices"] = out
             changed = True
     if changed:
-        _write(GROUPS_FILE, groups)
+        _write(_groups_file(), groups)

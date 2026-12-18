@@ -151,7 +151,7 @@ else
 fi
 
 step "bộ test bắt buộc"
-for t in test_portable test_wallets test_mcp test_webdev test_firmware; do
+for t in test_portable test_wallets test_mcp test_webdev test_firmware test_install test_cleanup; do
   out="$("$PY" "app/tests/$t.py" 2>&1)"; rc=$?
   echo "  $t rc=$rc :: $(printf '%s\n' "$out" | tail -1)"
   [ $rc -eq 0 ] || { printf '%s\n' "$out" | grep -E '✗|Error|Traceback' | head -20; bad=$((bad + 1)); }

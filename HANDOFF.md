@@ -226,6 +226,14 @@
   - Shop thật nay TỪ CHỐI tool không gửi mã (426): tool trên laptop (mã nguồn `393ce07`+) đã thử ping / đọc pool được. **Bản cài trong
     `%LOCALAPPDATA%\iPhoneFarm` (code cũ) và mọi bộ cài cũ không kết nối được nữa** — cần bộ cài mới (chưa dựng rc3).
 
+- **«Dọn dữ liệu cũ» (Cài đặt → Hệ thống, 2026-12-18, chủ dự án yêu cầu):** `app/cleanup.py` + thẻ ở trang Hệ thống. Loại: ảnh gỡ lỗi, bản sao lưu
+  *.bak (trừ cài đặt / ví / khoá / mã bản tool / sổ đơn), tệp của phiên bản cũ (flows.json, kich-ban-log, tệp tạm bỏ lại, nhật ký iproxy / WDA),
+  lịch sử của máy đã xoá (mặc định KHÔNG chọn — bằng chứng đơn cũ; không biết danh sách máy thì không dọn), kết nối web nạp (mặc định không chọn;
+  từ chối ở bản web / khi có máy chạy hoặc giữ đơn của khách). **Bài học:** `store.SETTINGS_FILE` tính một lần lúc nạp module ⇒ bài thử chỉ đổi
+  `DATA_DIR` đã XOÁ TRẮNG địa chỉ + khoá web nạp thật (lần thứ hai) — đã khôi phục (địa chỉ từ bản sao lưu, khoá lấy từ VPS) và sửa gốc: store
+  tính đường dẫn theo `DATA_DIR` hiện tại; test_cleanup chặn cứng + so dấu mọi tệp thật trước / sau. Cùng kiểu lỗi còn ở `control.py:28`,
+  `gui.py:220` (sổ đơn), `nav.py:395` (ảnh gỡ lỗi) — chưa sửa.
+
 ## 4. Việc đang dở / bước tiếp theo
 
 - **Vì sao đường chụp nhanh hỏng rồi lệnh chụp dự phòng treo (2026-12-16, ngay sau khi iPhone khởi động lại + mount DDI) — chưa rõ.**

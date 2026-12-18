@@ -1704,7 +1704,7 @@ const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", onclick: null });
 const $$ = () => [];
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 let OV_JOB = null, OV_JOB_POLL = null, polls = 0;
-const loadOverview = () => {}, setTimeout = () => ++polls, clearTimeout = () => {};
+const loadOverview = () => {}, setTimeout = () => ++polls, clearTimeout = () => {}, loadCleanup = () => {};
 %s
 %s
 const sys = { os: "Windows", os_version: "11", arch: "AMD64", python: "3.12.7", python_ok: true, venv: "C:/x/.venv", has_winget: true, ocr: "RapidOCR" };

@@ -585,6 +585,47 @@ class Api:
         except Exception as e:
             return {"ok": False, "log": str(e)}
 
+    # ---- dọn dữ liệu cũ (Cài đặt → Hệ thống) ----
+    @staticmethod
+    def _device_names():
+        try:
+            return [str(d.get("name") or "") for d in (store.get_devices_strict() or []) if isinstance(d, dict)]
+        except Exception:
+            return None                                 # danh sách máy đọc lỗi → KHÔNG biết máy nào còn: không dọn lịch sử theo máy
+
+    def cleanup_scan(self):
+        import cleanup
+        try:
+            names = self._device_names()
+            rows = cleanup.scan(names or [])
+            if names is None:
+                rows = [dict(r, files=0, bytes=0, why="không đọc được danh sách máy") if r["key"] == "history" else r for r in rows]
+            return {"ok": True, "categories": rows}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def cleanup_run(self, keys=None):
+        import cleanup
+        try:
+            names = self._device_names()
+            keys = [k for k in (keys or []) if not (k == "history" and names is None)]
+            # xoá KẾT NỐI web nạp: như «Nối web nạp» — không ở bản web; không khi có máy đang chạy / máy dừng giữa đơn của khách (kết quả
+            # chưa gửi được sẽ không còn đường gửi)
+            busy = None
+            if "connection" in keys:
+                held = _customer_machines()
+                busy = ("Bản web không đổi được kết nối web nạp — dùng app dạng cửa sổ." if WEBDEV is not None else
+                        _busy() or ("Máy %s đang giữ đơn của khách (chờ đối soát) — xử lý xong rồi mới xoá kết nối." % ", ".join(held) if held else None))
+            r = cleanup.run(keys, names or [], busy=busy)
+            if any(d.get("key") == "connection" for d in r.get("done") or []):
+                try:
+                    PRESENCE.kick()                     # thôi báo web nạp theo kết nối cũ
+                except Exception:
+                    pass
+            return r
+        except Exception as e:
+            return {"ok": False, "errors": [str(e)], "done": [], "skipped": [], "freed": 0}
+
     def reload_ui(self):
         """Tải lại giao diện (như F5) — phải do pywebview điều hướng để GẮN LẠI
         window.pywebview.api; location.reload() của JS làm MẤT cầu nối API trên macOS."""
