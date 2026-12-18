@@ -32,6 +32,17 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **Bộ cài đang gieo pool cũ `efootball-ios` → máy mới cài báo 404 (2026-12-18).** Trên VPS (shop `/www/wwwroot/shopgame`):
+  log có `GET /api/tool/farm/pools/efootball-ios` → 404; bảng `games` chỉ có 1 game nối farm: slug `goi-in-game-ios` («eFootball Coin In-Game IOS»,
+  `tool_auto = 1`). Một bản cài mới báo lên shop `farm_scripts.pool_code = efootball-ios`, 30 bước — đúng dữ liệu mặc định cũ (bản dựng
+  2026-11-28), không phải kịch bản hiện tại (42 bước, pool `goi-in-game-ios`).
+  - Sửa: `gh secret set IPF_DEFAULT_GROUPS_B64` = `groups.json` hiện tại (1 nhóm / 1 kịch bản «nạp Efootball», 42 bước, pool `goi-in-game-ios`, bỏ
+    `devices`); phát hành lại bộ cài `v2026.12.18.3` (bộ cài vẫn gieo dữ liệu mặc định từ secret này).
+  - Máy ĐÃ cài trước đó không bị ghi đè nhóm / kịch bản khi cài lại (`store._ensure` chỉ gieo khi chưa có `groups.json`) → phải tự chọn lại pool
+    «eFootball Coin In-Game IOS» ở trạm «Chờ đơn từ web nạp» (hoặc sửa `orders.pool` trong `groups.json` thành `goi-in-game-ios`).
+  - Gateway đời cũ trên VPS (`gw.hoanganhefootball.com/storage/gateway.sqlite`) vẫn còn pool `efootball-ios` nhưng tên miền đã chết (không trả lời);
+    shop không có pool cũ.
+
 - **Nhận diện gói chắc chắn — package-identity-v2 (2026-12-18, chủ dự án chọn «làm cả 4 giai đoạn»; 0 ô / chưa kiểm = chỉ cảnh báo; «quét hết»
   bật theo từng gói).** Kế hoạch + ghi chú triển khai: `openspec/changes/package-identity-v2/` (design.md cuối tệp).
   - Tool: `cards.py` gom chữ thành ô theo dòng mốc của pool (luật `card_marker`, eFootball «Paid:»); gói = ô có chữ gói + giá cùng ô + chữ phụ
