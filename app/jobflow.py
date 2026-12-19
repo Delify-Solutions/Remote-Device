@@ -316,6 +316,7 @@ def session_probe(nav, steps: dict, rules: list, timeout: float, abort=None, all
     with stepexec.rules_on(nav, guard=guard) if allow_rules else contextlib.nullcontext():
         for st in prefix:
             nav.rules_used = 0
+            nav._ai_watch = None
             ok, why, acted = stepexec.exec_step(nav, st, {}, abort)
             if not ok:
                 ok, why, acted, _ = stepexec.retry_with_rules(nav, st, {}, abort, ok, why, acted)
@@ -383,6 +384,7 @@ class JobFlow:
         self.session = "none"         # none | in | unknown (xem Outcome.session)
         self.bought = 0
         self.seq = 0
+        self.bills = 0                # số ảnh BILL đã gửi được lên web nạp (xem _finalize)
         self.results = []
         self._marked = False
         self.clear_wait = float(opts.get("clear_wait", 8))      # chờ hộp thoại «nạp thành công» cũ biến mất
@@ -419,7 +421,8 @@ class JobFlow:
             self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL[phase], idx + 1, why), "bad")
         return ok, why, idx, touched
 
-    def _upload(self, kind):
+    def _upload(self, kind, tries: int = 3, timeout: float = 45):
+        """Chụp màn hình rồi gửi web nạp làm ảnh của đơn; True khi gửi được. Ảnh «bill» gửi được thì đếm vào self.bills (xem _finalize)."""
         if kind == "bill":                      # hộp thoại «nạp thành công» vừa hiện: chờ nó hiện hẳn rồi mới chụp bill
             stepexec._sleep(0.6, self.abort)
         data = shot_jpeg(self.nav)
@@ -428,11 +431,13 @@ class JobFlow:
             return False
         self.seq += 1
         try:
-            call_retry(lambda: self.gw.upload_image(self.jid, self.seq, kind, data), tries=3)
-            return True
+            call_retry(lambda: self.gw.upload_image(self.jid, self.seq, kind, data, timeout=timeout), tries=tries)
         except GatewayError as e:
             self._say("Gửi ảnh %s lỗi: %s" % (kind, e.vi()), "bad")
             return False
+        if kind == "bill":
+            self.bills += 1
+        return True
 
     def _items(self) -> list:
         done = {r["code"]: r for r in self.results}
@@ -458,6 +463,10 @@ class JobFlow:
         if self.risky:
             return Outcome("review", reason or "Không xác nhận được kết quả mua", items)
         if total > 0 and done >= total:
+            if self.pool.get("require_image") and not self.bills:
+                # Pool BẮT BUỘC ảnh bill mà không ảnh bill nào gửi được. Web nạp chỉ kiểm «đơn có ảnh» — ảnh màn hình trang OTP cũng là ảnh —
+                # nên tool tự chuyển đối soát, không để một đơn không có bill thành «hoàn tất».
+                return Outcome("review", "Nạp đủ %d gói nhưng không gửi được ảnh bill nào — cần đối soát" % total, items)
             return Outcome("done", "Nạp đủ %d gói" % total, items)
         if done == 0:
             return Outcome("failed", reason or "Chưa nạp được gói nào", items, fault)
@@ -895,13 +904,22 @@ class JobFlow:
         """Xin OTP → chờ khách → nhập. Trả None nếu qua được, hoặc Outcome nếu thất bại."""
         reason = "first"
         net_since = None
+        typed = False                 # đã gõ một mã nào vào trang chưa (ô mã có thể còn số cũ)
+        unaccepted = 0                # số MÃ đã gõ (kể cả gõ lại) mà trang không nhận, game cũng không báo «mã sai» — lỗi phía tool / trang
         while True:
             self.otp_n += 1                     # gửi lại vì mất phản hồi dùng CÙNG số này → không tốn thêm lượt
             attempt = self.otp_n
+            if reason != "expired":
+                # Ảnh màn hình trang nhập mã → web nạp, TRƯỚC khi báo «chờ OTP»: khách mở trang đơn thấy máy đang dừng đúng ở bước nhập mã của
+                # tài khoản mình (lần xin lại vì mã sai: thấy cả lời báo sai của game). Gửi MỘT lần, hạn ngắn; không được thì thôi — không
+                # dừng / không làm chậm đơn vì một tấm ảnh.
+                self._upload("screenshot", tries=1, timeout=15)
             try:
                 call_retry(lambda: self.gw.otp_request(self.jid, reason, attempt=attempt), tries=3)
             except GatewayError as e:
                 if e.error == "otp_limit":
+                    if unaccepted:                # hết lượt vì trang không nhận mã tool gõ — KHÔNG phải do khách: lỗi máy / tool
+                        return self._finalize("Hết số lần xin OTP — trang nhập mã không nhận mã tool gõ vào (không phải do khách nhập sai)", fault=True)
                     return self._finalize("Hết số lần xin OTP (khách nhập sai hoặc không kịp nhập)")
                 if e.error == "otp_disabled":
                     return self._finalize("Game đòi OTP nhưng pool chưa bật OTP", fault=True)
@@ -940,10 +958,20 @@ class JobFlow:
                 continue
             vars["otp"] = otp
             self._status("Đang nhập OTP")
-            ok, why, _, _ = self._phase("otp", vars)
-            if not ok:
-                return self._finalize("Lỗi bước nhập OTP: " + why, fault=True)
-            w, rule = wait_rules(self.nav, self.rules, ["otp_wrong", "login_fail", "login_success"], self.login_wait, self.abort)
+            w, rule, bad = self._enter_otp(vars, dirty=typed)
+            typed = True
+            if bad is not None:
+                return bad
+            if w == "retry":
+                unaccepted += 1
+                if unaccepted > self.OTP_UNACCEPTED:
+                    # Hết mã này tới mã khác đều không được trang nhận mà game không hề báo «mã sai»: lỗi ở cách tool gõ (ô mã mất con trỏ,
+                    # bàn phím rớt phím…) — không xin khách thêm mã nào nữa, báo lỗi MÁY (đủ số đơn lỗi liên tiếp thì máy tự dừng).
+                    return self._finalize("Không nhập được mã OTP: %d mã liền trang nhập mã đều không nhận (không phải do khách nhập sai) — "
+                                          "kiểm tra các bước «Nhập OTP» và bàn phím của máy" % unaccepted, fault=True)
+                reason = "wrong"
+                self._say("Mã chưa được trang nhập mã nhận → xin khách mã mới", "warn")
+                continue
             if w == "otp_wrong":
                 reason = "wrong"
                 self._say("OTP sai → xin khách nhập lại")
@@ -954,6 +982,119 @@ class JobFlow:
             if w is None:
                 return self._finalize("Không xác định được kết quả sau khi nhập OTP (%d giây)" % self.login_wait, fault=True)
             return None
+
+    OTP_RETYPE = 1          # mã gõ HỤT (thiếu số / trang không nhận) được gõ lại CHÍNH mã đó chừng này lần rồi mới xin khách mã mới
+    OTP_UNACCEPTED = 1      # số mã được phép «trang không nhận, game không báo sai» trước khi coi là lỗi MÁY (không xin khách mã nữa)
+    OTP_CLEAR_KEYS = 8      # số lần nhấn xoá lùi để dọn ô mã trước khi gõ lại (ô «mỗi số một ô» của KONAMI: 6 ô)
+
+    def _at_otp(self) -> bool:
+        """Màn hình còn ở trang nhập OTP (luật «need_otp» của pool còn khớp)? Không đọc được màn hình → coi là không."""
+        try:
+            return bool(match_rule(stepexec._screen_text(self.nav), self.rules, "need_otp"))
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return False
+
+    def _otp_words(self):
+        """Tập các TỪ đang hiện trên màn hình (bỏ chữ số — số trong các ô mã đổi là chuyện thường); không đọc được → None."""
+        try:
+            return set(re.sub(r"\d+", " ", stepexec._screen_text(self.nav)).split())
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return None
+
+    def _otp_result(self, before, timeout: float):
+        """Chờ kết quả sau khi gõ mã — như wait_rules(«otp_wrong» / «login_fail» / «login_success») — đồng thời nhớ trang có LÚC NÀO hiện
+        THÊM LỜI so với trước khi gõ không: từ mới (không tính từ mất đi / số trong ô) thấy ở HAI lần nhìn liền nhau. Lời báo hiện rồi tự tắt
+        vẫn bắt được; chữ đọc nhiễu một lần thì không. Có lời mới = game ĐÃ nhận mã và trả lời bằng câu tool không nhận ra. Không đọc được
+        màn hình lúc trước khi gõ (`before` None) → coi là CÓ (không gõ lại mã). Trả (kết_quả, luật, có_lời_mới)."""
+        end = time.time() + timeout
+        answered, last_new = before is None, set()
+        while True:
+            if self.abort and self.abort():
+                raise stepexec.Aborted()
+            try:
+                txt = stepexec._screen_text(self.nav)
+            except stepexec.Aborted:
+                raise
+            except Exception:
+                txt = None                               # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
+            if txt is not None:
+                for w in ("otp_wrong", "login_fail", "login_success"):
+                    r = match_rule(txt, self.rules, w)
+                    if r:
+                        return w, r, True
+                if before is not None:
+                    new = set(re.sub(r"\d+", " ", txt).split()) - before
+                    answered = answered or bool(new & last_new)
+                    last_new = new
+            if time.time() >= end:
+                return None, None, answered
+            stepexec._sleep(1.0, self.abort)
+
+    def _clear_otp(self):
+        """Dọn ô mã trước khi gõ lại: nhấn xoá lùi nhiều lần (ô «mỗi số một ô» thì lùi dần về ô đầu). Chỉ gọi khi màn hình còn ở trang nhập mã."""
+        for _ in range(self.OTP_CLEAR_KEYS):
+            ok, _, _ = stepexec.hid(self.nav, "key back")
+            if not ok:
+                break
+            stepexec._sleep(0.15, self.abort)
+
+    def _enter_otp(self, vars: dict, dirty: bool = False):
+        """Gõ mã OTP (các bước «Nhập OTP») rồi chờ kết quả. Mã gõ HỤT — gõ xong mà trang vẫn đứng ở màn nhập mã, không hiện thêm lời nào
+        (thiếu một số: trang không nhận), hoặc bước gõ báo lỗi giữa chừng mà game không trả lời gì — thì dọn ô và gõ lại CHÍNH mã đó
+        (OTP_RETYPE lần) thay vì bỏ đơn: gõ lại cùng một mã không tốn lượt nào của khách. `dirty`: ô mã có thể còn số của lần trước.
+        Trả (kết_quả, luật, None) — kết_quả: «otp_wrong» | «login_fail» | «login_success» | «retry» (trang không nhận mã, hoặc game trả
+        lời bằng câu tool không nhận ra → xin khách mã mới) | None (không còn ở màn nhập mã mà cũng không nhận ra màn hình) — hoặc
+        (None, None, Outcome) khi phải dừng đơn."""
+        why = ""
+        for n in range(self.OTP_RETYPE + 1):
+            if n:
+                self._say("Mã OTP chưa được nhận (%s) — dọn ô, gõ lại mã đó" % why, "warn")
+            ok, why, before = self._otp_phase(vars, clear=bool(n) or dirty)
+            if not ok and before is None:                # hỏng TRƯỚC khi gõ được mã (không tới được ô mã): chưa có gì được gửi đi
+                return None, None, self._finalize("Lỗi bước nhập OTP: " + why, fault=True)
+            # Bước gõ báo lỗi nhưng mã CÓ THỂ đã được gửi đi (vd board không trả lời đúng lúc nhấn Enter) → vẫn chờ game trả lời như thường
+            # TRƯỚC khi nghĩ tới gõ lại: mã game đã báo sai / đã nhận thì không gõ lại (mỗi lần gửi mã sai là một lần thử của tài khoản khách).
+            w, rule, answered = self._otp_result(before, self.login_wait)
+            if w is not None:
+                return w, rule, None
+            if not self._at_otp():
+                if not ok:
+                    return None, None, self._finalize("Lỗi bước nhập OTP: " + why, fault=True)
+                return None, None, None
+            if answered:
+                # Trang hiện THÊM LỜI gì đó (không chỉ đổi số trong ô): game ĐÃ nhận mã và trả lời bằng câu tool không nhận ra → KHÔNG gõ lại mã
+                # đó — xin khách mã mới.
+                return "retry", None, None
+            why = ("bước gõ lỗi: " + why) if not ok else "gõ xong %d giây trang vẫn ở màn nhập mã, không báo gì" % self.login_wait
+        return "retry", None, None
+
+    def _otp_phase(self, vars: dict, clear: bool):
+        """Chạy các bước «Nhập OTP», tách ở bước gõ {{otp}}: các bước đứng trước (chờ trang, bấm vào ô mã) → chụp LỜI trên trang làm MỐC →
+        gõ mã + các bước sau. Mốc lấy lúc ô mã đã có con trỏ: thứ hiện ra khi bấm vào ô (thanh gợi ý, nút «Xong» của bàn phím) nằm sẵn trong
+        mốc, không bị tính nhầm là «game trả lời» (xem _otp_result). `clear` (gõ LẠI / ô có thể còn số cũ): dọn ô mã HAI lần — trước các bước
+        (con trỏ thường còn ở ô cuối vừa gõ: xoá lùi dần về ô đầu) và ngay trước bước gõ (ô vừa được bấm vào). Phím xoá lùi chỉ được gửi khi
+        màn hình ĐANG ở trang nhập mã. Trả (ok, lý do, mốc) — mốc None: chưa tới được bước gõ mã, hoặc không đọc được màn hình."""
+        steps = self.steps.get("otp") or []
+        k = next((i for i, st in enumerate(steps) if st.get("type") == "type" and stepexec.uses_var(st.get("text"), "otp")), 0)
+        if clear and self._at_otp():
+            self._clear_otp()
+        stepexec.watch_phase(self.nav, PHASE_LABEL["otp"], len(steps))
+        ok, why, idx, before = True, "", None, None
+        if k:
+            ok, why, idx, _ = stepexec.run_steps(self.nav, steps[:k], vars, self.abort)
+        if ok:
+            if clear and k and self._at_otp():
+                self._clear_otp()
+            before = self._otp_words()
+            ok, why, idx, _ = stepexec.run_steps(self.nav, steps[k:], vars, self.abort)
+            idx = (idx or 0) + k
+        if not ok:
+            self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL["otp"], (idx or 0) + 1, why), "bad")
+        return ok, why, before
 
 
 # ====================== sổ cục bộ (chống mua trùng khi tool khởi động lại) ======================

@@ -78,14 +78,14 @@ function stepSentence(s) {
       return ifCases(s).map(k => `Nếu thấy chữ ${stepVal(`«${k.text}»`)} thì ` + (ifKey(k) ? `nhấn phím ${stepVal(ifKey(k))}`
         : ifAt(k) ? `bấm tại ${stepVal(`(${ifAt(k)[0]}, ${ifAt(k)[1]})`)}` : `bấm ${stepVal(`«${k.tap || k.text}»`)}`)).join("<br>")
         + dim((ifCases(s).length > 1 ? "không thấy gì thì bỏ qua · " : "") + (Number(s.timeout) > 0 ? `chờ tối đa ${s.timeout} giây` : "xem một lần")
-              + (s.until ? ` · xong khi thấy «${s.until}»` : ""));
+              + (s.until ? ` · xong khi thấy «${s.until}»` : "") + (s.until && Number(s.ai_after) > 0 ? ` · chờ quá ${Number(s.ai_after)} giây thì hỏi AI` : ""));
     case "type": return (isOn(s.clear) ? "Xoá ô rồi gõ " : "Gõ ") + stepVal(`«${s.text}»`) + (Number(s.gap) > 0 ? dim(`từng ký tự, cách nhau ${Number(s.gap)} giây`) : "");   // có ngoặc: thấy được cả chữ rỗng / khoảng trắng ở đầu, cuối
     case "key": return `Nhấn phím ${stepVal(s.name)}`;
     case "combo": return `Nhấn tổ hợp ${stepVal(s.keys)}`;
     case "launch": return `Mở app ${stepVal(s.app)}` + (isOn(s.fresh) ? dim("tắt hẳn rồi mở mới") : "");
     case "home": return "Về màn hình chính";
     case "wait": return `Chờ ${stepVal(`${s.seconds} giây`)}`;
-    case "wait_text": return `Chờ thấy chữ ${stepVal(`«${s.text}»`)}${dim(`tối đa ${s.timeout || 15} giây`)}`;
+    case "wait_text": return `Chờ thấy chữ ${stepVal(`«${s.text}»`)}${dim(`tối đa ${s.timeout || 15} giây` + (Number(s.ai_after) > 0 ? ` · chờ quá ${Number(s.ai_after)} giây thì hỏi AI` : ""))}`;
     case "assert_text": return `Kiểm có chữ ${stepVal(`«${s.text}»`)}${cardText(s)}`;
     case "swipe": return s.dir ? `Vuốt ${stepVal(SWIPE_DIR[s.dir] || s.dir)}` : `Vuốt từ ${stepVal(`(${s.x1}, ${s.y1})`)} tới ${stepVal(`(${s.x2}, ${s.y2})`)}`;
     case "hold": return `Bấm giữ tại ${stepVal(`(${s.x}, ${s.y})`)}${dim(`trong ${s.seconds || 1} giây`)}`;

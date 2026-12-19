@@ -200,9 +200,9 @@ class Gateway:
         """Lấy OTP khách nhập; web nạp giữ kết nối tối đa `wait` giây nếu chưa có."""
         return self._call("GET", f"{PREFIX}/jobs/{job_id}/otp", query={"wait": int(wait)}, timeout=wait + 15)
 
-    def upload_image(self, job_id: str, seq: int, kind: str, data: bytes, mime: str = "image/jpeg") -> dict:
+    def upload_image(self, job_id: str, seq: int, kind: str, data: bytes, mime: str = "image/jpeg", timeout: float = 45) -> dict:
         return self._call("POST", f"{PREFIX}/jobs/{job_id}/images", raw=data, content_type=mime,
-                          query={"seq": int(seq), "kind": kind}, timeout=45)
+                          query={"seq": int(seq), "kind": kind}, timeout=timeout)
 
     def result(self, job_id: str, result: str, message: str | None = None, items: list | None = None) -> dict:
         body = {"result": result}

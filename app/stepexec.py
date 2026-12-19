@@ -131,7 +131,7 @@ def _describe(step: dict, vars: dict) -> str:
             out += " có «%s» %s" % (show(str(step.get("near")), vars), NEAR_DIRS.get(str(step.get("near_dir") or "below"), "ngay dưới"))
         if t != "wait_text" and str(step.get("scroll") or "") in SWIPE_DIRS:
             out += " (chưa thấy thì lướt %s)" % SWIPE_DIRS[str(step.get("scroll"))]
-        return out
+        return out + (_ai_after_note(step) if t == "wait_text" else "")
     if t == "tap_image":
         try:
             size = "%d×%d" % (int(step.get("w")), int(step.get("h")))
@@ -149,7 +149,7 @@ def _describe(step: dict, vars: dict) -> str:
             return "Nếu thấy chữ «%s» thì bấm «%s»" % (seen, show(str(c.get("tap") or "") or str(c.get("text") or ""), vars))
         out = "; ".join(one(c) for c in cases if isinstance(c, dict))
         if str(step.get("until") or "").strip():
-            out += " (xong khi thấy «%s»)" % show(str(step.get("until")), vars)
+            out += " (xong khi thấy «%s»)" % show(str(step.get("until")), vars) + _ai_after_note(step)
         return out
     if t == "type":
         return ("Xoá ô rồi gõ" if _truthy(step.get("clear")) else "Gõ") + f" «{show(str(step.get('text') or ''), vars)}»"
@@ -300,6 +300,15 @@ def _type_once(nav, text: str, gap: float, clear: bool, abort=None):
         _sleep(gap, abort)
     _sleep(max(0.0, KEY_SETTLE - gap), abort)        # sau ký tự cuối vẫn nghỉ đủ nhịp bàn phím như mọi lệnh gõ khác
     return True, "", True
+
+
+def _ai_after_note(step: dict) -> str:
+    """Đuôi mô tả của bước có «hỏi AI sớm» (trường `ai_after`, xem AiWatch); không có / sai dạng → rỗng."""
+    try:
+        sec = float(step.get("ai_after") or 0)
+    except (TypeError, ValueError):
+        return ""
+    return (" · chờ quá %g giây thì hỏi AI" % sec) if sec > 0 else ""
 
 
 def _truthy(v) -> bool:
@@ -1290,12 +1299,28 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             return ok, ("" if ok else "màn hình không có chữ «%s»" % label), False
         timeout = _seconds(tmpl, "timeout", WAIT_TEXT_TIMEOUT, "Chờ thấy chữ")
         end = time.time() + timeout
+        # `ai_after`: chờ lâu chưa thấy thì nhờ luật luôn bật / AI xem có gì đang che (xem AiWatch). Được giúp KHÔNG tính là «bước đã đụng
+        # vào máy»: bước này chỉ nhìn, làm lại vô hại, và hết giờ thì luật luôn bật vẫn phải được thử — trừ cú bấm theo AI không rõ tới máy chưa.
+        watch = AiWatch(nav, tmpl)
         while True:
             txt = _screen_text(nav)
             if any(text_has(txt, a) for a in alts):
                 return True, "", False
             if time.time() >= end:
                 return False, "chờ %ds không thấy chữ «%s»" % (int(timeout), label), False
+            if watch.due():
+                if watch.rules_first(abort):              # hộp thoại ĐÃ BIẾT (luật luôn bật) thì luật làm — không tốn tiền AI
+                    end = max(end, time.time() + AI_WATCH_GRACE)
+                    continue
+                if not watch.can_ask():                   # máy chưa cấu hình AI / đã hỏi đủ lần: lát nữa cho luật thử lại
+                    watch.later()
+                else:
+                    kind, note = watch.ask("đã chờ %d giây chưa thấy chữ «%s»" % (int(time.time() - watch.t0), label))
+                    if kind == "unsure":                  # cú bấm theo AI không rõ đã tới máy chưa → dừng bước, không chờ / bấm tiếp
+                        return False, "chưa thấy chữ «%s» (AI: %s)" % (label, note), True
+                    if kind:
+                        end = max(end, time.time() + AI_WATCH_GRACE)
+                        continue
             _sleep(1.0, abort)
 
     if t == "tap_image":
@@ -1356,6 +1381,9 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             return abs(p[0] - q[0]) <= tol and abs(p[1] - q[1]) <= tol
         end = time.time() + timeout
         until_since = None                            # lúc bắt đầu thấy chữ «until» liên tục (màn hình sạch phải giữ đủ UNTIL_STABLE giây)
+        # `ai_after` (chỉ khi bước có `until`): chờ lâu mà chưa thấy chữ «until» lẫn trường hợp nào đã khai → nhờ AI xem có hộp thoại LẠ nào
+        # đang che để đóng (xem AiWatch). Hộp thoại đã khai thì bước tự bấm như thường, không hỏi AI.
+        watch = AiWatch(nav, tmpl) if until else None
         _sleep(LOOK_SETTLE, abort)
         while True:
             if flips > IF_FLIPS_MAX:                  # chốt dừng: không kết luận được hộp thoại đã đóng hay chưa thì DỪNG, không nhìn mãi
@@ -1413,6 +1441,22 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                         c = cases[0]
                         return True, "thấy «%s» → đã %s%s" % (c["label"], c["act"], (" (%d lần)" % hits[0]) if hits[0] > 1 else ""), acted_any
                     return True, "đã " + ", ".join(done), acted_any
+                if watch is not None and until_since is None and not blocked and watch.due():
+                    if watch.rules_first(abort):          # hộp thoại ĐÃ BIẾT (luật luôn bật) thì luật làm — không tốn tiền AI
+                        acted_any = True
+                        end = max(end, time.time() + AI_WATCH_GRACE)
+                        continue
+                    if not watch.can_ask():               # máy chưa cấu hình AI / đã hỏi đủ lần: lát nữa cho luật thử lại
+                        watch.later()
+                    else:
+                        kind, note = watch.ask("đã chờ %d giây chưa thấy «%s», cũng không thấy hộp thoại nào đã khai" % (
+                            int(time.time() - watch.t0), show(str(tmpl.get("until")), vars)))
+                        if kind == "unsure":              # cú bấm theo AI không rõ đã tới máy chưa → dừng bước
+                            return False, "chưa thấy «%s» (AI: %s)" % (show(str(tmpl.get("until")), vars), note), True
+                        if kind:
+                            acted_any = True
+                            end = max(end, time.time() + AI_WATCH_GRACE)
+                            continue
                 _sleep(1.0, abort)
                 continue
             c = cases[k]
@@ -1458,6 +1502,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             if len(done) >= max(IF_MAX_TAPS, repeat):
                 return False, "đã xử lý %d hộp thoại liên tiếp mà vẫn còn thấy «%s» — dừng lại (một bước xử lý tối đa %d lần)" % (len(done), c["label"], max(IF_MAX_TAPS, repeat)), acted_any
             until_since = None
+            if watch is not None:
+                watch.restart()
             if c["key"]:
                 ok, why, acted = _keyed(hid(nav, "key " + c["key"]), abort)
             elif c["at"]:
@@ -1839,6 +1885,74 @@ def _guard_ok(nav, img, lines_text: str):
 AI_STEP_TYPES = ("tap_text", "tap_if", "wait_text", "assert_text", "hold_text")   # bước hỏng loại này mới hỏi AI cứu (xem ai_rescue)
 AI_REPEAT_SAFE = ("tap_if", "wait_text", "assert_text")   # bước làm lại được dù đã bấm (bấm lại hộp thoại / chỉ nhìn) — các bước khác chỉ khi CHƯA đụng
 AI_STEP_TRIES = 2          # một bước hỏng được hỏi AI tối đa chừng này lần (mỗi lần hỏi đều tốn tiền)
+AI_WATCH_MAX = 2           # bước đang CHỜ có «ai_after» được hỏi AI tối đa chừng này lần (xem AiWatch)
+AI_WATCH_GAP = 15.0        # … hai lần hỏi cách nhau ít nhất chừng này giây
+AI_WATCH_GRACE = 15.0      # AI vừa xử lý (đóng hộp thoại / bảo «đang tải») lúc bước sắp hết giờ → bước được chờ thêm chừng này giây
+AI_WATCH_LIMIT = 600.0     # trần của trường `ai_after`
+
+
+class AiWatch:
+    """«HỎI AI SỚM» cho một bước đang CHỜ (trường `ai_after` của bước — số giây; trống / 0 = không): chờ quá ngần ấy giây mà chưa thấy thứ
+    bước cần thì nhờ AI xem màn hình có gì đang CHE (hộp thoại lạ, quảng cáo) để đóng — không đợi bước hết giờ rồi mới cứu (ai_rescue).
+    Dùng cho màn hình mở game: hộp thoại hiện ngẫu nhiên, lúc có lúc không, mỗi máy mỗi khác; hộp đã biết thì khai trong bước / luật luôn
+    bật (không tốn tiền AI), thứ CHƯA biết mới tới AI.
+    Tới hạn thì «luật luôn bật» của kịch bản thử TRƯỚC (kể cả khi máy chưa cấu hình AI); không khớp luật nào mới hỏi AI — chỉ khi máy có
+    `nav.step_helper` (AI đã cấu hình; với máy nhận đơn bộ đó tự từ chối ngoài đoạn an toàn của đơn). Không bao giờ ở giai đoạn MUA. AI chỉ được đóng thứ đang che hoặc bảo «đang tải» (không có nút nào của bước để bấm thay). Tối đa
+    AI_WATCH_MAX lần mỗi bước, cách nhau AI_WATCH_GAP giây."""
+
+    def __init__(self, nav, tmpl):
+        try:
+            self.after = max(0.0, min(float(tmpl.get("ai_after") or 0), AI_WATCH_LIMIT))
+        except (TypeError, ValueError):
+            raise ConfigError("«chờ quá … giây thì hỏi AI» phải là số giây")
+        # Sổ của BƯỚC đang chạy (nav._ai_watch = (bước, số lần đã hỏi, có cú bấm không rõ) — bộ chạy xoá khi sang bước mới): bước được làm
+        # lại (luật luôn bật vừa cứu) không hỏi lại từ đầu, và ai_rescue biết bước này đã hỏi AI mấy lần.
+        rec = getattr(nav, "_ai_watch", None)
+        self.nav, self.tmpl = nav, tmpl
+        self.asked = rec[1] if rec and rec[0] is tmpl else 0      # (so CHÍNH đối tượng bước — không so id: dict tạm hay trùng địa chỉ)
+        self.t0 = time.time()
+        self.next = self.t0 + self.after
+
+    def due(self) -> bool:
+        """Tới lượt xem lại màn hình chưa (luật luôn bật trước, AI sau)? Không phụ thuộc máy có AI hay không: luật vẫn phải chạy."""
+        return bool(self.after) and time.time() >= self.next and not money(self.nav)
+
+    def can_ask(self) -> bool:
+        """Còn được hỏi AI không: máy có AI (nav.step_helper) và chưa hết AI_WATCH_MAX lần của bước."""
+        return self.asked < AI_WATCH_MAX and getattr(self.nav, "step_helper", None) is not None
+
+    def later(self):
+        """Lần này không làm gì được (luật không khớp, AI không có / hết lượt) → AI_WATCH_GAP giây nữa xem lại."""
+        self.next = time.time() + AI_WATCH_GAP
+
+    def rules_first(self, abort=None) -> bool:
+        """Trước khi hỏi AI: cho «luật luôn bật» của kịch bản thử MỘT lần (hộp thoại đã biết — «Update Available», Game Center… — luật bấm,
+        không tốn tiền AI). Luật làm được → True (bước chờ tiếp, lần hỏi AI lùi lại AI_WATCH_GAP giây). Trong ngân sách RULE_MAX của bước."""
+        fired, note = apply_rules(self.nav, abort)
+        if note:
+            rule_note(self.nav, note + (" — chờ tiếp" if fired else ""))
+        if fired:
+            self.next = time.time() + AI_WATCH_GAP
+        return bool(fired)
+
+    def ask(self, why: str):
+        """Hỏi AI một lần. Trả (kind, lời) như aiscreen.rescue: «cleared» (đã đóng thứ che / đã chờ màn hình tải) · «unsure» (cú bấm theo AI
+        không rõ đã tới máy chưa) · None (AI không làm gì)."""
+        self.asked += 1
+        kind = None
+        try:
+            kind, note = self.nav.step_helper(self.tmpl, why, [])
+        finally:
+            self.next = time.time() + AI_WATCH_GAP
+            try:
+                self.nav._ai_watch = (self.tmpl, self.asked, kind == "unsure")
+            except Exception:
+                pass
+        return kind, note
+
+    def restart(self):
+        """Bước vừa TỰ xử lý được một hộp thoại đã khai → tính lại hạn hỏi AI từ lúc này (đừng hỏi ngay lần nhìn kế chỉ vì bước chạy đã lâu)."""
+        self.next = max(self.next, time.time() + self.after)
 
 
 def ai_targets(st: dict, vars: dict) -> list:
@@ -1871,26 +1985,47 @@ def ai_rescue(nav, st: dict, vars: dict, abort, why, acted):
         return False, why, acted, False
     targets = ai_targets(st, vars)
     used = False
-    for _ in range(AI_STEP_TRIES):
-        kind, note = helper(st, observed_why(st, why), targets)
-        if kind == "unsure":                          # cú bấm theo AI có thể đã tới máy → tính là đã đụng, không làm lại bước
-            return False, "%s (AI: %s)" % (why, note), True, True
-        if not kind:
-            if used:
-                why = "%s (AI: %s)" % (why, note) if note else why
-            break
-        used, acted = True, True
-        if kind == "target" and t == "tap_text":
-            return True, "AI bấm thay: %s" % note, True, True
-        seen, gwhy = screen_gate(nav, st, abort)
-        if not seen:
-            return False, gwhy, True, True
-        ok, why, acted2 = exec_step(nav, st, vars, abort)
-        if ok:
-            return True, ("%s (sau khi AI xử lý)" % why) if why else "làm lại được sau khi AI xử lý", True, True
-        if acted2 and t not in AI_REPEAT_SAFE:
-            break
-    return False, why, acted, used
+    # «Hỏi AI sớm» của chính bước này (AiWatch) tính chung ngân sách: đã hỏi mấy lần lúc chờ thì bớt ngần ấy lần ở đây; đã có cú bấm theo AI
+    # không rõ tới máy chưa → không hỏi / bấm thêm gì nữa.
+    def book():
+        rec = getattr(nav, "_ai_watch", None)
+        return (rec[1], rec[2]) if rec and rec[0] is st else (0, False)
+    try:
+        while True:
+            # Đọc lại sổ MỖI vòng: bước vừa được làm lại có thể đã tự hỏi AI trong lúc chờ (AiWatch).
+            asked, unsure = book()
+            if unsure:                                    # đã có cú bấm theo AI không rõ tới máy chưa → không hỏi / bấm thêm gì nữa
+                return False, why, True, used
+            if asked >= AI_STEP_TRIES:
+                break
+            kind, note = helper(st, observed_why(st, why), targets)
+            try:
+                nav._ai_watch = (st, asked + 1, kind == "unsure")
+            except Exception:
+                pass
+            if kind == "unsure":                          # cú bấm theo AI có thể đã tới máy → tính là đã đụng, không làm lại bước
+                return False, "%s (AI: %s)" % (why, note), True, True
+            if not kind:
+                if used:
+                    why = "%s (AI: %s)" % (why, note) if note else why
+                break
+            used, acted = True, True
+            if kind == "target" and t == "tap_text":
+                return True, "AI bấm thay: %s" % note, True, True
+            seen, gwhy = screen_gate(nav, st, abort)
+            if not seen:
+                return False, gwhy, True, True
+            ok, why, acted2 = exec_step(nav, st, vars, abort)
+            if ok:
+                return True, ("%s (sau khi AI xử lý)" % why) if why else "làm lại được sau khi AI xử lý", True, True
+            if acted2 and t not in AI_REPEAT_SAFE:
+                break
+        return False, why, acted, used
+    finally:
+        try:
+            nav._ai_watch = None          # sổ chỉ sống trong MỘT bước: nơi gọi không tự xoá (Setup / Con trỏ) cũng không mang sang bước sau
+        except Exception:
+            pass
 
 
 def retry_with_rules(nav, st: dict, vars: dict, abort, ok, why, acted, say=None):
@@ -2011,6 +2146,7 @@ def run_steps(nav, steps: list, vars: dict, abort=None, on_step=None):
         if on_step:
             on_step(i, st)
         nav.rules_used = 0                              # ngân sách «luật luôn bật» của bước này
+        nav._ai_watch = None                            # … và sổ «hỏi AI sớm» của bước (xem AiWatch)
         seen, why = screen_gate(nav, st, abort)
         if not seen:                                    # màn hình không phải màn hình của bước này → KHÔNG làm bước (bấm nhầm còn tệ hơn)
             if st.get("optional"):

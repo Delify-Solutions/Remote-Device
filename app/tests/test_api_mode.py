@@ -78,6 +78,7 @@ SCREENS = {
     "pay_problem": "Insufficient Remaining Store Credit Payment information is required to continue purchasing. Please sign in to "
                    "your Apple Account and click Billing Info to supply your payment information. Cancel Continue",
     # (thêm ở CUỐI: ảnh giả của mỗi màn tính theo thứ tự trong bảng này)
+    "otp_busy": "Xác minh 2 bước. Nhập mã xác minh đã gửi tới email của bạn. Hệ thống đang bận, vui lòng thử lại",   # behavior otp_odd
     "title": "eFootball Nhấn để bắt đầu Data Transfer",       # behavior transfer: màn tiêu đề của game KHÔNG có đăng xuất (kiểu eFootball)
 }
 
@@ -87,7 +88,7 @@ class FakeGame:
 
     def __init__(self, accounts, **behavior):
         self.accounts = accounts        # {email: {"password", "otp": mã|None, "owned": set()}}
-        self.behavior = behavior        # freeze_on_buy / fail_payment / no_logout / pointer_fail / sticky_result /
+        self.behavior = behavior        # freeze_on_buy / fail_payment / no_logout / pointer_fail / sticky_result / otp_drop=N / otp_need6 /
                                         # explode_click=N (cổng serial lỗi NGAY SAU lần bấm thứ N) / shot_fail_on=<màn> /
                                         # one_tap_buy (bấm vào gói là mua luôn, không hỏi lại) /
                                         # hide_under_pointer (con trỏ để yên trên màn thì che mất chữ kết quả) /
@@ -132,6 +133,8 @@ class FakeGame:
             elif miss[2] > 0:
                 self.behavior["ocr_miss"] = (miss[0], miss[1], miss[2] - 1, 0)
                 t = t.replace(miss[1], "")
+        if getattr(self, "otp_bar", False) and self.screen in ("otp", "otp_error", "otp_busy"):
+            t += " Xong Dán mã từ tin nhắn"                  # thanh của bàn phím hiện ra khi ô mã có con trỏ (không phải lời của game)
         if self.behavior.get("hide_under_pointer") and self.pointer is not None:
             t = t.replace("Mua thành công!", "")              # con trỏ đang nằm đè lên đúng dòng chữ kết quả
         return t
@@ -146,6 +149,9 @@ class FakeGame:
     def type(self, s):
         self.keylog.append(s)
         if self.focus:
+            if self.focus == "otp" and s and self.behavior.get("otp_drop", 0) > 0:
+                self.behavior["otp_drop"] -= 1           # bàn phím rớt một phím: ô mã thiếu một số
+                s = s[:-1]
             self.typed[self.focus] += s
 
     def key(self, name):
@@ -187,7 +193,13 @@ class FakeGame:
                 self.typed["otp"] = ""
             else:
                 self.user, self.screen, self.focus = u, "main", None
-        elif self.screen in ("otp", "otp_error"):
+        elif self.screen in ("otp", "otp_error", "otp_busy"):
+            if self.behavior.get("otp_need6") and len(self.typed["otp"]) < 6:
+                return                                   # mã chưa đủ 6 số: trang KHÔNG nhận, cũng không báo gì (như ô «mỗi số một ô»)
+            if self.behavior.get("otp_odd", 0) > 0:      # game NHẬN mã rồi trả lời bằng một câu lạ (không phải câu «mã sai» đã khai), vẫn ở trang nhập mã
+                self.behavior["otp_odd"] -= 1
+                self.screen, self.focus, self.typed["otp"] = "otp_busy", "otp", ""
+                return
             acc = self.accounts[self.pending_user]
             if self.typed["otp"] == acc["otp"]:
                 self.user, self.screen, self.focus = self.pending_user, "main", None
@@ -208,6 +220,8 @@ class FakeGame:
             self.screen, self.focus = "login", "user"
         elif s == "title" and "datatransfer" in label:
             self.screen, self.focus = "login", None
+        elif s in ("otp", "otp_error", "otp_busy") and "nhapma" in label:
+            self.focus, self.otp_bar = "otp", True           # bấm vào ô mã: ô có con trỏ, thanh của bàn phím hiện ra
         elif s == "main" and "cuahang" in label:
             self.screen = "shop"
         elif s in ("main", "shop", "shop2") and "dangxuat" in label:
@@ -974,6 +988,110 @@ def gamecenter_tests():
     nav2.g.screen = "title"
     res = stepexec.run_steps(nav2, [{"type": "wait_text", "text": "Chữ không có", "timeout": 0.5}], {}, None)
     ok(not res[0] and nav2.g.taps == [], "màn hình không có hộp Game Center → luật không bấm gì", (res[:3], nav2.g.taps))
+
+    print("\n== 36b. «Hỏi AI sớm» (ai_after): mở game gặp thứ LẠ che màn hình → nhờ AI ngay trong lúc chờ, không đợi bước hết giờ ==")
+    ok(float(clear.get("ai_after") or 0) > 0 and "hỏi AI" in stepexec.describe(clear),
+       "kịch bản mặc định: bước dọn hộp thoại sau khi mở game có «chờ quá … giây thì hỏi AI»", (clear.get("ai_after"), stepexec.describe(clear)))
+
+    class StrangeGame(RuleGame):
+        SCREENS = dict(RuleGame.SCREENS, strange=["Sự kiện đặc biệt", "Nhận thưởng ngay", "X"])
+
+    def with_ai(game, answer):
+        nav, asked = RuleNav(game), []
+
+        def helper(step, why, targets):
+            asked.append((time.time(), why, list(targets)))
+            return answer(game)
+        nav.step_helper = helper
+        return nav, asked
+
+    def closes(game):
+        game.screen = "title"
+        return "cleared", "đã bấm «X» theo AI"
+    watch = dict(clear, timeout=8, ai_after=1)
+    g, t0 = StrangeGame("strange"), time.time()
+    nav, asked = with_ai(g, closes)
+    res = stepexec.run_steps(nav, [watch], {}, None)
+    ok(res[0] and g.screen == "title" and len(asked) == 1 and asked[0][0] - t0 >= 1.0 and asked[0][2] == [] and res[3] is True,
+       "hộp thoại lạ che màn tiêu đề → chờ quá ai_after thì hỏi AI MỘT lần (AI không được bấm thay nút nào của bước), AI đóng hộp → bước xong",
+       (res, len(asked), [round(a[0] - t0, 1) for a in asked]))
+    nav, asked = with_ai(StrangeGame("title"), closes)
+    res = stepexec.run_steps(nav, [dict(clear, timeout=8, ai_after=30)], {}, None)
+    ok(res[0] and asked == [], "màn tiêu đề hiện trước hạn ai_after → không hỏi AI (không tốn tiền)", (res[:3], len(asked)))
+    g = GameCenterGame(0.0, title_at=0.5)
+    nav, asked = with_ai(g, closes)
+    res = stepexec.run_steps(nav, [dict(clear, timeout=8, ai_after=30)], {}, None)
+    ok(res[0] and asked == [] and g.taps == ["huy"], "hộp thoại ĐÃ KHAI trong bước (Game Center) → bước tự bấm, không hỏi AI", (res[:3], len(asked), g.taps))
+    nav = RuleNav(StrangeGame("strange"))
+    res = stepexec.run_steps(nav, [dict(clear, timeout=2, ai_after=0.5)], {}, None)
+    ok(res[0] and nav.g.taps == [], "máy chưa cấu hình AI (không có step_helper) → bước chạy như cũ", res[:3])
+    nav, asked = with_ai(StrangeGame("strange"), closes)
+    nav.buying = True
+    res = stepexec.run_steps(nav, [dict(clear, timeout=2, ai_after=0.5)], {}, None)
+    ok(asked == [], "đang ở giai đoạn MUA → không bao giờ hỏi AI", len(asked))
+    nav, asked = with_ai(StrangeGame("strange"), lambda game: (None, "không nhận ra màn hình"))
+    real_gap = stepexec.AI_WATCH_GAP
+    try:
+        stepexec.AI_WATCH_GAP = 0.3
+        res = stepexec.run_steps(nav, [dict(clear, timeout=3, ai_after=0.5)], {}, None)
+    finally:
+        stepexec.AI_WATCH_GAP = real_gap
+    ok(len(asked) == stepexec.AI_WATCH_MAX == 2, "AI không xử lý được → hỏi tối đa AI_WATCH_MAX lần rồi thôi (không hỏi mãi)", len(asked))
+    nav, asked = with_ai(StrangeGame("strange"), lambda game: ("unsure", "cú bấm không rõ đã tới máy chưa"))
+    res = stepexec.run_steps(nav, [dict(clear, timeout=5, ai_after=0.5)], {}, None)
+    ok(not res[0] and res[3] is True and len(asked) == 1, "cú bấm theo AI không rõ đã tới máy chưa → bước DỪNG, tính là đã đụng vào máy (không chờ / bấm tiếp)", (res, len(asked)))
+    g = StrangeGame("strange")
+    nav, asked = with_ai(g, closes)
+    res = stepexec.run_steps(nav, [{"type": "wait_text", "text": "Tap to Start", "timeout": 6, "ai_after": 1}], {}, None)
+    ok(res[0] and len(asked) == 1 and "hỏi AI" in stepexec.describe({"type": "wait_text", "text": "x", "ai_after": 20}),
+       "bước «chờ thấy chữ» cũng có «hỏi AI sớm»", (res[:3], len(asked)))
+    try:
+        stepexec.exec_step(RuleNav(StrangeGame("title")), {"type": "wait_text", "text": "Tap to Start", "ai_after": "abc"}, {}, None)
+        ok(False, "ai_after sai dạng phải bị từ chối")
+    except stepexec.ConfigError as e:
+        ok("số giây" in str(e), "ai_after không phải số → báo lỗi cấu hình rõ ràng", str(e))
+    # hộp thoại ĐÃ BIẾT (có luật luôn bật) hiện lúc bước đang chờ: luật bấm TRƯỚC, không hỏi AI (không tốn tiền)
+    g = GameCenterGame(0.0, title_at=0.0)
+    nav = RuleNav(g, rules=rules)
+    asked = []
+    nav.step_helper = lambda step, why, targets: (asked.append(why), closes(g))[1]
+    res = stepexec.run_steps(nav, [{"type": "wait_text", "text": "Tap to Start", "timeout": 6, "ai_after": 1}], {}, None)
+    ok(res[0] and asked == [] and g.taps == ["huy"] and any("Game Center" in n for n in nav.notes),
+       "tới hạn «hỏi AI sớm» mà màn hình là hộp thoại ĐÃ CÓ LUẬT → luật bấm, AI không bị hỏi", (res[:3], len(asked), g.taps, nav.notes))
+    # máy CHƯA cấu hình AI: tới hạn thì luật luôn bật VẪN chạy ngay trong lúc chờ (không đợi bước hết giờ)
+    g = GameCenterGame(0.0, title_at=0.0)
+    nav, t0 = RuleNav(g, rules=rules), time.time()
+    res = stepexec.run_steps(nav, [{"type": "wait_text", "text": "Tap to Start", "timeout": 30, "ai_after": 1}], {}, None)
+    ok(res[0] and g.taps == ["huy"] and time.time() - t0 < 12,
+       "máy không có AI: hộp thoại có luật vẫn được luật đóng ngay khi tới hạn «ai_after» (trước bản sửa: đợi hết 30 giây của bước)",
+       (res[:3], g.taps, round(time.time() - t0, 1)))
+    # ngân sách hỏi AI của MỘT bước tính chung «hỏi sớm» + «cứu bước hỏng»: không quá AI_STEP_TRIES lần
+    real_gap, real_grace = stepexec.AI_WATCH_GAP, stepexec.AI_WATCH_GRACE
+    try:
+        stepexec.AI_WATCH_GAP, stepexec.AI_WATCH_GRACE = 0.3, 0.5
+        nav, asked = with_ai(StrangeGame("strange"), lambda game: (None, "không nhận ra màn hình"))
+        res = stepexec.run_steps(nav, [{"type": "wait_text", "text": "Chữ không có", "timeout": 2, "ai_after": 0.5}], {}, None)
+        ok(not res[0] and len(asked) == stepexec.AI_STEP_TRIES == 2,
+           "bước hỏi AI sớm đủ số lần rồi mới hỏng → bộ cứu bước hỏng KHÔNG hỏi thêm (cả bước tối đa AI_STEP_TRIES lần hỏi)", len(asked))
+        nav, asked = with_ai(StrangeGame("strange"), lambda game: ("cleared", "AI: màn hình đang tải — đã chờ thêm"))
+        res = stepexec.run_steps(nav, [{"type": "wait_text", "text": "Chữ không có", "timeout": 1.5, "ai_after": 0.5}], {}, None)
+        ok(not res[0] and len(asked) == 2, "AI bảo «đang tải» mãi mà chữ không hiện → vẫn chỉ hỏi tối đa 2 lần cho cả bước (kể cả lần bước được làm lại)", len(asked))
+    finally:
+        stepexec.AI_WATCH_GAP, stepexec.AI_WATCH_GRACE = real_gap, real_grace
+    nav, asked = with_ai(StrangeGame("strange"), lambda game: (None, "không nhận ra màn hình"))
+    res = stepexec.run_steps(nav, [{"type": "wait_text", "text": "Chữ không có", "timeout": 1.5, "ai_after": 0.5}], {}, None)
+    ok(not res[0] and len(asked) == 2, "hỏi sớm 1 lần (chưa tới lượt hỏi kế) rồi bước hỏng → bộ cứu bước hỏi thêm đúng 1 lần nữa", len(asked))
+    # bộ cứu bước hỏng cho làm lại bước; trong lần làm lại «hỏi AI sớm» ra cú bấm KHÔNG RÕ đã tới máy chưa → dừng hẳn: không hỏi / bấm thêm
+    answers = [("cleared", "đã bấm «X» theo AI"), ("unsure", "cú bấm không rõ đã tới máy chưa"), ("cleared", "KHÔNG được gọi tới đây")]
+    calls = []
+    nav = RuleNav(StrangeGame("strange"))
+    nav.step_helper = lambda step, why, targets: (calls.append(why), answers[len(calls) - 1])[1]
+    st36 = {"type": "wait_text", "text": "Chữ không có", "timeout": 1.5, "ai_after": 0.2}
+    res = stepexec.ai_rescue(nav, st36, {}, None, "chờ không thấy chữ", False)
+    ok(len(calls) == 2 and res[0] is False and res[2] is True,
+       "AI đóng hộp → bước làm lại → lần hỏi sớm kế ra cú bấm không rõ → DỪNG (trước bản sửa: bộ cứu bước hỏi AI lần ba, có thể bấm tiếp)", (len(calls), res))
+    ok(getattr(nav, "_ai_watch", 1) is None, "xong một bước thì sổ «đã hỏi AI mấy lần» được xoá (nơi gọi không tự xoá — Setup / Con trỏ — cũng không mang sang bước sau)",
+       getattr(nav, "_ai_watch", 1))
 
 
 def main():
@@ -3015,6 +3133,124 @@ def run_all(shop, rigs):
     ok(job["status"] == "done" and g35x.purchases == [("a@test.vn", "coin_1050")],
        "sổ đơn còn «claimed» của một đơn web nạp không còn giữ → vẫn nhận đơn mới", (job["status"], job["message"], r35x.status()))
     r35x.stop()
+
+    print("\n== 37. Bước OTP: ảnh màn hình trang nhập mã gửi web nạp; mã gõ HỤT thì dọn ô gõ lại, không bỏ đơn ==")
+    one37 = [{"code": "coin_1050", "qty": 1}]
+    # (a) bàn phím rớt một số: ô mã thiếu số, trang không nhận cũng không báo gì → tool gõ lại CHÍNH mã đó, không xin khách mã mới
+    g37 = FakeGame(accounts(), otp_drop=1, otp_need6=True)
+    r37 = rig(g37)
+    j37 = shop.create_order("T-037", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37, ["654321", "654321"])
+    r37.start()
+    job = shop.wait_job(j37, ("done", "failed", "review"), 40)
+    ok(job["status"] == "done" and g37.purchases == [("otp@test.vn", "coin_1050")],
+       "gõ mã thiếu một số (trang không nhận, không báo gì) → đơn KHÔNG chết: hoàn tất (trước đây: «không xác định được kết quả sau khi nhập OTP» → thất bại)",
+       (job["status"], job["message"], g37.purchases))
+    ok(g37.keylog.count("654321") == 2 and job["otp"]["seq"] == 1 and "gõ lại mã đó" in r37.text(),
+       "tool dọn ô rồi gõ lại CHÍNH mã đó (2 lần gõ), chỉ xin khách MỘT lần", (g37.keylog.count("654321"), job["otp"]["seq"]))
+    kinds37 = [i["kind"] for i in job["images"]]
+    ok(kinds37 == ["screenshot", "bill"], "ảnh màn hình trang nhập mã được gửi web nạp TRƯỚC khi xin mã (khách thấy máy đang ở bước OTP), rồi tới ảnh bill", kinds37)
+    r37.stop()
+    # (b) gõ lại vẫn hụt → xin khách mã MỚI (không bỏ đơn); mỗi lần xin đều kèm ảnh màn hình
+    g37b = FakeGame(accounts(), otp_drop=2, otp_need6=True)
+    r37b = rig(g37b)
+    j37b = shop.create_order("T-037b", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37b, ["654321", "654321"])
+    r37b.start()
+    job = shop.wait_job(j37b, ("done", "failed", "review"), 60)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and g37b.keylog.count("654321") == 3 and g37b.purchases == [("otp@test.vn", "coin_1050")],
+       "gõ lại vẫn chưa được nhận → xin khách mã mới (lần xin thứ 2) → hoàn tất", (job["status"], job["message"], job["otp"]["seq"], g37b.keylog.count("654321")))
+    ok([i["kind"] for i in job["images"]] == ["screenshot", "screenshot", "bill"], "mỗi lần xin mã đều gửi ảnh màn hình", [i["kind"] for i in job["images"]])
+    r37b.stop()
+    # (c) khách nhập SAI rồi đúng (game báo «mã không hợp lệ»): như trước — xin lại; lần xin lại có ảnh màn hình báo sai
+    g37c = FakeGame(accounts())
+    r37c = rig(g37c)
+    j37c = shop.create_order("T-037c", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37c, ["111111", "654321"])
+    r37c.start()
+    job = shop.wait_job(j37c, ("done", "failed", "review"), 40)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and g37c.keylog.count("111111") == 1 and g37c.keylog.count("654321") == 1,
+       "khách nhập sai → game báo sai → xin lại, mỗi mã chỉ gõ một lần (không gõ lại mã mà game đã báo sai)", (job["status"], job["otp"]["seq"], g37c.keylog))
+    r37c.stop()
+    # (d) game ĐÃ nhận mã và trả lời bằng một câu lạ (tool không nhận ra), vẫn ở trang nhập mã → KHÔNG gõ lại mã đó, xin khách mã mới
+    g37d = FakeGame(accounts(), otp_odd=1)
+    r37d = rig(g37d)
+    j37d = shop.create_order("T-037d", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37d, ["654321", "654321"])
+    r37d.start()
+    job = shop.wait_job(j37d, ("done", "failed", "review"), 40)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and g37d.keylog.count("654321") == 2,
+       "trang hiện thêm lời lạ sau khi gõ (game đã nhận mã) → không gõ lại mã đó (không tốn thêm lần thử của tài khoản khách), xin khách mã mới",
+       (job["status"], job["message"], job["otp"]["seq"], g37d.keylog.count("654321")))
+    r37d.stop()
+    # (e) bước «Nhập OTP» báo LỖI sau khi mã đã được gửi đi (ở đây: bước chờ chữ cuối không bao giờ thấy) mà game đã báo «mã sai» → KHÔNG gõ
+    #     lại mã game đã từ chối: nhận «mã sai» rồi xin khách mã mới; mã đúng mà bước cuối vẫn lỗi → nhận «đăng nhập thành công»
+    g37e = FakeGame(accounts())
+    r37e = rig(g37e, local_steps={"otp": [{"type": "type", "text": "{{otp}}"}, {"type": "key", "name": "enter"},
+                                          {"type": "wait_text", "text": "Chữ không bao giờ có", "timeout": 1}]})
+    j37e = shop.create_order("T-037e", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37e, ["111111", "654321"])
+    r37e.start()
+    job = shop.wait_job(j37e, ("done", "failed", "review"), 60)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and g37e.keylog.count("111111") == 1 and g37e.keylog.count("654321") == 1,
+       "bước gõ báo lỗi nhưng game ĐÃ trả lời (mã sai / đăng nhập được) → theo câu trả lời của game, không gõ lại mã đã gửi "
+       "(trước bản sửa: gõ lại mã game vừa từ chối)", (job["status"], job["message"], job["otp"]["seq"], g37e.keylog))
+    r37e.stop()
+    # (f) kịch bản có bước ĐỨNG TRƯỚC bước gõ mã (như eFootball: chờ trang nhập mã, bấm vào ô) — gõ hụt → dọn ô, gõ lại, vẫn đi đủ các bước
+    g37f = FakeGame(accounts(), otp_drop=1, otp_need6=True)
+    r37f = rig(g37f, local_steps={"otp": [{"type": "wait_text", "text": "mã xác minh", "timeout": 3}, {"type": "type", "text": "{{otp}}"},
+                                          {"type": "key", "name": "enter"}]})
+    j37f = shop.create_order("T-037f", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37f, ["654321", "654321"])
+    r37f.start()
+    job = shop.wait_job(j37f, ("done", "failed", "review"), 40)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 1 and g37f.keylog.count("654321") == 2,
+       "bước «Nhập OTP» có bước đứng trước bước gõ mã → gõ hụt vẫn được dọn ô + gõ lại đúng mã đó", (job["status"], job["message"], g37f.keylog.count("654321")))
+    r37f.stop()
+    # (i) bấm vào ô mã thì thanh của bàn phím hiện ra (chữ mới, KHÔNG phải lời của game): mốc so sánh lấy sau khi ô có con trỏ → gõ hụt vẫn
+    #     được gõ lại, không bị coi nhầm là «game đã trả lời»
+    g37i = FakeGame(accounts(), otp_drop=1, otp_need6=True)
+    r37i = rig(g37i, local_steps={"otp": [{"type": "tap_text", "text": "Nhập mã"}, {"type": "type", "text": "{{otp}}"}, {"type": "key", "name": "enter"}]})
+    j37i = shop.create_order("T-037i", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37i, ["654321", "654321"])
+    r37i.start()
+    job = shop.wait_job(j37i, ("done", "failed", "review"), 40)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 1 and g37i.keylog.count("654321") == 2 and getattr(g37i, "otp_bar", False),
+       "thanh của bàn phím hiện khi bấm vào ô mã không bị tính là «game trả lời» → vẫn gõ lại đúng mã, không phải xin khách mã mới",
+       (job["status"], job["message"], job["otp"]["seq"], g37i.keylog.count("654321")))
+    r37i.stop()
+    # (g) trang nhập mã KHÔNG BAO GIỜ nhận mã tool gõ (ô mã mất con trỏ, bàn phím rớt phím có hệ thống) mà game không hề báo «mã sai»:
+    #     lỗi của MÁY — không xin khách hết mã này tới mã khác rồi đổ cho khách
+    g37g = FakeGame(accounts(), otp_drop=99, otp_need6=True)
+    r37g = rig(g37g)
+    j37g = shop.create_order("T-037g", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37g, ["654321", "654321", "654321"])
+    r37g.start()
+    job = shop.wait_job(j37g, ("done", "failed", "review"), 90)
+    with open(r37g.journal.log_file, encoding="utf-8") as f:
+        rec37g = [json.loads(x) for x in f if x.strip()][-1]
+    ok(job["status"] == "failed" and "không nhận" in (job["message"] or "") and "khách nhập sai" in (job["message"] or "") and job["otp"]["seq"] == 2
+       and g37g.keylog.count("654321") == 4 and g37g.purchases == [] and rec37g.get("fault") is True,
+       "trang không nhận mã tool gõ, game không báo sai → sau 2 mã (mỗi mã gõ 2 lần) dừng đơn, ghi là lỗi MÁY (tính vào chuỗi đơn lỗi liên tiếp), "
+       "lời báo nói rõ không phải do khách", (job["status"], job["message"], job["otp"]["seq"], g37g.keylog.count("654321"), rec37g.get("fault")))
+    r37g.stop()
+    # (h) đơn có OTP (đã có ảnh màn hình trang nhập mã) mà ảnh BILL không gửi được → đối soát, KHÔNG «hoàn tất» nhờ tấm ảnh OTP
+
+    class NoBillGW(Gateway):
+        def upload_image(self, job_id, seq, kind, data, *a, **k):
+            if kind == "bill":
+                raise GatewayError(500, "server_error", "không lưu được ảnh (giả lập)")
+            return super().upload_image(job_id, seq, kind, data, *a, **k)
+    g37h = FakeGame(accounts())
+    r37h = rig(g37h, gateway_cls=NoBillGW)
+    j37h = shop.create_order("T-037h", "otp@test.vn", "PassB#2", one37)
+    customer(shop, j37h, ["654321"])
+    r37h.start()
+    job = shop.wait_job(j37h, ("done", "failed", "review"), 60)
+    ok(job["status"] == "review" and "không gửi được ảnh bill" in (job["message"] or "") and g37h.purchases == [("otp@test.vn", "coin_1050")]
+       and "bill" not in [i["kind"] for i in job["images"]] and "screenshot" in [i["kind"] for i in job["images"]],
+       "đã nạp nhưng ảnh bill không gửi được (đơn chỉ có ảnh trang OTP) → đối soát, không «hoàn tất»", (job["status"], job["message"], [i["kind"] for i in job["images"]]))
+    r37h.stop()
 
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)

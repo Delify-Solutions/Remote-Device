@@ -88,6 +88,7 @@ def run_flow(nav, steps, log=print, stop_on_fail=True, stop_check=None, pause_ga
             break
         _tell(on_step, i)
         nav.rules_used = 0                              # ngân sách «luật luôn bật» của bước này (dùng chung kiểm màn hình + làm lại bước)
+        nav._ai_watch = None                            # … và sổ «hỏi AI sớm» của bước (stepexec.AiWatch)
         ref = None
         if capture:                                     # chạy thử trong trình sửa: không kiểm màn hình, chụp ảnh mẫu cho bước chưa có
             ref = capture_ref(nav, step)

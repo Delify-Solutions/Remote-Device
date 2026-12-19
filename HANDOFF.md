@@ -32,6 +32,41 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **Hộp Game Center ngẫu nhiên, «hỏi AI sớm», bước OTP (2026-12-19 chiều — chủ dự án thử đơn thật trên máy phụ rồi yêu cầu).**
+  - **Lỗi thật:** đơn thử hỏng ở bước chờ màn tiêu đề. Hộp «Chào mừng đến Game Center» (iPhone giao diện tiếng Việt) hiện SAU khi bước dọn hộp
+    thoại (chỉ chờ 5 giây) đã bỏ qua, che màn tiêu đề → hết 60 giây → đơn THẤT BẠI (chưa nạp, chưa gõ tài khoản). Chủ dự án: hộp này «random,
+    nhanh chậm tuỳ máy, tuỳ phiên, tuỳ lúc».
+  - **Dữ liệu kịch bản** (mặc định trong repo; kịch bản ĐANG LƯU trên laptop và máy phụ đã vá, bản cũ ở `groups.json.bak-gamecenter-*`): bước
+    `tap_if` sau khi mở game đổi thành `timeout 60` + `until «Konami Digital Entertainment»` (+ `ai_after 30`); thêm 2 luật luôn bật: thấy
+    «Game Center» → bấm «Hủy|Cancel» / «Tiếp tục|Continue». Thử thật trên iPhone 04 của máy phụ (4 bước, không đăng nhập): thấy hộp, bấm
+    «Hủy», tới màn tiêu đề (bước dọn 40,6 s).
+  - **`ai_after` — «hỏi AI sớm»** (`stepexec.AiWatch`; bước `wait_text`, và `tap_if` có `until`): chờ quá ngần ấy giây chưa thấy thứ cần thì cho
+    luật luôn bật thử TRƯỚC (kể cả máy CHƯA cấu hình AI), không khớp luật nào mới nhờ AI (`nav.step_helper`) đóng thứ đang che — không đợi
+    bước hết giờ. Ngân sách hỏi AI của một
+    bước tính chung với `ai_rescue` (`nav._ai_watch`, tối đa `AI_STEP_TRIES`); không bao giờ ở giai đoạn mua; máy nhận đơn chỉ trong đoạn
+    trước lúc gõ tài khoản khách (bộ của runner tự từ chối). Trình sửa bước có ô «chờ quá … giây thì hỏi AI».
+  - **OTP** (`JobFlow._otp` / `_enter_otp`): (1) chụp màn trang nhập mã gửi web nạp (`kind screenshot`, gửi một lần, hạn 15 giây) ngay trước
+    mỗi lần xin mã; (2) gõ xong mà trang vẫn ở màn nhập mã và KHÔNG hiện thêm lời nào so với lúc ô mã vừa có con trỏ (thiếu số → trang không
+    nhận) → dọn ô bằng phím xoá lùi (trước các bước và ngay trước bước gõ `{{otp}}`), gõ lại CHÍNH mã đó một lần; game đã trả lời (luật `otp_wrong`, hoặc có lời mới tool không
+    nhận ra) thì không gõ lại — xin khách mã mới; (3) hai mã liền trang đều không nhận mà game không báo sai (hoặc hết lượt xin mã của pool sau một mã như
+    thế) → lỗi MÁY (`fault`), không xin khách thêm mã và không ghi «khách nhập sai». Trước đây trường hợp (2) làm đơn thất bại ngay.
+  - **Ảnh bill:** pool bắt buộc ảnh mà không ảnh BILL nào gửi được → tool tự báo đối soát (web nạp bản đang chạy đếm mọi loại ảnh, nên ảnh
+    trang OTP có thể làm đơn thiếu bill thành «hoàn tất»).
+  - **Web nạp** (repo shop, nhánh `feat/farm-otp-screenshot`, 2 commit TẠI CHỖ — CHƯA push / merge / deploy, chờ chủ dự án đồng ý): trang đơn
+    của khách hiện ảnh trang nhập mã (khối «Máy nạp tự động» + hộp nổi) lúc đang chờ mã; «done» phải có ảnh loại `bill`. Test shop 2875/2876
+    (lỗi còn lại là bài kiểm stack dev cũ, có từ trước), PHPStan sạch.
+  - **Chưa làm / chưa kiểm được:**
+    - AI trên máy phụ CHƯA cấu hình (không có khoá) → «hỏi AI sớm» chưa có tác dụng ở đó.
+    - Luồng gõ lại OTP mới chạy trên máy giả. Trang KONAMI thật (ô «mỗi số một ô») phản ứng thế nào với phím xoá lùi, và có giữ con trỏ sau
+      Enter hay không — CHƯA đo; lần đơn có OTP đầu tiên trên bản này phải xem nhật ký.
+    - Hộp thoại hiện đúng lúc bước bấm nút ≡ theo TOẠ ĐỘ (bấm mù): cú bấm rơi vào hộp, menu không mở, bước «Data Transfer» hỏng — chưa có cách
+      làm lại cú bấm đó.
+    - Tool không phân biệt được «tool gõ sai một số» với «khách đưa mã sai» khi game báo mã sai (muốn phân biệt phải đọc lại các ô trước Enter).
+    - Khoá tool đang lưu trên laptop bị web nạp từ chối (401) — chưa rõ vì sao (đổi khoá khi nối máy phụ?). eFootball trên iPhone 06 của
+      laptop không mở được bằng lệnh mở mới («a PID could not be found for the target Bundle Identifier») — chưa xem.
+  - Bài thử: test_api_mode mục 36 / 36b / 37 (Game Center hiện muộn / ngay / không hiện; hỏi AI sớm, ngân sách, cú bấm không rõ; OTP gõ hụt,
+    game trả lời lạ, bước gõ lỗi sau khi đã gửi, trang không bao giờ nhận, bill không gửi được).
+
 - **eFootball không đăng xuất — chỉ cần máy rảnh là nhận đơn (2026-12-19, chủ dự án chốt: «không cần đăng xuất, chỉ cần login tài khoản mới»).**
   - `jobflow.switch_login(login)`: kịch bản có bước bấm «Data Transfer» trước lúc gõ tài khoản = kiểu ĐỔI TÀI KHOẢN ngay ở bước Đăng nhập. Với
     kịch bản này `Runner._ensure_logged_out` trả «out» LUÔN — không mở game để dò, không chạy «Kết thúc đơn» trước khi xin đơn; «Kết thúc đơn»

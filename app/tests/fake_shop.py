@@ -733,9 +733,10 @@ class FakeShop:
             out = {"ok": True, "status": "review"}
         else:                                              # st == "sent"
             base = {"result": items or None, "otp_enc": None}
-            if res == "review" or (res == "done" and self.games[o["game"]]["require_image"] and not j["images"]):
+            no_bill = not any(im["kind"] == "bill" for im in j["images"].values())      # chỉ ảnh BILL mới là bằng chứng đã nạp
+            if res == "review" or (res == "done" and self.games[o["game"]]["require_image"] and no_bill):
                 reason, why = ("tool", msg or "Tool không chắc đã nạp xong hay chưa.") if res == "review" else \
-                    ("no_bill", "Tool báo đã nạp xong nhưng không gửi ảnh nào" + ((" (" + msg + ")") if msg else "") + ".")
+                    ("no_bill", "Tool báo đã nạp xong nhưng không gửi ảnh bill nào" + ((" (" + msg + ")") if msg else "") + ".")
                 j.update(base, status="review", stage="review", review_reason=reason, message=why[:500], seen_at=self.now())
                 self._settle(j, "review", [], "tool")
                 self._log(o["id"], "tool_review", "Tool iPhone Farm: chờ đối soát — " + why)

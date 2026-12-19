@@ -79,6 +79,15 @@ function setTextWait(s, raw) {
   const w = Math.min(TEXT_WAIT_MAX, Math.max(0, parseFloat(raw) || 0));
   if (w > 0) s.timeout = w; else delete s.timeout;
 }
+// «Hỏi AI sớm» của bước đang CHỜ (trường `ai_after`, xem stepexec.AiWatch): chờ quá ngần ấy giây chưa thấy thì nhờ AI xem có gì đang che.
+function aiAfterField(c, extra) {
+  return { key: "ai_after", label: "Chờ quá bao nhiêu giây chưa thấy thì hỏi AI xem có gì đang che (để trống / 0 = không hỏi; cần đã cấu hình AI)" + (extra || ""),
+           value: Number(c.ai_after) > 0 ? String(Number(c.ai_after)) : "", placeholder: "VD: 30" };
+}
+function setAiAfter(s, raw) {
+  const v = Math.min(600, Math.max(0, parseFloat(raw) || 0));
+  if (v > 0) s.ai_after = v; else delete s.ai_after;
+}
 
 // Ô «trong cùng ô phải có chữ» + «chưa thấy thì lướt» của bước bấm / kiểm chữ (xem stepexec.card_opts).
 const NEAR_DIR_LABEL = { below: "ngay dưới", right: "bên phải", left: "bên trái" };
@@ -154,10 +163,12 @@ async function stepPrompt(type, cur, list) {
       // bước cũ không ghi thời gian thì đang chạy «xem một lần» (0) → hiện đúng 0, không tự đổi hành vi khi người dùng chỉ mở ra xem
       { key: "timeout", label: "Chờ xem có hiện không, tối đa (giây) — 0 = chỉ xem một lần", value: String(c.timeout ?? (cur ? 0 : 8)) },
       { key: "until", label: "Xong ngay khi thấy chữ (để trống = chờ hết thời gian) — chữ chỉ có khi không còn hộp thoại nào, vd «Shop»", value: c.until ?? "", placeholder: "VD: Shop" },
+      aiAfterField(c, " — chỉ có tác dụng khi đã ghi «Xong ngay khi thấy chữ»"),
     ]);
     if (!r) return null;
     const cases = parseIfCases(r.cases);
     if (String(r.until || "").trim()) s.until = String(r.until).trim(); else delete s.until;
+    setAiAfter(s, s.until ? r.ai_after : 0);                     // chỉ có nghĩa khi bước có «xong ngay khi thấy chữ»
     if (!cases.length) { toast("Ghi ít nhất một dòng: thấy chữ gì => bấm chữ gì", "warn"); return null; }
     delete s.text; delete s.tap; delete s.key; delete s.at; delete s.cases;
     if (cases.length === 1) Object.assign(s, cases[0]);        // một trường hợp: ghi gọn `text` / `tap`
@@ -192,8 +203,9 @@ async function stepPrompt(type, cur, list) {
     const r = await askForm(T + "Chờ thấy chữ", "Chờ tới khi OCR thấy chữ.", [
       { key: "text", label: "Chữ cần chờ", value: c.text ?? "", placeholder: "VD: Trang chủ", vars: pkg },
       { key: "timeout", label: "Chờ tối đa (giây)", value: String(c.timeout ?? 15) },
+      aiAfterField(c),
     ]);
-    if (!r || !r.text) return null; s.text = r.text; s.timeout = parseFloat(r.timeout) || 15;
+    if (!r || !r.text) return null; s.text = r.text; s.timeout = parseFloat(r.timeout) || 15; setAiAfter(s, r.ai_after);
   } else if (type === "assert_text") {
     const r = await askForm(T + "Kiểm có chữ", "Xác minh màn hình có chữ (không bấm gì). Có ghi chữ đi kèm / hướng lướt thì kiểm đúng một ô — dùng để chạy thử việc tìm gói mà không mua.", [
       { key: "text", label: "Xác minh màn hình có chữ", value: c.text ?? "", placeholder: "VD: Thành công", vars: pkg },
