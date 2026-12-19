@@ -312,10 +312,12 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
-- **Board iPhoneFarm-06 trên laptop KHÔNG trả lời (2026-12-19).** Cổng CP2102 có mặt, không chương trình nào giữ cổng, nhưng ESP32 im lặng
-  hoàn toàn: không trả lời `whoami`, nhấn reset qua RTS không in dòng khởi động nào, `esptool chip_id` báo «No serial data received». App
-  thấy iPhone 8 qua USB nhưng báo «board KHÔNG thấy» → máy này chưa bấm được gì. Chưa rõ nguyên nhân (cáp / nguồn / board); việc cần người
-  làm: rút cắm lại, đổi cáp / cổng USB, vẫn im thì nạp lại firmware.
+- **Board iPhoneFarm-06 trên laptop có lúc IM LẶNG hoàn toàn (2026-12-19, khoảng 10 phút, rồi tự chạy lại) — chưa rõ nguyên nhân.** Lúc im:
+  cổng CP2102 có mặt, không chương trình nào giữ cổng, nhưng ESP32 không trả lời `whoami`, nhấn reset qua RTS không in dòng khởi động nào,
+  `esptool chip_id` báo «No serial data received»; app báo «board KHÔNG thấy». Khoảng 10–15 phút sau board trả lời lại bình thường
+  (`farm health`: KHOẺ, lý do reset «sw», BLE rớt 0) — không ai nạp lại gì. Điều đáng ngờ (suy đoán, chưa chứng minh): cú nhấn reset qua
+  RTS không ra dòng khởi động của ROM ⇒ đường reset tự động của board / cổng này có thể không ăn, tức `boardhealth.hard_reset` có thể không
+  cứu được board khi firmware treo ở máy này. Lặp lại thì ghi giờ + `farm health` ngay sau khi board sống lại.
 
 - **Vì sao đường chụp nhanh hỏng rồi lệnh chụp dự phòng treo (2026-12-16, ngay sau khi iPhone khởi động lại + mount DDI) — chưa rõ.**
   Bản sửa chỉ chặn treo (hỏng rõ ràng sau tối đa ~65 s); chưa tái hiện lại được. Bản app CÀI SẴN trên laptop (`%LOCALAPPDATA%\iPhoneFarm`,
