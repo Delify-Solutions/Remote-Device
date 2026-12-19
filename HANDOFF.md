@@ -66,6 +66,9 @@
       laptop không mở được bằng lệnh mở mới («a PID could not be found for the target Bundle Identifier») — chưa xem.
   - Bài thử: test_api_mode mục 36 / 36b / 37 (Game Center hiện muộn / ngay / không hiện; hỏi AI sớm, ngân sách, cú bấm không rõ; OTP gõ hụt,
     game trả lời lạ, bước gõ lỗi sau khi đã gửi, trang không bao giờ nhận, bill không gửi được).
+  - **Đã lên máy phụ** (cập nhật tại chỗ như mục dưới, commit `8d24a86`, `VERSION` ghi `v2026.12.19-4-g8d24a86`; bản cũ + dữ liệu ở
+    `<thư mục cài>\backup-v2026.12.19-<giờ>`): 9 tệp, kịch bản đang lưu có `ai_after 30`, máy 04 đang nhận đơn lại. CHƯA ra bản cài mới cho
+    commit này (bản cài mới nhất vẫn là `v2026.12.19`) — nên ra sau khi một đơn có OTP chạy trọn trên máy thật.
 
 - **eFootball không đăng xuất — chỉ cần máy rảnh là nhận đơn (2026-12-19, chủ dự án chốt: «không cần đăng xuất, chỉ cần login tài khoản mới»).**
   - `jobflow.switch_login(login)`: kịch bản có bước bấm «Data Transfer» trước lúc gõ tài khoản = kiểu ĐỔI TÀI KHOẢN ngay ở bước Đăng nhập. Với
