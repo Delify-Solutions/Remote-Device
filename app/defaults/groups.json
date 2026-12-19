@@ -315,7 +315,7 @@
        },
        {
         "type": "home",
-        "note": "eFootball không có «Đăng xuất»: đơn sau «Data Transfer» sang tài khoản khác sẽ thay tài khoản này"
+        "note": "eFootball không có nút «Đăng xuất»: đóng ứng dụng hẳn, mở lại và bấm Data Transfer để sang tài khoản khác — bước Đăng nhập của đơn kế tiếp làm việc này, không cần chạy Data Transfer chỉ để đăng xuất"
        }
       ]
      },

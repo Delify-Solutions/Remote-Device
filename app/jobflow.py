@@ -287,6 +287,19 @@ def credential_gate(login: list) -> int:
     return min(len(open_prefix(login)), max(len(login or []) - 1, 0))
 
 
+def switch_login(login: list) -> int | None:
+    """Kịch bản dùng «Data Transfer» (eFootball đổi tài khoản): chỉ số bước bấm «Data Transfer» trong đoạn đăng nhập (trước lúc gõ
+    tài khoản); None nếu không có (kịch bản kiểu cũ: đăng xuất → màn hình đăng nhập hiện sẵn)."""
+    for i, st in enumerate(login or []):
+        if _is_credential(st):
+            return None
+        if st.get("type") == "tap_text":
+            for a in stepexec.alternatives(str(st.get("text") or "")):
+                if stepexec.norm_text(a) in ("data transfer", "transfer data"):
+                    return i
+    return None
+
+
 def session_probe(nav, steps: dict, rules: list, timeout: float, abort=None, allow_rules=True) -> str:
     """Game đang ở trạng thái nào: "out" (chắc chắn chưa ai đăng nhập) | "in" (đang đăng nhập) |
     "unknown" (không nhận ra màn hình). Chỉ chạy «đoạn mở game» (xem open_prefix) rồi đọc màn hình —
@@ -516,6 +529,9 @@ class JobFlow:
         self._progress("login", "Đang đăng nhập")
         login = self.steps.get("login") or []
         # Điểm chặn: ngay trước bước gõ {{tài khoản}} đầu tiên (không gõ tài khoản thì ngay sau đoạn mở game).
+        # Kịch bản KIỂU ĐỔI TÀI KHOẢN bằng «Data Transfer» (eFootball — game không có nút đăng xuất): bước Data Transfer + form KONAMI
+        # đưa về đăng nhập tài khoản khách; điểm chặn lùi về ngay trước bước gõ tài khoản. Lúc ĐÓ thấy màn «đăng nhập thành công»
+        # vẫn là phiên khách khác → dừng (StaleSession), không gõ.
         gate = credential_gate(login)
 
         def before_step(i, st):

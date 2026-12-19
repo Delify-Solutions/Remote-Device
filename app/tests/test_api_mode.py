@@ -981,6 +981,12 @@ def run_all(shop, rigs):
     ok(free is None and ap2["gw_steps_copied"] is True and ap2["steps"]["finish"] == [{"type": "home"}] and ap2["steps"]["nav"] == [{"type": "tap_text", "text": "Shop"}]
        and ap2["steps"]["login"] == [{"type": "home"}] and len(said) == 1 and "Đã chép 1 bước cũ" in said[0],
        "…giai đoạn sai dạng mà kịch bản đã tự có bước → không vướng: chép các giai đoạn trống còn lại, giữ nguyên bước của kịch bản", (free, said))
+    transfer_login = [{"type": "tap_text", "text": "Data Transfer"}, {"type": "type", "text": "{{username}}"}]
+    legacy_login = [{"type": "type", "text": "{{username}}"}]
+    ok(jobflow.switch_login(transfer_login) == 0 and jobflow.switch_login(legacy_login) is None,
+       "nhận kịch bản ĐỔI TÀI KHOẢN bằng «Data Transfer» (eFootball — không cần đăng xuất) và kịch bản cũ vẫn phân biệt", (jobflow.switch_login(transfer_login), jobflow.switch_login(legacy_login)))
+    ok(jobflow.credential_gate(transfer_login) == 1 and jobflow.credential_gate(legacy_login) == 0,
+       "với Data Transfer, điểm chặn màn-đăng-nhập nằm ngay trước bước gõ tài khoản (sau nút Data Transfer)")
     ok(jobflow.validate(pool, steps) == [], "pool đủ luật + kịch bản đủ bước → tool chịu chạy", jobflow.validate(pool, steps))
     bare = c.pool("game-bare")
     miss = jobflow.validate(bare, steps)

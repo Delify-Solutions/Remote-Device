@@ -178,7 +178,7 @@ const API_PHASES = [
   ["nav",      "Từ màn hình sau đăng nhập đi tới danh sách gói nạp."],
   ["purchase", "Mua MỘT gói, lặp theo số lượng. Dừng ở màn hình báo kết quả (tool chụp bill ở đó). Biến: {{package.ocr_text}} {{package.price_text}} {{package.name}}."],
   ["after",    "Sau mỗi lần mua được: đóng thông báo, quay lại danh sách gói để mua tiếp."],
-  ["finish",   "Sau khi báo kết quả: đăng xuất, về màn hình chính — để máy sẵn sàng cho đơn sau."],
+  ["finish",   "Kết thúc đơn: đóng thông báo, về màn hình chính. eFootball không có «Đăng xuất»: đơn sau đổi tài khoản ở bước «Đăng nhập» bằng Data Transfer."],
 ];
 let GW = { url: "", has_key: false, key_hint: "", ok: null, error: "", pools: [] };
 let GW_POOL = null;                    // cấu hình pool của kịch bản nhận đơn đang mở (trường đăng nhập của đơn, luật còn thiếu)

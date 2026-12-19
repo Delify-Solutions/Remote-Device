@@ -1024,10 +1024,14 @@ class Runner:
         say("Đã dừng nhận đơn")
 
     def _ensure_logged_out(self, nav, steps, pool, wait, say, abort=None, allow_rules=True) -> str:
-        """Đưa game về trạng thái CHƯA đăng nhập và KIỂM lại. Trả "out" | "in" | "unknown".
-        Mở game → đọc màn hình. Nếu còn đăng nhập (hoặc không nhận ra màn hình) thì chạy các bước
-        «Kết thúc đơn» (đăng xuất) rồi kiểm lần nữa."""
+        """Dò game trước khi nhận đơn: "out" | "in" | "unknown".
+        Kịch bản đăng nhập kiểu «đổi tài khoản bằng Data Transfer» (eFootball — game không có nút đăng xuất): màn hình vẫn có thể
+        là tài khoản của đơn trước; bước Đăng nhập của đơn kế tiếp tự bấm Data Transfer để sang form đăng nhập. Không cần chạy các
+        bước «Kết thúc đơn» chỉ để đăng xuất. Kịch bản cũ (không có Data Transfer): như trước, chạy «Kết thúc đơn» rồi dò lại."""
         rules = pool.get("rules") or []
+        sw = jobflow.switch_login((steps.get("login") or []))
+        if sw is not None:
+            return "out" if allow_rules else "unknown"
         state = jobflow.session_probe(nav, steps, rules, wait, abort, allow_rules=allow_rules)
         if state == "out":
             return state
