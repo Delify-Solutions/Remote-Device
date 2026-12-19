@@ -184,7 +184,8 @@ def main():
     class Dev:
         """iPhone giả nối USB. restart(): còn chạy `gone` lần hỏi, rồi tắt `back` lần hỏi, rồi lên lại với GIỜ KHỞI ĐỘNG mới (mất DDI).
         `glitch`: usbmux trục trặc báo «vắng» chừng ấy lần liền ngay sau lệnh khởi động lại (máy chưa tắt thật)."""
-        def __init__(self, lang="vi-VN", passcode=False, gone=3, back=3, unlock_fail=0, restart_ok=True, reboots=True, glitch=0, usb=True):
+        def __init__(self, lang="vi-VN", passcode=False, gone=3, back=3, unlock_fail=0, restart_ok=True, reboots=True, glitch=0, usb=True, boot_lag=0):
+            self.boot_lag = boot_lag
             self.lang, self.pending, self.passcode, self.restart_ok, self.reboots, self.usb = lang, None, passcode, restart_ok, reboots, usb
             self.gone, self.back, self.unlock_fail, self.glitch = gone, back, unlock_fail, glitch
             self.calls, self.state, self.ddi, self.n, self.boot = [], "up", True, 0, "2026-12-19T13:00:00+00:00"
@@ -198,7 +199,15 @@ def main():
             iosdev.is_trusted = lambda u: self.state != "down"
             iosdev.ddi_mounted = lambda u: self.ddi
             iosdev.mount_ddi = self.mount
-            iosdev.boot_time = lambda u: self.boot if self.state != "down" else None
+            iosdev.boot_time = self.boot_time
+
+        def boot_time(self, u):
+            if self.state == "down":
+                return None
+            if self.boot_lag and self.boot.startswith("2026-12-19T15"):   # vừa lên lại: dịch vụ developer chưa trả lời vài lần đầu
+                self.boot_lag -= 1
+                return None
+            return self.boot
 
         def set_language(self, u, lang="en"):
             self.calls.append("set " + lang)
@@ -331,6 +340,10 @@ def main():
         r, err, logs = run(d)
         ok(r and r["ok"] and d.calls == ["set en", "restart", "mount", "open " + S.PREFS, "bt"] and any("chưa thật sự khởi động lại" in t for t in logs),
            "usbmux báo «vắng» 2 lần liền mà máy chưa tắt → giờ khởi động KHÔNG đổi → chờ máy tắt thật thêm một vòng, không báo xong sớm", (r, err, d.calls, logs))
+        d = Dev("vi-VN", boot_lag=3)
+        r, err, logs = run(d)
+        ok(r and r["ok"] and d.boot_lag == 0 and not any("không đọc được giờ khởi động" in t for t in logs),
+           "vừa lên lại, đọc giờ khởi động hụt vài lần → đọc lại tới khi được, vẫn KIỂM được máy đã khởi động lại thật", (r, err, logs))
         d = Dev("vi-VN", back=10 ** 9)
         r, err, _ = run(d)
         ok(r is None and "chưa thấy lên lại" in err, "iPhone không lên lại → báo hỏng, nói kiểm tra cáp", err)

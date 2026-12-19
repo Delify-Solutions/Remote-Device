@@ -54,7 +54,13 @@
     - `iosdev._run` / `ios.list_connected` chạy công cụ dòng lệnh rồi đọc chữ: Python chạy `-X utf8` trên máy Windows tiếng Việt đọc hỏng
       tên máy có dấu (UnicodeDecodeError, danh sách rỗng). App thường (không `-X utf8`) chưa thấy lỗi này; script tạm nên gọi thẳng thư viện.
   - Kiểm: test_iphonesetup 104, test_api_mode 471 (mục 38), các bộ khác đạt; một lượt rà độc lập (1 nghiêm trọng + 7 cảnh báo → đã sửa) +
-    osf-verify (3 cảnh báo → đã sửa). Chạy thật cả chuỗi trên máy phụ: xem mục dưới khi có.
+    osf-verify (3 cảnh báo → đã sửa).
+  - **Chạy thật trên máy phụ (bản `d7b1f25`, cập nhật tại chỗ 11 tệp, `VERSION` `v2026.12.19.1-2-gd7b1f25`, sao lưu `backup-v2026.12.19-4-g8d24a86-*`):**
+    đặt iPhone 04 về «vi» qua lockdown (không khởi động lại) rồi bấm «Setup» MỘT lần → tool thấy «vi», đặt English, tự khởi động lại qua
+    USB, qua màn khoá, làm con trỏ (đã rõ sẵn), bàn phím (English (US), Emoji), bàn phím phần cứng (3 công tắc tắt sẵn — trước đây bước
+    này hỏng khi máy tiếng Việt). Sau đó: giờ khởi động đổi 14:39 → 16:29 UTC, dấu đã xoá, lockdown «en». Lỗi còn thấy: ngay sau khi lên
+    lại + mount, đọc giờ khởi động HỤT («dựa vào việc đã thấy iPhone tắt rồi lên lại») → thêm đọc lại `BOOT_TRIES` lần. 3uTools trên máy
+    phụ tự bật lên mỗi lần iPhone nối lại USB (không ảnh hưởng).
   - Máy iPhone 06 (laptop): eFootball không mở được do FairPlay; đã «Offload App»; «Reinstall App» đòi mật khẩu một Apple ID KHÁC với Apple
     ID đang đăng nhập (bản game được cài bằng tài khoản khác) — chưa gõ, chờ chủ dự án.
 

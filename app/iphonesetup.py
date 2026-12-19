@@ -557,6 +557,20 @@ def restart_pending(udid) -> bool:
     return True
 
 
+BOOT_TRIES = 6           # lần đọc giờ khởi động (cách 3 giây) ngay sau khi máy lên lại: dịch vụ developer vừa mount có lúc chưa trả lời
+                         # (đo thật 2026-12-19 trên máy phụ: đọc hụt ngay sau mount, vài phút sau đọc 3/3 lần ra cùng một giây)
+
+
+def _read_boot(udid, abort=None, tries=1):
+    """Giờ khởi động (iosdev.boot_time), đọc tối đa `tries` lần cách 3 giây khi đọc hụt; vẫn hụt → None."""
+    n = max(1, int(tries))
+    for k in range(n):
+        b = iosdev.boot_time(udid)
+        if b or k == n - 1:
+            return b
+        stepexec._sleep(3.0, abort)
+
+
 def _wait_usb(udid, want: bool, wait: float, abort=None, reads=1) -> bool:
     """Chờ tới khi iPhone `udid` có mặt (want=True) / vắng (want=False) trên USB `reads` lần LIỀN, tối đa `wait` giây."""
     end, hits = time.time() + wait, 0
@@ -597,7 +611,7 @@ def _reboot(nav, udid, boot_before, abort=None, log=print):
             m = iosdev.mount_ddi(udid)
             if not m.get("ok"):
                 raise Failed("iPhone đã lên lại nhưng mount lại DDI không được: %s" % m.get("log"))
-        boot_after = iosdev.boot_time(udid)
+        boot_after = _read_boot(udid, abort, BOOT_TRIES)
         if not (boot_before and boot_after and not _later(boot_after, boot_before)):
             break
         # giờ khởi động KHÔNG đổi: lần «vắng» vừa rồi là usbmux trục trặc chứ máy chưa tắt — chờ máy tắt thật thêm một vòng
@@ -648,7 +662,7 @@ def ensure_english(nav, udid, abort=None, log=print, keep=("en",)) -> dict:
     if pending and shown and iosdev.base_lang(shown) in keep:
         # (nút «Con trỏ»: máy đang hiện tiếng tool đọc được — đã đặt English chờ khởi động lại thì cứ để đó, không bắt khởi động lại ở đây)
         return {"ok": True, "changed": False, "restart": False, "msg": "ngôn ngữ đang hiện là %s" % shown, "before": shown}
-    boot = iosdev.boot_time(udid)
+    boot = _read_boot(udid, abort, 2)
     if base != "en":
         r = iosdev.set_language(udid, "en")
         if not r.get("ok"):
