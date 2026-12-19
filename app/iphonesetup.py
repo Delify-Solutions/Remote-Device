@@ -5,11 +5,12 @@ iphonesetup.py — CHUẨN BỊ iPhone cho farm (nút «Setup» và «Proxy» �
   1. đổi NGÔN NGỮ máy sang English (ensure_english) — HOÀN TOÀN qua cáp USB: đặt ngôn ngữ (lockdown), tự khởi động lại, chờ máy lên lại,
      mount lại DDI, mở app qua USB để qua màn khoá (máy không mật mã). Không đọc màn hình nên iPhone để tiếng gì cũng làm được. KHÔNG bấm
      bảng «Áp dụng cài đặt này sẽ khởi động lại iPhone» của Cài đặt (đo thật trên iPhone 8: bảng đó bỏ qua cú bấm của con trỏ). Làm TRƯỚC
-     các bước còn lại: trước đây làm sau cùng, bước bàn phím hỏng là máy ở nguyên tiếng Việt (đo thật 2026-12-19: trang đăng nhập KONAMI
-     hiện tiếng Nhật, đơn hỏng ở nút «ログイン»);
+     các bước còn lại: trước đây làm sau cùng, bước bàn phím hỏng là máy ở nguyên tiếng Việt;
   2. làm rõ con trỏ (pointerfix.make_visible — tương phản, không tự ẩn, viền màu);
   3. bàn phím: XOÁ bàn phím Tiếng Việt (Telex tự ghép dấu vào chữ board gõ: «aa» → «â»); chưa có English thì thêm;
-  4. bàn phím phần cứng: tắt tự viết hoa / tự sửa / «.» tắt.
+  4. bàn phím phần cứng: tắt tự viết hoa / tự sửa / «.» tắt;
+  5. xoá dữ liệu web konami.net (clear_site_data) — khung đăng nhập KONAMI mà game mở nhớ ngôn ngữ trang + tài khoản khách trước; đây mới
+     là gốc của trang tiếng Nhật «ログイン» (đo thật 2026-12-20), không phải ngôn ngữ máy.
 Vì sao English: RapidOCR đọc tiếng Việt có dấu rất kém (mất «Đ» đầu dòng, dấu cuối), tiếng Nhật / Trung / Hàn còn kém hơn — chữ tiếng Anh
 đọc đúng; và trang đăng nhập của game đi theo ngôn ngữ máy, mà kịch bản nhận đơn viết bằng chữ tiếng Anh.
 
@@ -280,6 +281,111 @@ def fix_hw_typing(nav, abort=None, log=print) -> list:
             done.append("tắt %s (bàn phím phần cứng)" % what)
         else:
             log("bàn phím phần cứng — %s: tắt sẵn" % what)
+    return done
+
+
+# Dữ liệu web lưu sẵn của trang đăng nhập KONAMI (khung đăng nhập mà game mở): nó NHỚ ngôn ngữ trang và tài khoản KONAMI của khách trước.
+# Đo thật 2026-12-20 (máy phụ, iPhone 04): máy đã English, Safari mở my.konami.net bằng tiếng Anh, nhưng khung đăng nhập của game vẫn tiếng
+# NHẬT («ログイン») và còn điền sẵn email của khách trước — xoá dòng konami.net trong Cài đặt → Safari → Advanced → Website Data thì khung
+# đăng nhập về tiếng Anh, không còn email cũ. Nút xoá / bảng xác nhận của Cài đặt KHÔNG bấm được bằng con trỏ (iOS «hút» con trỏ vào nút,
+# bộ dò mất con trỏ) → xoá bằng cú VUỐT HẾT sang trái trên dòng (iOS xoá luôn, không hỏi).
+SAFARI = "Safari"
+M_SAFARI = ("Clear History and Website Data|Xóa lịch sử và dữ liệu trang web|SETTINGS FOR WEBSITES|CÀI ĐẶT CHO TRANG WEB"
+            "|Search Engine|Công cụ tìm kiếm")                                  # trang Safari
+ADVANCED = "Advanced|Nâng cao"
+M_ADVANCED = "JavaScript|Web Inspector|Bộ kiểm tra web|Experimental Features|Tính năng thử nghiệm"   # trang Nâng cao (không dùng «Website Data»: cũng là chữ của dòng cần bấm)
+WEBSITE_DATA = "Website Data|Dữ liệu trang web"
+# Dấu hiệu trang Website Data: ô «Search» ở ĐẦU trang (trang Nâng cao không có) — «Remove All…» / «Show All Sites» nằm cuối danh sách, danh
+# sách dài thì khuất dưới màn hình.
+M_WEBSITE_DATA = "Search|Tìm kiếm|Remove All Website Data|Xóa tất cả dữ liệu trang web|Show All Sites|Hiển thị tất cả trang web"
+SHOW_ALL = "Show All Sites|Hiển thị tất cả trang web"
+DELETE_BTN = "Delete|Xóa|Xoá"
+SITE_DATA = ("konami.net",)
+SWIPE_FROM, SWIPE_TO = 0.85, 0.04          # cú vuốt xoá dòng: từ phần phải của dòng (tránh nút AssistiveTouch sát mép) tới gần mép trái
+SWIPE_AGAIN = 0.55                          # vuốt lại (dòng đã lộ nút «Delete» đỏ ở mép phải — con trỏ không bấm / kéo được trên nút đó): bắt đầu trên chữ
+
+
+def _exact_line(nav, img, alts, top=TOP):
+    """Dòng chữ ĐÚNG BẰNG một trong `alts` (dưới thanh tiêu đề) — không nhận dòng chỉ CHỨA chữ đó (vd «Website Data» ≠ «Remove All Website Data»)."""
+    H = img.shape[0]
+    want = [stepexec.norm_text(a) for a in stepexec.alternatives(alts) if stepexec.norm_text(a)]
+    for ln in nav.e.text_lines(img) or []:
+        if ln["y"] > top * H and stepexec.norm_text(str(ln.get("text") or "")) in want:
+            return int(ln["x"]), int(ln["y"])
+    return None
+
+
+def _open_website_data(nav, abort=None, log=None, tries=2):
+    """Trang Nâng cao → bấm dòng «Website Data» (CHỈ dòng đúng bằng chữ đó — bấm lại mà đang ở trang Website Data thì không bao giờ bấm nhầm
+    «Remove All Website Data») → chờ dấu hiệu trang Website Data."""
+    for _ in range(tries):
+        img = _look(nav, abort)
+        if _line(nav, img, M_WEBSITE_DATA):
+            return
+        pos = _exact_line(nav, img, WEBSITE_DATA)
+        if not pos:
+            raise Failed("không thấy dòng «Website Data» trên trang Nâng cao")
+        _tap(nav, pos[0], pos[1], "«Website Data»")
+        _, ok = _wait_line(nav, M_WEBSITE_DATA, abort, wait=8.0)
+        if ok:
+            return
+    raise Failed("bấm «Website Data» %d lần mà trang không mở" % tries)
+
+
+def _gone(nav, site, y, abort=None) -> bool:
+    """Dòng `site` đã bị xoá thật chưa: không còn nút «Delete» đỏ ở mép phải dòng `y` (vuốt dở: dòng chỉ trượt sang trái, chữ bị cắt — tìm
+    theo chữ sẽ tưởng đã mất) và tìm lại khắp trang không thấy."""
+    img = _look(nav, abort)
+    W = img.shape[1]
+    if _delete_btn(img, y) or any(abs(int(ln["y"]) - y) <= 45 and ln["x"] > 0.6 * W and _is(str(ln.get("text") or ""), DELETE_BTN)
+                                  for ln in nav.e.text_lines(img) or []):
+        return False
+    return not seek(nav, site, abort)
+
+
+def clear_site_data(nav, abort=None, log=print, sites=SITE_DATA) -> list:
+    """Xoá dữ liệu web đã lưu của `sites` (Cài đặt → Safari → Advanced → Website Data → vuốt hết sang trái trên dòng). Không có dòng nào
+    → không làm gì. Xong thì về trang GỐC Cài đặt (iOS mở lại Cài đặt ở trang dở dang — lần Setup / «Con trỏ» sau bắt đầu từ trang gốc).
+    Trả danh sách việc đã làm; vuốt mà dòng không mất → ném Failed."""
+    done = []
+    open_root(nav, abort, log)
+    open_row(nav, SAFARI, M_SAFARI, abort, "Safari", log=log)
+    open_row(nav, ADVANCED, M_ADVANCED, abort, "Advanced", log=log)
+    _open_website_data(nav, abort, log)
+    expanded = False
+    for site in sites:
+        pos = seek(nav, site, abort)
+        if not pos and not expanded:
+            more = seek(nav, SHOW_ALL, abort)          # danh sách chỉ hiện các trang nặng nhất — trang cần xoá có thể nằm sau «Show All Sites»
+            if more:
+                _tap(nav, more[0], more[1], "«Show All Sites»")
+                stepexec._sleep(2.0, abort)
+                expanded = True
+                pos = seek(nav, site, abort)
+        if not pos:
+            log("dữ liệu web %s: không có (không cần xoá)" % site)
+            continue
+        for attempt in range(2):
+            W = _look(nav, abort).shape[1]
+            y = int(pos[1])
+            x1 = SWIPE_FROM if attempt == 0 else SWIPE_AGAIN
+            _step(nav, {"type": "swipe", "x1": int(x1 * W), "y1": y, "x2": int(SWIPE_TO * W), "y2": y}, abort, "vuốt xoá dòng %s" % site)
+            stepexec._sleep(1.5, abort)
+            if _gone(nav, site, y, abort):
+                break
+            pos = seek(nav, site, abort)
+            if not pos:
+                # chưa chắc dòng đã mất (vừa thấy nút «Delete»), mà tìm lại không ra dòng → KHÔNG vuốt lại ở toạ độ cũ: danh sách đã cuộn, chỗ
+                # đó giờ có thể là dòng của trang khác
+                raise Failed("vuốt xoá dòng %s rồi mà không chắc đã xoá (tìm lại không thấy dòng) — kiểm tay Cài đặt → Safari → Advanced → "
+                             "Website Data" % site)
+        else:
+            raise Failed("vuốt xoá dòng %s 2 lần mà dòng vẫn còn" % site)
+        done.append("xoá dữ liệu web %s (trang đăng nhập KONAMI về tiếng Anh, không nhớ tài khoản khách trước)" % site)
+    try:
+        open_root(nav, abort, log)
+    except Failed as e:
+        log("xong phần dữ liệu web nhưng chưa về được trang gốc Cài đặt: %s" % e)
     return done
 
 
@@ -691,7 +797,8 @@ def ensure_english(nav, udid, abort=None, log=print, keep=("en",)) -> dict:
 
 def setup(nav, udid, abort=None, log=print, color="green") -> dict:
     """Cả quy trình «Setup» — BẤM MỘT LẦN: (1) ngôn ngữ English (qua USB, tự khởi động lại nếu cần — làm TRƯỚC để các bước sau đi trong
-    Cài đặt tiếng Anh, tiếng mà bộ đọc chữ đọc đúng nhất), (2) con trỏ, (3) bàn phím, (4) bàn phím phần cứng. Mỗi bước tự nhờ AI khi không
+    Cài đặt tiếng Anh, tiếng mà bộ đọc chữ đọc đúng nhất), (2) con trỏ, (3) bàn phím, (4) bàn phím phần cứng, (5) xoá dữ liệu web konami.net
+    (trang đăng nhập KONAMI nhớ ngôn ngữ + tài khoản khách trước). Mỗi bước tự nhờ AI khi không
     thấy / bấm không ăn (nút gắn AI khi đã cấu hình); một bước hỏng KHÔNG chặn các bước sau — báo đủ bước nào xong, bước nào chưa.
     Trả {"ok", "msg", "changed", "failed", "restart", "pointer"} — `restart`: NGƯỜI phải tự khởi động lại iPhone (máy có mật mã);
     `pointer`: màu viền con trỏ đã đặt xong (bên gọi lưu cờ của máy), None nếu bước con trỏ chưa xong."""
@@ -730,7 +837,7 @@ def setup(nav, udid, abort=None, log=print, color="green") -> dict:
             pointer = color
         else:
             failed.append("Con trỏ — %s" % r.get("msg"))
-        for label, fn in (("Bàn phím", fix_keyboards), ("Bàn phím phần cứng", fix_hw_typing)):
+        for label, fn in (("Bàn phím", fix_keyboards), ("Bàn phím phần cứng", fix_hw_typing), ("Dữ liệu web KONAMI", clear_site_data)):
             try:
                 changed += fn(nav, abort, log)
             except stepexec.Aborted:
@@ -747,7 +854,8 @@ def setup(nav, udid, abort=None, log=print, color="green") -> dict:
         msg = ("Đã " + ", ".join(changed) + ". " if changed else "") + "CHƯA XONG: " + "; ".join(failed)
     else:
         msg = (("Đã " + ", ".join(changed)) if changed else
-               "Máy đã sẵn sàng sẵn (ngôn ngữ English, con trỏ rõ, không có bàn phím Tiếng Việt, có English, bàn phím ngoài không tự viết hoa / tự sửa)")
+               "Máy đã sẵn sàng sẵn (ngôn ngữ English, con trỏ rõ, không có bàn phím Tiếng Việt, có English, bàn phím ngoài không tự viết hoa / tự sửa, "
+               "không có dữ liệu web KONAMI cũ)")
     return {"ok": not failed, "msg": msg, "changed": changed, "failed": failed, "restart": restart, "pointer": pointer}
 
 

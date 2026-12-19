@@ -3362,6 +3362,21 @@ def run_all(shop, rigs):
     finally:
         iphonesetup.ensure_english, iphonesetup.restart_pending = saved_ee, saved_rp
 
+    print("\n== 39. Chốt «trang đăng nhập phải là tiếng Anh» TRƯỚC khi gõ email của khách (trang KONAMI tiếng Nhật «ログイン») ==")
+    guard_login = [{"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Konami ID", "timeout": 3},
+                   {"type": "wait_text", "text": "Login", "timeout": 1}, {"type": "tap_text", "text": "Đăng nhập"},
+                   {"type": "type", "text": "{{username}}"}, {"type": "key", "name": "tab"}, {"type": "type", "text": "{{password}}"},
+                   {"type": "key", "name": "enter"}]
+    g39 = FakeGame(accounts())
+    r39 = rig(g39, local_steps={"login": guard_login})
+    j39 = shop.create_order("T-039", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    r39.start()
+    job = shop.wait_job(j39, ("done", "failed", "review"), 60)
+    ok(job["status"] == "failed" and "Login" in (job["message"] or "") and not any("a@test.vn" in k for k in g39.keylog) and g39.purchases == [],
+       "màn đăng nhập không có chữ «Login» (trang tiếng khác) → đơn dừng ở bước chốt, CHƯA gõ email / mật khẩu của khách, không mua",
+       (job["status"], job["message"], g39.keylog))
+    r39.stop()
+
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)
     leaked = [s for s in ("PassA#1", "PassB#2", "PassC#3", "SaiMatKhau", "654321", "111111") if s in everything]

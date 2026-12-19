@@ -32,10 +32,30 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **GỐC THẬT của trang đăng nhập KONAMI tiếng Nhật («ログイン») — dữ liệu web lưu sẵn, KHÔNG phải ngôn ngữ iPhone (2026-12-20 đêm, chủ dự án
+  giao «tự suy luận và test, cắm máy khác cũng được»).**
+  - Đơn thử thứ hai (máy 04 đã English, bản `3c8b95e`) VẪN hỏng y như đơn đầu, sau khi đã gõ email khách (chưa mật khẩu, chưa mua) → bác bỏ
+    giả thuyết «do ngôn ngữ máy» của mục dưới. Máy 04 đã DỪNG nhận đơn.
+  - Thăm dò không dùng tài khoản khách: menu ≡ của game không có mục ngôn ngữ; Cài đặt → eFootball → Language = English (Default); chân trang
+    KONAMI không có chỗ chọn ngôn ngữ; Safari THƯỜNG trên chính máy 04 mở my.konami.net bằng TIẾNG ANH (còn hỏi cookie = Safari chưa lưu gì của
+    KONAMI); iPhone 06 (cùng `Language=en`, `Locale=vi_VN`) tiếng Anh. Khung đăng nhập mà game mở thì tiếng Nhật + điền sẵn email của khách
+    trước. Xoá dòng konami.net (7,2 MB) trong Cài đặt → Safari → Advanced → Website Data → mở lại khung đăng nhập: TIẾNG ANH («Login», «OR»),
+    không còn email cũ. Kết luận: khung đăng nhập nhớ ngôn ngữ trang (lưu từ hồi máy để tiếng Việt — KONAMI không có tiếng Việt) và tài khoản
+    khách trước trong dữ liệu web của konami.net.
+  - Nút trong Cài đặt (bảng «Clear History and Data», nút «Delete» đỏ, «Edit»/«Done», nút ‹ trên thanh) bấm bằng con trỏ KHÔNG ăn: iOS «hút»
+    con trỏ vào nút, bộ dò mất con trỏ («con trỏ cuối=None») → xoá bằng cú VUỐT HẾT sang trái trên dòng (`farm swipe --x1 690 --y1 <y> --x2 30`):
+    xoá luôn, không hỏi. Phím ⌘[ không phải lúc nào cũng về trang gốc Cài đặt (ở trang Safari thì không) — đi bằng `iphonesetup.open_root`.
+  - Sửa: (1) kịch bản mặc định thêm bước `wait_text «Login»` (10 s) ngay trước bước bấm ô email (đăng nhập 20 bước; `install_defaults`
+    kiểm 20) — trang không phải tiếng Anh thì đơn dừng TRƯỚC khi gõ gì của khách (luật `logged_out` «KONAMI ID / E-mail address» trang tiếng
+    Nhật cũng có nên chốt cũ không bắt được); (2) Setup thêm bước 5 `iphonesetup.clear_site_data` (xoá dữ liệu web konami.net bằng cú vuốt).
+    Việc ensure_english (mục dưới) vẫn giữ — cần cho các bước đi trong Cài đặt / chữ iOS, nhưng KHÔNG phải cách sửa lỗi «ログイン».
+  - Shop KHÔNG có đường gửi lại một đơn cho máy nạp (mỗi đơn giao tool một lần — `FarmJobRepository::setOrderMode`).
+
 - **iPhone để tiếng nào cũng dùng được; «Setup» / «Con trỏ» bấm một lần (2026-12-19 tối — chủ dự án: «tiếng nào cũng sài ổn, bấm 1 lần là
   dùng đc, cái nào k đc ping AI»).**
   - **Lỗi thật:** đơn thử trên máy phụ (iPhone 04 để tiếng Việt) hỏng ở bước 14: trang đăng nhập KONAMI hiện tiếng NHẬT («ログイン»), kịch bản
-    tìm «Login» — sau khi đã gõ email của khách (chưa gõ mật khẩu, chưa mua). Nút Setup cũ đổi ngôn ngữ ở bước CUỐI và bắt người tự khởi động
+    tìm «Login» — sau khi đã gõ email của khách (chưa gõ mật khẩu, chưa mua). [SAU NÀY BÁC BỎ: gốc là dữ liệu web konami.net — xem mục trên;
+    phần dưới vẫn đúng cho Setup / ngôn ngữ.] Nút Setup cũ đổi ngôn ngữ ở bước CUỐI và bắt người tự khởi động
     lại; bước «Bàn phím phần cứng» hỏng (báo ngay, không hỏi AI) nên chưa bao giờ tới bước ngôn ngữ.
   - **Cách làm:** KHÔNG thêm bảng chữ Nhật / Trung / Hàn (RapidOCR trên Windows đọc kém, kịch bản viết chữ tiếng Anh) — mọi máy được đưa về
     ENGLISH qua USB, không cần đọc màn hình: `iphonesetup.ensure_english` (đặt ngôn ngữ → ghi dấu → tự khởi động lại → chờ vắng 2 lần liền /

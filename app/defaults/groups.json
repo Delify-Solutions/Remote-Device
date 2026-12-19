@@ -88,6 +88,12 @@
         "timeout": 3
        },
        {
+        "type": "wait_text",
+        "text": "Login",
+        "timeout": 10,
+        "note": "Chốt: trang đăng nhập KONAMI phải là TIẾNG ANH (có nút «Login») thì mới gõ email của khách. Trang hiện tiếng khác (vd tiếng Nhật «ログイン» — do dữ liệu web konami.net lưu từ lúc máy để ngôn ngữ khác) thì đơn dừng ở đây, CHƯA gõ gì của khách; sửa máy bằng nút «Setup» (xoá dữ liệu web konami.net)."
+       },
+       {
         "type": "tap_text",
         "text": "E-mail address",
         "timeout": 5

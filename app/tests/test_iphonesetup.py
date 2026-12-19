@@ -385,9 +385,116 @@ def main():
         S._pending_all, S._pending_put, S._pending_drop = saved_pend
         stepexec._sleep = real_sleep
 
+    print("\n[Setup: xoá dữ liệu web konami.net (trang đăng nhập KONAMI nhớ ngôn ngữ + tài khoản khách trước) bằng cú vuốt trái]")
+    saved_cs = (S.open_root, S.open_row, S._open_website_data, S.seek, S._look, S._line, S._step, S._tap, stepexec._sleep)
+    try:
+        rows, extra = {}, []
+        opened, swipes = [], []
+
+        class CE:
+            def text_lines(self, img=None):
+                return [{"text": t, "x": x, "y": y} for t, x, y in extra]
+
+        class CNav:
+            e = CE()
+
+        def fake_seek(nav, alts, abort=None, **k):
+            for a in stepexec.alternatives(alts):
+                if a in rows:
+                    return (150, rows[a])
+            return None
+
+        def fake_step(nav, st, abort, what, vars=None):
+            swipes.append((st["type"], st["x1"], st["y1"], st["x2"], st["y2"]))
+            if eff[0] == "half":                                   # vuốt dở: dòng chỉ trượt sang trái, lộ nút «Delete» (lướt trang thì dòng thu về)
+                eff[0] = 0
+                extra.append(("Delete", 690, rows["konami.net"]))
+            elif eff[0] == "lost":                                 # vuốt dở rồi tìm lại không ra dòng
+                eff[0] = 0
+                extra.append(("Delete", 690, rows["konami.net"]))
+                rows.pop("konami.net")
+            elif eff[0] > 0:
+                eff[0] -= 1
+            else:
+                for k in ("konami.net", "ami.net"):
+                    rows.pop(k, None)
+                extra.clear()
+        S.open_root = lambda nav, abort=None, log=None: opened.append("root")
+        S.open_row = lambda nav, row, marker, abort=None, what="", tries=3, log=None: opened.append(what)
+        S._open_website_data = lambda nav, abort=None, log=None: opened.append("Website Data")
+        S.seek, S._step = fake_seek, fake_step
+        S._line = lambda nav, img, alts, top=S.TOP, exact_first=True: fake_seek(nav, alts)
+        S._look = lambda nav, abort=None, settle=0.6: np.zeros((1334, 750, 3), np.uint8)
+        S._tap = lambda nav, x, y, what: (opened.append("tap " + what), rows.update({"konami.net": 700}))
+        stepexec._sleep = lambda sec, abort=None: None
+        eff = [0]
+        rows.update({"konami.net": 875, "apple.com": 436})
+        got = S.clear_site_data(CNav(), log=lambda *a: None)
+        ok(opened == ["root", "Safari", "Advanced", "Website Data", "root"] and swipes == [("swipe", 637, 875, 30, 875)] and "konami.net" not in rows
+           and got and "konami.net" in got[0],
+           "Cài đặt → Safari → Advanced → Website Data, vuốt HẾT sang trái đúng dòng konami.net → dòng mất; xong về trang gốc Cài đặt", (opened, swipes, got))
+        opened.clear(); swipes.clear(); rows.clear(); rows.update({"apple.com": 436, "Show All Sites": 1315})
+        got = S.clear_site_data(CNav(), log=lambda *a: None)
+        ok("tap «Show All Sites»" in opened and swipes == [("swipe", 637, 700, 30, 700)] and got,
+           "dòng konami.net nằm sau «Show All Sites» → mở hết danh sách rồi mới tìm", (opened, swipes))
+        opened.clear(); swipes.clear(); rows.clear(); rows.update({"apple.com": 436})
+        ok(S.clear_site_data(CNav(), log=lambda *a: None) == [] and swipes == [], "không có dữ liệu web konami.net → không vuốt gì")
+        swipes.clear(); rows.update({"konami.net": 875}); eff[0] = "half"
+        got = S.clear_site_data(CNav(), log=lambda *a: None)
+        ok(len(swipes) == 2 and swipes[1][1] == 412 and got and "konami.net" not in rows,
+           "vuốt DỞ (dòng lộ nút «Delete») → KHÔNG tưởng là đã xoá; vuốt lại bắt đầu trên phần chữ (không trên nút Delete)", swipes)
+        swipes.clear(); extra.clear(); rows.update({"konami.net": 875}); eff[0] = "lost"
+        try:
+            S.clear_site_data(CNav(), log=lambda *a: None); err = None
+        except S.Failed as e:
+            err = str(e)
+        ok(err and "không chắc" in err and len(swipes) == 1,
+           "vuốt dở rồi tìm lại không thấy dòng → báo hỏng, KHÔNG vuốt lại ở toạ độ cũ (có thể là dòng của trang khác)", (err, swipes))
+        extra.clear()
+        swipes.clear(); rows.update({"konami.net": 875}); eff[0] = 5
+        try:
+            S.clear_site_data(CNav(), log=lambda *a: None); err = None
+        except S.Failed as e:
+            err = str(e)
+        ok(err and "vẫn còn" in err and len(swipes) == 2, "vuốt 2 lần mà dòng vẫn còn → báo hỏng (không nói «xong»)", err)
+    finally:
+        S.open_root, S.open_row, S._open_website_data, S.seek, S._look, S._line, S._step, S._tap, stepexec._sleep = saved_cs
+
+    print("\n[mở trang Website Data: chỉ bấm dòng ĐÚNG BẰNG «Website Data», không bao giờ «Remove All Website Data»]")
+    saved_ow = (S._look, S._tap, S._wait_line)
+    try:
+        taps = []
+        pages = {"adv": [("Website Data", 160, 270), ("JavaScript", 140, 360)],
+                 "data": [("Search", 110, 159), ("apple.com", 99, 436), ("Remove All Website Data", 375, 1220)]}
+        cur = ["adv"]
+
+        class OE:
+            def text_lines(self, img=None):
+                return [{"text": t, "x": x, "y": y} for t, x, y in pages[cur[0]]]
+
+        class ONav:
+            e = OE()
+        S._look = lambda nav, abort=None, settle=0.6: np.zeros((1334, 750, 3), np.uint8)
+        S._tap = lambda nav, x, y, what: (taps.append((x, y)), cur.__setitem__(0, "data"))
+        S._wait_line = lambda nav, alts, abort=None, wait=8.0, top=S.TOP: (None, S._line(nav, None if False else np.zeros((1334, 750, 3), np.uint8), alts))
+        S._open_website_data(ONav())
+        ok(taps == [(160, 270)], "trang Nâng cao → bấm đúng dòng «Website Data»; thấy ô Search → đã sang trang Website Data", taps)
+        taps.clear(); cur[0] = "data"
+        S._open_website_data(ONav())
+        ok(taps == [], "đang ở trang Website Data sẵn → không bấm gì (không bấm nhầm «Remove All Website Data»)", taps)
+        pages["adv2"] = [("Webslte Dota", 160, 270), ("JavaScript", 140, 360)]
+        cur[0] = "adv2"
+        try:
+            S._open_website_data(ONav()); err = None
+        except S.Failed as e:
+            err = str(e)
+        ok(err and taps == [], "trang Nâng cao mà không đọc ra dòng ĐÚNG BẰNG «Website Data» → báo hỏng, KHÔNG bấm bừa", (err, taps))
+    finally:
+        S._look, S._tap, S._wait_line = saved_ow
+
     print("\n[Setup bấm MỘT lần: ngôn ngữ làm TRƯỚC; bước nào hỏng vẫn làm tiếp các bước sau; báo đủ bước nào chưa xong]")
     import pointerfix
-    saved_fns = (pointerfix.make_visible, S.fix_keyboards, S.ensure_english, S.fix_hw_typing, stepexec.exec_step, iosdev.get_language, S._pending_all)
+    saved_fns = (pointerfix.make_visible, S.fix_keyboards, S.ensure_english, S.fix_hw_typing, stepexec.exec_step, iosdev.get_language, S._pending_all, S.clear_site_data)
     order = []
 
     def ee(result=None, fail=None):
@@ -420,18 +527,19 @@ def main():
         pointerfix.make_visible = mv(True, ["bật Tăng độ tương phản"])
         S.fix_keyboards = kb(["xoá bàn phím Vietnamese - Telex"])
         S.fix_hw_typing = kb(["tắt tự viết hoa (bàn phím phần cứng)"], tag="hw")
+        S.clear_site_data = kb(["xoá dữ liệu web konami.net"], tag="web")
         order.clear()
         r = S.setup(object(), "UDID", log=lambda *a: None)
-        ok(order == ["lang", "pointer", "kb", "hw", "home"], "thứ tự: ngôn ngữ (USB) TRƯỚC → con trỏ → bàn phím → bàn phím phần cứng → màn hình chính", order)
+        ok(order == ["lang", "pointer", "kb", "hw", "web", "home"], "thứ tự: ngôn ngữ (USB) TRƯỚC → con trỏ → bàn phím → bàn phím phần cứng → dữ liệu web KONAMI → màn hình chính", order)
         ok(r["ok"] and not r["restart"] and r["pointer"] == "green" and r["failed"] == []
-           and r["changed"][0].startswith("đổi ngôn ngữ") and "xoá bàn phím Vietnamese - Telex" in r["changed"],
-           "đủ 4 bước → xong, KHÔNG bắt người vận hành khởi động lại (tool đã tự làm)", r)
+           and r["changed"][0].startswith("đổi ngôn ngữ") and "xoá bàn phím Vietnamese - Telex" in r["changed"] and "xoá dữ liệu web konami.net" in r["changed"],
+           "đủ 5 bước → xong, KHÔNG bắt người vận hành khởi động lại (tool đã tự làm)", r)
         S.ensure_english = ee(fail="iPhone khởi động lại mà 4 phút chưa thấy lên lại")
         pointerfix.make_visible = mv(False, ["bật Tăng độ tương phản"])
         S.fix_keyboards = kb(fail="không thấy dòng «General»")
         order.clear()
         r = S.setup(object(), "UDID", log=lambda *a: None)
-        ok(order == ["lang", "pointer", "kb", "hw", "home"] and not r["ok"] and r["pointer"] is None
+        ok(order == ["lang", "pointer", "kb", "hw", "web", "home"] and not r["ok"] and r["pointer"] is None
            and [f.split(" — ")[0] for f in r["failed"]] == ["Ngôn ngữ", "Con trỏ", "Bàn phím"]
            and "tắt tự viết hoa (bàn phím phần cứng)" in r["changed"] and "CHƯA XONG" in r["msg"],
            "ngôn ngữ / con trỏ / bàn phím hỏng (máy vẫn tiếng Việt — đọc được) → VẪN làm bước sau; báo đủ ba bước chưa xong; không lưu cờ con trỏ", r)
@@ -440,7 +548,7 @@ def main():
         S.fix_keyboards = kb(fail=RuntimeError("board không trả lời"))
         order.clear()
         r = S.setup(object(), "UDID", log=lambda *a: None)
-        ok(order == ["lang", "pointer", "kb", "hw", "home"] and [f.split(" — ")[0] for f in r["failed"]] == ["Ngôn ngữ", "Bàn phím"]
+        ok(order == ["lang", "pointer", "kb", "hw", "web", "home"] and [f.split(" — ")[0] for f in r["failed"]] == ["Ngôn ngữ", "Bàn phím"]
            and "COM5" in r["msg"] and r["pointer"] == "green",
            "lỗi KHÁC Failed (cổng serial, board…) ở một bước → vẫn làm các bước sau, báo đúng bước (trước đây lọt ra, mất cả danh sách)", r)
         iosdev.get_language = lambda u: "ja-JP"
@@ -470,7 +578,7 @@ def main():
            "đổi ngôn ngữ hỏng sau khi đã đặt English (lockdown đọc «en») mà máy còn hiện tiếng Nhật → vẫn KHÔNG bấm mò trong Cài đặt", (order, r))
 
     finally:
-        pointerfix.make_visible, S.fix_keyboards, S.ensure_english, S.fix_hw_typing, stepexec.exec_step, iosdev.get_language, S._pending_all = saved_fns
+        pointerfix.make_visible, S.fix_keyboards, S.ensure_english, S.fix_hw_typing, stepexec.exec_step, iosdev.get_language, S._pending_all, S.clear_site_data = saved_fns
 
     print("\n[dấu «chưa khởi động lại» ghi trong khoá của store: hai máy cùng ghi không mất dấu]")
     import store

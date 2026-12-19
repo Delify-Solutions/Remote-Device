@@ -1086,9 +1086,9 @@ class Runner:
         return jobflow.session_probe(nav, steps, rules, wait, abort, allow_rules=allow_rules)
 
     def _ensure_lang(self, nav, say, status, abort=None):
-        """Trước khi nhận đơn (một lần mỗi lượt chạy): iPhone phải ĐANG HIỆN tiếng Anh — trang đăng nhập của game đi theo ngôn ngữ máy mà
-        kịch bản viết bằng chữ tiếng Anh (đo thật 2026-12-19: máy để tiếng Việt → trang KONAMI hiện tiếng NHẬT, đơn hỏng ở nút «ログイン»
-        sau khi đã gõ email của khách). Máy để tiếng khác, hoặc đã ĐẶT English mà chưa khởi động lại (iphonesetup.restart_pending) → tự đưa
+        """Trước khi nhận đơn (một lần mỗi lượt chạy): iPhone phải ĐANG HIỆN tiếng Anh — kịch bản viết bằng chữ tiếng Anh (hộp thoại của iOS,
+        chữ của game); bộ đọc chữ đọc tiếng Anh đúng nhất. (Trang đăng nhập KONAMI tiếng Nhật «ログイン» hôm 2026-12-19 KHÔNG do ngôn ngữ máy:
+        do dữ liệu web konami.net lưu sẵn — xem iphonesetup.clear_site_data và bước chờ «Login» của kịch bản.) Máy để tiếng khác, hoặc đã ĐẶT English mà chưa khởi động lại (iphonesetup.restart_pending) → tự đưa
         về English qua USB (iphonesetup.ensure_english: đặt ngôn ngữ, tự khởi động lại, mở lại máy) — chưa nhận đơn nào nên làm được.
         Trả (loại, lời): ("ok", None) · ("changed", None) — vừa khởi động lại máy · ("unread", None) — chưa đọc được ngôn ngữ ·
         ("halt", lý do) — không đổi được, máy dừng. Máy không có đường đọc ngôn ngữ (phiên không đi qua USB) → ("ok", None)."""
