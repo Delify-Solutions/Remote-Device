@@ -50,25 +50,44 @@
     nhận) → dọn ô bằng phím xoá lùi (trước các bước và ngay trước bước gõ `{{otp}}`), gõ lại CHÍNH mã đó một lần; game đã trả lời (luật `otp_wrong`, hoặc có lời mới tool không
     nhận ra) thì không gõ lại — xin khách mã mới; (3) hai mã liền trang đều không nhận mà game không báo sai (hoặc hết lượt xin mã của pool sau một mã như
     thế) → lỗi MÁY (`fault`), không xin khách thêm mã và không ghi «khách nhập sai». Trước đây trường hợp (2) làm đơn thất bại ngay.
-  - **Ảnh bill:** pool bắt buộc ảnh mà không ảnh BILL nào gửi được → tool tự báo đối soát (web nạp bản đang chạy đếm mọi loại ảnh, nên ảnh
-    trang OTP có thể làm đơn thiếu bill thành «hoàn tất»).
-  - **Web nạp** (repo shop, nhánh `feat/farm-otp-screenshot`, 2 commit TẠI CHỖ — CHƯA push / merge / deploy, chờ chủ dự án đồng ý): trang đơn
-    của khách hiện ảnh trang nhập mã (khối «Máy nạp tự động» + hộp nổi) lúc đang chờ mã; «done» phải có ảnh loại `bill`. Test shop 2875/2876
-    (lỗi còn lại là bài kiểm stack dev cũ, có từ trước), PHPStan sạch.
+  - **Ảnh bill:** pool bắt buộc ảnh mà không ảnh BILL nào gửi được → tool tự báo đối soát (web nạp trước bản `3b858e4` đếm mọi loại ảnh, nên ảnh
+    trang OTP có thể làm đơn thiếu bill thành «hoàn tất»; bản đang chạy trên VPS đã chỉ tính ảnh `bill`).
+  - **Web nạp — ĐÃ LÊN VPS (2026-12-19 tối, chủ dự án đồng ý «Push + gộp + deploy»):** repo shop PR #133 gộp kiểu rebase → `main` =
+    `3b858e4`. Trang đơn của khách hiện ảnh trang nhập mã (khối «Máy nạp tự động» + hộp nổi) lúc đang chờ mã; «done» phải có ảnh loại `bill`.
+    Không đổi CSDL. Test shop 2875/2876 (lỗi còn lại là bài kiểm stack dev cũ, có từ trước), PHPStan sạch (chạy lại sau commit cuối); CI của
+    repo shop vẫn bị chặn vì thanh toán GitHub (job không chạy). Trên VPS: sao lưu CSDL trước
+    (`/root/backups/shopgame-20261219-203637-truoc-otp-screenshot.sql.gz`), `git merge --ff-only`, nạp lại php-fpm; trang chủ 200, API máy nạp
+    trả 401 khi thiếu khoá (không 500). CHƯA thấy tận mắt ảnh OTP trên trang đơn thật — lúc deploy không có đơn nào đang chờ mã.
+    Bẫy trên VPS: `php -l` bằng PHP dòng lệnh bị sập (rc 139) với MỌI tệp — thêm `-d opcache.enable_cli=0`; chạy `git status` bằng root
+    làm `.git/index` đổi chủ sang root → `chown www:www .git/index`.
+  - **AI trên máy phụ — ĐÃ CẤU HÌNH (2026-12-19 tối, chủ dự án chọn «Chép từ laptop sang»):** chép cấu hình AI đang dùng của laptop (loại
+    tương thích OpenAI) qua bộ nhớ tạm của Remio — khoá không hiện ra màn hình, không nằm trong lệnh nào; mục chứa nó đã gỡ khỏi lịch sử bộ
+    nhớ tạm (Win+V) của cả hai máy. Máy chủ AI trả 200 cho lời xin danh sách model từ máy phụ; CHƯA bấm «Thử AI» (tốn tiền). Cài đặt cũ của
+    máy phụ: `app\data\settings.json.bak-ai-<giờ>`. Bộ chạy đọc cấu hình AI mỗi lần hỏi nên không phải khởi động lại app.
+  - **Thử thật trên máy phụ bằng bản mới (iPhone 04, 4 bước, không đăng nhập):** mở mới eFootball 4,0 s; bước dọn hộp thoại có `ai_after 30`
+    thấy màn tiêu đề sau 33,2 s (lần này không có hộp nào); xong thì bật nhận đơn lại.
   - **Chưa làm / chưa kiểm được:**
-    - AI trên máy phụ CHƯA cấu hình (không có khoá) → «hỏi AI sớm» chưa có tác dụng ở đó.
     - Luồng gõ lại OTP mới chạy trên máy giả. Trang KONAMI thật (ô «mỗi số một ô») phản ứng thế nào với phím xoá lùi, và có giữ con trỏ sau
       Enter hay không — CHƯA đo; lần đơn có OTP đầu tiên trên bản này phải xem nhật ký.
     - Hộp thoại hiện đúng lúc bước bấm nút ≡ theo TOẠ ĐỘ (bấm mù): cú bấm rơi vào hộp, menu không mở, bước «Data Transfer» hỏng — chưa có cách
       làm lại cú bấm đó.
     - Tool không phân biệt được «tool gõ sai một số» với «khách đưa mã sai» khi game báo mã sai (muốn phân biệt phải đọc lại các ô trước Enter).
-    - Khoá tool đang lưu trên laptop bị web nạp từ chối (401) — chưa rõ vì sao (đổi khoá khi nối máy phụ?). eFootball trên iPhone 06 của
-      laptop không mở được bằng lệnh mở mới («a PID could not be found for the target Bundle Identifier») — chưa xem.
+    - Khoá tool đang lưu trên laptop bị web nạp từ chối (401) — chưa rõ vì sao (đổi khoá khi nối máy phụ?), chưa xem.
+    - **eFootball trên iPhone 06 của laptop KHÔNG MỞ ĐƯỢC — lỗi của iPhone, không phải của tool (đã tìm ra 2026-12-19 tối).** Mở mới qua USB
+      báo «a PID could not be found for the target Bundle Identifier»; mở bằng ô tìm kiếm và bấm thẳng biểu tượng cũng không lên; app Cài đặt
+      mở mới bình thường. Nhật ký hệ thống của iPhone lúc mở game: `AppleFairplayTextCrypterSession::fairplayOpen() failed, error -42004` →
+      `spawn failed, error=80: Authentication error` → SpringBoard «Bootstrapping failed». Tức iOS từ chối chạy bản game đang cài (giấy phép
+      App Store / FairPlay của bản cài hỏng hoặc hết hiệu lực); không có nhật ký sập vì tiến trình chưa hề chạy. Khởi động lại iPhone KHÔNG
+      hết. Máy vẫn đăng nhập Apple ID và «Media & Purchases». Cách sửa dự kiến (CHƯA làm — chủ dự án bảo chuyển sang thử máy phụ): Cài đặt →
+      General → iPhone Storage → eFootball → «Offload App» rồi «Reinstall App» (giữ dữ liệu game, tải lại bản cài kèm giấy phép mới); không
+      được mới tới xoá hẳn + cài lại. Cách nghe nhật ký: `pymobiledevice3` `OsTraceService(lockdown).syslog()` trong lúc ra lệnh mở app, lọc
+      theo bundle id. Sau khi iPhone khởi động lại phải gắn lại ảnh đĩa Developer (`iosdev.mount_ddi`) thì kênh mở app / chụp màn mới có.
   - Bài thử: test_api_mode mục 36 / 36b / 37 (Game Center hiện muộn / ngay / không hiện; hỏi AI sớm, ngân sách, cú bấm không rõ; OTP gõ hụt,
     game trả lời lạ, bước gõ lỗi sau khi đã gửi, trang không bao giờ nhận, bill không gửi được).
   - **Đã lên máy phụ** (cập nhật tại chỗ như mục dưới, commit `8d24a86`, `VERSION` ghi `v2026.12.19-4-g8d24a86`; bản cũ + dữ liệu ở
-    `<thư mục cài>\backup-v2026.12.19-<giờ>`): 9 tệp, kịch bản đang lưu có `ai_after 30`, máy 04 đang nhận đơn lại. CHƯA ra bản cài mới cho
-    commit này (bản cài mới nhất vẫn là `v2026.12.19`) — nên ra sau khi một đơn có OTP chạy trọn trên máy thật.
+    `<thư mục cài>\backup-v2026.12.19-<giờ>`): 9 tệp, kịch bản đang lưu có `ai_after 30`, máy 04 đang nhận đơn lại.
+  - **Bản cài `v2026.12.19.1`** (Latest, 2026-12-19 tối — chủ dự án chọn «Ra ngay», không chờ đơn OTP thật): Windows `.exe` + macOS `.dmg`,
+    dựng từ `main` có commit `8d24a86`. Máy phụ vẫn chạy bản cập nhật tại chỗ (cùng mã `app/`), `VERSION` bên đó vẫn ghi `v2026.12.19-4-g8d24a86`.
 
 - **eFootball không đăng xuất — chỉ cần máy rảnh là nhận đơn (2026-12-19, chủ dự án chốt: «không cần đăng xuất, chỉ cần login tài khoản mới»).**
   - `jobflow.switch_login(login)`: kịch bản có bước bấm «Data Transfer» trước lúc gõ tài khoản = kiểu ĐỔI TÀI KHOẢN ngay ở bước Đăng nhập. Với
