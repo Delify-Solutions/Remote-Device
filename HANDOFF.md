@@ -49,7 +49,17 @@
     kiểm 20) — trang không phải tiếng Anh thì đơn dừng TRƯỚC khi gõ gì của khách (luật `logged_out` «KONAMI ID / E-mail address» trang tiếng
     Nhật cũng có nên chốt cũ không bắt được); (2) Setup thêm bước 5 `iphonesetup.clear_site_data` (xoá dữ liệu web konami.net bằng cú vuốt).
     Việc ensure_english (mục dưới) vẫn giữ — cần cho các bước đi trong Cài đặt / chữ iOS, nhưng KHÔNG phải cách sửa lỗi «ログイン».
-  - Shop KHÔNG có đường gửi lại một đơn cho máy nạp (mỗi đơn giao tool một lần — `FarmJobRepository::setOrderMode`).
+  - Shop KHÔNG có đường gửi lại một đơn cho máy nạp (mỗi đơn giao tool một lần — `FarmJobRepository::setOrderMode`), admin cũng không có
+    nút tạo đơn hộ khách → đêm đó KHÔNG tạo đơn thử mới (phải đăng nhập tài khoản khách trên web; không ghi đơn thẳng vào CSDL thật).
+  - **Đã lên máy phụ (`27b7ef0`, `VERSION` `v2026.12.19.1-5-g27b7ef0`, 6 tệp; kịch bản đang lưu vá thêm bước «Login» ở vị trí 12 — sao lưu
+    `groups.json.bak-login-*`; laptop cũng vá + mở lại app).** Bấm «Setup» máy 04 thật: ngôn ngữ/con trỏ/bàn phím/bàn phím phần cứng sẵn,
+    bước 5 vuốt xoá dòng konami.net (`Vuốt (637,1250) → (30,1250)`), tìm lại khắp trang không thấy → xong, về trang gốc (phần tìm lại chậm
+    ~3,5 phút). Thăm dò không tài khoản khách: 12 bước đầu của kịch bản đã vá đều đạt, bước 12 chờ «Login» 0,5 s, trang tiếng Anh, không còn
+    email cũ. Máy 04 «Chờ đơn» lại. CHƯA có đơn thật nào đi qua bản này.
+  - **Sự cố máy phụ đêm đó:** sau khi mở lại app, `usbmux` không thấy iPhone nào (Windows vẫn thấy 2 «Apple iPhone»; 3uTools báo «Hết thời gian
+    kết nối cổng»). Dịch vụ là app «Apple Devices» (Microsoft Store, tiến trình `AppleMobileDeviceProcess`, không phải Windows service). Cách
+    sửa đã dùng: `Stop-Process -Name AppleMobileDeviceProcess` rồi mở app Apple Devices (`shell:AppsFolder\<PackageFamilyName>!App`) → dịch vụ
+    chạy lại, thấy đủ 2 iPhone. KHÔNG bấm Update / Sync trong Apple Devices.
 
 - **iPhone để tiếng nào cũng dùng được; «Setup» / «Con trỏ» bấm một lần (2026-12-19 tối — chủ dự án: «tiếng nào cũng sài ổn, bấm 1 lần là
   dùng đc, cái nào k đc ping AI»).**
