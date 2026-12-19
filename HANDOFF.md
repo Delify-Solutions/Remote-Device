@@ -60,7 +60,8 @@
     USB, qua màn khoá, làm con trỏ (đã rõ sẵn), bàn phím (English (US), Emoji), bàn phím phần cứng (3 công tắc tắt sẵn — trước đây bước
     này hỏng khi máy tiếng Việt). Sau đó: giờ khởi động đổi 14:39 → 16:29 UTC, dấu đã xoá, lockdown «en». Lỗi còn thấy: ngay sau khi lên
     lại + mount, đọc giờ khởi động HỤT («dựa vào việc đã thấy iPhone tắt rồi lên lại») → thêm đọc lại `BOOT_TRIES` lần. 3uTools trên máy
-    phụ tự bật lên mỗi lần iPhone nối lại USB (không ảnh hưởng).
+    phụ tự bật lên mỗi lần iPhone nối lại USB (không ảnh hưởng). Sửa đó (`3c8b95e`) đã lên máy phụ (`VERSION` `v2026.12.19.1-3-g3c8b95e`), máy 04
+    đang «Chờ đơn» (bước kiểm ngôn ngữ trước khi nhận đơn qua — máy English).
   - Máy iPhone 06 (laptop): eFootball không mở được do FairPlay; đã «Offload App»; «Reinstall App» đòi mật khẩu một Apple ID KHÁC với Apple
     ID đang đăng nhập (bản game được cài bằng tài khoản khác) — chưa gõ, chờ chủ dự án.
 
