@@ -243,6 +243,14 @@ Mở sẵn DANH SÁCH GÓI trong game trước. Tool chỉ lướt danh sách (k
   showCatalog(name, r, btn);
 }
 
+function catalogEsc(e) {
+  if (e.key === "Escape" && !$("#catalog-modal").hidden) { e.preventDefault(); e.stopPropagation(); closeCatalog(); }
+}
+function closeCatalog() {
+  $("#catalog-modal").hidden = true;
+  document.removeEventListener("keydown", catalogEsc);
+}
+
 function showCatalog(name, r, btn) {
   const rows = Object.entries(r.packages || {}).map(([code, v]) => {
     const n = v.count;
@@ -257,10 +265,15 @@ function showCatalog(name, r, btn) {
     <table class="table table-sm mb-0"><thead><tr><th>Mã gói</th><th>Tên</th><th>Kết quả</th></tr></thead><tbody>${rows}</tbody></table>${extra}
     <div class="small text-muted mt-2">«TRÙNG»: web nạp không giao gói này cho máy dùng ${esc(r.currency)} — thêm chữ phụ cho gói ở trang sửa game. «Không thấy»: chữ gói / giá khai sai, hoặc cửa hàng của tài khoản này không có gói.</div>`;
   const ov = $("#catalog-modal");
-  $("#catalog-body").innerHTML = html;
+  const body = $("#catalog-body");
+  body.innerHTML = html;
+  body.scrollTop = 0;
   ov.hidden = false;
-  $("#catalog-close").onclick = () => { ov.hidden = true; };
-  $("#catalog-again").onclick = () => { ov.hidden = true; catalogCheck(name, btn); };
+  document.removeEventListener("keydown", catalogEsc);
+  document.addEventListener("keydown", catalogEsc);
+  ov.onclick = (e) => { if (e.target === ov) { closeCatalog(); } };
+  $("#catalog-close").onclick = () => { closeCatalog(); btn && btn.focus && btn.focus(); };
+  $("#catalog-again").onclick = () => { closeCatalog(); catalogCheck(name, btn); };
 }
 
 async function pointerFix(name, btn) {

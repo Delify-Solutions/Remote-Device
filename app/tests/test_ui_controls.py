@@ -141,6 +141,40 @@ process.stdout.write(JSON.stringify(out));
     ok(json.loads(html[len(states) + 2]) == {"running": True, "hold": None, "parked": True, "paused": 0, "pause_requested": 1, "stopping": 0, "mode": "api"},
        "trạng thái lấy từ danh sách thiết bị (devRunState) mang đủ các cờ, kể cả «đang dừng»", html[len(states) + 2])
 
+    print("== Hộp kiểm tra danh mục: cuộn được kết quả, luôn có nút đóng / kiểm tra lại ==")
+    css = open(os.path.join(WEB, "style.css"), encoding="utf-8").read()
+    page = open(os.path.join(WEB, "index.html"), encoding="utf-8").read()
+    sub = page[page.index('id="catalog-modal"'):]
+    sub = sub[:sub.index('</div>\n</div>')]
+    tests = "\n".join(function_source(src, n) for n in ("catalogEsc", "closeCatalog"))
+    probe = """
+const els = {}; const mk = id => (els[id] = {id, hidden: true, innerHTML: "", scrollTop: 4, listeners: [], onclick: null,
+  addEventListener: (n, f) => { this.listeners.push(f); }, removeEventListener: (n, f) => { this.listeners = this.listeners.filter(x => x !== f); },
+  focus() { this.focused = true; }});
+mk("catalog-modal"); mk("catalog-body"); mk("catalog-close"); mk("catalog-again"); mk("#btn");
+const $ = s => els[s.startsWith("#") ? s.slice(1) : s];
+const docL = []; const doc = {addEventListener: (n, f) => docL.push(f), removeEventListener: (n, f) => { const i = docL.indexOf(f); if (i >= 0) docL.splice(i, 1); }};
+globalThis.document = doc;
+%s
+const show = %s;
+show("M1", {packages: {a: {name: "A", count: 1}}, at: 0, pool: "p", currency: "JPY", cards: 1, screens: 1}, els["#btn"]);
+const first = {open: !els["catalog-modal"].hidden, top: els["catalog-body"].scrollTop};
+let down = false; for (const f of [...docL]) f({key: "Escape", preventDefault() {}, stopPropagation() { down = true; }});
+const after = {open: !els["catalog-modal"].hidden, down, up: true, listener: docL.length};
+process.stdout.write(JSON.stringify({first, after}));
+""" % (tests, function_source(src, "showCatalog"))
+    r = nodejs.run([node, "-e", esc_line + '\n' + probe], capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        ok(False, "chạy được showCatalog bằng node", r.stderr[-220:])
+    else:
+        st = json.loads(r.stdout)
+        ok(st["first"] == {"open": True, "top": 0} and st["after"] == {"open": False, "down": True, "up": True, "listener": 0},
+           "mở kết quả danh mục: cuộn từ đầu; Esc đóng không lọt xuống dưới; gỡ listener", st)
+    ok(all(x in css for x in ('max-height: calc(100vh - 2rem)', 'overflow-y: auto', 'box-sizing: border-box', 'scrollbar-gutter: stable')),
+       "CSS hộp danh mục: giới hạn chiều cao, phần kết quả tự cuộn, box-sizing không tràn padding")
+    ok(all(x in sub for x in ('class="modal-box catalog-box"', 'class="catalog-head"', 'id="catalog-close"', 'id="catalog-body" class="catalog-body"', 'class="catalog-foot"', 'id="catalog-again"')),
+       "hộp danh mục: tiêu đề + Đóng, kết quả trong vùng cuộn, Kiểm tra lại ngoài vùng cuộn")
+
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
 

@@ -328,6 +328,24 @@
   border-color: rgba(255, 255, 255, .14);
   box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
 }
+/* Danh mục gói: chiều cao theo màn hình, phần kết quả cuộn riêng — nút Đóng / Kiểm tra lại luôn với tới được */
+/* box-sizing ngay trên hộp: ở màn thấp, padding dọc + border + chiều cao tối đa không được vượt khung nhìn */
+  #catalog-modal { padding: min(1rem, 2.5vh); }
+  #catalog-modal .catalog-box { box-sizing: border-box; max-width: 700px; max-height: 100%; max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem);
+    display: flex; flex-direction: column; gap: .75rem; padding: 1.1rem 1.25rem; overflow: hidden; }
+.modal-box.catalog-box > * { flex: 0 0 auto; min-width: 0; }
+.catalog-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
+.catalog-body { flex: 1 1 auto !important; min-height: 0; height: auto; max-height: 100%; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; padding-right: .25rem; }
+.catalog-body:focus-visible { outline: 1px solid var(--bs-primary); outline-offset: 2px; }
+.catalog-body .table { margin-bottom: 0; }
+.catalog-body { scrollbar-gutter: stable; scrollbar-color: var(--bs-secondary-color) transparent; }
+.catalog-body td { vertical-align: top; overflow-wrap: anywhere; }
+.catalog-body td:last-child { white-space: nowrap; }
+.catalog-foot { display: flex; justify-content: flex-end; padding-top: .65rem; border-top: 1px solid var(--bs-border-color); }
+@media (max-height: 460px) { #catalog-modal .catalog-box { max-height: 100%; max-width: calc(100vw - 1rem); padding: .65rem .8rem; gap: .4rem; font-size: .82rem; }
+  .catalog-head .btn { padding: .15rem .4rem; }
+  .catalog-body { padding-right: .1rem; } }
 .modal-box label { font-size: .82rem; color: var(--bs-secondary-color); display: block; margin: .6rem 0 .25rem; }
 .modal-box input {
   width: 100%; padding: .5rem .7rem; border: 1px solid var(--bs-border-color);
