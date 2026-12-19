@@ -186,12 +186,12 @@ function renderScriptMachines() {
     // máy giữ vì việc khác thì chỉ có «Đã kiểm tra xong».
     const again = canRerunHeld(st, GROUP, sc);
     return `<div class="script-machine-row"><label class="script-machine ${busy ? "busy" : ""}"><input type="checkbox" data-m="${esc(n)}" ${busy ? "disabled" : (SCRIPT_SEL[n] !== false ? "checked" : "")}> ${esc(d ? (d.label || d.name) : n)} ${note}</label>
-      <span class="script-machine-acts">${again ? `<button class="btn btn-sm btn-success" data-mrerun="${esc(n)}" title="Chạy lại CHÍNH kịch bản này trên máy đang dừng chờ kiểm tra: máy tự kiểm game đã đăng xuất sạch rồi mới nhận đơn tiếp">Chạy lại</button>` : ""}${runControlsHtml(n, st)}</span></div>`;
+      <span class="script-machine-acts">${again ? `<button class="btn btn-sm btn-success" data-mrerun="${esc(n)}" title="Chạy lại CHÍNH kịch bản này trên máy đang dừng chờ kiểm tra: gỡ trạng thái đó rồi nhận đơn tiếp (kịch bản có bước đăng xuất thì máy tự đăng xuất + kiểm game sạch trước)">Chạy lại</button>` : ""}${runControlsHtml(n, st)}</span></div>`;
   }).join("");
   $$("input[data-m]", box).forEach(cb => cb.onchange = () => { SCRIPT_SEL[cb.dataset.m] = cb.checked; });
   $$("[data-mrerun]", box).forEach(b => b.onclick = () => {
     const n = b.dataset.mrerun, st = RUN_STATUS[n] || {};
-    if (!confirmBox(`Chạy lại kịch bản «${sc.name}» trên máy ${n}?\n\nMáy đang DỪNG CHỜ KIỂM TRA: ${st.hold || "(không rõ lý do)"}\n\nChạy lại là gỡ trạng thái đó: máy tự kiểm game đã đăng xuất sạch rồi nhận ĐƠN THẬT tiếp theo của khách.`)) return;
+    if (!confirmBox(`Chạy lại kịch bản «${sc.name}» trên máy ${n}?\n\nMáy đang DỪNG CHỜ KIỂM TRA: ${st.hold || "(không rõ lý do)"}\n\nChạy lại là gỡ trạng thái đó và máy nhận ĐƠN THẬT tiếp theo của khách.\nKịch bản có bước đăng xuất: máy tự đăng xuất + kiểm game sạch trước. Kịch bản đổi tài khoản ở bước Đăng nhập (eFootball): nhận đơn ngay, đơn sau tự sang tài khoản của khách mới.`)) return;
     runMachine(n, sc.id);
   });
   bindRunControls(box);

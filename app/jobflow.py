@@ -291,6 +291,8 @@ def switch_login(login: list) -> int | None:
     """Kịch bản dùng «Data Transfer» (eFootball đổi tài khoản): chỉ số bước bấm «Data Transfer» trong đoạn đăng nhập (trước lúc gõ
     tài khoản); None nếu không có (kịch bản kiểu cũ: đăng xuất → màn hình đăng nhập hiện sẵn)."""
     for i, st in enumerate(login or []):
+        if not isinstance(st, dict):
+            continue
         if _is_credential(st):
             return None
         if st.get("type") == "tap_text":

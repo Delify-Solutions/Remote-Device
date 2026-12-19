@@ -77,6 +77,8 @@ SCREENS = {
     "frozen": "Đang xử lý",
     "pay_problem": "Insufficient Remaining Store Credit Payment information is required to continue purchasing. Please sign in to "
                    "your Apple Account and click Billing Info to supply your payment information. Cancel Continue",
+    # (thêm ở CUỐI: ảnh giả của mỗi màn tính theo thứ tự trong bảng này)
+    "title": "eFootball Nhấn để bắt đầu Data Transfer",       # behavior transfer: màn tiêu đề của game KHÔNG có đăng xuất (kiểu eFootball)
 }
 
 
@@ -168,6 +170,10 @@ class FakeGame:
             if self.typed["spot"].strip().lower() == "efootball":
                 # game mở lại đúng trạng thái cũ: còn phiên → vào thẳng trang chủ
                 self.screen, self.focus = ("main", None) if self.user else ("login", None)
+                if self.behavior.get("transfer"):
+                    # game kiểu eFootball: mở lên LUÔN ở màn tiêu đề, dữ liệu vẫn là của tài khoản đăng nhập gần nhất (không có đăng xuất);
+                    # bấm «Data Transfer» ở đó thì ra form đăng nhập, đăng nhập xong tài khoản mới THAY tài khoản cũ
+                    self.screen, self.focus = "title", None
                 self.typed.update(user="", **{"pass": ""})
         elif self.screen in ("login", "login_error"):
             u, p = self.typed["user"], self.typed["pass"]
@@ -200,6 +206,8 @@ class FakeGame:
         s = self.screen
         if s in ("login", "login_error") and "dangnhap" in label:
             self.screen, self.focus = "login", "user"
+        elif s == "title" and "datatransfer" in label:
+            self.screen, self.focus = "login", None
         elif s == "main" and "cuahang" in label:
             self.screen = "shop"
         elif s in ("main", "shop", "shop2") and "dangxuat" in label:
@@ -987,6 +995,17 @@ def run_all(shop, rigs):
        "nhận kịch bản ĐỔI TÀI KHOẢN bằng «Data Transfer» (eFootball — không cần đăng xuất) và kịch bản cũ vẫn phân biệt", (jobflow.switch_login(transfer_login), jobflow.switch_login(legacy_login)))
     ok(jobflow.credential_gate(transfer_login) == 1 and jobflow.credential_gate(legacy_login) == 0,
        "với Data Transfer, điểm chặn màn-đăng-nhập nằm ngay trước bước gõ tài khoản (sau nút Data Transfer)")
+    probed, real_probe0 = [], jobflow.session_probe
+    try:
+        jobflow.session_probe = lambda *a, **k: (probed.append(k.get("allow_rules")), "unknown")[1]
+        # nav=None: chạm vào máy (dò game / chạy «Kết thúc đơn») là hỏng ngay
+        elo = [Runner(lambda n: None)._ensure_logged_out(None, {"login": transfer_login, "finish": [{"type": "home"}]}, {"rules": []}, 0.1,
+                                                         lambda *a, **k: None, allow_rules=ar) for ar in (True, False)]
+    finally:
+        jobflow.session_probe = real_probe0
+    ok(elo == ["out", "out"] and probed == [],
+       "kịch bản đổi tài khoản bằng Data Transfer: trước khi nhận đơn KHÔNG dò game, không chạy «Kết thúc đơn» — kể cả máy mang trạng thái "
+       "chờ kiểm tra / sổ đơn còn dở (trước đây: «unknown» → máy giữ mãi)", (elo, probed))
     ok(jobflow.validate(pool, steps) == [], "pool đủ luật + kịch bản đủ bước → tool chịu chạy", jobflow.validate(pool, steps))
     bare = c.pool("game-bare")
     miss = jobflow.validate(bare, steps)
@@ -2836,6 +2855,115 @@ def run_all(shop, rigs):
     finally:
         store.DATA_DIR = real_data
         shop.clear_price("game-test", "coin_1050", "JPY")
+
+    print("\n== 35. Kịch bản ĐỔI TÀI KHOẢN ở bước Đăng nhập (eFootball: Data Transfer, không có đăng xuất) → chỉ cần máy rảnh là nhận đơn ==")
+    # Game giả kiểu eFootball (behavior transfer): mở lên luôn ở màn tiêu đề, tài khoản đăng nhập gần nhất VẪN còn trong game; bấm «Data
+    # Transfer» ra form đăng nhập, đăng nhập xong tài khoản mới thay tài khoản cũ. «Kết thúc đơn» chỉ đóng hộp thoại + về màn hình chính.
+    swap = {"login": [{"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Data Transfer", "timeout": 3},
+                      {"type": "tap_text", "text": "Data Transfer"}, {"type": "wait_text", "text": "Konami ID", "timeout": 3}] + BASE_STEPS["login"][2:],
+            "finish": [{"type": "tap_text", "text": "Đóng", "optional": True}, {"type": "home"}]}
+    one = [{"code": "coin_1050", "qty": 1}]
+    ends = ("done", "failed", "review")
+    ok(jobflow.switch_login(swap["login"]) == 2 and jobflow.credential_gate(swap["login"]) == 5,
+       "(kịch bản thử được nhận là kiểu đổi tài khoản bằng Data Transfer; điểm chặn ngay trước bước gõ tài khoản)",
+       (jobflow.switch_login(swap["login"]), jobflow.credential_gate(swap["login"])))
+    # (a) đơn thường: xong đơn KHÔNG đăng xuất; đơn sau vào đúng tài khoản của khách mới
+    g35 = FakeGame(accounts(), transfer=True)
+    r35 = rig(g35, local_steps=swap)
+    j35 = shop.create_order("T-035", "a@test.vn", "PassA#1", one)
+    r35.start()
+    job = shop.wait_job(j35, ends, 20)
+    ok(job["status"] == "done" and g35.purchases == [("a@test.vn", "coin_1050")], "đơn thứ nhất hoàn tất", (job["status"], job["message"], g35.purchases))
+    ok(wait_until(lambda: r35.status().get("status") == "Chờ đơn", 8) and r35.running() and g35.user == "a@test.vn" and g35.screen == "home",
+       "xong đơn: KHÔNG đăng xuất (tài khoản của khách vừa nạp vẫn còn trong game), máy về màn hình chính rồi chờ đơn", (r35.status(), g35.user, g35.screen))
+    keys35, clicks35 = len(g35.keylog), g35.clicks
+    time.sleep(1.0)
+    ok(len(g35.keylog) == keys35 and g35.clicks == clicks35 and g35.screen == "home",
+       "lúc chờ đơn không chạm vào máy (không mở game để dò «đã đăng xuất chưa», không chạy lại «Kết thúc đơn»)", (len(g35.keylog) - keys35, g35.clicks - clicks35, g35.screen))
+    j35b = shop.create_order("T-035b", "owned@test.vn", "PassC#3", one)
+    job = shop.wait_job(j35b, ends, 20)
+    ok(job["status"] == "done" and g35.purchases == [("a@test.vn", "coin_1050"), ("owned@test.vn", "coin_1050")] and g35.user == "owned@test.vn",
+       "đơn kế tiếp: game còn tài khoản của khách TRƯỚC → Data Transfer + đăng nhập khách MỚI → tiền vào đúng tài khoản khách mới",
+       (job["status"], job["message"], g35.purchases, g35.user))
+    # (b) đơn phải đối soát → máy giữ → «Chạy lại»
+    ok(wait_until(lambda: r35.status().get("status") == "Chờ đơn", 8), "(máy chờ đơn tiếp)", r35.status())
+    g35.behavior["freeze_on_buy"] = True
+    j35c = shop.create_order("T-035c", "a@test.vn", "PassA#1", one)
+    job = shop.wait_job(j35c, ends, 20)
+    hold35 = wait_until(lambda: not r35.running(), 8) and r35.runner.hold_reason(r35.name)
+    ok(job["status"] == "review" and bool(hold35) and "đơn sau tự đổi tài khoản ở bước Đăng nhập" in str(hold35) and "đăng xuất" not in str(hold35)
+       and g35.user == "a@test.vn",
+       "đơn không chắc → đối soát, máy GIỮ chờ người kiểm tra (game còn ở tài khoản của khách đó); lời báo không nhắc đăng xuất", (job["status"], hold35, g35.user))
+    g35.behavior["freeze_on_buy"] = False
+    keys35, clicks35 = len(g35.keylog), g35.clicks
+    r35.start()
+    ok(wait_until(lambda: r35.status().get("status") == "Chờ đơn", 10) and r35.running(),
+       "«Chạy lại» máy đang giữ → nhận đơn lại ngay (trước đây: «không nhận ra màn hình game», bấm Chạy lại bao nhiêu lần máy vẫn giữ)", r35.status())
+    ok(len(g35.keylog) == keys35 and g35.clicks == clicks35, "…và không chạm vào máy trước khi có đơn", (len(g35.keylog) - keys35, g35.clicks - clicks35))
+    j35d = shop.create_order("T-035d", "owned@test.vn", "PassC#3", one)
+    job = shop.wait_job(j35d, ends, 20)
+    ok(job["status"] == "done" and len(g35.purchases) == 3 and g35.purchases[-1] == ("owned@test.vn", "coin_1050"),
+       "đơn sau lần đối soát: tiền vào tài khoản của khách MỚI, không vào tài khoản của đơn đang đối soát", (job["status"], job["message"], g35.purchases))
+    ok(wait_until(lambda: r35.status().get("status") == "Chờ đơn", 8), "(máy chờ đơn tiếp)", r35.status())
+    r35.stop()
+    ok(r35.runner.hold_reason(r35.name) is None and r35.runner.customers() == [],
+       "«Chạy lại» đã gỡ trạng thái giữ cũ (dừng sau đó không giữ lại)", r35.runner.hold_reason(r35.name))
+    # (c) «Dừng ngay» giữa đơn → máy giữ → «Chạy lại»
+    real_type35 = g35.type
+
+    def type_then_stop35(s):
+        real_type35(s)
+        if s == "a@test.vn":                       # vừa gõ xong tài khoản của khách → người vận hành bấm «Dừng ngay»
+            r35.runner.stop_machine(r35.name, True)
+    g35.type = type_then_stop35
+    j35e = shop.create_order("T-035e", "a@test.vn", "PassA#1", one)
+    r35.start()
+    job = shop.wait_job(j35e, ends, 15)
+    hold35 = wait_until(lambda: not r35.running(), 8) and r35.runner.hold_reason(r35.name)
+    ok(job["status"] == "failed" and bool(hold35) and "đơn sau tự đổi tài khoản ở bước Đăng nhập" in str(hold35) and "đăng xuất" not in str(hold35),
+       "«Dừng ngay» giữa đơn → máy vẫn được GIỮ chờ người kiểm tra; lời báo không bảo đăng xuất (game không có nút đó)", (job["status"], hold35))
+    g35.type = real_type35
+    r35.start()
+    ok(wait_until(lambda: r35.status().get("status") == "Chờ đơn", 10) and r35.running() and len(g35.purchases) == 3,
+       "«Chạy lại» sau «Dừng ngay» → nhận đơn lại, không mua gì thêm", (r35.status(), g35.purchases))
+    r35.stop()
+    # (d) tool bị tắt giữa lúc MUA (sổ đơn «purchasing») → mở lại: đối soát + giữ như mọi kịch bản; «Chạy lại» → nhận đơn lại, KHÔNG làm lại đơn đó
+    g35p = FakeGame(accounts(), transfer=True)
+    r35p = rig(g35p, local_steps=swap)
+    j35p = shop.create_order("T-035p", "a@test.vn", "PassA#1", one)
+    held = r35p.client.claim(r35p.name, "game-test")["job"]
+    r35p.journal.set(r35p.name, job=held["id"], ref="T-035p", phase="purchasing", outcome=None, delivered=False)
+    r35p.start()
+    job = shop.wait_job(j35p, ends, 15)
+    ok(job["status"] == "review" and wait_until(lambda: not r35p.running(), 8) and bool(r35p.runner.hold_reason(r35p.name)) and g35p.keylog == [],
+       "tool tắt giữa lúc mua → đối soát, máy giữ, không chạm vào máy", (job["status"], r35p.runner.hold_reason(r35p.name), g35p.keylog))
+    r35p.start()
+    ok(wait_until(lambda: r35p.status().get("status") == "Chờ đơn", 10) and r35p.running() and g35p.purchases == [] and shop.job(j35p)["status"] == "review",
+       "«Chạy lại» → nhận đơn lại; đơn đang đối soát KHÔNG bị làm lại / mua lại", (r35p.status(), g35p.purchases, shop.job(j35p)["status"]))
+    r35p.stop()
+    # (e) tool bị tắt giữa lúc ĐĂNG NHẬP (sổ đơn «claimed»), trong game còn tài khoản của khách trước → mở lại làm lại CHÍNH đơn đó từ đầu
+    g35r = FakeGame(accounts(), transfer=True)
+    g35r.user = "owned@test.vn"
+    r35r = rig(g35r, local_steps=swap)
+    j35r = shop.create_order("T-035r", "a@test.vn", "PassA#1", one)
+    held = r35r.client.claim(r35r.name, "game-test")["job"]
+    r35r.journal.set(r35r.name, job=held["id"], ref="T-035r", phase="claimed", outcome=None, delivered=False)
+    r35r.start()
+    job = shop.wait_job(j35r, ends, 20)
+    ok(job["status"] == "done" and g35r.purchases == [("a@test.vn", "coin_1050")] and "làm lại từ đầu" in r35r.text(),
+       "tool bị tắt giữa lúc đăng nhập → mở lại nhận lại chính đơn đó, tiền vào đúng tài khoản của đơn (trước đây: kẹt hẳn, «Đã kiểm tra xong» cũng không gỡ được)",
+       (job["status"], job["message"], g35r.purchases))
+    r35r.stop()
+    # (f) sổ đơn còn «claimed» của một đơn web nạp không còn giữ → vẫn nhận đơn mới
+    g35x = FakeGame(accounts(), transfer=True)
+    r35x = rig(g35x, local_steps=swap)
+    r35x.journal.set(r35x.name, job="don-da-mat", ref="T-da-mat", phase="claimed", outcome=None, delivered=False)
+    j35x = shop.create_order("T-035x", "a@test.vn", "PassA#1", one)
+    r35x.start()
+    job = shop.wait_job(j35x, ends, 20)
+    ok(job["status"] == "done" and g35x.purchases == [("a@test.vn", "coin_1050")],
+       "sổ đơn còn «claimed» của một đơn web nạp không còn giữ → vẫn nhận đơn mới", (job["status"], job["message"], r35x.status()))
+    r35x.stop()
 
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)

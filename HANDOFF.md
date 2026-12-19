@@ -1,6 +1,6 @@
 # Bàn giao ngữ cảnh (cho phiên Claude / máy khác)
 
-> Cập nhật: 2026-12-09. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
+> Cập nhật: 2026-12-19. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
 > Repo này đang **PUBLIC**: không ghi tên tài khoản, email, UDID iPhone, tên wifi, địa chỉ IP, tên máy tính hay ID người chơi vào bất cứ file nào được commit.
 
 ## 1. Dự án là gì
@@ -31,6 +31,23 @@
 | `app/tests/test_*.py` | 20 file test, chạy độc lập (không cần iPhone) |
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
+
+- **eFootball không đăng xuất — chỉ cần máy rảnh là nhận đơn (2026-12-19, chủ dự án chốt: «không cần đăng xuất, chỉ cần login tài khoản mới»).**
+  - `jobflow.switch_login(login)`: kịch bản có bước bấm «Data Transfer» trước lúc gõ tài khoản = kiểu ĐỔI TÀI KHOẢN ngay ở bước Đăng nhập. Với
+    kịch bản này `Runner._ensure_logged_out` trả «out» LUÔN — không mở game để dò, không chạy «Kết thúc đơn» trước khi xin đơn; «Kết thúc đơn»
+    chỉ đóng hộp thoại + về màn hình chính. Kịch bản không có bước đó giữ nguyên cách cũ (dò game, đăng xuất, dò lại).
+  - An toàn tài khoản vẫn do jobflow giữ (không đổi): ngay trước lúc gõ tài khoản phải thấy luật `logged_out` (thấy `login_success` → dừng);
+    gõ xong phải thấy `login_success` («Data Transferred») mới đi tiếp tới cửa hàng.
+  - Lỗi gốc trên máy thật (bản `v2026.12.18.5`, sáng 2026-12-19): máy dò game trước lúc nhận đơn rồi dừng «không nhận ra màn hình game».
+    Bản `ddd05dc` bỏ bước dò nhưng trả «unknown» khi máy mang trạng thái chờ kiểm tra / sổ đơn còn «claimed» → «Chạy lại» máy đang giữ
+    không bao giờ nhận đơn lại, tool tắt giữa lúc đăng nhập thì kẹt hẳn («Đã kiểm tra xong» cũng không gỡ). Đã sửa: trả «out» mọi trường hợp;
+    các câu báo dừng / hộp «Chạy lại» không còn hứa «tự đăng xuất» với kịch bản này.
+  - Hệ quả cố ý: game không còn được mở thử lúc rảnh → game đòi cập nhật thì «luật luôn bật» xử lý trong bước Đăng nhập của đơn đầu tiên sau
+    đó (khách của đơn ấy chờ lâu hơn).
+  - Chưa làm: kiểu kịch bản đang nhận bằng chữ «Data Transfer» viết cứng trong `switch_login` (chưa có cờ riêng trong kịch bản). Trong đoạn
+    trước điểm chặn, «luật luôn bật» và AI cứu bước (gửi ảnh màn hình) chạy khi game còn dữ liệu của khách trước — có từ trước, chưa đổi.
+  - Bài thử: test_api_mode 428 — mục 35 dùng game giả kiểu eFootball (`transfer`: khách cũ CÒN trong game, đơn sau vào đúng tài khoản khách
+    mới; đối soát / «Dừng ngay» / tool tắt giữa lúc mua / giữa lúc đăng nhập rồi «Chạy lại»). Các ca mới đã thử «gỡ bản sửa → test hỏng».
 
 - **Bộ cài đang gieo pool cũ `efootball-ios` → máy mới cài báo 404 (2026-12-18).** Trên VPS (shop `/www/wwwroot/shopgame`):
   log có `GET /api/tool/farm/pools/efootball-ios` → 404; bảng `games` chỉ có 1 game nối farm: slug `goi-in-game-ios` («eFootball Coin In-Game IOS»,

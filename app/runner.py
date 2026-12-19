@@ -498,12 +498,14 @@ class Runner:
                            and held.get("group_id") == plan["id"] and held.get("script_id") == script.get("id"))
             if held is not None and held.get("hold") and not same_orders:
                 # Máy đang DỪNG CHỜ NGƯỜI KIỂM TRA sau đơn của khách (màn hình giữ nguyên, game có thể còn đăng nhập tài khoản của khách).
-                # Chỉ «Chạy lại» của CHÍNH kịch bản nhận đơn đó mới được chạy tiếp (đường đó tự đăng xuất + kiểm game sạch trước). Nhóm /
+                # Chỉ «Chạy lại» của CHÍNH kịch bản nhận đơn đó mới được chạy tiếp (đường đó tự đăng xuất + kiểm game sạch trước; kịch bản đổi
+                # tài khoản ở bước Đăng nhập — eFootball — thì nhận đơn tiếp ngay, đơn sau tự sang tài khoản của khách mới). Nhóm /
                 # kịch bản khác không được chạy đè lên: người vận hành phải xác nhận «Đã kiểm tra xong» (ack_hold) trước.
                 return False
             w = {"stop": threading.Event(), "abort": threading.Event(), "pause": threading.Event(), "paused": False, "name": name,
                  "udid": udid, "port": port,
-                 # «Chạy lại» máy đang giữ: lý do giữ được MANG THEO cho tới khi lần chạy mới kiểm xong «game đã đăng xuất» (clean). Lần chạy mới
+                 # «Chạy lại» máy đang giữ: lý do giữ được MANG THEO cho tới khi lần chạy mới kiểm xong «game đã đăng xuất» (clean; kịch bản đổi
+                 # tài khoản ở bước Đăng nhập thì tới lúc máy đã sẵn sàng xin đơn — không có gì để kiểm, xem _ensure_logged_out). Lần chạy mới
                  # mà dừng sớm (không mở được máy, cấu hình sai, bị bấm Dừng…) thì máy VẪN đang giữ — chưa ai kiểm tra gì cả.
                  "carry_hold": (held.get("hold") if held is not None else None),
                  "group_id": plan["id"], "mode": mode,
@@ -788,6 +790,11 @@ class Runner:
 
         say("Bắt đầu nhận đơn từ pool «%s»" % pool_code)
         pool, steps, pool_at = None, None, 0.0
+
+        def relog():
+            """Kịch bản đổi tài khoản ngay ở bước «Đăng nhập» (eFootball: Data Transfer — game không có nút đăng xuất)."""
+            return jobflow.switch_login((steps or {}).get("login") or []) is not None
+
         kb_checked = not api["check_keyboard"]
         kb_errors = 0
         board_checked, board_errors = 0.0, 0     # lần kiểm board ESP32 gần nhất (0 = chưa kiểm) / số lần liền board không dùng được
@@ -899,7 +906,8 @@ class Runner:
 
             # --- game phải đang ở trạng thái CHƯA đăng nhập thì mới được nhận đơn ---
             if not clean:
-                status("Kiểm tra game đã đăng xuất chưa…")
+                if not relog():                     # kịch bản đổi tài khoản ở bước Đăng nhập: không có gì để kiểm (xem _ensure_logged_out)
+                    status("Kiểm tra game đã đăng xuất chưa…")
                 try:
                     # máy mang trạng thái chờ kiểm tra («Chạy lại» máy đang giữ), hoặc sổ đơn còn dở (tool bị tắt giữa lúc đăng nhập / mua) —
                     # game có thể còn ở tài khoản của khách: không tự bấm «luật luôn bật»
@@ -923,7 +931,9 @@ class Runner:
                     return halt("không nhận ra màn hình game (không thấy chữ của luật «Màn hình CHƯA đăng nhập» "
                                 "lẫn «Đăng nhập THÀNH CÔNG») — kiểm tra game và luật của pool rồi bấm Chạy lại", hold=True)
                 clean = True
-                w["carry_hold"] = None        # đã THẤY game ở trạng thái chưa đăng nhập → trạng thái giữ cũ (nếu có) hết hiệu lực
+                # đã THẤY game ở trạng thái chưa đăng nhập → trạng thái giữ cũ (nếu có) hết hiệu lực. Kịch bản đổi tài khoản ở bước Đăng nhập
+                # (eFootball) thì không có gì để thấy: «Chạy lại» là lời xác nhận của người vận hành, trạng thái giữ hết hiệu lực ngay tại đây.
+                w["carry_hold"] = None
                 if stop.is_set():
                     break
 
@@ -1001,21 +1011,25 @@ class Runner:
             w["iter"] += 1
 
             # Đơn cần đối soát: DỪNG và giữ nguyên màn hình cho người kiểm tra (không tự đăng xuất).
-            # Lần «Chạy lại» sau đó sẽ tự đăng xuất + kiểm game sạch trước khi nhận đơn mới.
+            # Lần «Chạy lại» sau đó sẽ tự đăng xuất + kiểm game sạch trước khi nhận đơn mới (kịch bản đổi tài khoản ở bước Đăng nhập thì
+            # không có gì để đăng xuất: nhận đơn tiếp ngay, đơn sau tự sang tài khoản của khách mới).
             if outcome.result == "review":
-                return halt("đơn %s cần đối soát%s — kiểm tra máy rồi bấm Chạy lại (máy sẽ tự đăng xuất trước khi nhận đơn mới)"
-                            % (job.get("ref") or job["id"], (" (%s)" % outcome.message) if outcome.message else ""), hold=True)
+                return halt("đơn %s cần đối soát%s — kiểm tra máy rồi bấm Chạy lại (%s)"
+                            % (job.get("ref") or job["id"], (" (%s)" % outcome.message) if outcome.message else "",
+                               "đơn sau tự đổi tài khoản ở bước Đăng nhập" if relog() else "máy sẽ tự đăng xuất trước khi nhận đơn mới"), hold=True)
             if outcome.halt:
                 return halt("%s — kiểm tra máy rồi bấm Chạy lại" % outcome.message, hold=True)
             if abort.is_set():
                 if outcome.session != "none":
                     # «Dừng ngay» giữa đơn: không chạy bước đăng xuất, nên game có thể CÒN ĐĂNG NHẬP tài khoản của khách → giữ máy cho người kiểm tra
-                    return halt("dừng ngay giữa đơn %s — game có thể còn đăng nhập tài khoản của khách; kiểm tra / đăng xuất rồi bấm Chạy lại"
+                    return halt(("dừng ngay giữa đơn %s — game có thể đang ở tài khoản của khách; kiểm tra rồi bấm Chạy lại (đơn sau tự đổi tài khoản ở bước Đăng nhập)"
+                                 if relog() else
+                                 "dừng ngay giữa đơn %s — game có thể còn đăng nhập tài khoản của khách; kiểm tra / đăng xuất rồi bấm Chạy lại")
                                 % (job.get("ref") or job["id"]), hold=True)
                 break
             # đưa máy về trạng thái sạch cho đơn sau (đăng xuất…)
             if not self._finish(nav, steps, say, status, strict=outcome.session != "none"):
-                return halt("bước kết thúc đơn (đăng xuất) bị lỗi — kiểm tra máy rồi bấm Chạy lại", hold=True)
+                return halt("bước kết thúc đơn%s bị lỗi — kiểm tra máy rồi bấm Chạy lại" % ("" if relog() else " (đăng xuất)"), hold=True)
             faults = faults + 1 if outcome.fault else 0
             if faults >= self.MAX_FAULTS:
                 return halt("%d đơn liên tiếp lỗi do máy/tool — kiểm tra máy và cấu hình bước" % faults, hold=True)
@@ -1024,14 +1038,17 @@ class Runner:
         say("Đã dừng nhận đơn")
 
     def _ensure_logged_out(self, nav, steps, pool, wait, say, abort=None, allow_rules=True) -> str:
-        """Dò game trước khi nhận đơn: "out" | "in" | "unknown".
-        Kịch bản đăng nhập kiểu «đổi tài khoản bằng Data Transfer» (eFootball — game không có nút đăng xuất): màn hình vẫn có thể
-        là tài khoản của đơn trước; bước Đăng nhập của đơn kế tiếp tự bấm Data Transfer để sang form đăng nhập. Không cần chạy các
-        bước «Kết thúc đơn» chỉ để đăng xuất. Kịch bản cũ (không có Data Transfer): như trước, chạy «Kết thúc đơn» rồi dò lại."""
+        """Game đã sẵn sàng cho đơn kế tiếp chưa: "out" | "in" | "unknown".
+        Kịch bản đăng nhập kiểu «đổi tài khoản bằng Data Transfer» (eFootball — game không có nút đăng xuất): KHÔNG có gì để kiểm. Game
+        đang ở tài khoản nào cũng được: bước Đăng nhập của đơn kế tiếp tự bấm Data Transfer rồi đăng nhập tài khoản của khách mới (điểm
+        chặn trước lúc gõ tài khoản và luật «đăng nhập thành công» sau đó vẫn do jobflow giữ). Trả "out" luôn, không chạm vào máy — chỉ
+        cần máy rảnh là nhận đơn. KỂ CẢ khi máy mang trạng thái chờ kiểm tra / sổ đơn còn dở (`allow_rules=False`): trả "unknown" ở đó
+        thì «Chạy lại» không bao giờ nhận đơn lại được (máy giữ mãi), còn tool bị tắt giữa lúc đăng nhập thì kẹt hẳn (sổ đơn chỉ đổi
+        khi làm đơn, «Đã kiểm tra xong» không gỡ được).
+        Kịch bản cũ (không có Data Transfer): mở game → đọc màn hình; còn đăng nhập / màn hình lạ thì chạy «Kết thúc đơn» rồi dò lại."""
         rules = pool.get("rules") or []
-        sw = jobflow.switch_login((steps.get("login") or []))
-        if sw is not None:
-            return "out" if allow_rules else "unknown"
+        if jobflow.switch_login(steps.get("login") or []) is not None:
+            return "out"
         state = jobflow.session_probe(nav, steps, rules, wait, abort, allow_rules=allow_rules)
         if state == "out":
             return state
@@ -1056,7 +1073,7 @@ class Runner:
         if not fin:
             return True
         if status:
-            status("Đang kết thúc đơn (đăng xuất)")
+            status("Đang kết thúc đơn" + ("" if jobflow.switch_login(steps.get("login") or []) is not None else " (đăng xuất)"))
         try:
             stepexec.watch_phase(nav, jobflow.PHASE_LABEL["finish"], len(fin))
             ok, why, idx, _ = stepexec.run_steps(nav, fin, {})
