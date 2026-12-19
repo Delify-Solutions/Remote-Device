@@ -23,7 +23,7 @@
        },
        {
         "type": "tap_if",
-        "timeout": 5,
+        "timeout": 60,
         "cases": [
          {
           "text": "Tính năng mới|What's New",
@@ -37,7 +37,9 @@
           "text": "mật khẩu|Enter the password",
           "tap": "Hủy|Cancel|Not Now|Để sau"
          }
-        ]
+        ],
+        "until": "Konami Digital Entertainment",
+        "note": "hộp Game Center hiện ngẫu nhiên, lúc sớm lúc muộn (đo thật 2026-12-19: có máy hiện sau hơn 6 giây, che màn tiêu đề) → dọn tới khi thấy màn tiêu đề, tối đa 60 giây"
        },
        {
         "type": "wait_text",
@@ -346,6 +348,14 @@
      {
       "text": "Download",
       "tap": ""
+     },
+     {
+      "text": "Game Center",
+      "tap": "Hủy|Cancel"
+     },
+     {
+      "text": "Game Center",
+      "tap": "Tiếp tục|Continue"
      }
     ]
    }

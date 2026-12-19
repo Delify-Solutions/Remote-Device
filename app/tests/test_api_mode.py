@@ -926,9 +926,60 @@ def find_wait_tests():
         stepexec.LOOK_SETTLE, stepexec._sleep = real_settle, real_sleep
 
 
+class GameCenterGame(RuleGame):
+    """Game mở lên ở màn đang tải; hộp «Chào mừng đến Game Center» hiện sau `show_at` giây (lúc sớm lúc muộn, có khi không hiện) và CHE màn
+    tiêu đề cho tới khi bấm «Hủy». Mỗi dòng chữ là một dòng riêng như máy thật (đo thật 2026-12-19, iPhone 8 giao diện tiếng Việt)."""
+    SCREENS = dict(RuleGame.SCREENS, loading=["eFootball"],
+                   gc=["Hủy", "Chào mừng đến", "Game Center", "Game Center cho phép bạn chơi với bạn bè, theo dõi thành tích", "ID Apple", "Email hoặc điện thoại"])
+    FLOW = {**RuleGame.FLOW, ("gc", "huy"): "title"}
+
+    def __init__(self, show_at=None, title_at=0.0):
+        super().__init__("loading")
+        self.t0, self.show_at, self.title_at, self.shown = time.time(), show_at, title_at, False
+
+    def lines(self):
+        t = time.time() - self.t0
+        if self.show_at is not None and not self.shown and t >= self.show_at:
+            self.shown, self.screen = True, "gc"
+        elif self.screen == "loading" and t >= self.title_at and (self.show_at is None or self.shown):
+            self.screen = "title"
+        return self.SCREENS[self.screen]
+
+
+def gamecenter_tests():
+    print("\n== 36. Hộp Game Center hiện NGẪU NHIÊN lúc mở game — kịch bản mặc định đi kèm bản cài (app/defaults/groups.json) ==")
+    with open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8") as f:
+        sc = json.load(f)[0]["scripts"][0]
+    login, rules = sc["orders"]["steps"]["login"], sc["rules"]
+    i = next(k for k, st in enumerate(login) if st.get("type") == "tap_if")
+    clear, title = login[i], dict(login[i + 1], timeout=3)
+    ok(clear.get("until") == title.get("text") == "Konami Digital Entertainment" and title.get("type") == "wait_text"
+       and float(clear.get("timeout") or 0) >= 30 and any("Welcome to" in c["text"] and "Cancel" in c["tap"] for c in clear["cases"]),
+       "bước dọn hộp thoại sau khi mở game chờ TỚI KHI thấy màn tiêu đề (không phải vài giây cố định — trước đây 5 giây: hộp hiện muộn là hỏng đơn)", clear)
+    ok(any(r["text"] == "Game Center" and "Cancel" in r["tap"] for r in rules), "có luật luôn bật: thấy «Game Center» → bấm «Hủy|Cancel»", rules)
+    for show_at, label in ((2.0, "hộp hiện MUỘN (2 giây sau khi mở game)"), (0.0, "hộp hiện ngay"), (None, "KHÔNG có hộp")):
+        g = GameCenterGame(show_at, title_at=1.0)
+        res = stepexec.run_steps(RuleNav(g), [clear, title], {}, None)
+        ok(res[0] and g.screen == "title" and g.taps == (["huy"] if show_at is not None else []),
+           "%s → tới màn tiêu đề%s" % (label, ", đã bấm «Hủy» đúng một lần" if show_at is not None else ", không bấm gì"), (res[:3], g.screen, g.taps))
+    # hộp hiện SAU khi bước dọn đã xong (màn tiêu đề đã hiện ổn định) → bước kế tiếp không thấy chữ của nó → luật luôn bật đóng hộp rồi làm lại bước
+    g = GameCenterGame(None)
+    nav = RuleNav(g, rules=rules)
+    first = stepexec.run_steps(nav, [clear], {}, None)
+    g.screen = "gc"
+    res = stepexec.run_steps(nav, [{"type": "wait_text", "text": "Tap to Start", "timeout": 1}], {}, None)
+    ok(first[0] and res[0] and g.taps == ["huy"] and any("Game Center" in n for n in nav.notes),
+       "hộp hiện sau khi bước dọn đã xong → luật luôn bật bấm «Hủy», bước đang chờ làm lại được", (first[:3], res[:3], g.taps, nav.notes))
+    nav2 = RuleNav(GameCenterGame(None), rules=rules)
+    nav2.g.screen = "title"
+    res = stepexec.run_steps(nav2, [{"type": "wait_text", "text": "Chữ không có", "timeout": 0.5}], {}, None)
+    ok(not res[0] and nav2.g.taps == [], "màn hình không có hộp Game Center → luật không bấm gì", (res[:3], nav2.g.taps))
+
+
 def main():
     find_wait_tests()
     rules_tests()
+    gamecenter_tests()
     import store
     store.DATA_DIR = tempfile.mkdtemp(prefix="api-data-")        # bộ chạy đọc ví / nhóm của tool: dùng thư mục tạm, không đụng dữ liệu thật
     shop = make_shop()
