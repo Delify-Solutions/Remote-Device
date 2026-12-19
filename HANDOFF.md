@@ -48,6 +48,15 @@
     trước điểm chặn, «luật luôn bật» và AI cứu bước (gửi ảnh màn hình) chạy khi game còn dữ liệu của khách trước — có từ trước, chưa đổi.
   - Bài thử: test_api_mode 428 — mục 35 dùng game giả kiểu eFootball (`transfer`: khách cũ CÒN trong game, đơn sau vào đúng tài khoản khách
     mới; đối soát / «Dừng ngay» / tool tắt giữa lúc mua / giữa lúc đăng nhập rồi «Chạy lại»). Các ca mới đã thử «gỡ bản sửa → test hỏng».
+  - Phát hành `v2026.12.19` (commit `2aa1da5`). **Máy phụ (5 board) đã lên `v2026.12.19` bằng cách CẬP NHẬT TẠI CHỖ, không chạy bộ cài** —
+    bộ cài hiện tại xoá `app\data` khi cài lại (khoá web nạp, ví, gán board ↔ iPhone, mã bản tool). Cách làm (chỉ dùng được khi
+    `git diff <bản đang cài> <bản mới> -- requirements* packaging app/firmware` rỗng): tải zip mã nguồn của tag từ GitHub về máy đó, so NỘI
+    DUNG từng tệp trong `app/` với bản cài (bỏ khác biệt xuống dòng) — ra đúng 11 tệp, trùng `git diff --name-only`; đóng app; sao lưu các
+    tệp đó + `app\data` + `VERSION` vào `<thư mục cài>\backup-<bản cũ>-<giờ>`; chép đè; ghi `VERSION`; mở lại app. Kiểm sau cập nhật trên máy
+    đó: kịch bản đang lưu được nhận là kiểu Data Transfer, `_ensure_logged_out` trả «out», app nối web nạp, đủ 5 máy. CHƯA chạy đơn thật nào
+    trên bản mới; máy 04 trước đó đang dừng «không nhận ra màn hình game» (0 đơn) — mở lại app thì trạng thái dừng không còn.
+  - Máy phụ ở MẠNG KHÁC với laptop: SSH từ laptop không tới; điều khiển qua cửa sổ remote chủ dự án mở sẵn trên laptop. Bộ gõ tiếng Việt
+    bên đó biến đổi chữ GÕ vào (`[` → `ơ`, `refs` → `ré`) → lệnh phải DÁN, không gõ.
 
 - **Bộ cài đang gieo pool cũ `efootball-ios` → máy mới cài báo 404 (2026-12-18).** Trên VPS (shop `/www/wwwroot/shopgame`):
   log có `GET /api/tool/farm/pools/efootball-ios` → 404; bảng `games` chỉ có 1 game nối farm: slug `goi-in-game-ios` («eFootball Coin In-Game IOS»,
@@ -302,6 +311,11 @@
   `gui.py:220` (sổ đơn), `nav.py:395` (ảnh gỡ lỗi) — chưa sửa.
 
 ## 4. Việc đang dở / bước tiếp theo
+
+- **Board iPhoneFarm-06 trên laptop KHÔNG trả lời (2026-12-19).** Cổng CP2102 có mặt, không chương trình nào giữ cổng, nhưng ESP32 im lặng
+  hoàn toàn: không trả lời `whoami`, nhấn reset qua RTS không in dòng khởi động nào, `esptool chip_id` báo «No serial data received». App
+  thấy iPhone 8 qua USB nhưng báo «board KHÔNG thấy» → máy này chưa bấm được gì. Chưa rõ nguyên nhân (cáp / nguồn / board); việc cần người
+  làm: rút cắm lại, đổi cáp / cổng USB, vẫn im thì nạp lại firmware.
 
 - **Vì sao đường chụp nhanh hỏng rồi lệnh chụp dự phòng treo (2026-12-16, ngay sau khi iPhone khởi động lại + mount DDI) — chưa rõ.**
   Bản sửa chỉ chặn treo (hỏng rõ ràng sau tối đa ~65 s); chưa tái hiện lại được. Bản app CÀI SẴN trên laptop (`%LOCALAPPDATA%\iPhoneFarm`,
