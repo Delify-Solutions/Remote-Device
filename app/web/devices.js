@@ -459,7 +459,7 @@ async function iosRowAction(act, btn) {
 // mount lại DDI, mở lại máy; chỉ máy có MẬT MÃ mới phải tự khởi động lại + mở khoá (r.restart).
 async function iphoneSetup(board, btn) {
   if (!board) return;
-  if (!confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• đổi ngôn ngữ máy sang English qua cáp USB (iPhone để tiếng gì cũng được — tool tự khởi động lại iPhone, tự mount lại, tự mở lại máy; riêng iPhone có MẬT MÃ thì bạn phải tự khởi động lại + mở khoá)\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• tắt tự viết hoa / tự sửa của bàn phím ngoài\n\nBước nào không thấy thì nhờ AI (nếu đã cấu hình); một bước hỏng vẫn làm tiếp các bước sau. Mất 5–10 phút — đừng động vào máy.`)) return;
+  if (!confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• đổi ngôn ngữ máy sang English qua cáp USB (iPhone để tiếng gì cũng được — tool tự khởi động lại iPhone, tự mount lại, tự mở lại máy; riêng iPhone có MẬT MÃ thì bạn phải tự khởi động lại + mở khoá)\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• tắt tự viết hoa / tự sửa của bàn phím ngoài\n• xoá dữ liệu web konami.net (trang đăng nhập KONAMI về tiếng Anh, không nhớ tài khoản khách trước)\n\nBước nào không thấy thì nhờ AI (nếu đã cấu hình); một bước hỏng vẫn làm tiếp các bước sau. Mất 5–10 phút — đừng động vào máy.`)) return;
   busy(btn, true);
   toast("Đang setup iPhone… (5–10 phút)", "", 8000);
   try {

@@ -832,6 +832,25 @@ def main():
     finally:
         S._look, S._line, stepexec._card_swipe = saved
 
+    print("\n[kịch bản mặc định: bước chốt «Login» nằm ngay trước bước bấm ô email, trước mọi bước gõ tài khoản khách]")
+    import json as _json
+    from pathlib import Path
+    import install_defaults
+    import jobflow
+    app_dir = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    login = _json.loads((app_dir / "defaults" / "groups.json").read_text(encoding="utf-8-sig"))[0]["scripts"][0]["orders"]["steps"]["login"]
+    email = next(i for i, st in enumerate(login) if st.get("type") == "tap_text" and "E-mail address" in str(st.get("text")))
+    gate = jobflow.credential_gate(login)
+    ok(login[email - 1].get("type") == "wait_text" and login[email - 1].get("text") == "Login" and email - 1 < gate
+       and all("{{" not in str(st.get("text") or "") for st in login[:email]),
+       "bước chờ «Login» ngay trước bước bấm ô email, trước bước gõ tài khoản đầu tiên (điểm chặn) — trang không phải tiếng Anh thì dừng trước khi gõ",
+       (email, gate))
+    try:
+        install_defaults.validate(app_dir); verr = None
+    except Exception as e:
+        verr = str(e)
+    ok(verr is None, "kịch bản mặc định qua bộ kiểm của bộ cài (số bước khớp)", verr)
+
     print()
     if FAILS:
         print("❌ %d lỗi" % len(FAILS))

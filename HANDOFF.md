@@ -1,6 +1,6 @@
 # Bàn giao ngữ cảnh (cho phiên Claude / máy khác)
 
-> Cập nhật: 2026-12-19. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
+> Cập nhật: 2026-12-20. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
 > Repo này đang **PUBLIC**: không ghi tên tài khoản, email, UDID iPhone, tên wifi, địa chỉ IP, tên máy tính hay ID người chơi vào bất cứ file nào được commit.
 
 ## 1. Dự án là gì
@@ -56,6 +56,18 @@
     bước 5 vuốt xoá dòng konami.net (`Vuốt (637,1250) → (30,1250)`), tìm lại khắp trang không thấy → xong, về trang gốc (phần tìm lại chậm
     ~3,5 phút). Thăm dò không tài khoản khách: 12 bước đầu của kịch bản đã vá đều đạt, bước 12 chờ «Login» 0,5 s, trang tiếng Anh, không còn
     email cũ. Máy 04 «Chờ đơn» lại. CHƯA có đơn thật nào đi qua bản này.
+  - **Máy khác (bản cài cũ, giữ dữ liệu) chưa tự có bước «Login»:** kịch bản đang lưu (`app\data\groups.json`) không tự lấy bản mặc định.
+    Vá tay: trong `orders.steps.login` của kịch bản nhận đơn, chèn ngay TRƯỚC bước `tap_text «E-mail address»` đầu tiên một bước
+    `{"type": "wait_text", "text": "Login", "timeout": 10}` (chưa có mới chèn; sao lưu tệp trước; đóng app trước khi sửa). Máy mới cài từ bộ
+    cài sau `27b7ef0` thì có sẵn. Cắm iPhone khác: bấm «Setup» (đổi English + xoá dữ liệu web konami.net) TRƯỚC khi cho nhận đơn — bộ nhận
+    đơn chỉ tự đổi ngôn ngữ, KHÔNG tự xoá dữ liệu web; máy còn dữ liệu cũ thì đơn dừng ở bước chốt «Login» (chưa gõ gì của khách) cho tới
+    khi `MAX_FAULTS` dừng máy, lời báo chưa nhắc «bấm Setup». Chưa thử với iPhone thứ hai (iPhone kia của máy phụ chưa gán board).
+  - **Còn mở (osf-verify PASS WITH NOTES):** (a) bước chốt «Login» hỏng được tính là lỗi máy — máy còn dữ liệu web cũ sẽ làm hỏng tới
+    `MAX_FAULTS` = 2 đơn thật rồi mới dừng, lời báo không nhắc «bấm Setup» (nên dừng máy ngay đơn đầu — CHƯA làm, chờ chủ dự án);
+    (b) chưa lần nào thấy bước chốt dừng THẬT trên trang tiếng Nhật (dữ liệu đã xoá trước khi có bước chốt; chữ OCR đọc từ trang tiếng Nhật
+    đêm đó không khớp «Login» — đã thử bằng `text_has`); (c) Setup «không thấy dòng konami.net» = «không có dữ liệu» (OCR đọc hụt thì báo xong
+    mà chưa xoá); (d) chưa có đơn thật nào qua bản này. Sửa nhỏ sau đó (restart_pending đọc lại giờ khởi động, test ghim vị trí bước chốt)
+    CHƯA lên máy phụ (máy phụ đang `27b7ef0`, đang nhận đơn).
   - **Sự cố máy phụ đêm đó:** sau khi mở lại app, `usbmux` không thấy iPhone nào (Windows vẫn thấy 2 «Apple iPhone»; 3uTools báo «Hết thời gian
     kết nối cổng»). Dịch vụ là app «Apple Devices» (Microsoft Store, tiến trình `AppleMobileDeviceProcess`, không phải Windows service). Cách
     sửa đã dùng: `Stop-Process -Name AppleMobileDeviceProcess` rồi mở app Apple Devices (`shell:AppsFolder\<PackageFamilyName>!App`) → dịch vụ

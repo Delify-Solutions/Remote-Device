@@ -657,7 +657,7 @@ def restart_pending(udid) -> bool:
     mark = _pending_get(udid)
     if not mark:
         return False
-    if _rebooted_since(mark, iosdev.boot_time(udid)):
+    if _rebooted_since(mark, _read_boot(udid, None, 2)):        # vừa Mount xong dịch vụ developer có lúc chưa trả lời → đọc lại
         _pending_drop(udid)
         return False
     return True
