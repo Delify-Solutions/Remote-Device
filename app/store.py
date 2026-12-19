@@ -401,6 +401,20 @@ def save_settings(patch):
     return s
 
 
+@_locked
+def update_settings(fn):
+    """Đọc → `fn(cài đặt)` sửa tại chỗ → ghi, trong CÙNG một khoá: cho mục nhiều máy cùng sửa một lúc (vd dấu «lang_pending» của
+    iphonesetup — đọc ngoài khoá rồi save_settings thì hai máy ghi cùng lúc làm mất dấu của một máy)."""
+    s = get_settings()
+    fn(s)
+    _write(_settings_file(), s)
+    try:
+        os.chmod(_settings_file(), 0o600)
+    except OSError:
+        pass
+    return s
+
+
 # ---- groups (nhóm máy + danh sách kịch bản) ----
 # group = {id, name, devices:[board_name...] (một máy có thể ở NHIỀU nhóm), created, updated,
 #          scripts:[{id, name, steps:[...], mode:"once"|"loop"|"orders", loops:int, orders:{…}}]}

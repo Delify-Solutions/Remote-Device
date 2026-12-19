@@ -32,6 +32,32 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **iPhone để tiếng nào cũng dùng được; «Setup» / «Con trỏ» bấm một lần (2026-12-19 tối — chủ dự án: «tiếng nào cũng sài ổn, bấm 1 lần là
+  dùng đc, cái nào k đc ping AI»).**
+  - **Lỗi thật:** đơn thử trên máy phụ (iPhone 04 để tiếng Việt) hỏng ở bước 14: trang đăng nhập KONAMI hiện tiếng NHẬT («ログイン»), kịch bản
+    tìm «Login» — sau khi đã gõ email của khách (chưa gõ mật khẩu, chưa mua). Nút Setup cũ đổi ngôn ngữ ở bước CUỐI và bắt người tự khởi động
+    lại; bước «Bàn phím phần cứng» hỏng (báo ngay, không hỏi AI) nên chưa bao giờ tới bước ngôn ngữ.
+  - **Cách làm:** KHÔNG thêm bảng chữ Nhật / Trung / Hàn (RapidOCR trên Windows đọc kém, kịch bản viết chữ tiếng Anh) — mọi máy được đưa về
+    ENGLISH qua USB, không cần đọc màn hình: `iphonesetup.ensure_english` (đặt ngôn ngữ → ghi dấu → tự khởi động lại → chờ vắng 2 lần liền /
+    lên lại → mount DDI → kiểm GIỜ KHỞI ĐỘNG đã đổi → mở Cài đặt qua USB để qua màn khoá → chờ Bluetooth → xoá dấu). Setup: ngôn ngữ làm
+    TRƯỚC, bước hỏng không chặn bước sau, máy đang hiện tiếng tool không đọc được (ngoài en/vi) mà chưa đổi được thì bỏ qua các bước màn
+    hình. «Con trỏ»: chỉ đổi khi ngôn ngữ ngoài en/vi. Cài đặt mở theo mã app `com.apple.Preferences`. Dòng «Hardware Keyboard» đi qua
+    `open_row` (nhờ AI). Bộ nhận đơn (`Runner._ensure_lang`): mỗi lượt chạy, trước khi xin đơn, máy không phải English (hoặc còn dấu chưa
+    khởi động lại) → tự đưa về English; đọc ngôn ngữ hụt 3 lần liền / không đổi được → dừng, không nhận đơn; «Dừng» thường cũng ngắt được.
+  - **Đo thật hôm nay (iPhone 8 iOS 16.7.9, máy phụ):**
+    - khoá `Language` của lockdown đọc lại ra NGAY giá trị vừa ghi (chưa khởi động lại) → không dùng nó để biết máy đang hiện tiếng gì;
+    - tên biểu tượng SpringBoard (`springboard state get` → displayName) đổi theo ngôn ngữ vừa đặt sau vài giây, không cần khởi động lại →
+      cũng không dùng được; dùng giờ bắt đầu của launchd (pid 1, DVT `DeviceInfo.proclist`) làm giờ khởi động;
+    - `diagnostics restart` qua USB: máy tắt sau 12 s, lên lại sau 30 s, mất DDI (mount lại được);
+    - máy không mật mã vừa khởi động lại: nút Home của AssistiveTouch bấm 2 lần vẫn ở «Press home to open»; mở app qua USB (DVT launch)
+      thì vào thẳng — đó là cách qua màn khoá;
+    - `iosdev._run` / `ios.list_connected` chạy công cụ dòng lệnh rồi đọc chữ: Python chạy `-X utf8` trên máy Windows tiếng Việt đọc hỏng
+      tên máy có dấu (UnicodeDecodeError, danh sách rỗng). App thường (không `-X utf8`) chưa thấy lỗi này; script tạm nên gọi thẳng thư viện.
+  - Kiểm: test_iphonesetup 104, test_api_mode 471 (mục 38), các bộ khác đạt; một lượt rà độc lập (1 nghiêm trọng + 7 cảnh báo → đã sửa) +
+    osf-verify (3 cảnh báo → đã sửa). Chạy thật cả chuỗi trên máy phụ: xem mục dưới khi có.
+  - Máy iPhone 06 (laptop): eFootball không mở được do FairPlay; đã «Offload App»; «Reinstall App» đòi mật khẩu một Apple ID KHÁC với Apple
+    ID đang đăng nhập (bản game được cài bằng tài khoản khác) — chưa gõ, chờ chủ dự án.
+
 - **Hộp Game Center ngẫu nhiên, «hỏi AI sớm», bước OTP (2026-12-19 chiều — chủ dự án thử đơn thật trên máy phụ rồi yêu cầu).**
   - **Lỗi thật:** đơn thử hỏng ở bước chờ màn tiêu đề. Hộp «Chào mừng đến Game Center» (iPhone giao diện tiếng Việt) hiện SAU khi bước dọn hộp
     thoại (chỉ chờ 5 giây) đã bỏ qua, che màn tiêu đề → hết 60 giây → đơn THẤT BẠI (chưa nạp, chưa gõ tài khoản). Chủ dự án: hộp này «random,

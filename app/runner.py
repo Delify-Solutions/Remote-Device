@@ -797,6 +797,8 @@ class Runner:
 
         kb_checked = not api["check_keyboard"]
         kb_errors = 0
+        lang_checked = False      # đã kiểm ngôn ngữ iPhone (English) ở lượt chạy này chưa — xem _ensure_lang
+        lang_errors = 0           # số lần liền không đọc được ngôn ngữ của iPhone
         board_checked, board_errors = 0.0, 0     # lần kiểm board ESP32 gần nhất (0 = chưa kiểm) / số lần liền board không dùng được
         clean = False             # đã KIỂM là game đang ở trạng thái chưa đăng nhập chưa
         probe_errors = 0
@@ -877,6 +879,26 @@ class Runner:
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             not_ready = 0
+            if not lang_checked:
+                try:
+                    # bấm «Dừng» (không chỉ «Dừng ngay») cũng ngắt được lúc đang chờ iPhone khởi động lại — chưa có đơn nào dở
+                    kind, problem = self._ensure_lang(nav, say, status, lambda: abort.is_set() or stop.is_set())
+                except stepexec.Aborted:
+                    break
+                if kind == "unread":
+                    # CHƯA biết máy đang tiếng gì — không cho qua cả lượt chạy chỉ vì một lần đọc hụt (USB bận / công cụ hết giờ)
+                    lang_errors += 1
+                    if lang_errors >= 3:
+                        return halt("không đọc được ngôn ngữ của iPhone qua USB 3 lần liền — kiểm tra cáp USB / iPhone đã tin cậy máy tính rồi "
+                                    "bấm Chạy lại")
+                    status("Chưa đọc được ngôn ngữ của iPhone — thử lại")
+                    stop.wait(self.NOT_READY_WAIT)
+                    continue
+                lang_checked = True
+                if kind == "halt":
+                    return halt(problem)
+                if kind == "changed":
+                    continue                    # vừa khởi động lại iPhone → kiểm lại máy từ đầu (Bluetooth, chụp màn) rồi mới đi tiếp
             if not kb_checked:
                 status("Kiểm tra bàn phím tiếng Anh…")
                 try:
@@ -1062,6 +1084,48 @@ class Runner:
         except Exception as e:
             say("Bước kết thúc đơn lỗi: %s" % e, "bad")
         return jobflow.session_probe(nav, steps, rules, wait, abort, allow_rules=allow_rules)
+
+    def _ensure_lang(self, nav, say, status, abort=None):
+        """Trước khi nhận đơn (một lần mỗi lượt chạy): iPhone phải ĐANG HIỆN tiếng Anh — trang đăng nhập của game đi theo ngôn ngữ máy mà
+        kịch bản viết bằng chữ tiếng Anh (đo thật 2026-12-19: máy để tiếng Việt → trang KONAMI hiện tiếng NHẬT, đơn hỏng ở nút «ログイン»
+        sau khi đã gõ email của khách). Máy để tiếng khác, hoặc đã ĐẶT English mà chưa khởi động lại (iphonesetup.restart_pending) → tự đưa
+        về English qua USB (iphonesetup.ensure_english: đặt ngôn ngữ, tự khởi động lại, mở lại máy) — chưa nhận đơn nào nên làm được.
+        Trả (loại, lời): ("ok", None) · ("changed", None) — vừa khởi động lại máy · ("unread", None) — chưa đọc được ngôn ngữ ·
+        ("halt", lý do) — không đổi được, máy dừng. Máy không có đường đọc ngôn ngữ (phiên không đi qua USB) → ("ok", None)."""
+        read = getattr(nav.e, "language", None)
+        if read is None:
+            return "ok", None
+        try:
+            cur = read()
+        except Exception:
+            cur = ""
+        if not cur:
+            return "unread", None
+        import iosdev
+        import iphonesetup
+        udid = getattr(nav.e, "udid", None)
+        try:
+            pending = bool(udid) and iphonesetup.restart_pending(udid)
+        except Exception:
+            pending = False
+        if iosdev.base_lang(cur) == "en" and not pending:
+            return "ok", None
+        what = "đã đặt English nhưng chưa khởi động lại" if iosdev.base_lang(cur) == "en" else "đang để ngôn ngữ «%s»" % cur
+        status("iPhone %s — đổi sang English qua USB (tự khởi động lại iPhone, 1–2 phút)…" % what)
+        say("iPhone %s (trang đăng nhập của game đi theo ngôn ngữ máy, kịch bản viết bằng chữ tiếng Anh) — đưa về English trước khi nhận đơn"
+            % what, "warn")
+        try:
+            r = iphonesetup.ensure_english(nav, udid, abort=abort, log=say)
+        except stepexec.Aborted:
+            raise
+        except iphonesetup.Failed as e:
+            return "halt", "iPhone %s và tool chưa tự đưa về English được: %s — rồi bấm Chạy lại" % (what, e)
+        except Exception as e:
+            return "halt", "iPhone %s và tool chưa tự đưa về English được (%s) — bấm «Setup» ở máy này rồi Chạy lại" % (what, e)
+        if not r.get("ok"):
+            return "halt", "iPhone %s: %s rồi bấm Chạy lại" % (what, r.get("msg"))
+        say("Đã %s" % r.get("msg"))
+        return ("changed" if r.get("changed") else "ok"), None
 
     def _finish(self, nav, steps, say, status=None, strict=True):
         """Chạy các bước kết thúc đơn (đăng xuất…).

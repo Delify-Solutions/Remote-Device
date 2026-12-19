@@ -1112,7 +1112,8 @@ class Api:
 
     def pointer_fix(self, name, color="green"):
         """Nút «Con trỏ» (trang Máy & board): tự vào Cài đặt iPhone → Trợ năng → Điều khiển con trỏ, bật Tăng độ tương phản, tắt Tự động ẩn,
-        chọn viền màu nổi — xem pointerfix.py. Mất 2–4 phút; máy phải rảnh (không chạy kịch bản, không bị AI / dòng lệnh điều khiển)."""
+        chọn viền màu nổi — xem pointerfix.py. iPhone để ngôn ngữ khác English / Tiếng Việt thì đổi sang English qua USB trước (tự khởi động
+        lại máy). Mất 2–6 phút; máy phải rảnh (không chạy kịch bản, không bị AI / dòng lệnh điều khiển)."""
         with _Using(name) as why:
             if why:
                 return {"ok": False, "msg": why}
@@ -1121,8 +1122,20 @@ class Api:
                 if not nav.e.udid:
                     return {"ok": False, "msg": "Board «%s» chưa gán iPhone" % name}
                 color = str(color or "green") if str(color or "green") in pointerfix.COLORS else "green"
+                # iPhone để ngôn ngữ mà tool không đọc được trong Cài đặt (không phải English / Tiếng Việt) → đưa về English qua USB trước
+                # (tự khởi động lại máy) — bấm MỘT lần là xong, không bắt người vận hành tự đổi ngôn ngữ.
+                try:
+                    lang = iphonesetup.ensure_english(nav, nav.e.udid, keep=iphonesetup.READABLE)
+                except stepexec.Aborted:
+                    raise
+                except Exception as e:
+                    return {"ok": False, "msg": "Chưa đổi được ngôn ngữ máy (tool chỉ đọc được Cài đặt tiếng Anh / tiếng Việt): %s — xong thì bấm «Con trỏ» lần nữa" % e}
+                if not lang.get("ok"):
+                    return {"ok": False, "msg": "%s rồi bấm «Con trỏ» lần nữa" % lang.get("msg"), "restart": bool(lang.get("restart"))}
                 with _ai_helper(name, nav):
                     r = pointerfix.make_visible(nav, color=color)
+                if lang.get("changed"):
+                    r = dict(r, msg="Đã %s. %s" % (lang["msg"], r.get("msg") or ""), changed=[lang["msg"]] + list(r.get("changed") or []))
                 if r.get("ok"):
                     store.set_device_flag(name, "pointer_ring", color)     # các phiên sau nhận con trỏ có viền màu này
                 return r
@@ -1172,8 +1185,9 @@ class Api:
         return {"ok": True, "results": catalog.load()}
 
     def iphone_setup(self, name):
-        """Nút «Setup» (bảng iPhone cắm USB): con trỏ rõ + chỉ bàn phím English + ngôn ngữ English (đổi qua USB, phải khởi động lại máy) —
-        xem iphonesetup.py. Mất 4–8 phút; máy phải rảnh."""
+        """Nút «Setup» (bảng iPhone cắm USB), BẤM MỘT LẦN: ngôn ngữ English (qua USB — tool tự khởi động lại iPhone, mount lại, mở lại máy;
+        chỉ máy có mật mã mới phải tự khởi động lại) + con trỏ rõ + chỉ bàn phím English + bàn phím ngoài không tự viết hoa — xem
+        iphonesetup.setup. Mất 5–10 phút; máy phải rảnh."""
         with _Using(name) as why:
             if why:
                 return {"ok": False, "msg": why}

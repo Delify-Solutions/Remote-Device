@@ -3252,6 +3252,116 @@ def run_all(shop, rigs):
        "đã nạp nhưng ảnh bill không gửi được (đơn chỉ có ảnh trang OTP) → đối soát, không «hoàn tất»", (job["status"], job["message"], [i["kind"] for i in job["images"]]))
     r37h.stop()
 
+    print("\n== 38. Trước khi nhận đơn: iPhone phải ĐANG HIỆN tiếng Anh (trang đăng nhập của game đi theo ngôn ngữ máy) ==")
+    import iphonesetup
+    saved_ee, saved_rp = iphonesetup.ensure_english, iphonesetup.restart_pending
+    calls38 = []
+    try:
+        iphonesetup.restart_pending = lambda udid: False
+        # (a) máy để tiếng Việt → tự đổi sang English qua USB (MỘT lần mỗi lượt chạy) rồi mới nhận đơn. Hàm giả KHÔNG đổi chữ đọc được
+        # (máy vẫn báo «vi-VN») → nếu bộ chạy kiểm lại sau mỗi vòng thì sẽ gọi nhiều lần
+        def fixed(nav, udid, abort=None, log=print, keep=("en",)):
+            calls38.append(("fix", udid, keep, shop.job(j38a)["status"]))
+            return {"ok": True, "changed": True, "restart": False, "msg": "đổi ngôn ngữ máy sang English (đã tự khởi động lại iPhone)"}
+        iphonesetup.ensure_english = fixed
+        g38a = FakeGame(accounts())
+        r38a = rig(g38a)
+        r38a.nav.e.udid = "ab-38"
+        r38a.nav.e.language = lambda: "vi-VN"
+        j38a = shop.create_order("T-038a", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+        r38a.start()
+        job = shop.wait_job(j38a, ("done", "failed", "review"), 60)
+        ok(job["status"] == "done" and calls38 == [("fix", "ab-38", ("en",), "queued")] and "ngôn ngữ «vi-VN»" in r38a.text(),
+           "máy để tiếng Việt → đổi sang English (qua USB) TRƯỚC khi xin đơn, rồi nhận đơn bình thường; chỉ đổi MỘT lần mỗi lượt chạy", (job["status"], calls38))
+        r38a.stop()
+        # (b) không đổi được → máy dừng, KHÔNG nhận đơn
+        def broken(nav, udid, abort=None, log=print, keep=("en",)):
+            calls38.append(("broken", udid))
+            raise iphonesetup.Failed("iPhone khởi động lại mà 4 phút chưa thấy lên lại trên USB (kiểm tra cáp)")
+        iphonesetup.ensure_english = broken
+        g38b = FakeGame(accounts())
+        r38b = rig(g38b)
+        r38b.nav.e.udid = "ab-38b"
+        r38b.nav.e.language = lambda: "ja-JP"
+        j38b = shop.create_order("T-038b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+        r38b.start()
+        ok(wait_until(lambda: not r38b.running(), 10) and "ja-JP" in r38b.status()["status"] and "Chạy lại" in r38b.status()["status"]
+           and shop.job(j38b)["status"] == "queued" and g38b.purchases == [],
+           "không đổi được ngôn ngữ → máy dừng (lời báo nói lý do + bấm Chạy lại), KHÔNG nhận đơn", (r38b.status(), shop.job(j38b)["status"]))
+        # (c) máy có mật mã: tool chỉ đặt English, người phải tự khởi động lại → máy dừng, không nhận đơn; lời báo nói «Chạy lại», ngôn ngữ không lặp
+        iphonesetup.ensure_english = lambda nav, udid, abort=None, log=print, keep=("en",): {
+            "ok": False, "changed": True, "restart": True,
+            "msg": "đã đặt English nhưng iPhone có mật mã nên tool không tự khởi động lại — khởi động lại iPhone, mở khoá, bấm «Mount»"}
+        g38c = FakeGame(accounts())
+        r38c = rig(g38c)
+        r38c.nav.e.udid = "ab-38c"
+        r38c.nav.e.language = lambda: "zh-Hans-CN"
+        r38c.start()
+        st38c = r38c.status().get("status", "") if wait_until(lambda: not r38c.running(), 10) else ""
+        ok("mật mã" in st38c and "Chạy lại" in st38c and st38c.count("zh-Hans-CN") == 1 and "nút này" not in st38c and shop.job(j38b)["status"] == "queued",
+           "máy có mật mã (không tự khởi động lại được) → dừng, không nhận đơn; lời báo bảo «Chạy lại», không lặp ngôn ngữ", st38c)
+        # (e) lockdown đọc «en» nhưng máy còn mang dấu «đã đặt English, CHƯA khởi động lại» → vẫn phải đưa về English (khởi động lại), không nhận đơn
+        iphonesetup.restart_pending = lambda udid: True
+        iphonesetup.ensure_english = broken
+        calls38.clear()
+        g38e = FakeGame(accounts())
+        r38e = rig(g38e)
+        r38e.nav.e.udid = "ab-38e"
+        r38e.nav.e.language = lambda: "en"
+        r38e.start()
+        st38e = r38e.status().get("status", "") if wait_until(lambda: not r38e.running(), 10) else ""
+        ok(calls38 == [("broken", "ab-38e")] and "chưa khởi động lại" in st38e and shop.job(j38b)["status"] == "queued",
+           "đã ĐẶT English mà chưa khởi động lại (lockdown đọc «en») → KHÔNG coi là xong: đưa về English trước, hỏng thì dừng", (calls38, st38e))
+        iphonesetup.restart_pending = lambda udid: False
+        # (f) bấm «Dừng» (không phải «Dừng ngay») lúc đang chờ iPhone khởi động lại → dừng được ngay
+        waiting38 = []
+
+        def slow(nav, udid, abort=None, log=print, keep=("en",)):
+            waiting38.append(True)
+            end = time.time() + 30
+            while time.time() < end:
+                if abort and abort():
+                    raise stepexec.Aborted()
+                time.sleep(0.05)
+            return {"ok": True, "changed": True, "restart": False, "msg": "x"}
+        iphonesetup.ensure_english = slow
+        g38f = FakeGame(accounts())
+        r38f = rig(g38f)
+        r38f.nav.e.udid = "ab-38f"
+        r38f.nav.e.language = lambda: "vi-VN"
+        r38f.start()
+        wait_until(lambda: waiting38, 10)
+        t38 = time.time()
+        r38f.runner.stop_machine(r38f.name, False)
+        ok(wait_until(lambda: not r38f.running(), 8) and time.time() - t38 < 8 and shop.job(j38b)["status"] == "queued",
+           "bấm «Dừng» lúc đang chờ iPhone khởi động lại → máy dừng ngay (trước đây chỉ «Dừng ngay» mới ngắt được), không nhận đơn", time.time() - t38)
+        shop.move_to_manual(j38b)
+        # (d) đã English («en-VN») → nhận đơn như cũ; không đọc được ngôn ngữ → thử lại, hụt 3 lần liền thì dừng (KHÔNG cho qua cả lượt chạy)
+        calls38.clear()
+        iphonesetup.ensure_english = broken
+        g38d = FakeGame(accounts())
+        r38d = rig(g38d)
+        r38d.nav.e.udid = "ab-38d"
+        r38d.nav.e.language = lambda: "en-VN"
+        j38d = shop.create_order("T-038d", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+        r38d.start()
+        job = shop.wait_job(j38d, ("done", "failed", "review"), 60)
+        ok(job["status"] == "done" and calls38 == [], "ngôn ngữ «en-VN», không mang dấu → không đổi gì, nhận đơn bình thường", (job["status"], calls38))
+        r38d.stop()
+        reads38 = []
+        g38u = FakeGame(accounts())
+        r38u = rig(g38u)
+        r38u.nav.e.udid = "ab-38u"
+        r38u.nav.e.language = lambda: (reads38.append(1), "")[1]
+        j38u = shop.create_order("T-038u", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+        r38u.start()
+        st38u = r38u.status().get("status", "") if wait_until(lambda: not r38u.running(), 15) else ""
+        ok(len(reads38) == 3 and "không đọc được ngôn ngữ" in st38u and shop.job(j38u)["status"] == "queued" and calls38 == [],
+           "không đọc được ngôn ngữ → thử lại; hụt 3 lần liền thì dừng, KHÔNG nhận đơn (trước đây một lần hụt là cho qua cả lượt chạy)", (len(reads38), st38u))
+        shop.move_to_manual(j38u)
+    finally:
+        iphonesetup.ensure_english, iphonesetup.restart_pending = saved_ee, saved_rp
+
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)
     leaked = [s for s in ("PassA#1", "PassB#2", "PassC#3", "SaiMatKhau", "654321", "111111") if s in everything]

@@ -150,45 +150,330 @@ def main():
     finally:
         iosdev._run = saved
 
-    print("\n[Setup: bước nào hỏng thì dừng và báo đúng bước]")
-    import pointerfix
-    saved_mv, saved_kb, saved_lang, saved_hw = pointerfix.make_visible, S.fix_keyboards, iosdev.set_language, S.fix_hw_typing
+    print("\n[mã ngôn ngữ gốc, mật mã, có mặt trên USB]")
+    ok([iosdev.base_lang(x) for x in ("en-VN", "en", "vi_VN", "zh-Hans-CN", '"ja-JP"', "", None)] == ["en", "en", "vi", "zh", "ja", "", ""],
+       "«en-VN» → en, «vi_VN» → vi, «zh-Hans-CN» → zh, trống → trống")
+    saved_run = iosdev._run
     try:
-        pointerfix.make_visible = lambda nav, **k: {"ok": False, "msg": "Chưa xong: không thấy Trợ năng", "changed": []}
-        r = S.setup(object(), "UDID", log=lambda *a: None)
-        ok(not r["ok"] and r["pointer"] is None and r["msg"].startswith("Con trỏ") and not r["restart"], "con trỏ hỏng → dừng, không lưu cờ con trỏ", r)
-        pointerfix.make_visible = lambda nav, **k: {"ok": True, "changed": ["bật Tăng độ tương phản"]}
-
-        def kb_fail(nav, abort=None, log=print):
-            raise S.Failed("không thấy dòng «General»")
-        S.fix_keyboards = kb_fail
-        r = S.setup(object(), "UDID", log=lambda *a: None)
-        ok(not r["ok"] and r["pointer"] == "green" and r["msg"].startswith("Bàn phím"), "bàn phím hỏng → báo bước bàn phím; con trỏ ĐÃ xong thì vẫn trả cờ để lưu", r)
-
-        class Nav:
-            pass
-        S.fix_keyboards = lambda nav, abort=None, log=print: ["xoá bàn phím Vietnamese - Telex"]
-        S.fix_hw_typing = lambda nav, abort=None, log=print: ["tắt tự viết hoa (bàn phím phần cứng)"]
-        stepcalls = []
-        import stepexec
-        saved_exec = stepexec.exec_step
-        stepexec.exec_step = lambda nav, st, vars, abort=None: (stepcalls.append(st), (True, "", True))[1]
-        try:
-            iosdev.set_language = lambda udid, lang="en": {"ok": True, "changed": True, "log": "đã đổi"}
-            r = S.setup(Nav(), "UDID", log=lambda *a: None)
-            ok(r["ok"] and r["restart"] and "KHỞI ĐỘNG LẠI" in r["msg"] and "xoá bàn phím Vietnamese - Telex" in r["changed"]
-               and "tắt tự viết hoa (bàn phím phần cứng)" in r["changed"],
-               "đủ 3 bước, ngôn ngữ vừa đổi → báo phải khởi động lại iPhone (và Mount lại)", r)
-            iosdev.set_language = lambda udid, lang="en": {"ok": True, "changed": False, "log": "đã là English"}
-            r = S.setup(Nav(), "UDID", log=lambda *a: None)
-            ok(r["ok"] and not r["restart"], "ngôn ngữ đã là English → không bắt khởi động lại", r)
-            iosdev.set_language = lambda udid, lang="en": {"ok": False, "changed": False, "log": "Device is not paired."}
-            r = S.setup(Nav(), "UDID", log=lambda *a: None)
-            ok(not r["ok"] and "ngôn ngữ" in r["msg"], "đổi ngôn ngữ hỏng → báo hỏng (không nói «xong»)", r)
-        finally:
-            stepexec.exec_step = saved_exec
+        for out, want in (('{"PasswordProtected": false, "ProductType": "iPhone10,1"}', False), ('{"PasswordProtected": true}', True),
+                          ('{"ProductType": "iPhone10,1"}', None), ("", None)):
+            iosdev._run = lambda args, timeout=30, o=out: (0 if o else 1, o, "")
+            ok(iosdev.has_passcode("U") is want, "đọc mục «có mật mã» qua USB: %s" % (want,))
+        iosdev._run = lambda args, timeout=30: (0, "", "") if args[:2] == ["diagnostics", "restart"] else (1, "", "lạ")
+        ok(iosdev.restart("U")[0] is True, "lệnh khởi động lại qua USB (diagnostics restart)")
     finally:
-        pointerfix.make_visible, S.fix_keyboards, iosdev.set_language, S.fix_hw_typing = saved_mv, saved_kb, saved_lang, saved_hw
+        iosdev._run = saved_run
+    import ios as iosmod
+    saved_lc = iosmod.list_connected
+    try:
+        iosmod.list_connected = lambda: [{"udid": "00008020-ABC", "connection": "USB"}, {"udid": "WIFI1", "connection": "Network"}]
+        ok(iosdev.present("00008020abc") and not iosdev.present("WIFI1") and not iosdev.present("KHAC"),
+           "có mặt trên USB: so UDID không phân biệt «-» / hoa thường; máy nối qua Wi-Fi không tính")
+    finally:
+        iosmod.list_connected = saved_lc
+
+    print("\n[đưa iPhone về English qua USB (không đọc màn hình): đặt → ghi dấu «chưa khởi động lại» → tự khởi động lại → kiểm giờ khởi động → qua màn khoá]")
+    import stepexec
+    saved = {k: getattr(iosdev, k) for k in ("get_language", "set_language", "has_passcode", "restart", "present", "is_trusted", "ddi_mounted",
+                                             "mount_ddi", "boot_time")}
+    saved_waits = (S.RESTART_GONE, S.RESTART_BACK, S.AFTER_BOOT, S.UNLOCK_WAIT, S.BT_WAIT)
+    saved_pend = (S._pending_all, S._pending_put, S._pending_drop)
+    real_sleep = stepexec._sleep
+    PEND = {}
+
+    class Dev:
+        """iPhone giả nối USB. restart(): còn chạy `gone` lần hỏi, rồi tắt `back` lần hỏi, rồi lên lại với GIỜ KHỞI ĐỘNG mới (mất DDI).
+        `glitch`: usbmux trục trặc báo «vắng» chừng ấy lần liền ngay sau lệnh khởi động lại (máy chưa tắt thật)."""
+        def __init__(self, lang="vi-VN", passcode=False, gone=3, back=3, unlock_fail=0, restart_ok=True, reboots=True, glitch=0, usb=True):
+            self.lang, self.pending, self.passcode, self.restart_ok, self.reboots, self.usb = lang, None, passcode, restart_ok, reboots, usb
+            self.gone, self.back, self.unlock_fail, self.glitch = gone, back, unlock_fail, glitch
+            self.calls, self.state, self.ddi, self.n, self.boot = [], "up", True, 0, "2026-12-19T13:00:00+00:00"
+
+        def install(self):
+            iosdev.get_language = lambda u: self.lang
+            iosdev.set_language = self.set_language
+            iosdev.has_passcode = lambda u: self.passcode
+            iosdev.restart = self.restart
+            iosdev.present = self.present
+            iosdev.is_trusted = lambda u: self.state != "down"
+            iosdev.ddi_mounted = lambda u: self.ddi
+            iosdev.mount_ddi = self.mount
+            iosdev.boot_time = lambda u: self.boot if self.state != "down" else None
+
+        def set_language(self, u, lang="en"):
+            self.calls.append("set " + lang)
+            self.lang = lang                           # lockdown đọc lại ra NGAY giá trị vừa đặt (như máy thật)
+            return {"ok": True, "changed": True, "log": "đã đặt"}
+
+        def restart(self, u):
+            self.calls.append("restart")
+            if self.reboots:
+                self.state, self.n = "going", 0
+            return (True, "") if self.restart_ok else (False, "hết thời gian chờ")
+
+        def present(self, u):
+            if not self.usb:
+                return False
+            if self.state == "going" and self.glitch:
+                self.glitch -= 1
+                return False
+            self.n += 1
+            if self.state == "going" and self.n >= self.gone:
+                self.state, self.n = "down", 0
+            elif self.state == "down" and self.n >= self.back:
+                self.state, self.ddi, self.boot = "up", False, "2026-12-19T15:00:00+00:00"
+            return self.state != "down"
+
+        def mount(self, u):
+            self.calls.append("mount")
+            self.ddi = True
+            return {"ok": True, "log": "Đã mount DDI."}
+
+    class DE:
+        def __init__(self, dev):
+            self.dev = dev
+
+        def relaunch(self, app):
+            self.dev.calls.append("open " + app)
+            if self.dev.unlock_fail:
+                self.dev.unlock_fail -= 1
+                raise RuntimeError("SpringBoard chưa sẵn sàng")
+            return app
+
+    class DH:
+        def __init__(self, dev, up=True):
+            self.dev, self.up = dev, up
+
+        def wait_connected(self, timeout=15.0):
+            self.dev.calls.append("bt")
+            return self.up
+
+    class DNav:
+        def __init__(self, dev, bt=True):
+            self.e, self.h = DE(dev), DH(dev, bt)
+
+    def run(dev, keep=("en",), bt=True, abort=None):
+        dev.install()
+        logs = []
+        try:
+            r = S.ensure_english(DNav(dev, bt), "UDID", abort=abort, log=logs.append, keep=keep); err = None
+        except S.Failed as e:
+            r, err = None, str(e)
+        return r, err, logs
+    FULL = ["set en", "restart", "mount", "open " + S.PREFS, "bt"]
+    try:
+        S._pending_all = lambda: dict(PEND)
+        S._pending_put = lambda u, boot, shown="": PEND.__setitem__(str(u), {"boot": boot, "at": 0, "shown": shown})
+        S._pending_drop = lambda u: PEND.pop(str(u), None)
+        S.RESTART_GONE, S.RESTART_BACK, S.AFTER_BOOT, S.UNLOCK_WAIT, S.BT_WAIT = 0.5, 0.5, 0.5, 0.5, 0.1
+        stepexec._sleep = lambda sec, abort=None: (_ for _ in ()).throw(stepexec.Aborted()) if abort and abort() else None
+        d = Dev("en-VN")
+        r, err, _ = run(d)
+        ok(r and r["ok"] and not r["changed"] and d.calls == [], "đã là English («en-VN»), không mang dấu → không đụng gì, không khởi động lại", (r, d.calls))
+        d = Dev("vi-VN")
+        r, err, _ = run(d, keep=S.READABLE)
+        ok(r and r["ok"] and not r["changed"] and d.calls == [], "nút «Con trỏ» (keep = English / Tiếng Việt): máy tiếng Việt → không đổi", (r, d.calls))
+        d = Dev("ja-JP")
+        r, err, logs = run(d)
+        ok(r and r["ok"] and r["changed"] and not r["restart"] and r["before"] == "ja-JP" and d.calls == FULL and PEND == {},
+           "máy tiếng Nhật → đặt English, TỰ khởi động lại, chờ lên lại, mount lại DDI, mở Cài đặt qua USB (qua màn khoá), chờ Bluetooth; xoá dấu",
+           (r, err, d.calls, PEND))
+        ok(any("ja-JP" in t for t in logs), "nhật ký nói rõ máy đang để ngôn ngữ gì", logs)
+        for pw, what in ((True, "có mật mã"), (None, "không đọc được có mật mã hay không")):
+            PEND.clear()
+            d = Dev("vi-VN", passcode=pw)
+            r, err, _ = run(d)
+            ok(r and not r["ok"] and r["restart"] and r["changed"] and "restart" not in d.calls and what in r["msg"] and "UDID" in PEND,
+               "máy %s → chỉ đặt English, KHÔNG tự khởi động lại; ghi dấu «chưa khởi động lại»" % what, (r, d.calls, PEND))
+        # (máy có mật mã, đã đặt English lần trước) người CHƯA khởi động lại → lockdown đọc «en» nhưng vẫn phải báo, không coi là xong
+        d = Dev("en", passcode=True)
+        r, err, _ = run(d)
+        ok(r and not r["ok"] and r["restart"] and "set en" not in d.calls and "UDID" in PEND,
+           "đã ĐẶT English nhưng chưa khởi động lại (lockdown đọc «en», giờ khởi động chưa đổi) → KHÔNG coi là xong, vẫn báo khởi động lại", (r, d.calls))
+        # người đã khởi động lại (giờ khởi động đổi) → dấu tự xoá, không làm gì thêm
+        d = Dev("en", passcode=True)
+        d.boot = "2026-12-19T16:30:00+00:00"
+        r, err, _ = run(d)
+        ok(r and r["ok"] and not r["changed"] and d.calls == [] and PEND == {}, "đã khởi động lại sau lúc đặt (giờ khởi động khác) → xoá dấu, không làm gì", (r, d.calls, PEND))
+        PEND["UDID"] = {"boot": "2026-12-19T13:00:00+00:00", "at": 0, "shown": "ja-JP"}
+        d = Dev("en", passcode=True)
+        d.boot = "2026-12-19T13:00:01+00:00"
+        r, err, _ = run(d)
+        ok(r and not r["ok"] and r["restart"] and r["before"] == "ja-JP" and "UDID" in PEND,
+           "giờ khởi động đọc ra lệch 1 giây → KHÔNG coi là đã khởi động lại (giữ dấu); báo máy đang hiện «ja-JP» chứ không phải «en» của lockdown", (r, PEND))
+        PEND["UDID"] = {"boot": "2026-12-19T13:00:00+00:00", "at": 0, "shown": "vi-VN"}
+        d = Dev("en", passcode=True)
+        r, err, _ = run(d, keep=S.READABLE)
+        ok(r and r["ok"] and not r["changed"] and d.calls == [] and "UDID" in PEND,
+           "nút «Con trỏ»: còn dấu nhưng máy đang HIỆN tiếng Việt (đọc được) → cứ làm con trỏ, không bắt khởi động lại ở đây", (r, d.calls))
+        PEND["UDID"] = {"boot": "2026-12-19T13:00:00+00:00", "at": 0, "shown": "ja-JP"}
+        d = Dev("en", passcode=True)
+        r, err, _ = run(d, keep=S.READABLE)
+        ok(r and not r["ok"] and r["restart"], "nút «Con trỏ»: còn dấu và máy đang hiện tiếng Nhật → báo phải khởi động lại", r)
+        PEND.clear()
+        # dấu còn đó, máy không mật mã (lần trước lệnh khởi động lại hỏng) → lần này tự khởi động lại, không đặt lại ngôn ngữ
+        PEND["UDID"] = {"boot": "2026-12-19T13:00:00+00:00", "at": 0}
+        d = Dev("en")
+        r, err, _ = run(d)
+        ok(r and r["ok"] and r["changed"] and d.calls == FULL[1:] and PEND == {}, "dấu «chưa khởi động lại» còn → tự khởi động lại (không đặt lại ngôn ngữ), xoá dấu", (r, d.calls, PEND))
+        d = Dev("vi-VN", restart_ok=False, reboots=False)
+        r, err, _ = run(d)
+        ok(r is None and "không tắt" in err and "hết thời gian" in err and "UDID" in PEND,
+           "lệnh khởi động lại hỏng và máy không tắt → báo hỏng rõ ràng, GIỮ dấu (lần sau làm tiếp)", (err, PEND))
+        PEND.clear()
+        d = Dev("vi-VN", restart_ok=False)
+        r, err, _ = run(d)
+        ok(r and r["ok"] and d.calls == FULL, "lệnh khởi động lại báo hỏng (hết giờ) mà máy VẪN tắt rồi lên lại → vẫn đi tiếp, xong", (r, err, d.calls))
+        d = Dev("vi-VN", glitch=1)
+        r, err, _ = run(d)
+        ok(r and r["ok"] and d.calls == FULL, "usbmux trục trặc báo «vắng» MỘT lần → chưa tin là đã tắt (phải vắng 2 lần liền)", (r, err, d.calls))
+        d = Dev("vi-VN", glitch=2)
+        r, err, logs = run(d)
+        ok(r and r["ok"] and d.calls == ["set en", "restart", "mount", "open " + S.PREFS, "bt"] and any("chưa thật sự khởi động lại" in t for t in logs),
+           "usbmux báo «vắng» 2 lần liền mà máy chưa tắt → giờ khởi động KHÔNG đổi → chờ máy tắt thật thêm một vòng, không báo xong sớm", (r, err, d.calls, logs))
+        d = Dev("vi-VN", back=10 ** 9)
+        r, err, _ = run(d)
+        ok(r is None and "chưa thấy lên lại" in err, "iPhone không lên lại → báo hỏng, nói kiểm tra cáp", err)
+        d = Dev("vi-VN", unlock_fail=2)
+        r, err, _ = run(d)
+        ok(r and r["ok"] and d.calls.count("open " + S.PREFS) == 3, "SpringBoard vừa lên chưa nhận lệnh mở app → thử lại tới khi mở được", (r, err, d.calls))
+        d = Dev("vi-VN", unlock_fail=10 ** 9)
+        r, err, _ = run(d)
+        ok(r is None and "mở khoá" in err, "không mở được app qua USB (máy đang khoá) → báo người mở khoá", err)
+        d = Dev("vi-VN", usb=False)
+        PEND.clear()
+        r, err, _ = run(d)
+        ok(r is None and "cáp USB" in err and "restart" not in d.calls, "iPhone không nối qua USB → không ra lệnh khởi động lại, báo rõ", (err, d.calls))
+        PEND.clear()
+        d = Dev("vi-VN")
+        r, err, logs = run(d, bt=False)
+        ok(r and r["ok"] and any("Bluetooth" in t for t in logs), "board chưa nối lại Bluetooth → vẫn xong (ngôn ngữ đã đổi) nhưng ghi nhật ký cảnh báo", logs)
+        d = Dev("vi-VN")
+        try:
+            run(d, abort=lambda: True); aborted = False
+        except stepexec.Aborted:
+            aborted = True
+        ok(aborted, "bấm Dừng lúc đang chờ iPhone khởi động lại → dừng ngay (không chờ hết vài phút)")
+        PEND.clear()
+        iosdev.get_language = lambda u: ""
+        try:
+            S.ensure_english(DNav(Dev()), "UDID", log=lambda *a: None); err = None
+        except S.Failed as e:
+            err = str(e)
+        ok(err and "không đọc được ngôn ngữ" in err, "không đọc được ngôn ngữ qua USB → báo hỏng (không đi đổi bừa)", err)
+        ok(not S._rebooted_since({"boot": None, "at": 2_000_000_000}, "2026-12-19T15:00:00+00:00")
+           and S._rebooted_since({"boot": None, "at": 1_700_000_000}, "2026-12-19T15:00:00+00:00")
+           and not S._rebooted_since({"boot": "X"}, None),
+           "lúc ghi dấu không đọc được giờ khởi động → so giờ khởi động với lúc ghi dấu; không đọc được giờ khởi động → coi như CHƯA khởi động lại")
+    finally:
+        for k, v in saved.items():
+            setattr(iosdev, k, v)
+        S.RESTART_GONE, S.RESTART_BACK, S.AFTER_BOOT, S.UNLOCK_WAIT, S.BT_WAIT = saved_waits
+        S._pending_all, S._pending_put, S._pending_drop = saved_pend
+        stepexec._sleep = real_sleep
+
+    print("\n[Setup bấm MỘT lần: ngôn ngữ làm TRƯỚC; bước nào hỏng vẫn làm tiếp các bước sau; báo đủ bước nào chưa xong]")
+    import pointerfix
+    saved_fns = (pointerfix.make_visible, S.fix_keyboards, S.ensure_english, S.fix_hw_typing, stepexec.exec_step, iosdev.get_language, S._pending_all)
+    order = []
+
+    def ee(result=None, fail=None):
+        def f(nav, udid, abort=None, log=print, keep=("en",)):
+            order.append("lang")
+            if fail:
+                raise fail if isinstance(fail, Exception) else S.Failed(fail)
+            return result or {"ok": True, "changed": False, "restart": False, "msg": "ngôn ngữ đã là en-VN", "before": "en-VN"}
+        return f
+
+    def mv(ok_, changed=()):
+        def f(nav, **k):
+            order.append("pointer")
+            return {"ok": ok_, "changed": list(changed), "msg": "Chưa xong: không thấy Trợ năng" if not ok_ else "Đã …"}
+        return f
+
+    def kb(res=None, fail=None, tag="kb"):
+        def f(nav, abort=None, log=print):
+            order.append(tag)
+            if fail:
+                raise fail if isinstance(fail, Exception) else S.Failed(fail)
+            return list(res or [])
+        return f
+    try:
+        stepexec.exec_step = lambda nav, st, vars, abort=None: (order.append(st.get("type")), (True, "", True))[1]
+        iosdev.get_language = lambda u: "vi-VN"
+        S._pending_all = lambda: {}
+        S.ensure_english = ee({"ok": True, "changed": True, "restart": False, "msg": "đổi ngôn ngữ máy sang English (đã tự khởi động lại iPhone)",
+                               "before": "ja-JP"})
+        pointerfix.make_visible = mv(True, ["bật Tăng độ tương phản"])
+        S.fix_keyboards = kb(["xoá bàn phím Vietnamese - Telex"])
+        S.fix_hw_typing = kb(["tắt tự viết hoa (bàn phím phần cứng)"], tag="hw")
+        order.clear()
+        r = S.setup(object(), "UDID", log=lambda *a: None)
+        ok(order == ["lang", "pointer", "kb", "hw", "home"], "thứ tự: ngôn ngữ (USB) TRƯỚC → con trỏ → bàn phím → bàn phím phần cứng → màn hình chính", order)
+        ok(r["ok"] and not r["restart"] and r["pointer"] == "green" and r["failed"] == []
+           and r["changed"][0].startswith("đổi ngôn ngữ") and "xoá bàn phím Vietnamese - Telex" in r["changed"],
+           "đủ 4 bước → xong, KHÔNG bắt người vận hành khởi động lại (tool đã tự làm)", r)
+        S.ensure_english = ee(fail="iPhone khởi động lại mà 4 phút chưa thấy lên lại")
+        pointerfix.make_visible = mv(False, ["bật Tăng độ tương phản"])
+        S.fix_keyboards = kb(fail="không thấy dòng «General»")
+        order.clear()
+        r = S.setup(object(), "UDID", log=lambda *a: None)
+        ok(order == ["lang", "pointer", "kb", "hw", "home"] and not r["ok"] and r["pointer"] is None
+           and [f.split(" — ")[0] for f in r["failed"]] == ["Ngôn ngữ", "Con trỏ", "Bàn phím"]
+           and "tắt tự viết hoa (bàn phím phần cứng)" in r["changed"] and "CHƯA XONG" in r["msg"],
+           "ngôn ngữ / con trỏ / bàn phím hỏng (máy vẫn tiếng Việt — đọc được) → VẪN làm bước sau; báo đủ ba bước chưa xong; không lưu cờ con trỏ", r)
+        S.ensure_english = ee(fail=OSError("cổng serial COM5 bị đóng"))
+        pointerfix.make_visible = mv(True)
+        S.fix_keyboards = kb(fail=RuntimeError("board không trả lời"))
+        order.clear()
+        r = S.setup(object(), "UDID", log=lambda *a: None)
+        ok(order == ["lang", "pointer", "kb", "hw", "home"] and [f.split(" — ")[0] for f in r["failed"]] == ["Ngôn ngữ", "Bàn phím"]
+           and "COM5" in r["msg"] and r["pointer"] == "green",
+           "lỗi KHÁC Failed (cổng serial, board…) ở một bước → vẫn làm các bước sau, báo đúng bước (trước đây lọt ra, mất cả danh sách)", r)
+        iosdev.get_language = lambda u: "ja-JP"
+        S.ensure_english = ee(fail="không đặt được ngôn ngữ English")
+        order.clear()
+        r = S.setup(object(), "UDID", log=lambda *a: None)
+        ok(order == ["lang", "home"] and not r["ok"] and "ja-JP" in r["msg"] and "bỏ qua" in r["msg"],
+           "chưa đổi được ngôn ngữ mà máy đang tiếng Nhật (tool không đọc được) → KHÔNG đi bấm mò trong Cài đặt, nói rõ lý do", (order, r))
+        S.ensure_english = ee({"ok": False, "changed": True, "restart": True, "msg": "đã đặt English nhưng iPhone có mật mã nên tool không tự khởi động lại",
+                               "before": "vi-VN"})
+        S.fix_keyboards = kb([])
+        r = S.setup(object(), "UDID", log=lambda *a: None)
+        ok(not r["ok"] and r["restart"] and r["pointer"] == "green" and "mật mã" in r["msg"] and "bấm «Setup» lần nữa" in r["msg"],
+           "máy có mật mã → báo phải tự khởi động lại rồi bấm Setup lần nữa (giao diện hiện hộp nhắc); máy tiếng Việt vẫn làm các bước màn hình", r)
+        # đổi ngôn ngữ hỏng SAU khi đã đặt English (lockdown đọc «en») mà máy vẫn đang hiện tiếng Nhật (dấu nhớ «ja-JP») → không bấm mò
+        iosdev.get_language = lambda u: "en"
+        S._pending_all = lambda: {"UDID": {"boot": "2026-12-19T13:00:00+00:00", "at": 0, "shown": "ja-JP"}}
+        saved_bt = iosdev.boot_time
+        iosdev.boot_time = lambda u: "2026-12-19T13:00:00+00:00"
+        try:
+            S.ensure_english = ee(fail="đã ra lệnh khởi động lại mà iPhone không tắt")
+            order.clear()
+            r = S.setup(object(), "UDID", log=lambda *a: None)
+        finally:
+            iosdev.boot_time = saved_bt
+        ok(order == ["lang", "home"] and "ja-JP" in r["msg"] and "bỏ qua" in r["msg"],
+           "đổi ngôn ngữ hỏng sau khi đã đặt English (lockdown đọc «en») mà máy còn hiện tiếng Nhật → vẫn KHÔNG bấm mò trong Cài đặt", (order, r))
+
+    finally:
+        pointerfix.make_visible, S.fix_keyboards, S.ensure_english, S.fix_hw_typing, stepexec.exec_step, iosdev.get_language, S._pending_all = saved_fns
+
+    print("\n[dấu «chưa khởi động lại» ghi trong khoá của store: hai máy cùng ghi không mất dấu]")
+    import store
+    saved_st = (store.get_settings, store.update_settings)
+    mem = {"ai_screen": True}
+    try:
+        store.get_settings = lambda: dict(mem, lang_pending=dict(mem.get("lang_pending") or {}))
+        store.update_settings = lambda fn: (fn(mem), mem)[1]
+        S._pending_put("A", "2026-12-19T13:00:00+00:00", "vi-VN")
+        S._pending_put("B", None, "ja-JP")
+        ok(set(mem["lang_pending"]) == {"A", "B"} and mem["lang_pending"]["B"]["shown"] == "ja-JP" and mem["ai_screen"] is True,
+           "ghi dấu máy B không xoá dấu máy A; các cài đặt khác giữ nguyên", mem)
+        S._pending_drop("A")
+        ok(set(mem["lang_pending"]) == {"B"}, "xoá dấu máy A chỉ xoá đúng máy A", mem)
+    finally:
+        store.get_settings, store.update_settings = saved_st
 
     print("\n== Nút «Xoá» đỏ cuối dòng (nhận theo màu) + tiêu đề trang gốc Cài đặt ==")
     img = np.full((1334, 750, 3), 242, np.uint8)
@@ -336,12 +621,31 @@ def main():
         ok(got == ["tắt tự viết hoa (bàn phím phần cứng)", "tắt chèn dấu chấm khi gõ hai dấu cách (bàn phím phần cứng)"], "báo đúng việc đã làm", got)
         taps.clear()
         ok(S.fix_hw_typing(hw, log=lambda *a: None) == [] and taps == [], "đã tắt sẵn → không bấm gì")
-        S.seek = lambda nav, alts, abort=None, **k: None
-        try:
-            S.fix_hw_typing(hw, log=lambda *a: None); err = None
-        except S.Failed as e:
-            err = str(e)
-        ok(err and "Bàn phím phần cứng" in err, "không có dòng «Bàn phím phần cứng» (board chưa nối) → báo lỗi rõ ràng", err)
+        asked_hw = []
+
+        def no_hw_row(nav, row, marker, abort=None, what="", tries=3, log=None):
+            opened.append(what)
+            if row == S.HW_KB:                            # open_row đã lướt tìm + nhờ AI mà vẫn không thấy
+                asked_hw.append(what)
+                raise S.Failed("không thấy dòng «%s»" % what)
+        S.open_row = no_hw_row
+
+        class BT:
+            def __init__(self, up):
+                self.up = up
+
+            def wait_connected(self, timeout=15.0):
+                return self.up
+        for up, want in ((False, "Bluetooth"), (True, None)):
+            hw.h = BT(up)
+            try:
+                S.fix_hw_typing(hw, log=lambda *a: None); err = None
+            except S.Failed as e:
+                err = str(e)
+            ok(err and "Bàn phím phần cứng" in err and ((want in err) if want else "Bluetooth" not in err),
+               "không có dòng «Bàn phím phần cứng» (mở dòng qua open_row — có nhờ AI) → báo lỗi rõ ràng%s" % (
+                   "; board rớt Bluetooth thì nói rõ" if want else "; Bluetooth vẫn nối thì không đổ cho Bluetooth"), err)
+        ok(asked_hw == ["Bàn phím phần cứng", "Bàn phím phần cứng"], "dòng «Bàn phím phần cứng» đi qua open_row (chỗ nhờ AI) — trước đây báo hỏng ngay, không hỏi AI", asked_hw)
     finally:
         S.open_root, S.open_row, S.seek, S._look, S._tap, PF.switch_state = saved
         S.time.sleep = real_sleep

@@ -1,13 +1,17 @@
 """
 iphonesetup.py — CHUẨN BỊ iPhone cho farm (nút «Setup» và «Proxy» ở bảng «iPhone cắm USB»).
 
-«Setup» làm lần lượt:
-  1. làm rõ con trỏ (pointerfix.make_visible — tương phản, không tự ẩn, viền màu);
-  2. bàn phím: XOÁ bàn phím Tiếng Việt (Telex tự ghép dấu vào chữ board gõ: «aa» → «â»); chưa có English thì thêm;
-  3. đổi NGÔN NGỮ máy sang English — qua cáp USB (lockdown, `iosdev.set_language`), KHÔNG bấm bảng «Áp dụng cài đặt này sẽ khởi động
-     lại iPhone» của Cài đặt (đo thật trên iPhone 8: bảng đó bỏ qua cú bấm của con trỏ). iOS chỉ đổi chữ sau khi KHỞI ĐỘNG LẠI → báo
-     người vận hành tự khởi động lại máy (khởi động xong phải «Mount» lại).
-Vì sao English: RapidOCR đọc tiếng Việt có dấu rất kém (mất «Đ» đầu dòng, dấu cuối) — chữ tiếng Anh đọc đúng.
+«Setup» (bấm MỘT lần) làm lần lượt — một bước hỏng không chặn các bước sau, bước nào không thấy / bấm không ăn thì nhờ AI (khi đã cấu hình):
+  1. đổi NGÔN NGỮ máy sang English (ensure_english) — HOÀN TOÀN qua cáp USB: đặt ngôn ngữ (lockdown), tự khởi động lại, chờ máy lên lại,
+     mount lại DDI, mở app qua USB để qua màn khoá (máy không mật mã). Không đọc màn hình nên iPhone để tiếng gì cũng làm được. KHÔNG bấm
+     bảng «Áp dụng cài đặt này sẽ khởi động lại iPhone» của Cài đặt (đo thật trên iPhone 8: bảng đó bỏ qua cú bấm của con trỏ). Làm TRƯỚC
+     các bước còn lại: trước đây làm sau cùng, bước bàn phím hỏng là máy ở nguyên tiếng Việt (đo thật 2026-12-19: trang đăng nhập KONAMI
+     hiện tiếng Nhật, đơn hỏng ở nút «ログイン»);
+  2. làm rõ con trỏ (pointerfix.make_visible — tương phản, không tự ẩn, viền màu);
+  3. bàn phím: XOÁ bàn phím Tiếng Việt (Telex tự ghép dấu vào chữ board gõ: «aa» → «â»); chưa có English thì thêm;
+  4. bàn phím phần cứng: tắt tự viết hoa / tự sửa / «.» tắt.
+Vì sao English: RapidOCR đọc tiếng Việt có dấu rất kém (mất «Đ» đầu dòng, dấu cuối), tiếng Nhật / Trung / Hàn còn kém hơn — chữ tiếng Anh
+đọc đúng; và trang đăng nhập của game đi theo ngôn ngữ máy, mà kịch bản nhận đơn viết bằng chữ tiếng Anh.
 
 «Proxy»: Cài đặt → Wi-Fi → (i) của mạng đang nối → Định cấu hình proxy → Thủ công (máy chủ, cổng, xác thực) → Lưu; để trống = Tắt.
 iOS chỉ có proxy HTTP theo TỪNG mạng Wi-Fi (không có SOCKS) — đổi mạng Wi-Fi thì phải đặt lại. Sau khi Lưu luôn mở lại trang proxy và
@@ -15,7 +19,8 @@ iOS chỉ có proxy HTTP theo TỪNG mạng Wi-Fi (không có SOCKS) — đổi 
 mật). Đo thật 2026-12-01 (iPhone 8): đặt 1.2.3.4:8080 + tên → đọc lại đúng; tắt → «Tắt».
 (Lỗi «gõ vào ô của Cài đặt không ra chữ» trước đó là do bước «mở mới» tắt app khi nó đang giữ bàn phím — đã sửa ở stepexec «launch».)
 
-Đi bằng các bước của kịch bản (stepexec) + đọc chữ; tên mục ghi cả tiếng Việt lẫn tiếng Anh (máy có thể đang ở ngôn ngữ nào cũng được).
+Đi bằng các bước của kịch bản (stepexec) + đọc chữ; tên mục ghi cả tiếng Việt lẫn tiếng Anh — máy để ngôn ngữ khác thì bước 1 (qua USB)
+đưa về English trước; nút «Con trỏ» cũng vậy (gui.pointer_fix → ensure_english với keep=READABLE).
 Cài đặt của iPhone luôn DỌC. Nút AssistiveTouch không được nằm đè lên nút cần bấm: để nó ở GIỮA MÉP PHẢI — góc trên-phải che «Lưu»
 của Cài đặt, góc dưới-phải che nút menu ≡ của eFootball khi nằm ngang (đo thật: bước 4 tìm ảnh chỉ giống 71%, hỏng 3/3).
 """
@@ -27,7 +32,7 @@ import time
 import iosdev
 import pointerfix
 import stepexec
-from pointerfix import Failed, SETTINGS_APP, SETTINGS_TITLE, _is, _same, _title
+from pointerfix import Failed, SETTINGS_TITLE, _is, _same, _title
 
 ROW_H = pointerfix.ROW_H                # khoảng cách hai dòng Cài đặt theo bề ngang màn hình (iPhone 8: 87,5 / 750)
 TOP = 0.1                               # phần trên cùng (thanh trạng thái + thanh tiêu đề) theo chiều cao — dòng nội dung nằm dưới
@@ -144,14 +149,7 @@ def _is_root(nav, img) -> bool:
 
 def open_root(nav, abort=None, log=print, tries=7):
     """Mở Cài đặt và về TRANG GỐC. iOS mở lại Cài đặt ở trang dở dang lần trước → bấm «‹ Quay lại» ở góc trên-trái tới khi thấy trang gốc."""
-    last = None
-    for app in SETTINGS_APP:
-        ok, why, _ = stepexec.exec_step(nav, {"type": "launch", "app": app, "fresh": True}, {}, abort)
-        if ok:
-            break
-        last = why
-    else:
-        raise Failed("không mở được Cài đặt: %s" % last)
+    pointerfix.open_settings(nav, abort)
     for _ in range(tries):
         img = _look(nav, abort, 1.0)
         if _is_root(nav, img):
@@ -255,9 +253,14 @@ def fix_hw_typing(nav, abort=None, log=print) -> list:
     open_root(nav, abort, log)
     open_row(nav, GENERAL, M_GENERAL, abort, "Cài đặt chung", log=log)
     open_row(nav, KEYBOARD, M_KEYBOARD, abort, "Bàn phím", log=log)
-    if not seek(nav, HW_KB, abort):
-        raise Failed("không thấy dòng «Bàn phím phần cứng» (board chưa nối Bluetooth với iPhone?)")
-    open_row(nav, HW_KB, M_HW, abort, "Bàn phím phần cứng", log=log)
+    try:
+        open_row(nav, HW_KB, M_HW, abort, "Bàn phím phần cứng", log=log)     # không thấy → nhờ AI (open_row) rồi mới chịu
+    except Failed as e:
+        # dòng này CHỈ có khi iPhone đang nối một bàn phím ngoài (board): Bluetooth rớt thì nói rõ, đừng để người vận hành đi tìm lỗi khác
+        h = getattr(nav, "h", None)
+        if h is not None and hasattr(h, "wait_connected") and not h.wait_connected(5):
+            raise Failed("%s — board chưa nối Bluetooth với iPhone (dòng này chỉ có khi đang nối bàn phím ngoài)" % e)
+        raise
     for alts, what in HW_OFF:
         for attempt in range(3):
             img = _look(nav, abort)
@@ -453,36 +456,285 @@ def add_keyboard(nav, query, pick, abort=None, log=print):
         raise Failed("chọn bàn phím xong mà không quay về danh sách bàn phím")
 
 
+# ---------------------------------------------------------------- ngôn ngữ (qua USB)
+
+PREFS = "com.apple.Preferences"       # app Cài đặt theo MÃ app: mở được dù iPhone để ngôn ngữ nào (tên hiển thị đổi theo ngôn ngữ)
+READABLE = ("en", "vi")               # ngôn ngữ mà các bước đi trong Cài đặt của tool đọc được (tên mục ghi cả hai thứ tiếng)
+RESTART_GONE = 60.0                   # giây: ra lệnh khởi động lại → chờ iPhone biến khỏi USB
+RESTART_BACK = 240.0                  # giây: chờ iPhone lên lại (đo thật iPhone 8 iOS 16.7.9: tắt sau 12 s, lên lại sau 30 s)
+AFTER_BOOT = 60.0                     # giây: chờ dịch vụ lockdown nhận máy tính sau khi lên lại
+UNLOCK_WAIT = 60.0                    # giây: thử mở app qua USB (SpringBoard vừa lên có lúc chưa nhận lệnh)
+BT_WAIT = 60.0                        # giây: chờ board nối lại Bluetooth với iPhone vừa khởi động lại
+GONE_READS = 2                        # phải thấy iPhone VẮNG khỏi USB chừng này lần liền mới tin là đã tắt (usbmux trục trặc cũng trả «vắng»)
+
+
+# Dấu «ĐÃ ĐẶT English, CHƯA khởi động lại» theo từng iPhone: {udid: {"boot": giờ khởi động lúc đặt (iosdev.boot_time) | None, "at": giờ máy
+# tính}}. Khoá ngôn ngữ của lockdown đọc lại ra ngay giá trị vừa ghi, nên chỉ đọc nó thì máy đặt rồi mà chưa khởi động lại (có mật mã, lệnh
+# khởi động lại hỏng, bị dừng giữa chừng) bị coi là đã English. Dấu chỉ xoá khi thấy giờ khởi động ĐÃ ĐỔI.
+
+def _pending_all() -> dict:
+    import store
+    v = store.get_settings().get("lang_pending")
+    return dict(v) if isinstance(v, dict) else {}
+
+
+def _pending_get(udid):
+    v = _pending_all().get(str(udid))
+    return v if isinstance(v, dict) else None
+
+
+def _pending_put(udid, boot, shown=""):
+    """Ghi dấu: `boot` = giờ khởi động lúc đặt, `shown` = ngôn ngữ máy ĐANG HIỆN lúc đặt (lockdown từ giờ đọc ra «en», nên chỉ dấu còn nhớ
+    máy thật sự đang hiện tiếng gì cho tới khi khởi động lại). Đọc-sửa-ghi trong khoá của store (nhiều máy cùng ghi không mất dấu)."""
+    import store
+
+    def put(s):
+        d = s.get("lang_pending") if isinstance(s.get("lang_pending"), dict) else {}
+        d[str(udid)] = {"boot": boot, "at": round(time.time()), "shown": str(shown or "")}
+        s["lang_pending"] = d
+    store.update_settings(put)
+
+
+def _pending_drop(udid):
+    import store
+    if str(udid) not in _pending_all():
+        return
+
+    def drop(s):
+        d = s.get("lang_pending") if isinstance(s.get("lang_pending"), dict) else {}
+        d.pop(str(udid), None)
+        s["lang_pending"] = d
+    store.update_settings(drop)
+
+
+REBOOT_MARGIN = 60.0    # giây: giờ khởi động phải MUỘN hơn mốc cũ chừng này mới tính là đã khởi động lại (đọc lệch vài giây / đồng hồ chỉnh ≠ khởi động lại)
+
+
+def _iso_ts(v):
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(v)).timestamp()
+    except Exception:
+        return None
+
+
+def _later(boot, ref) -> bool:
+    """Giờ khởi động `boot` muộn hơn mốc `ref` (chuỗi ISO, hoặc số giây) quá REBOOT_MARGIN. Không đọc được → False (coi như CHƯA khởi động lại)."""
+    a = _iso_ts(boot)
+    b = ref if isinstance(ref, (int, float)) else _iso_ts(ref)
+    return a is not None and b is not None and a > b + REBOOT_MARGIN
+
+
+def _rebooted_since(mark: dict, boot) -> bool:
+    """iPhone đã khởi động lại kể từ lúc ghi dấu `mark` chưa (`boot` = giờ khởi động hiện tại, iosdev.boot_time). So THỜI GIAN có biên, không
+    so chuỗi y hệt: lệch một giây không được làm mất dấu (mất dấu là máy còn hiện tiếng cũ mà bị coi là English)."""
+    if not boot:
+        return False
+    if mark.get("boot"):
+        return _later(boot, mark["boot"])
+    try:                                              # lúc ghi dấu không đọc được giờ khởi động → so với giờ ghi dấu (giờ máy tính)
+        return _later(boot, float(mark.get("at") or 0) - REBOOT_MARGIN + 5)
+    except Exception:
+        return False
+
+
+def shown_language(udid) -> str:
+    """Ngôn ngữ máy ĐANG HIỆN theo hiểu biết của tool: còn dấu «chưa khởi động lại» thì là ngôn ngữ lúc đặt (lockdown đã đọc ra «en»), không
+    thì ngôn ngữ đọc qua lockdown."""
+    if restart_pending(udid):
+        return (_pending_get(udid) or {}).get("shown") or "?"     # không nhớ đang hiện gì → «?» (không coi là tiếng đọc được)
+    return iosdev.get_language(udid)
+
+
+def restart_pending(udid) -> bool:
+    """iPhone còn mang dấu «đã đặt English, chưa khởi động lại» (tự xoá dấu khi thấy máy đã khởi động lại)."""
+    mark = _pending_get(udid)
+    if not mark:
+        return False
+    if _rebooted_since(mark, iosdev.boot_time(udid)):
+        _pending_drop(udid)
+        return False
+    return True
+
+
+def _wait_usb(udid, want: bool, wait: float, abort=None, reads=1) -> bool:
+    """Chờ tới khi iPhone `udid` có mặt (want=True) / vắng (want=False) trên USB `reads` lần LIỀN, tối đa `wait` giây."""
+    end, hits = time.time() + wait, 0
+    while True:
+        hits = hits + 1 if iosdev.present(udid) == want else 0
+        if hits >= reads:
+            return True
+        if time.time() >= end:
+            return False
+        stepexec._sleep(2.0, abort)
+
+
+def _reboot(nav, udid, boot_before, abort=None, log=print):
+    """Khởi động lại iPhone qua USB rồi đưa về trạng thái dùng được: chờ tắt (vắng GONE_READS lần liền) → chờ lên lại → đóng kết nối chụp màn
+    cũ → chờ lockdown nhận máy tính → mount lại DDI → KIỂM giờ khởi động đã đổi (máy thật sự đã khởi động lại) → mở app Cài đặt qua USB (qua
+    màn khoá của máy không mật mã — đo thật 2026-12-19, iPhone 8 iOS 16.7.9: nút Home của AssistiveTouch bấm 2 lần vẫn đứng ở «Press home to
+    open», mở app qua USB thì vào thẳng) → chờ board nối lại Bluetooth. Hỏng → ném Failed."""
+    log("Khởi động lại iPhone qua USB để áp dụng English (1–2 phút)…")
+    ok, why = iosdev.restart(udid)
+    boot_after = None
+    for cycle in range(2):
+        # lệnh báo hỏng (vd hết giờ) mà máy vẫn có thể đang tắt → vẫn chờ một lúc xem máy có biến khỏi USB không
+        if not _wait_usb(udid, False, RESTART_GONE if ok else 20.0, abort, reads=GONE_READS):
+            raise Failed("đã ra lệnh khởi động lại mà iPhone không tắt%s — khởi động lại tay, mở khoá, bấm «Mount»" % ("" if ok else " (%s)" % why))
+        if not _wait_usb(udid, True, RESTART_BACK, abort):
+            raise Failed("iPhone khởi động lại mà %d phút chưa thấy lên lại trên USB (kiểm tra cáp)" % max(1, int(RESTART_BACK // 60)))
+        try:
+            import fastshot
+            fastshot.close(udid)                     # kết nối chụp màn cũ đã chết theo máy — lần chụp sau mở lại
+        except Exception:
+            pass
+        end = time.time() + AFTER_BOOT
+        while not iosdev.is_trusted(udid):
+            if time.time() >= end:
+                raise Failed("iPhone đã lên lại nhưng chưa nhận máy tính qua USB — mở khoá iPhone, bấm «Mount»")
+            stepexec._sleep(3.0, abort)
+        if not iosdev.ddi_mounted(udid):
+            m = iosdev.mount_ddi(udid)
+            if not m.get("ok"):
+                raise Failed("iPhone đã lên lại nhưng mount lại DDI không được: %s" % m.get("log"))
+        boot_after = iosdev.boot_time(udid)
+        if not (boot_before and boot_after and not _later(boot_after, boot_before)):
+            break
+        # giờ khởi động KHÔNG đổi: lần «vắng» vừa rồi là usbmux trục trặc chứ máy chưa tắt — chờ máy tắt thật thêm một vòng
+        log("iPhone chưa thật sự khởi động lại (giờ khởi động không đổi) — chờ thêm")
+    else:
+        raise Failed("iPhone chưa thật sự khởi động lại (giờ khởi động không đổi) — khởi động lại tay, mở khoá, bấm «Mount»")
+    if not boot_after:
+        log("không đọc được giờ khởi động để kiểm lại — dựa vào việc đã thấy iPhone tắt rồi lên lại")
+    end, last = time.time() + UNLOCK_WAIT, ""
+    while True:                                  # qua màn khoá: mở app Cài đặt qua USB
+        try:
+            nav.e.relaunch(PREFS)
+            break
+        except stepexec.Aborted:
+            raise
+        except Exception as e:
+            last = str(e) or e.__class__.__name__
+        if time.time() >= end:
+            raise Failed("iPhone đã lên lại nhưng chưa mở được app qua USB (%s) — mở khoá iPhone" % last)
+        stepexec._sleep(5.0, abort)
+    h = getattr(nav, "h", None)
+    if h is not None and hasattr(h, "wait_connected") and not h.wait_connected(BT_WAIT):
+        log("board chưa nối lại Bluetooth với iPhone sau khi khởi động lại — các bước bấm sau đó có thể hỏng")
+    if not iosdev.ddi_mounted(udid):
+        # (không đọc được giờ khởi động mà usbmux báo «vắng» nhầm: DDI mount lúc máy chưa tắt thật, máy tắt sau đó làm mất) → mount lại
+        m = iosdev.mount_ddi(udid)
+        if not m.get("ok"):
+            raise Failed("sau khi khởi động lại, mount lại DDI không được: %s" % m.get("log"))
+
+
+def ensure_english(nav, udid, abort=None, log=print, keep=("en",)) -> dict:
+    """Đưa iPhone về ngôn ngữ English khi ngôn ngữ đang đặt không nằm trong `keep`, hoặc khi máy còn mang dấu «đã đặt English, chưa khởi
+    động lại» — HOÀN TOÀN qua cáp USB, không đọc màn hình (iPhone để tiếng gì cũng làm được, kể cả tiếng mà bộ đọc chữ không đọc nổi): đặt
+    ngôn ngữ (lockdown) → ghi dấu → khởi động lại (_reboot: chờ, mount, kiểm giờ khởi động, qua màn khoá, chờ Bluetooth) → xoá dấu. iOS chỉ
+    đổi chữ sau khi khởi động lại.
+    Máy có mật mã / không đọc được có mật mã hay không: chỉ ĐẶT English, KHÔNG tự khởi động lại (khởi động lại xong tool không tự mở khoá
+    được) → trả ok False, restart True; người khởi động lại xong thì lần sau dấu tự xoá.
+    Trả {"ok", "changed", "restart", "msg", "before"}. Lời trong msg / Failed không kèm «bấm nút nào» — bên gọi tự thêm. Hỏng → ném Failed."""
+    before = iosdev.get_language(udid)
+    if not before:
+        raise Failed("không đọc được ngôn ngữ của iPhone qua USB (máy đã tin cậy máy tính này chưa?)")
+    base = iosdev.base_lang(before)
+    pending = restart_pending(udid)
+    # ngôn ngữ máy ĐANG HIỆN: còn dấu thì là ngôn ngữ lúc đặt (lockdown đã đọc ra «en» từ lúc đặt, dù chưa khởi động lại)
+    shown = (_pending_get(udid) or {}).get("shown") or "" if pending else before     # còn dấu mà không nhớ đang hiện gì → "" (KHÔNG coi là «en»)
+    if base in keep and not pending:
+        return {"ok": True, "changed": False, "restart": False, "msg": "ngôn ngữ đã là %s" % before, "before": before}
+    if pending and shown and iosdev.base_lang(shown) in keep:
+        # (nút «Con trỏ»: máy đang hiện tiếng tool đọc được — đã đặt English chờ khởi động lại thì cứ để đó, không bắt khởi động lại ở đây)
+        return {"ok": True, "changed": False, "restart": False, "msg": "ngôn ngữ đang hiện là %s" % shown, "before": shown}
+    boot = iosdev.boot_time(udid)
+    if base != "en":
+        r = iosdev.set_language(udid, "en")
+        if not r.get("ok"):
+            raise Failed("không đặt được ngôn ngữ English: %s" % r.get("log"))
+        _pending_put(udid, boot, before)
+        log("iPhone đang để ngôn ngữ «%s» → đã đặt English" % before)
+    else:
+        log("iPhone đã được ĐẶT English nhưng chưa khởi động lại để áp dụng")
+    pw = iosdev.has_passcode(udid)
+    if pw is not False:
+        msg = "đã đặt English nhưng iPhone %s nên tool không tự khởi động lại — khởi động lại iPhone, mở khoá, bấm «Mount»" % (
+            "có mật mã" if pw else "không đọc được có mật mã hay không")
+        log(msg)
+        return {"ok": False, "changed": True, "restart": True, "msg": msg, "before": shown or "?"}
+    if not iosdev.present(udid):
+        raise Failed("đã đặt English nhưng iPhone không nối qua cáp USB nên không tự khởi động lại được — khởi động lại tay, mở khoá, bấm «Mount»")
+    _reboot(nav, udid, boot, abort, log)
+    _pending_drop(udid)
+    after = iosdev.get_language(udid)
+    if iosdev.base_lang(after) != "en":
+        raise Failed("khởi động lại xong mà ngôn ngữ đang đặt là «%s»" % (after or "?"))
+    return {"ok": True, "changed": True, "restart": False, "msg": "đổi ngôn ngữ máy sang English (đã tự khởi động lại iPhone)", "before": before}
+
+
 # ---------------------------------------------------------------- setup
 
 def setup(nav, udid, abort=None, log=print, color="green") -> dict:
-    """Cả quy trình «Setup». Trả {"ok", "msg", "changed", "restart", "pointer"} — `restart`: phải khởi động lại iPhone để đổi ngôn ngữ;
+    """Cả quy trình «Setup» — BẤM MỘT LẦN: (1) ngôn ngữ English (qua USB, tự khởi động lại nếu cần — làm TRƯỚC để các bước sau đi trong
+    Cài đặt tiếng Anh, tiếng mà bộ đọc chữ đọc đúng nhất), (2) con trỏ, (3) bàn phím, (4) bàn phím phần cứng. Mỗi bước tự nhờ AI khi không
+    thấy / bấm không ăn (nút gắn AI khi đã cấu hình); một bước hỏng KHÔNG chặn các bước sau — báo đủ bước nào xong, bước nào chưa.
+    Trả {"ok", "msg", "changed", "failed", "restart", "pointer"} — `restart`: NGƯỜI phải tự khởi động lại iPhone (máy có mật mã);
     `pointer`: màu viền con trỏ đã đặt xong (bên gọi lưu cờ của máy), None nếu bước con trỏ chưa xong."""
-    changed, pointer = [], None
-
-    def out(ok, msg, restart=False):
-        return {"ok": ok, "msg": msg, "changed": changed, "restart": restart, "pointer": pointer}
-    r = pointerfix.make_visible(nav, color=color, abort=abort, log=log)
-    if not r.get("ok"):
-        return out(False, "Con trỏ — %s" % r.get("msg"))
-    pointer = color
-    changed += r.get("changed") or []
+    changed, failed, pointer, restart, lang_ok, before = [], [], None, False, False, ""
     try:
-        changed += fix_keyboards(nav, abort, log)
-        changed += fix_hw_typing(nav, abort, log)
+        lang = ensure_english(nav, udid, abort, log)
+        before = lang.get("before") or ""
+        lang_ok = bool(lang.get("ok"))
+        if lang.get("changed") and lang_ok:
+            changed.append(lang["msg"])
+        if lang.get("restart"):
+            restart = True
+            failed.append("Ngôn ngữ — %s rồi bấm «Setup» lần nữa" % lang["msg"])
+    except stepexec.Aborted:
+        raise
+    except Exception as e:                           # Failed, hoặc lỗi cổng serial / USB lọt ra — vẫn làm các bước sau
+        failed.append("Ngôn ngữ — %s" % e)
+    if not lang_ok:
+        try:
+            before = before or shown_language(udid)          # còn dấu «chưa khởi động lại» → ngôn ngữ lúc đặt, không phải «en» của lockdown
+        except Exception:
+            before = before or ""
+    if not lang_ok and iosdev.base_lang(before) not in READABLE:
+        # máy đang HIỆN một thứ tiếng mà các bước đi trong Cài đặt không đọc được (và chưa đổi được) → không đi bấm mò (mỗi bước còn tốn
+        # vài lượt hỏi AI rồi vẫn hỏng): nói rõ để người vận hành sửa ngôn ngữ trước
+        failed.append("Con trỏ, bàn phím — bỏ qua: iPhone đang để ngôn ngữ «%s» mà tool chỉ đọc được Cài đặt tiếng Anh / tiếng Việt" % (before or "?"))
+    else:
+        try:
+            r = pointerfix.make_visible(nav, color=color, abort=abort, log=log)
+        except stepexec.Aborted:
+            raise
+        except Exception as e:
+            r = {"ok": False, "changed": [], "msg": "lỗi: %s" % e}
+        changed += r.get("changed") or []
+        if r.get("ok"):
+            pointer = color
+        else:
+            failed.append("Con trỏ — %s" % r.get("msg"))
+        for label, fn in (("Bàn phím", fix_keyboards), ("Bàn phím phần cứng", fix_hw_typing)):
+            try:
+                changed += fn(nav, abort, log)
+            except stepexec.Aborted:
+                raise
+            except Exception as e:                   # Failed, hoặc lỗi khác (cổng serial…) — không chặn bước sau
+                failed.append("%s — %s" % (label, e))
+    try:
         stepexec.exec_step(nav, {"type": "home"}, {}, abort)
-    except Failed as e:
-        return out(False, "Bàn phím — chưa xong: %s" % e)
-    lang = iosdev.set_language(udid, "en")
-    if not lang.get("ok"):
-        return out(False, "Chưa đổi được ngôn ngữ: %s" % lang.get("log"))
-    restart = bool(lang.get("changed"))
-    if restart:
-        changed.append("đổi ngôn ngữ máy sang English")
-    msg = ("Đã " + ", ".join(changed)) if changed else "Máy đã sẵn sàng sẵn (con trỏ rõ, không có bàn phím Tiếng Việt, có English, bàn phím ngoài không tự viết hoa / tự sửa, ngôn ngữ English)"
-    if restart:
-        msg += ". KHỞI ĐỘNG LẠI iPhone để đổi ngôn ngữ (khởi động xong: mở khoá máy rồi bấm «Mount»)."
-    return out(True, msg, restart)
+    except stepexec.Aborted:
+        raise
+    except Exception:
+        pass
+    if failed:
+        msg = ("Đã " + ", ".join(changed) + ". " if changed else "") + "CHƯA XONG: " + "; ".join(failed)
+    else:
+        msg = (("Đã " + ", ".join(changed)) if changed else
+               "Máy đã sẵn sàng sẵn (ngôn ngữ English, con trỏ rõ, không có bàn phím Tiếng Việt, có English, bàn phím ngoài không tự viết hoa / tự sửa)")
+    return {"ok": not failed, "msg": msg, "changed": changed, "failed": failed, "restart": restart, "pointer": pointer}
 
 
 # ---------------------------------------------------------------- proxy

@@ -277,12 +277,12 @@ function showCatalog(name, r, btn) {
 }
 
 async function pointerFix(name, btn) {
-  if (!confirmBox(`Làm rõ con trỏ trên iPhone của «${name}»?\n\nTool sẽ tự mở Cài đặt → Trợ năng → Điều khiển con trỏ: bật «Tăng độ tương phản», tắt «Tự động ẩn con trỏ», chọn viền màu xanh lá. Mất 2–4 phút — đừng động vào máy.`)) return;
+  if (!confirmBox(`Làm rõ con trỏ trên iPhone của «${name}»?\n\nTool sẽ tự mở Cài đặt → Trợ năng → Điều khiển con trỏ: bật «Tăng độ tương phản», tắt «Tự động ẩn con trỏ», chọn viền màu xanh lá. iPhone để ngôn ngữ khác English / Tiếng Việt thì tool đổi sang English qua cáp USB trước (tự khởi động lại iPhone). Bước nào không thấy thì nhờ AI (nếu đã cấu hình). Mất 2–6 phút — đừng động vào máy.`)) return;
   busy(btn, true);
-  toast("Đang chỉnh con trỏ trên iPhone… (2–4 phút)", "", 8000);
+  toast("Đang chỉnh con trỏ trên iPhone… (2–6 phút)", "", 8000);
   try {
     const r = await API().pointer_fix(name, "green");
-    toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", 10000);
+    toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", r && r.restart ? 30000 : 10000);
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
 }
@@ -455,17 +455,18 @@ async function iosRowAction(act, btn) {
   busy(btn, false);
 }
 
-// «Setup»: chuẩn bị máy cho farm — xem iphonesetup.py. Đổi ngôn ngữ đi qua cáp USB; iOS chỉ đổi chữ sau khi khởi động lại.
+// «Setup»: chuẩn bị máy cho farm, BẤM MỘT LẦN — xem iphonesetup.py. Đổi ngôn ngữ đi qua cáp USB và làm TRƯỚC: tool tự khởi động lại iPhone,
+// mount lại DDI, mở lại máy; chỉ máy có MẬT MÃ mới phải tự khởi động lại + mở khoá (r.restart).
 async function iphoneSetup(board, btn) {
   if (!board) return;
-  if (!confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• đổi ngôn ngữ máy sang English\n\nMất 4–8 phút — đừng động vào máy. Xong phải khởi động lại iPhone để đổi ngôn ngữ.`)) return;
+  if (!confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• đổi ngôn ngữ máy sang English qua cáp USB (iPhone để tiếng gì cũng được — tool tự khởi động lại iPhone, tự mount lại, tự mở lại máy; riêng iPhone có MẬT MÃ thì bạn phải tự khởi động lại + mở khoá)\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• tắt tự viết hoa / tự sửa của bàn phím ngoài\n\nBước nào không thấy thì nhờ AI (nếu đã cấu hình); một bước hỏng vẫn làm tiếp các bước sau. Mất 5–10 phút — đừng động vào máy.`)) return;
   busy(btn, true);
-  toast("Đang setup iPhone… (4–8 phút)", "", 8000);
+  toast("Đang setup iPhone… (5–10 phút)", "", 8000);
   try {
     const r = await API().iphone_setup(board);
-    toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? (r.restart ? "warn" : "ok") : "bad", r && r.restart ? 30000 : 12000);
-    if (r && r.ok && r.restart) window.alert(
-      "Đã đặt ngôn ngữ English — KHỞI ĐỘNG LẠI iPhone để đổi ngôn ngữ (tắt hẳn rồi bật lại).\n\nBật lại xong: mở khoá máy, rồi bấm «Mount» ở hàng iPhone này (khởi động lại làm mất DDI — không mount thì không chụp được màn hình).");
+    toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", r && !r.ok ? 30000 : 12000);
+    if (r && r.restart) window.alert(
+      "Đã đặt ngôn ngữ English nhưng tool không tự khởi động lại iPhone (máy có mật mã, hoặc không đọc được máy có mật mã hay không).\n\nKhởi động lại iPhone (tắt hẳn rồi bật lại), mở khoá máy, bấm «Mount» ở hàng iPhone này rồi bấm «Setup» lần nữa.");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
 }

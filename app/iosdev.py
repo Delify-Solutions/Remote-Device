@@ -195,3 +195,75 @@ def mount_ddi(udid):
     rc, out, err = _run(["mounter", "auto-mount", "--udid", udid], timeout=180)
     ok = rc == 0 or "already mounted" in (out + "\n" + err).lower()
     return _result(ok, out, err, "Đã mount DDI.")
+
+
+# ------------------------- NGÔN NGỮ / KHỞI ĐỘNG LẠI QUA USB -------------------------
+# Dùng cho «Setup» / «Con trỏ» và bộ nhận đơn (iphonesetup.ensure_english): iPhone để ngôn ngữ nào cũng đưa được về English mà KHÔNG cần đọc
+# màn hình — đặt ngôn ngữ, khởi động lại, chờ máy lên lại, mount lại DDI đều đi qua cáp USB.
+
+def base_lang(code) -> str:
+    """Mã ngôn ngữ gốc, chữ thường: «en-VN» → «en», «zh-Hans-CN» → «zh», «vi_VN» → «vi», «» → «»."""
+    return str(code or "").strip().strip('"').replace("_", "-").split("-")[0].lower()
+
+
+def has_passcode(udid):
+    """iPhone có đặt mật mã không — True / False / None (không đọc được). Máy có mật mã thì sau khi khởi động lại phải có NGƯỜI mở khoá
+    (tool không tự mở được), nên bên gọi không tự khởi động lại máy đó."""
+    rc, out, err = _run(["lockdown", "info", "--udid", udid], timeout=20)
+    data = _first_json(out) if rc == 0 else None
+    if not isinstance(data, dict) or "PasswordProtected" not in data:
+        return None
+    return bool(data.get("PasswordProtected"))
+
+
+def restart(udid):
+    """Khởi động lại iPhone qua USB (dịch vụ diagnostics). Trả (ok, lời của công cụ)."""
+    rc, out, err = _run(["diagnostics", "restart", "--udid", udid], timeout=40)
+    return rc == 0, plain(err or out)
+
+
+def present(udid) -> bool:
+    """iPhone `udid` đang cắm USB và usbmux thấy nó. (ios.list_connected trả [] cả khi usbmux trục trặc → bên gọi chờ máy TẮT phải thấy
+    vắng nhiều lần liền, đừng tin một lần.)"""
+    import ios
+    want = str(udid or "").replace("-", "").upper()
+    return any(str(d.get("udid") or "").replace("-", "").upper() == want and str(d.get("connection") or "USB").upper() == "USB"
+               for d in ios.list_connected())
+
+
+def boot_time(udid):
+    """Lúc iPhone khởi động gần nhất — giờ bắt đầu của launchd (pid 1), đọc qua dịch vụ developer (cần DDI đã mount) → chuỗi ISO (UTC, tới
+    giây); None khi không đọc được. Dùng để biết máy ĐÃ THẬT SỰ khởi động lại chưa: khoá ngôn ngữ của lockdown chỉ là giá trị ĐÃ ĐẶT (đọc
+    lại ra đúng giá trị vừa ghi, kể cả khi chưa khởi động lại), còn tên biểu tượng của SpringBoard thì đổi theo sau vài giây — đo thật
+    2026-12-19 (iPhone 8 iOS 16.7.9): đặt «vi» rồi đặt lại «en», không khởi động lại → lockdown «en», SpringBoard «Cài đặt»."""
+    try:
+        import asyncio, contextlib, fastshot
+        from pymobiledevice3.lockdown import create_using_usbmux
+        from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+        from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
+    except Exception:
+        return None
+
+    async def run():
+        lockdown = await create_using_usbmux(serial=udid)
+        try:
+            async with DvtProvider(lockdown) as dvt:
+                async with DeviceInfo(dvt) as info:
+                    procs = await info.proclist()
+        finally:
+            with contextlib.suppress(Exception):
+                await lockdown.close()
+        for p in procs or []:
+            d = p.get("startDate") if isinstance(p, dict) and p.get("pid") == 1 else None
+            if d is not None:
+                return d.replace(microsecond=0).isoformat() if hasattr(d, "isoformat") else str(d)
+        return None
+    try:
+        fut = asyncio.run_coroutine_threadsafe(run(), fastshot._get_loop())
+    except Exception:
+        return None
+    try:
+        return fut.result(30)
+    except Exception:
+        fut.cancel()
+        return None

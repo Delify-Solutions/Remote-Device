@@ -752,6 +752,11 @@ class Eyes:
         import iosapp
         return iosapp.relaunch(self.udid, name)
 
+    def language(self) -> str:
+        """Ngôn ngữ đang đặt của iPhone này, đọc qua USB (vd «en-VN», «vi-VN»); "" khi không đọc được."""
+        import iosdev
+        return iosdev.get_language(self.udid) if self.udid else ""
+
     def text_lines(self, img=None) -> list:
         """Các DÒNG chữ trên ảnh: [{text, x, y, w, h}] — (x, y) là tâm dòng, pixel ảnh gốc. Apple Vision trước; không có / không đọc ra
         dòng nào thì tesseract (gộp theo dòng). Vision hỏng giữa chừng mà không có tesseract → báo lỗi (như read_text)."""

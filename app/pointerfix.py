@@ -17,7 +17,8 @@ import time
 
 import stepexec
 
-SETTINGS_APP = ("Cài đặt", "Settings")
+# Mở app Cài đặt (tắt hẳn rồi mở mới, qua USB) theo MÃ app trước: tên hiển thị đổi theo ngôn ngữ máy («設定», «Réglages»…), mã thì không.
+SETTINGS_APP = ("com.apple.Preferences", "Cài đặt", "Settings")
 ACCESSIBILITY = "Trợ năng|Accessibility"
 POINTER_PAGE = "Điều khiển con trỏ|iều khiển con tr|Pointer Control"
 CONTRAST = "Tăng độ tương phản|tương phản|Increase Contrast"      # đo thật: RapidOCR đọc «Táng á tuong phán»
@@ -40,6 +41,20 @@ def _step(nav, st, abort, what):
         ok, why, _, _ = stepexec.ai_rescue(nav, st, {}, abort, why, acted)
     if not ok:
         raise Failed("%s: %s" % (what, why))
+
+
+def open_settings(nav, abort=None):
+    """Tắt hẳn rồi mở mới app Cài đặt (qua USB): theo MÃ app trước; tên hiển thị chỉ thử khi app chưa chọn được theo cách trước (chắc chắn
+    chưa đụng máy). Lỗi đường USB (hết giờ, rút cáp…) thì dừng luôn — các tên sau cũng đi đúng đường đó, thử nữa chỉ tốn thêm thời gian."""
+    last = None
+    for app in SETTINGS_APP:
+        ok, why, acted = stepexec.exec_step(nav, {"type": "launch", "app": app, "fresh": True}, {}, abort)
+        if ok:
+            return
+        last = why
+        if acted:
+            break
+    raise Failed("không mở được Cài đặt: %s" % last)
 
 
 def switch_state(img, y, W=None):
@@ -260,14 +275,7 @@ def make_visible(nav, color="green", abort=None, log=print) -> dict:
     nav.e.POINTER_MAX, nav.e.RING_HUE = nav.e.RING_MAX, None      # trong Cài đặt: màu viền có thể đang là màu khác / đang đổi → chỉ nới cỡ
     done = False
     try:
-        last = None
-        for app in SETTINGS_APP:                         # tên app theo ngôn ngữ của iPhone
-            ok, why, _ = stepexec.exec_step(nav, {"type": "launch", "app": app, "fresh": True}, {}, abort)
-            if ok:
-                break
-            last = why
-        else:
-            raise Failed("không mở được Cài đặt: %s" % last)
+        open_settings(nav, abort)                        # mã app trước, rồi tên app theo ngôn ngữ của iPhone
         goto_pointer_page(nav, abort, log=log)
         if ensure_switch(nav, 0, True, abort, log):
             changed.append("bật Tăng độ tương phản")
