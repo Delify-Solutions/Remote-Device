@@ -1,6 +1,6 @@
 # Bàn giao ngữ cảnh (cho phiên Claude / máy khác)
 
-> Cập nhật: 2026-12-20. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
+> Cập nhật: 2026-12-21. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
 > Repo này đang **PUBLIC**: không ghi tên tài khoản, email, UDID iPhone, tên wifi, địa chỉ IP, tên máy tính hay ID người chơi vào bất cứ file nào được commit.
 
 ## 1. Dự án là gì
@@ -31,6 +31,184 @@
 | `app/tests/test_*.py` | 20 file test, chạy độc lập (không cần iPhone) |
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
+
+- **Bước «bấm chữ» hỏng oan «thứ cần bấm không còn ở đó» (đơn thật 2026-12-20, nút «Login» trang e-mail KONAMI; CHƯA commit / CHƯA thử máy
+  thật).** Bằng chứng (img.png + ref.png của lần hỏng): viền con trỏ nằm ĐÚNG trên chữ «Login», iOS tô CẢ nút đỏ sẫm → hồng nhạt, chữ trắng →
+  xám (lệch ~150 mức xám; `same_around` chỉ chịu ≤ 30) → ảnh đưa cho hàm kiểm là ảnh nguyên có viền con trỏ đè lên chữ (hoặc nút nhạt màu vá
+  mẩu ảnh nền đỏ) → bộ đọc chữ hụt ở MỌI lần kiểm lúc con trỏ còn trên nút. Hai lớp «nhìn lại tại chỗ» (`Nav._relook`) / «cất con trỏ, đưa
+  lại» (`stepexec._seen_again`, `VANISH_*`) làm trước đó đã BỎ (giả thuyết «đọc hụt thoáng qua» bị bằng chứng bác).
+  - **Bản đầu (`_hover_clear`, 2026-12-20) có LỖ AN TOÀN — đã BỎ hẳn (2026-12-21).** Kiểm độc lập tái hiện qua `tap_at` thật: 12/12 lần bấm
+    vào nút KHÁC. Hai lỗi gốc: (1) so MỘT tỉ lệ «nét chữ trùng ±1 px» trên CẢ nhãn (≥ 95%) — một ký tự khác chỉ là vài % nét chữ của nhãn dài
+    («Resend 59s→58s» 99%, «account 1→7» 97–98%, «Buy 10→16 Packs», «Level 18→19», «Code 1234→1284» đều qua); (2) rồi kiểm lại bằng hàm
+    kiểm trên ảnh lấy vùng nút từ ẢNH NỀN — đọc chữ CŨ, nên không chứng minh gì về màn hình hiện tại: phép so tỉ lệ là cửa duy nhất.
+  - **Cách mới (`Nav._tap_at` → `hover_park`; chỉ khi hàm kiểm báo «không còn», NGOÀI giai đoạn MUA):** (0) `_hover_block(ảnh nền, ảnh hiện
+    tại)`: mảng đổi chứa con trỏ + đích có HÌNH một nút đổi màu (khối đặc ≤ `Eyes.HOVER_MAX`, quanh nút phần đổi ≤ 3% dải lề D — tỉ lệ diện
+    tích) — không chứng minh gì về NỘI DUNG nút, nhưng KẾT QUẢ của nó được dùng tiếp: khung nút là chỗ tính hướng / quãng đưa con trỏ ra và là
+    vùng `_hover_still` so với ảnh nền, mảng là lòng nút `_hover_same` so từng ô; (1) đưa con trỏ RA HẲN khỏi nút (theo trục, phía «trống
+    nhất» của ảnh nền (`busy`), hoà thì phía gần nhất; lệnh = 1,2 × quãng cần theo tỉ lệ
+    đã học, chia nhịp ≤ CAP), xác nhận bằng chuyển động (`_match`, như mọi nhịp) rằng con trỏ đã ra ngoài khung nút nới lề D, chụp ảnh `away`:
+    nút phải trở lại Y HỆT ảnh nền (`_hover_still`: không ô cạnh D/2 nào khác quá 0,001·D² điểm ảnh) VÀ chính hàm kiểm của cú bấm phải thấy
+    thứ cần bấm trên `away` — ảnh HIỆN TẠI, nguyên vẹn, không vá gì; (2) quay lại bằng đúng các nhịp đó đảo dấu, xác nhận con trỏ về trong ±tol
+    của đích (`_match`), chụp `back`; `_hover_same(away, back)` so TỪNG Ô cạnh D/2 ngoài hình tròn quanh con trỏ (0,45·D·POINTER_MAX + 3 +
+    0,12·D) trên bản đồ «độ đậm nét chữ» tính riêng mỗi ảnh (0 = màu nền nút, 1 = màu chữ — đổi màu / đảo sáng tối / đang chuyển màu đều giữ
+    nguyên bản đồ này): mọi ô lệch ≤ 0,001·D² điểm (1 ở D=38), nét chữ thấy được ≥ 0,05·D², nền phẳng; (3) đủ hết mới bấm — MỘT lần, con trỏ
+    đang ở đích. Thiếu bất cứ gì → không bấm, lý do `VANISHED (…)` ghi cụ thể bước trượt (stepexec không đưa lại). Giai đoạn MUA (`careful` =
+    `nav.buying` hoặc `careful_ocr`, như `stepexec.money`) KHÔNG xét — và giai đoạn «Sau khi mua» (`jobflow`, giữa hai lần mua khi qty > 1)
+    nay cũng chạy trong `careful_ocr` (trước đây nằm ngoài). Hệ quả phụ của việc đó (kiểm lần 2: W4 — đã đọc lại code): ở «Sau khi mua»
+    cũng không còn đường đọc chữ nhanh (`ocr.quick_find`), không đưa lại con trỏ khi mất dấu, chờ / vuốt theo cách cũ (`stepexec.money`:
+    ngủ cố định thay vì chờ màn hình đứng yên, điểm đầu cú vuốt qua phép thử đi–về); KHÔNG hỏi AI sớm và KHÔNG chạy luật luôn bật TRONG LÚC
+    CHỜ (`AiWatch.due` trả False khi `money`) — còn SAU khi bước đã hỏng, `retry_with_rules` (qua `run_steps`) vẫn gọi `apply_rules` /
+    `ai_rescue`, hai hàm này chỉ chặn `nav.buying`, không xét `careful`; không
+    dùng đường tắt màn hình ngang (`Eyes`: máy báo ngang + khung ngang = thẳng — `careful` thì vẫn đoán chiều bằng chữ); `_tap_at` không làm
+    mới ảnh nền tại chỗ khi màn hình đổi (`hidden` / `stale` đều gác `not careful`) — chậm hơn, có thể hỏng nhiều hơn ở bước đóng hộp «nạp
+    thành công». Chỉ ảnh hưởng TỈ LỆ THÀNH CÔNG: hỏng ở đó thì đơn thành «đối soát», không mất tiền, không bấm sai.
+  - **Chứng minh được:** ngoài hình tròn quanh con trỏ, nút ở lúc bấm (`back`) có cùng từng nét chữ với nút ở ảnh `away` (vết khác ≥ 2 điểm
+    ảnh trong một ô cạnh D/2 → trượt); nút ở `away` y hệt lúc tìm thấy và qua chính hàm kiểm trên ảnh hiện tại; việc đổi màu là DO con trỏ
+    (rời ra → về màu cũ, quay lại → đổi) — nút khác màu cùng chữ trượt ở `_hover_still`. **Chưa chứng minh (rủi ro còn lại):** (a) phần nút
+    nằm DƯỚI con trỏ ở ảnh `back` chỉ được thấy ở ảnh `away` (~1–2 s trước) — nếu ĐÚNG phần đó đổi trong 1–2 s ấy mà mọi chỗ khác giữ nguyên
+    thì vẫn BẤM: chưa chứng minh và CHƯA có test (test «ký tự đổi dưới con trỏ» đổi TRƯỚC khi con trỏ tới); đường bấm thường từ trước tới nay
+    vá chỗ con trỏ bằng ảnh NỀN, cũ hơn nhiều — rủi ro này không lớn hơn; (b) mức tách đo trên chữ Hershey của OpenCV, chưa có ca «sai» nào bằng
+    phông thật của iOS; chữ nét 1 px (cỡ 0,7) «phẩy → chấm» chỉ còn 2–4 điểm, 0 khi ảnh mờ — khác biệt cỡ 1 điểm ảnh thì phép so trong 1–2 s
+    đó không thấy; (c) bằng chứng thật chỉ có MỘT cặp ảnh (nửa cỡ JPEG), bộ dò con trỏ không tìm ra con trỏ trên cặp ảnh đó — số đo trên ảnh
+    thật là với tâm con trỏ đặt TAY, cặp ảnh thật chưa từng đi qua bộ dò con trỏ; (d) các lần chạy «cỡ con trỏ có viền» của test chỉ nới
+    hình tròn bỏ đi — KHÔNG vẽ viền lên ảnh giả, không bật `use_ring` / `RING_HUE` (viền giả trong nút nhạt màu bộ dò không bám được): chưa
+    phải cấu hình viền thật; (e) phụ thuộc `use_ring`: máy có viền mà chạy cỡ con trỏ thường (POINTER_MAX 1,5) chỉ chịu tâm con trỏ đo lệch
+    ±3 px (cỡ viền 1,75: ±6 px) — lệch hơn thì trượt (không bấm, không bấm sai); (f) giai đoạn Đăng nhập / OTP / Vào danh sách gói / Kết thúc
+    đơn vẫn dùng đường nới này (không chạm tiền — chủ dự án quyết có muốn chặt hơn không), kể cả «Kết thúc đơn» chạy sau khi «Sau khi mua»
+    của gói cuối hỏng (lỗi đó được bỏ qua ở gói cuối); (g) (kiểm lần 2: W1) nút CÙNG CHỮ mà KHÁC MÀU được thay vào ĐÚNG GIỮA ảnh `away` và
+    `back` → vẫn BẤM: ở `back` nút nào cũng đang nhạt màu dưới con trỏ, `_hover_same` so nét chữ (không xét màu) — đường bấm thường (hàm kiểm
+    thấy ngay) cũng chưa bao giờ xét màu. So màu `back` với `away` là SAI (ở `back` nút nhạt màu là đúng); so màu nút đang rê ở ảnh trước khi
+    đưa ra (`img`) với `back` thì có thể, nhưng `img` có thể chụp lúc nút đang chuyển màu (CSS transition) → hỏng oan, và nút mới có màu rê
+    trùng màu cũ thì vẫn lọt — chưa làm. Test ghim hành vi hiện tại (bấm) để thấy ngay nếu đổi; (h) (kiểm lần 2: W2) «quanh nút không gì
+    khác đổi» là tỉ lệ DIỆN TÍCH ≤ `HOVER_BAND` (3% dải lề D quanh nút) → một ký hiệu nhỏ mới hiện sát ngoài nút trong 1–2 s đó vẫn lọt, máy
+    vẫn BẤM — thứ được bấm vẫn là chính nút đã kiểm (nút không đổi nét chữ); test ghim hành vi hiện tại.
+  - **Số đo:** ĐÚNG (chỉ đổi màu) ô xấu nhất 0 trên ảnh thật, 0–1 trên ảnh dựng (nguyên / mờ / JPEG q40–70 / thu nửa rồi phóng; nét chữ thấy
+    được 102–149 điểm ở D=38, ngưỡng 72); SAI (một ký tự khác ngoài con trỏ, chữ Hershey cỡ 1,2 nét 3) 5 cặp trên ≥ 117, «1,000→1.000» 9–17,
+    ký tự đổi sát mép con trỏ 10–18, chữ dời 3–8 px ≥ 47; chữ cỡ 1,0 nét 2: thấp nhất 6; ngưỡng ≈ 1 (D=38) → ĐÚNG ≤ 1 < 2 ≤ SAI (trừ giới hạn
+    (b)). Ký tự đổi nằm GỌN dưới con trỏ: 0 (không thấy) — phần đó do ảnh `away` gánh. Quét giả lập: 120/120 lần bấm được (3 kiểu nút × 2 cỡ
+    con trỏ × 2 tỉ lệ chuột × 10 hướng nhích). Test mới chạy trên bản T3 cũ (ghép lại cửa `_hover_clear` vào một bản sao trong scratchpad, không
+    phải checkout): 5 kiểm trượt (nút khác một ký tự: 10/10 bấm sai ở cả hai thời điểm đổi; ký tự đổi dưới con trỏ; nút khác màu; chữ dời).
+    Script tái hiện của người kiểm (`e2e_swap.py`): nay 0/12 lần bấm; các script gọi `_hover_clear` (`dilute.py`, `neg_hover.py`,
+    `real_hover2.py`, `real_blob.py`) sẽ lỗi vì hàm đã bỏ — đổi sang `_hover_same` / `_hover_still`.
+  - Test: `test_nav` 3c (Nav thật, ảnh dựng từ màu đo được; bộ đọc chữ giả ĐỌC ẢNH): ca đúng (6/6 hướng nhích, nút dài, cỡ viền), 9 cặp nhãn
+    dài đổi một ký tự xa con trỏ (hai cỡ con trỏ, con trỏ ở đầu / cuối nhãn), chữ dời 3–8 px, các ca không kết luận; qua `tap_at` từ đầu tới
+    cuối: 5 cặp ở trên × 2 cỡ con trỏ × (đổi TRƯỚC khi con trỏ tới / đổi ĐÚNG GIỮA ảnh `away` và `back`) → không bấm (+ đối chứng không đổi →
+    bấm), ký tự đổi gọn dưới con trỏ → không bấm, nút khác màu cùng chữ → không bấm, chữ dời → không bấm, careful_ocr / buying → không xét;
+    GHIM rủi ro còn lại (g)/(h): nút cùng chữ khác màu thay vào giữa `away` và `back` → bấm (12/12: 3 hướng nhích × 2 cỡ con trỏ × màu rê
+    khác / trùng), ký hiệu 9×17 px mới hiện sát ngoài nút giữa `away` và `back` → bấm (6/6).
+    `test_api_mode`: FakeNav theo đúng hợp đồng (rời nút rồi kiểm); «Sau khi mua» chạy trong careful_ocr (đơn qty 2, gián điệp đo
+    `stepexec.money` ở từng giai đoạn); sổ đơn không ghi được → lịch sử `unlogged` + nhãn trang Theo dõi (chạy `monResult` bằng node); sổ bị
+    khoá lúc từ chối chạy lại / lúc nhận đơn / lúc «Chạy lại» đơn dở `purchasing` (vòng nhận đơn thật) → lời nêu tệp sổ, không gửi, máy
+    giữ. Kết quả (2026-12-21, cây cuối): test_nav 327/327, test_api_mode 593/593, `--old-shop` 497/497 (phần 41 — nơi có các kiểm sổ đơn — bỏ ở chế độ đó), test_ui_steps 171, test_mcp 207,
+    test_groups 189, test_notify 68 (đạt hết). Chưa chạy lại ở đợt sửa này (số của lần trước): test_iphonesetup 127, test_pointerfix 36,
+    test_presence 123.
+  - Rủi ro chỉ máy thật trả lời được (mọi cái dưới đây hỏng thì KHÔNG bấm — đơn hỏng như trước, không bấm sai): theo hình học của ảnh lỗi,
+    hai phía dọc theo cạnh ngắn của nút là ô nhập e-mail (cách nút ~40 px) và thanh công cụ dưới của Safari (chữ «OR» ở giữa) — con trỏ được
+    đưa ra phía «trống nhất» của ảnh nền (`busy`), tức một trong hai chỗ đó: trên ô nhập iOS đổi con trỏ thành vạch chữ I, trên nút của thanh
+    công cụ con trỏ «hút» vào nút → bộ dò có thể không nhận ra con trỏ ở ảnh `away`; ô nhập đổi viền khi con trỏ rê tới mà viền đó lọt vào lề
+    D quanh nút thì `_hover_still` trượt.
+  - **Đơn thật ĐẦU TIÊN có bước «bấm chữ» gặp nút đổi màu — xem gì (kiểm lần 2: W5):**
+    1. Nhật ký máy / trace của cú bấm: có dòng «hàm kiểm không thấy thứ cần bấm; quanh đích là cả nút đổi màu (…) → đưa con trỏ ra khỏi nút»
+       không, rồi «nút chỉ đổi màu dưới con trỏ: …» (đã bấm) hay một lý do `VANISHED (…)` (không bấm — ghi rõ bước trượt).
+    2. `HOVER_SETTLE` 0,4 s (CHƯA đo): nút có về ĐÚNG như ảnh nền trong 0,4 s sau khi con trỏ rời nút không — trượt ở `_hover_still` («nút
+       KHÔNG trở lại như lúc tìm thấy») mà ảnh `away` cho thấy nút còn đang chuyển màu → tăng `Nav.HOVER_SETTLE`.
+    3. Chỗ đáp của con trỏ: ô nhập (con trỏ thành vạch chữ I) / thanh công cụ (con trỏ «hút» vào nút) có làm bộ dò mất con trỏ không
+       («không xác nhận được con trỏ đã ra khỏi nút»); quay về bằng nhịp đảo dấu có về đúng ±tol không («con trỏ quay lại lệch đích»); bộ dò
+       thấy con trỏ viền trong nút nhạt màu ở ảnh `back` không.
+    4. Ảnh: `app/data/debug/tap/` (lần bấm hỏng — lưu cả ảnh `away`). Ảnh có thể chứa e-mail của khách: KHÔNG đưa vào repo.
+
+- **Sổ đơn / bộ chạy (cùng đợt kiểm, 2026-12-21, CHƯA commit).** (W4) `Journal.touched_why(job)` nói VÌ SAO job coi như đã chạm bước mua:
+  `(True, …)` chỉ khi sổ GHI vậy; sổ hiện tại không đọc được / sai dạng, hoặc sổ hỏng đã cất `api_state.json.corrupt-*` nhắc tới mã job / không
+  còn dấu vết gì → `(False, …)` kèm tên tệp. `touched_job` giữ nguyên (bool). Runner từ chối chạy lại: chỉ nói «ĐÃ tới bước mua» khi sổ ghi
+  vậy, còn lại nói «Không loại trừ được … (tên tệp .corrupt-*)»; lời đó là lý do «đối soát» → máy dừng giữ + báo admin MỖI lần từ chối (không
+  chỉ lần sổ vừa hỏng). (W5) `Journal.set` lỗi khi ghi kết quả cuối → «không ghi được sổ đơn sau khi mua — kiểm tra tệp sổ «<đường dẫn đầy
+  đủ của api_state.json>» (…)… CHƯA gửi web nạp — đối soát đơn này», KHÔNG gửi kết quả (giữ thứ tự ghi sổ rồi mới gửi), máy dừng giữ — thay
+  cho câu chung «lỗi không mong đợi». Sổ vẫn ở `purchasing` (đã ghi lúc bắt đầu mua) → lần khởi động / «Chạy lại» sau, đơn đó thành «đối
+  soát»; web nạp chưa nhận kết quả nên đơn còn «đang chạy» ở web tới khi người vận hành xử lý. (S1) `fake_shop` đọc `run` chỉ chữ số ASCII
+  như `gateway.run_of`.
+  - (kiểm lần 2: W3) Ca đó có kết quả RIÊNG `Outcome.unlogged` (result vẫn None — không đếm, không gửi): lịch sử đơn ghi `result:
+    "unlogged"`, trang Theo dõi «Không ghi được sổ đơn — chưa gửi kết quả, cần đối soát» (đỏ), «kết quả gần nhất» của máy «KHÔNG GHI ĐƯỢC SỔ
+    ĐƠN — chưa gửi kết quả, cần đối soát» — trước đây rơi vào «Web nạp đã đóng đơn» (sai: đơn có thể đã mua mà kết quả chưa gửi). Máy dừng
+    GIỮ (`halt` → `hold` + báo admin loại «review» với đúng lời ở trên); thông báo / MCP / presence chỉ đọc `hold` + lời đó, không đọc kết
+    quả của đơn → không nơi nào coi là «web đã đóng». Cùng một hàm (`Runner._unlogged`, lời kèm ĐƯỜNG DẪN ĐẦY ĐỦ tệp sổ — đi vào tin
+    Telegram cho admin + lịch sử máy; presence chỉ gửi ghi chú cố định) cho mọi lần ghi sổ trong luồng đơn: sau khi chạy đơn; khi chuyển đơn
+    sang đối soát (`review()` — vd sổ bị KHOÁ: `touched_why` báo «không đọc được» rồi ghi cũng lỗi; lời kèm lý do đối soát); khi NHẬN đơn /
+    nhận lại đơn (ghi `claimed` lỗi → không chạy đơn); trong `_unsure_resume`; và ở đầu vòng nhận đơn — đơn dở `purchasing` chuyển sang đối
+    soát (đúng chỗ «Chạy lại» tới sau khi máy dừng vì sổ, sổ vẫn khoá → lại dừng giữ với lời nêu tệp sổ, sổ giữ `purchasing`). `mark_purchasing`
+    lỗi thì ném TRƯỚC `_buy_one` (chưa mua) rồi lần ghi kết quả cũng lỗi → `unlogged`. Còn lại chưa bọc: `j.set(delivered=True)` trong
+    `_deliver` (SAU khi web đã nhận kết quả — lỗi ở đó ra «lỗi không mong đợi», vẫn giữ máy vì chế độ nhận đơn). Lịch sử cắt `msg` ở 300 ký
+    tự: đường dẫn dài + lời lỗi hệ thống (thường nhắc lại đường dẫn) có thể cắt mất đuôi «CHƯA gửi…» — nhãn `unlogged` vẫn nói đủ.
+
+- **«Chờ khách» phía TOOL — đợt T1 (2026-12-20 tối, CHƯA commit / CHƯA thử máy thật). Hợp đồng: `docs/FARM-TOOL.md` §4 + §4.1 của web nạp
+  (`shopgame_v7`, commit `102ecab`, web CHƯA deploy).** Chủ dự án chốt: khách không nhập mã kịp / hết lượt xin mã / sai mật khẩu thì máy KHÔNG
+  tự xử lý nữa mà tạm dừng chờ khách, nhả máy; khách bấm «Đăng nhập lại» (hoặc sửa thông tin) ở trang đơn → job về hàng chờ với `run` + 1, máy
+  nào rảnh cũng nhận.
+  - `gateway`: lời xin đơn gửi `caps` = `CLAIM_CAPS` (`ident2` + `run`; `sync` vẫn chỉ `CAPS` = `ident2`); `features_of(r)` đọc `features` của
+    ping / claim; mọi lời báo theo job nhận `run` (body của progress / otp/request / result, `?run=` của `GET otp` / `POST images`) — job không
+    có `run` (web cũ) thì không gửi gì thêm; `pause(job, reason, run, device, message)` → `POST jobs/{id}/pause` kèm `untouched: true`;
+    `result(..., reason=)`.
+  - `jobflow`: tính năng lấy từ ĐÚNG phản hồi claim đã giao đơn (runner truyền `features` + tên máy). Điểm tạm dừng (chỉ khi web báo «pause»):
+    (a) `GET otp` → `expired` → `otp_timeout` (thay cho `_otp_renew`); (b) `_otp_exhausted` (đủ `otp.max` / 409 `otp_limit`) → `otp_limit` —
+    TRỪ khi hết lượt vì trang không nhận mã tool gõ (`unaccepted`, lỗi máy: giữ `failed` + lỗi máy như cũ); (c) luật `login_fail` (sau mật
+    khẩu, sau mã, cả khi đăng nhập lại) → `bad_login`. `_untouched()`: chỉ tạm dừng khi chưa báo `logged_in` / chưa ghi sổ «bắt đầu mua» /
+    không bước mua nào chạm / chưa mua, chưa xét gói nào — không chắc thì làm như cũ. Web nhận → `Outcome(result=None, paused=lý do)`: không gửi
+    kết quả / ảnh gì nữa. Lỗi tạm / mất phản hồi / phản hồi lạ (web CÓ THỂ đã nhận) → CHỈ gửi lại ĐÚNG lời đó (§4.1), nghỉ dài dần
+    `JobFlow.PAUSE_BACKOFF` (9 lần gửi, ~2,5 phút nghỉ — giới hạn theo số lần; bấm Dừng thì thôi gửi), không làm gì khác với job; hết lượt
+    → HỎI `GET jobs/{id}`: `paused` ở lần chạy này → đã nhận; `run` lớn hơn → StaleRun; còn giao cho máy (claimed / running / need_otp) →
+    chắc chưa tạm dừng → làm như cũ; đã kết thúc → JobGone; hỏi không được → KHÔNG BIẾT: `Outcome(unsure=lý do, halt)` — không báo gì
+    thêm, máy dừng GIỮ (sổ đơn `pause_unsure`, trang Theo dõi «Không chắc web đã nhận tạm dừng»). Web TỪ CHỐI rõ ràng (4xx): 409
+    `purchase_touched` / `touched` → `review` + giữ máy; 409 `conflict` / 403 / 404 → JobGone; còn lại (not_holder, stage_not_pausable,
+    otp_pending, reason_mismatch, 422) → làm như cũ (đăng nhập lại / thất bại), ghi lý do — theo thứ tự kiểm của web, lời gửi lại của một lần
+    đã nhận luôn được trả «replayed», nên từ chối = chưa tạm dừng. Khách ĐÃ nhập mã mà trang báo hết phiên (`otp_expired`) → vẫn đăng nhập
+    lại ngay như trước.
+  - Luật mới `login_refused` (web báo tính năng «login_refused»): xét TRƯỚC `login_fail` sau khi đăng nhập VÀ sau khi nhập mã → `failed` +
+    `reason: login_refused` (web huỷ + hoàn tiền), không lỗi máy; phiên trong game vẫn coi là «không chắc» (bước kết thúc đơn phải chạy được).
+    Web cũ: không xét luật đó (như trước: «không xác định được kết quả», lỗi máy).
+  - 409 `stale_run` ở bất kỳ lời báo nào (`gone_error` → `StaleRun`, lớp con của `JobGone`): bỏ lần chạy ngay, không gọi gì thêm (kể cả ảnh lỗi
+    / kết quả), làm bước kết thúc đơn, nhả máy, không lỗi máy (`Outcome.stale`). Riêng khi đã mua / đã chạm bước mua / đã ghi sổ «bắt đầu
+    mua» (`_marked` — web không bao giờ cho chạy lại job như vậy) → vẫn `review` + giữ máy như `JobGone`. `_deliver` gặp `stale_run` với kết
+    quả `done` / `review` (máy có thể đã mua — web chỉ nhận bằng chứng mua của lần chạy NGAY TRƯỚC) → báo admin (`_alert` «review») để đối
+    soát tay, như đơn của bản tool khác.
+  - `Outcome` thêm `reason` / `paused` / `stale` (ghi vào sổ đơn — gửi lại kết quả sau khi tool khởi động lại không mất `reason`); sổ đơn
+    (`Journal`) ghi `run`; «đơn này của máy» = cùng job VÀ cùng lần chạy (phản hồi giao lại lần 2 bị mất trên máy đã tạm dừng lần 1 → chạy lần
+    2, không đối soát); `mark_purchasing` ghi job vào `touched` (cờ một chiều, không bị `phase` ghi đè) → job lần chạy > 1 mà tool ghi đã chạm
+    bước mua thì KHÔNG chạy, báo `review`; `touched_job` đóng an toàn — sổ đơn có mà hỏng / sai dạng → coi như ĐÃ chạm (chưa có tệp = chưa
+    chạm). Số thứ tự ảnh đếm lại từ 1 mỗi lần chạy (web lưu khoá `(run − 1) × 30 + seq`). `run` đọc ở MỘT chỗ (`gateway.run_of`): số / chuỗi số
+    ≥ 1 → số; sai dạng → coi như không có (không gửi, không ném lỗi) — dùng cho `_with_run`, `JobFlow`, `runner._do_job`, sổ đơn.
+  - `runner`: tạm dừng / bỏ lần chạy không đổi bộ đếm kết quả, và GIỮ NGUYÊN bộ đếm lỗi máy liên tiếp (`MAX_FAULTS` — không xoá về 0; lần chạy
+    bỏ mà mang lỗi máy vẫn +1); dòng trạng thái «TẠM DỪNG CHỜ KHÁCH (lý do)» / «BỎ — đơn đã sang lần chạy khác»; lịch sử đơn ghi
+    kết quả `paused` / `stale` (trang Theo dõi — `web/monitor.js` — hiện «Tạm dừng chờ khách» / «Bỏ — đơn đã sang lần chạy khác» thay vì «Web
+    nạp đã đóng đơn»); `_deliver` gửi `reason` + `run`, gặp `stale_run` thì thôi gửi.
+  - Test giả: `fake_shop` mô phỏng web mới (`features`, `run`/`stale_run`, API pause đúng bảng lỗi, khách «Đăng nhập lại» / sửa thông tin /
+    huỷ, `login_refused` → huỷ + hoàn, ảnh thiếu `kind` → `error`, `otp_relogin` đóng lần xin quá hạn, cờ `purchase_touched`; BẰNG CHỨNG MUA
+    tới job máy đã nhả — `runClass` current / previous / stale: progress ở bước mua → 409 conflict + status review, result done / review /
+    failed có gói đã mua → 200 review, ảnh hoá đơn → lưu theo lần chạy CỦA ẢNH + 200 status review, job → review `wait_touched` (claim không
+    giao lại); cũ hơn run − 1 → stale_run; job đã kết thúc → `late_report`; núm thử `pause_lost` (web xử lý rồi mất phản hồi) / `job_flaky`);
+    `features = ()` = web chưa có «chờ khách», `legacy_otp` = web cũ hơn nữa. `test_api_mode`: phần 3 + 40 chạy với web chưa có «chờ khách»
+    (y kỳ vọng cũ), phần 41 cho web bản mới (89 kiểm: tạm dừng otp_timeout → khách «Đăng nhập lại» → MÁY KHÁC làm lần 2; otp_limit + lỗi tạm
+    khi tạm dừng; bad_login → khách sửa mật khẩu; login_refused sau mật khẩu / sau mã + web cũ; stale_run; web từ chối tạm dừng; không tạm dừng
+    khi đã chạm bước mua; job đã chạm bước mua giao lại → đối soát; + stale_run sau khi đã mua → đối soát + giữ máy + báo admin; bằng chứng
+    mua của lần chạy ngay trước → web lưu hoá đơn + đối soát «wait_touched», không giao lại; «thất bại» →
+    «bỏ lần chạy» lúc gửi ảnh lỗi; tạm dừng lỗi tạm mãi → hỏi job → làm như cũ; «replayed» thật; mọi phản hồi mất → hỏi job thấy paused; hỏi
+    job cũng lỗi → không chắc + giữ máy; kịch bản đăng xuất kiểu cũ sau tạm dừng; bad_login sau khi nhập mã; otp_limit qua 409; 409
+    purchase_touched → đối soát; tạm dừng không xoá bộ đếm lỗi máy; `run` sai dạng; sổ đơn hỏng → đã chạm; bấm Dừng giữa lúc gửi lại; bí mật
+    không lọt). CẢ bộ với web chưa có «chờ khách»: `test_api_mode.py --old-shop` (hoặc `FARM_TEST_OLD_SHOP=1`) — bỏ phần 41, dòng cuối ghi rõ
+    chế độ. Kết quả (2026-12-20 đêm, cây cuối — gồm cả đợt sửa nút đổi màu / sổ hỏng / «Chạy lại» khi không chắc tạm dừng / `run` «²»):
+    test_api_mode 582/582; `--old-shop` 496/496; test_mcp 207, test_groups 189, test_notify 68, test_ui_steps 171, test_pointerfix 36,
+    test_nav 314, test_iphonesetup 127, test_presence 123 (đạt hết).
+  - Việc để ngỏ (cần chủ dự án quyết): (1) kịch bản đăng xuất KIỂU CŨ: tạm dừng ở trang nhập mã → bước «Kết thúc đơn» chạy chặt, không có nút
+    «Đăng xuất» ở trang đó → máy dừng GIỮ (an toàn nhưng phải người gỡ; eFootball dùng Data Transfer nên không gặp); (2) web từ chối tạm dừng
+    `otp_timeout` vì `otp_pending` (khách VỪA gửi mã) → hiện «làm như cũ» = đăng nhập lại, bỏ mất mã khách vừa gửi — nên quay lại đọc mã;
+    (3) ĐÃ SỬA: sổ đơn hỏng / sai dạng lúc ghi → đổi tên thành `api_state.json.corrupt-<thời điểm>` (giữ nguyên), ghi lịch sử
+    `journal_corrupt`, báo to (nhật ký máy + admin «review»), rồi mới sổ mới; không đổi tên được (tệp bị khoá) / lỗi đọc khác → ném lỗi, không
+    ghi đè. `touched_job` xét cả các tệp đã cất: job được nhắc tới → đã chạm; tệp không đọc được / không còn dấu vết sổ (toàn byte 0) → MỌI job
+    coi như đã chạm tới khi người vận hành chuyển tệp đó đi. `mark_purchasing(máy, job=…)` nhận mã job từ bên gọi;
+    (4) ĐÃ SỬA: «Chạy lại» máy giữ vì «không chắc web đã nhận tạm dừng» (sổ đơn `pause_unsure`, cùng job + lần chạy, sổ ghi chưa chạm bước
+    mua) → `Runner._unsure_resume` hỏi `GET jobs/{id}`: còn giao cho máy → làm lại từ đầu như «claimed»; `paused` → nhả; `run` lớn hơn → bỏ lần
+    chạy; đã kết thúc / không còn của máy → thôi; hỏi không được → giữ máy lần nữa. Không bao giờ thành «đối soát» (trừ khi sổ ghi đã chạm);
+    (5) bằng chứng mua của lần chạy trước mà tool báo `done` → web trả «review» nhưng máy vẫn coi là xong và nhận đơn tiếp (như `no_bill`).
+  - Còn phải làm: thử trên máy thật sau khi web deploy (lượt Data Transfer thật!); chữ luật `login_refused` của eFootball cần chủ dự án khai ở
+    web (chưa biết chữ thật trên màn hình — mới có «Data transfer failed» / «reached your data transfer limit» theo lời mô tả).
 
 - **OTP hết hạn → tool đăng nhập LẠI lấy mã mới, số lần theo web nạp (2026-12-20 chiều, chủ dự án: «chờ đúng như web, hết hạn thì login lại
   lấy mã, tối đa 3 lần, đồng bộ web và tool»).**

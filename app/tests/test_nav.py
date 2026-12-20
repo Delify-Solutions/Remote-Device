@@ -15,7 +15,7 @@ Lỗi từng gặp trên máy thật (và test này giữ cho không tái diễn
   * iPhone bật bộ gõ Telex: «afaf» gõ ra «âf» — vẫn còn chữ f nên cách kiểm cũ («có chữ f là tiếng Anh») lọt lưới.
 """
 from __future__ import annotations
-import math, os, random, sys, tempfile, time
+import contextlib, math, os, random, sys, tempfile, time
 
 REAL_SLEEP = time.sleep                     # (các quãng nghỉ của code bị tắt bên dưới; cổng giả cần nghỉ thật vài ms)
 
@@ -86,6 +86,28 @@ def draw_pointer(img, x, y):
 
 RING_BGR = tuple(int(c) for c in cv2.cvtColor(np.uint8([[[56, 255, 230]]]), cv2.COLOR_HSV2BGR)[0, 0])     # màu viền Lục (H=56 như đo thật)
 
+# Nút «Login» trang e-mail KONAMI (đơn thật 2026-12-20, ảnh lúc hỏng): đỏ sẫm ≈ RGB (170,30,35) chữ trắng; con trỏ rê lên thì CẢ nút thành
+# hồng nhạt ≈ RGB (240,225,225), chữ thành xám (đảo chiều sáng tối) — lệch ~150 mức xám. Màu dưới đây là BGR của OpenCV.
+WEB_RED, WEB_PALE, WEB_WHITE, WEB_GREY = (35, 30, 170), (225, 225, 240), (255, 255, 255), (110, 110, 110)
+WEB_FONT, WEB_SCALE, WEB_THICK = cv2.FONT_HERSHEY_SIMPLEX, 1.2, 3
+
+
+def web_text_org(text, at):
+    """Gốc (trái-dưới) để chữ `text` nằm GIỮA quanh điểm `at`, và khung bao chữ (x0, y0, x1, y1)."""
+    (tw, th), base = cv2.getTextSize(text, WEB_FONT, WEB_SCALE, WEB_THICK)
+    org = (int(at[0] - tw // 2), int(at[1] + th // 2))
+    return org, (org[0] - 4, org[1] - th - 4, org[0] + tw + 4, org[1] + base + 4)
+
+
+def draw_web_button(img, box, text, hovered, at=None, fill=None):
+    """Vẽ nút trang web lên `img`: thường = đỏ sẫm chữ trắng; `hovered` = hồng nhạt chữ xám. Chữ nằm giữa quanh `at` (mặc định LABEL_AT)."""
+    x0, y0, x1, y1 = box
+    cv2.rectangle(img, (x0, y0), (x1, y1), fill or (WEB_PALE if hovered else WEB_RED), -1)
+    if text:
+        org, _ = web_text_org(text, at or FakeEyes.LABEL_AT)
+        cv2.putText(img, text, org, WEB_FONT, WEB_SCALE, WEB_GREY if hovered else WEB_WHITE, WEB_THICK)
+    return img
+
 
 class World:
     """iPhone giả: vị trí con trỏ + gia tốc không đều + có thể «tàng hình»."""
@@ -113,6 +135,10 @@ class World:
         self.partial = 0.0              # xác suất một lệnh di chỉ tới được 15–40% (board rớt gói)
         self.blinkers = []              # thêm nhiều vật nhấp nháy (một ảnh có, một ảnh không, nhích 0–3px)
         self.ring = False               # con trỏ có VIỀN MÀU Lục (máy đã bấm nút «Con trỏ»): vệt to ~1,6·D, mang màu viền
+        # nút kiểu «Login» trang KONAMI (xem draw_web_button): {"box", "text", "pale" (con trỏ trên nút → nền hồng nhạt, chữ xám), "swap" + "swap_from"
+        # (từ ảnh thứ mấy chữ trên nút ĐỔI — một nút KHÁC ở đúng chỗ đó), "at" (tâm chữ, mặc định LABEL_AT), "swap_at" (tâm chữ sau khi đổi),
+        # "fill_from" (ảnh thứ mấy, màu BGR): từ ảnh đó nút ở dạng thường mang màu khác (nút KHÁC cùng chữ)}
+        self.web_button = None
         self.rnd = random.Random(1)
 
     def render(self):
@@ -145,6 +171,23 @@ class World:
                 dark = np.clip(box.astype(np.int16) - 19, 0, 255).astype(np.uint8)
                 dark[keep] = box[keep]
                 img[b[1]:b[3], b[0]:b[2]] = dark
+        wb = self.web_button
+        if wb:
+            x0, y0, x1, y1 = wb["box"]
+            on = wb.get("pale", True) and self.visible and x0 <= self.x <= x1 and y0 <= self.y <= y1
+            swapped = bool(wb.get("swap_from")) and self.shots >= wb["swap_from"]
+            text = wb["swap"] if swapped else wb["text"]
+            at = (wb.get("swap_at") or wb.get("at")) if swapped else wb.get("at")
+            # fill_from = (từ ảnh thứ mấy, màu thường[, màu lúc con trỏ rê lên]): nút KHÁC MÀU cùng chữ; không nêu màu lúc rê → nhạt như nút cũ
+            ff = wb.get("fill_from")
+            fill = None
+            if ff and self.shots >= ff[0]:
+                fill = (ff[2] if len(ff) > 2 else None) if on else ff[1]
+            draw_web_button(img, wb["box"], text, on, at=at, fill=fill)
+            gl = wb.get("glyph_from")          # (từ ảnh thứ mấy, (x0, y0, x1, y1)): một ký hiệu NHỎ mới hiện ra (vd ngay sát ngoài nút)
+            if gl and self.shots >= gl[0]:
+                gx0, gy0, gx1, gy1 = gl[1]
+                cv2.rectangle(img, (gx0, gy0), (gx1, gy1), (40, 40, 40), -1)
         if not self.visible:
             return img
         img = draw_pointer(img, self.x, self.y)
@@ -277,6 +320,299 @@ def rig(**kw):
     n = Nav.__new__(Nav)
     n.h, n.e = FakeHands(w), FakeEyes(w)
     return n, w
+
+
+class GlyphEyes(FakeEyes):
+    """Bộ đọc chữ giả ĐỌC ẢNH cho nút trang web (World.web_button): chữ chỉ «đọc được» khi vùng chữ trên ảnh Y HỆT nút ở dạng THƯỜNG (đỏ sẫm,
+    chữ trắng) ở đúng chỗ. Nút nhạt màu (con trỏ đang rê lên), con trỏ đè lên chữ, chữ khác → đọc hụt. Đây là trường hợp XẤU NHẤT của đơn
+    thật 2026-12-20: lần kiểm nào lúc con trỏ còn trên nút cũng hụt. Chữ có thể không nằm giữa quanh điểm bấm (web_button «at»: bấm vào ĐẦU
+    một nhãn dài). `swap_after_ok`: ngay sau lần đọc ĐẦU TIÊN thấy chữ, màn hình đổi sang nút khác (web_button «swap») — đổi đúng giữa ảnh lúc
+    con trỏ ở ngoài nút (đã kiểm, thấy) và ảnh lúc con trỏ quay lại. `fill_after_ok` = (màu thường, màu lúc rê lên): cùng lúc đó nút đổi sang
+    nút KHÁC MÀU cùng chữ; `glyph_after_ok` = (x0, y0, x1, y1): cùng lúc đó một ký hiệu nhỏ hiện ra ở chỗ đó."""
+    def __init__(self, world):
+        super().__init__(world)
+        self.calls = 0
+        self.swap_after_ok = False
+        self.fill_after_ok = None
+        self.glyph_after_ok = None
+
+    def find_text(self, needle, img=None, scale=2):
+        self.calls += 1
+        img = self.screenshot() if img is None else img
+        at = self.w.web_button.get("at") or self.LABEL_AT
+        _, (x0, y0, x1, y1) = web_text_org(needle, at)
+        want = draw_web_button(np.zeros_like(img), self.w.web_button["box"], needle, False, at=at)
+        a, b = img[y0:y1, x0:x1].astype(np.int16), want[y0:y1, x0:x1].astype(np.int16)
+        found = a.size and a.shape == b.shape and float(np.abs(a - b).mean()) <= 3
+        if found and self.swap_after_ok:
+            self.swap_after_ok = False
+            self.w.web_button["swap_from"] = self.w.shots + 1
+        if found and self.fill_after_ok:
+            self.w.web_button["fill_from"] = (self.w.shots + 1,) + tuple(self.fill_after_ok)
+            self.fill_after_ok = None
+        if found and self.glyph_after_ok:
+            self.w.web_button["glyph_from"] = (self.w.shots + 1, self.glyph_after_ok)
+            self.glyph_after_ok = None
+        return self.LABEL_AT if found else None
+
+
+def hover_tests():
+    """Nút đổi màu DƯỚI con trỏ (hiệu ứng rê chuột): đơn thật 2026-12-20, nút «Login» trang e-mail KONAMI — con trỏ nằm đúng trên nút mà bước
+    hỏng «thứ cần bấm không còn ở đó». Chạy Nav THẬT (nav._tap_at → hover_park: _hover_block / _hover_still / _hover_same) trên ảnh dựng từ
+    đúng màu đo được. (Ảnh lỗi thật có e-mail của khách — KHÔNG đưa vào repo; chỉ dùng màu đo được.)"""
+    print("\n== 3c. Nút đổi màu dưới con trỏ (nút «Login» KONAMI đỏ → hồng nhạt, chữ trắng → xám) ==")
+    T, BOX, D = FakeEyes.LABEL_AT, (60, 790, 460, 872), 38
+    WIDE = (10, 790, 740, 872)                       # nút dài hết chiều ngang (nhãn dài)
+    base = make_screen()
+    ref = draw_web_button(base.copy(), BOX, "Login", False)
+
+    def hovered(text="Login", box=BOX, ptr=T, ring=True, **kw):
+        """Ảnh lúc con trỏ (`ring`: có VIỀN Lục, bán kính ngoài 30 px ≈ 0,79·D như đo thật) đứng ở `ptr` trên nút đang nhạt màu."""
+        im = draw_web_button(base.copy(), box, text, True, **kw)
+        im = draw_pointer(im, *ptr)
+        if ring:
+            cv2.circle(im, ptr, R + 8, RING_BGR, 6)
+        return im
+
+    def same(a, b, p=T, pmax=Eyes.RING_MAX):
+        return navmod._hover_same(a, b, p, p, D, pmax)
+    good, why = same(ref, hovered())
+    ok(good and "ô lệch nhiều nhất 0 điểm ảnh" in why,
+       "ảnh dựng từ màu thật (đỏ sẫm chữ trắng → hồng nhạt chữ xám, con trỏ viền Lục đè giữa chữ): từng ô ngoài con trỏ chỉ khác MÀU", why)
+    soft = lambda im: cv2.GaussianBlur(im, (0, 0), 1.5)                   # ảnh mờ mép (như ảnh lỗi thật: JPEG, mép nút nhòe vài px)
+
+    def jpeg(im, q=60):
+        return cv2.imdecode(cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, q])[1], cv2.IMREAD_COLOR)
+    res = [same(f(ref), f(hovered()))[0] for f in (soft, jpeg)]
+    ok(all(res), "…ảnh mờ mép / nén JPEG (như ảnh lỗi thật): dải mép bỏ theo cỡ màn hình, độ đậm nét chữ tính riêng từng ảnh → vẫn nhận", res)
+    res = [same(ref, hovered(), (T[0] + dx, T[1] + dy))[0] for dx, dy in ((5, 0), (-5, 0), (0, 5), (0, -5), (4, 4))]
+    ok(all(res), "…tâm con trỏ đo lệch tới 5 px: viền không lọt ra ngoài hình tròn bỏ đi (nới HOVER_SLACK·D)", res)
+    res = [same(ref, hovered(ring=False), T, Eyes.POINTER_MAX)[0], same(ref, hovered(), T, Eyes.POINTER_MAX)[0]]
+    ok(all(res), "…máy KHÔNG viền (cỡ con trỏ thường) và máy có viền mà bên gọi chưa bật use_ring (con trỏ ở đúng tâm) → vẫn nhận", res)
+
+    # MỘT ký tự khác ở xa con trỏ trên nhãn DÀI (lỗi của bản so một tỉ lệ chung: 97–99% nét chữ vẫn trùng → bấm vào nút khác): phép so TỪNG Ô
+    # phải trượt — con trỏ thường lẫn con trỏ viền, con trỏ ở đầu / cuối nhãn (ký tự đổi luôn ở xa con trỏ).
+    swaps = [("Resend 59s", "Resend 58s"), ("Code 1234", "Code 1284"), ("Buy 10 Packs", "Buy 16 Packs"), ("Level 18 reward", "Level 19 reward"),
+             ("Login to account 1", "Login to account 7"), ("Pay 1000 coins", "Pay 1800 coins"), ("Continue as guest", "Continue as guesl"),
+             ("1,000 coins", "1.000 coins"), ("Item 3 of 9", "Item 8 of 9")]
+    bad = []
+    for a, b in swaps:
+        _, (tx0, _, tx1, _) = web_text_org(a, T)
+        k = next(i for i, (u, v) in enumerate(zip(a, b)) if u != v)        # vị trí ký tự đổi
+        x_change = tx0 + 4 + cv2.getTextSize(a[:k], WEB_FONT, WEB_SCALE, WEB_THICK)[0][0]
+        for ring, pmax in ((False, Eyes.POINTER_MAX), (True, Eyes.RING_MAX)):
+            for px_ in (tx0 + 20, tx1 - 20):
+                if abs(px_ - x_change) < 2 * D:                            # ký tự đổi nằm dưới / sát con trỏ: phần đó xét ở ca dưới
+                    continue
+                p = (px_, T[1])
+                got, why = navmod._hover_same(draw_web_button(base.copy(), WIDE, a, False), hovered(b, WIDE, p, ring), p, p, D, pmax)
+                if got or "đường nét" not in why:
+                    bad.append((a, b, ring, p, why))
+    ok(not bad, "MỘT ký tự khác ở xa con trỏ (%d cặp nhãn dài: «59s→58s», «1234→1284», «10→16 Packs», «Level 18→19», «account 1→7», "
+       "«1,000→1.000»…; con trỏ thường + có viền) → trượt «đường nét đã khác»" % len(swaps), bad)
+    res = []
+    for sh in (3, 5, 8):
+        for at in ((T[0] + sh, T[1]), (T[0], T[1] + sh), (T[0] - sh, T[1] - sh)):
+            res.append(same(ref, hovered(at=at))[0])
+    ok(not any(res), "chữ DỜI chỗ 3–8 px (ngang / dọc / chéo) → trượt", res)
+    green = draw_pointer(draw_web_button(base.copy(), BOX, "Login", False, fill=(40, 160, 40)), *T)
+    still_ok = navmod._hover_still(ref, draw_web_button(base.copy(), BOX, "Login", False), BOX[:2] + (BOX[2] - BOX[0], BOX[3] - BOX[1]), D)
+    still_green = navmod._hover_still(ref, draw_web_button(base.copy(), BOX, "Login", False, fill=(40, 160, 40)),
+                                      BOX[:2] + (BOX[2] - BOX[0], BOX[3] - BOX[1]), D)
+    ok(still_ok[0] and not still_green[0] and same(ref, green)[0],
+       "nút KHÁC MÀU cùng chữ: phép so nét chữ KHÔNG phân biệt được (cùng đường nét) — chỉ ảnh lúc con trỏ đã rời nút mới bắt được "
+       "(_hover_still: nút phải trở lại y hệt ảnh nền) → hover_park luôn đòi ảnh đó", (still_ok, still_green))
+    gradient = base.copy()
+    for k in range(BOX[0], BOX[2] + 1):
+        cv2.line(gradient, (k, BOX[1]), (k, BOX[3]), (35, 30, 120 + (k - BOX[0]) * 120 // (BOX[2] - BOX[0])), 1)
+    cv2.putText(gradient, "Login", web_text_org("Login", T)[0], WEB_FONT, WEB_SCALE, WEB_WHITE, WEB_THICK)
+    beside = hovered()
+    cv2.rectangle(beside, (BOX[0], BOX[3] + 10), (BOX[2], BOX[3] + 40), (35, 30, 170), -1)          # một thứ mới hiện ra ngay sát dưới nút
+    whole = hovered()
+    whole[:] = WEB_PALE
+    only_pointer = draw_pointer(ref, *T)
+    cases = {
+        "chữ KHÁC («Cancel») ở đúng chỗ đó": (ref, hovered("Cancel"), "đường nét"),
+        "chữ gần giống («Logon») ở đúng chỗ đó": (ref, hovered("Logon"), "đường nét"),
+        "chữ dời chỗ 6 px": (ref, hovered(at=(T[0] + 6, T[1])), "đường nét"),
+        "nút TRỐNG chữ (không có gì để so)": (draw_web_button(base.copy(), BOX, "", False), hovered(""), "quá ít"),
+        "nhãn ngắn nằm GỌN dưới con trỏ («OK»)": (draw_web_button(base.copy(), BOX, "OK", False), hovered("OK"), "quá ít"),
+        "nền nút chuyển màu (gradient — không phải nền phẳng)": (gradient, hovered(), "không phẳng"),
+        "cả màn hình đổi": (ref, whole, None),
+        "nút KHÔNG đổi màu (chỉ có con trỏ)": (ref, only_pointer, "cỡ con trỏ"),
+        "có thứ khác đổi ngay sát nút": (ref, beside, None),
+    }
+    for name, (a, b, word) in cases.items():
+        got, why = same(a, b)
+        ok(got is False and (word is None or word in why), "…%s → KHÔNG kết luận (không bấm)" % name, why)
+    ok(navmod._hover_same(ref, hovered(), T, (T[0], BOX[1] - 30), D, Eyes.RING_MAX)[0] is False,
+       "…đích nằm NGOÀI mảng đổi chứa con trỏ → không kết luận")
+
+    # Nút DÀI mà con trỏ đi DỌC theo nó tới đích (như nút «Login» 932 px của KONAMI): các lần nhìn lúc con trỏ còn xa đích đã thấy nút nhạt màu
+    # → ảnh kiểm dựng sẵn từ lần nhìn đó (cách cũ — giai đoạn MUA vẫn dùng) là nút nhạt màu vá mẩu ảnh nền đỏ → hàm kiểm hụt ngay lần đầu.
+    TALL = (120, 300, 252, 900)
+
+    def run(pale=True, swap=None, buying=False, careful=False, seed=5, step=False, box=BOX, ring=False, label="Login", at=None, swap_at=None,
+            swap_after=False, fill_from=None, fill_after=None, glyph_after=None):
+        """Một lần bấm trên nút «Login» (Nav thật). `step`: qua bộ chạy bước (stepexec.exec_step «bấm chữ»), không thì gọi thẳng tap_at với hàm
+        kiểm đọc chữ trên ảnh. `ring`: cỡ con trỏ của máy có VIỀN Lục (Eyes.RING_MAX — vùng bỏ quanh con trỏ khi so nét chữ to hơn). (Không vẽ
+        viền lên ảnh giả: con trỏ viền vẽ giả nằm trong nút nhạt màu thì bộ dò con trỏ không bám được — máy thật thì bám được, ảnh lỗi của đơn
+        thật cho thấy con trỏ viền đã tới đúng nút; viền thật trên nét chữ được thử ở phép so ảnh màu thật phía trên.) `label` / `at`: chữ trên
+        nút và tâm của nó (bấm vào ĐẦU nhãn dài: `at` lệch sang phải); `swap` = (chữ mới, từ ảnh thứ mấy), `swap_at`: tâm chữ mới; `swap_after`:
+        màn hình đổi sang `swap[0]` ngay sau lần hàm kiểm đầu tiên THẤY chữ (giữa ảnh lúc con trỏ ở ngoài nút và ảnh lúc quay lại);
+        `fill_from` = (ảnh thứ mấy, màu): nút khác màu cùng chữ; `fill_after` / `glyph_after`: GlyphEyes.fill_after_ok / glyph_after_ok
+        (đổi ĐÚNG GIỮA ảnh `away` và `back`). Trả (kết quả, world, nav, số lần tap_at được gọi)."""
+        Nav.rng, Nav.gain, Nav.gain_sure = random.Random(seed), None, None
+        n, w = rig(clock=False)
+        w.web_button = {"box": box, "text": label, "pale": pale, "at": at, "swap_at": swap_at, "fill_from": fill_from}
+        if swap:
+            w.web_button.update(swap=swap[0], swap_from=None if swap_after else swap[1])
+        n.e = GlyphEyes(w)
+        n.e.swap_after_ok = bool(swap and swap_after)
+        n.e.fill_after_ok, n.e.glyph_after_ok = fill_after, glyph_after
+        if ring:
+            n.e.POINTER_MAX = Eyes.RING_MAX
+        if buying:
+            n.buying = True
+        tries, real = [], n.tap_at
+
+        def counted(*a, **k):
+            tries.append(1)
+            return real(*a, **k)
+        n.tap_at = counted
+        with (stepexec.careful_ocr(n) if careful else contextlib.nullcontext()):
+            got = tap_text(n, label) if step else n.tap_at(*T, verify=lambda img: n.e.find_text(label, img) is not None)
+        return got, w, n, len(tries)
+
+    def on_target(w):
+        return len(w.clicks) == 1 and abs(w.clicks[0][0] - T[0]) <= 14 and abs(w.clicks[0][1] - T[1]) <= 14
+
+    def used_hover(n):
+        return any("chỉ đổi màu" in t for t in n.trace)
+    saved = (Nav.rng, Nav.gain, Nav.gain_sure)
+    try:
+        good = []
+        for seed in range(6):
+            got, w, n, _ = run(seed=seed)
+            good.append(bool(got) and on_target(w) and used_hover(n) and n.e.calls == 2)
+        ok(all(good), "nút nhạt màu ở MỌI lần đọc khi con trỏ còn trên nút (bộ đọc chữ hụt mọi lần trên ảnh hiện tại) → đưa con trỏ ra khỏi nút, "
+           "chính hàm kiểm thấy chữ trên ảnh HIỆN TẠI, quay lại, từng ô chỉ đổi màu → bấm đúng 1 lần, đúng chỗ (6/6 hướng nhích — không nhờ may)", good)
+        got, w, n, _ = run(pale=False)
+        ok(got is True and on_target(w) and not used_hover(n) and n.e.calls == 1,
+           "nút KHÔNG đổi màu (vẫn đỏ) → đường cũ: hàm kiểm thấy ngay, bấm 1 lần, không dùng tới phép so «đổi màu»", (got, w.clicks, n.e.calls))
+        got, w, n, _ = run(swap=("Cancel", 4))
+        ok(got is False and w.clicks == [] and (n.miss or "").startswith(navmod.VANISHED),
+           "nút KHÁC («Cancel») hiện ra đúng chỗ trong lúc đưa con trỏ tới → không bấm", (got, w.clicks, n.miss, n.trace[-3:]))
+        good = []
+        for seed in range(3):
+            got, w, n, _ = run(box=TALL, seed=seed)
+            good.append(bool(got) and on_target(w) and used_hover(n))
+        ok(all(good), "nút DÀI, con trỏ đi dọc theo nút (lần nhìn lúc còn xa đã thấy nút nhạt màu) → vẫn nhận ra chỉ là đổi màu, bấm đúng 1 lần", good)
+        good = []
+        for seed, box in ((0, BOX), (1, BOX), (2, TALL), (3, TALL)):
+            got, w, n, _ = run(box=box, seed=seed, ring=True)
+            good.append(bool(got) and on_target(w) and used_hover(n))
+        ok(all(good), "cỡ con trỏ của máy có VIỀN Lục (cấu hình máy thật — vùng bỏ quanh con trỏ to hơn, ít nét chữ để so hơn) → vẫn nhận ra chỉ "
+           "là đổi màu, bấm đúng 1 lần", good)
+        got, w, n, _ = run(box=TALL, careful=True)
+        ok(got is False and w.clicks == [] and n.e.calls == 1 and not used_hover(n) and (n.miss or "").startswith(navmod.VANISHED),
+           "giai đoạn MUA qua careful_ocr (bước bấm gói / lướt tìm gói — nav.buying KHÔNG bật), nút nhạt màu: không xét «đổi màu», không bấm "
+           "(giữ cách cũ)", (got, n.e.calls, n.miss))
+        got, w, n, _ = run(box=TALL, buying=True)
+        ok(got is False and w.clicks == [] and n.e.calls == 1 and not used_hover(n),
+           "giai đoạn MUA qua nav.buying (bước kiểm màn hình trước khi mua), nút nhạt màu: không xét «đổi màu», không bấm", (got, n.e.calls))
+        got, w, n, tries = run(step=True)
+        ok(got is True and on_target(w) and tries == 1 and used_hover(n),
+           "qua bộ chạy bước («bấm chữ» Login): bấm đúng 1 lần, MỘT lần đưa con trỏ (không đưa lại)", (got, w.clicks, tries))
+        got, w, n, tries = run(step=True, careful=True, box=TALL)
+        ok(got is False and w.clicks == [] and tries == 1 and not used_hover(n),
+           "…trong careful_ocr: không bấm, không đưa lại con trỏ (bộ chạy bước không có lớp «nhìn lại / đưa lại» nào)", (got, tries))
+        got, w, n, tries = run(step=True, swap=("Cancel", 6))
+        ok(got is False and w.clicks == [] and tries == 1,
+           "…nút khác hiện ra đúng chỗ: không bấm, không đưa lại", (got, w.clicks, tries))
+
+        # ---- Lỗ của bản trước (so MỘT tỉ lệ nét chữ trên cả nhãn + kiểm trên vùng nút lấy từ ẢNH NỀN): nút KHÁC chỉ khác một ký tự ở xa con
+        # trỏ vẫn được bấm (kiểm độc lập: 12/12 lần bấm sai). Nay, qua tap_at từ đầu tới cuối, con trỏ thường lẫn cỡ con trỏ có viền:
+        pairs5 = [("Resend 59s", "Resend 58s"), ("Code 1234", "Code 1284"), ("Buy 10 Packs", "Buy 16 Packs"),
+                  ("Level 18 reward", "Level 19 reward"), ("Login to account 1", "Login to account 7")]
+
+        def head(text):
+            """Tâm chữ sao cho điểm bấm T nằm trên ký tự ĐẦU của nhãn (ký tự đổi ở xa con trỏ)."""
+            tw = cv2.getTextSize(text, WEB_FONT, WEB_SCALE, WEB_THICK)[0][0]
+            return (T[0] + tw // 2 - 18, T[1])
+        ctrl, early, late = [], [], []
+        for k, (a, b) in enumerate(pairs5):
+            for ring in (False, True):
+                got, w, n, _ = run(box=WIDE, label=a, at=head(a), ring=ring, seed=k)
+                ctrl.append(bool(got) and on_target(w) and used_hover(n))
+                got, w, n, _ = run(box=WIDE, label=a, at=head(a), ring=ring, seed=k, swap=(b, 4))
+                early.append(got is False and w.clicks == [] and (n.miss or "").startswith(navmod.VANISHED))
+                got, w, n, _ = run(box=WIDE, label=a, at=head(a), ring=ring, seed=k, swap=(b, None), swap_after=True)
+                late.append(got is False and w.clicks == [] and "khác nút lúc con trỏ ở ngoài" in (n.miss or ""))
+        ok(all(ctrl), "(đối chứng) nhãn DÀI, bấm vào ký tự đầu, nút chỉ đổi màu → bấm đúng 1 lần (5 nhãn × 2 cỡ con trỏ)", ctrl)
+        ok(all(early), "nút KHÁC một ký tự ở xa con trỏ («59s→58s», «1234→1284», «10→16 Packs», «Level 18→19», «account 1→7») hiện ra TRƯỚC khi "
+           "con trỏ tới → không bấm (ảnh lúc con trỏ ra khỏi nút: nút không còn như lúc tìm thấy)", early)
+        ok(all(late), "…màn hình đổi sang nút đó ĐÚNG GIỮA ảnh lúc con trỏ ở ngoài (đã kiểm, thấy) và ảnh lúc quay lại → không bấm (so từng ô "
+           "ngoài con trỏ: «đường nét đã khác»)", late)
+
+        # Ký tự đổi nằm GỌN dưới con trỏ (ảnh lúc con trỏ ở trên nút không thấy được — phép so từng ô một mình KHÔNG bắt được): ảnh lúc con trỏ
+        # đã ra khỏi nút thấy cả nhãn → không bấm.
+        ra, rb = "Buy 10 Packs", "Buy 16 Packs"
+        hid_ref = draw_web_button(base.copy(), WIDE, ra, False)
+        hidden = [navmod._hover_same(hid_ref, hovered(rb, WIDE, T, ring), T, T, D, pm)[0]
+                  for ring, pm in ((False, Eyes.POINTER_MAX), (True, Eyes.RING_MAX))]
+        res = []
+        for ring in (False, True):
+            got, w, n, _ = run(box=WIDE, label=ra, ring=ring, seed=2)
+            res.append(bool(got) and on_target(w))
+            got, w, n, _ = run(box=WIDE, label=ra, ring=ring, seed=2, swap=(rb, 4))
+            res.append(got is False and w.clicks == [] and (n.miss or "").startswith(navmod.VANISHED))
+        ok(all(hidden) and all(res),
+           "ký tự đổi («10→16») nằm GỌN dưới con trỏ (so từng ô ở ảnh có con trỏ: không thấy — %s) → ảnh lúc con trỏ ra khỏi nút bắt được, không "
+           "bấm (đối chứng không đổi: bấm)" % hidden, (hidden, res))
+        res = []
+        for ring in (False, True):
+            got, w, n, _ = run(fill_from=(4, (40, 160, 40)), ring=ring)
+            res.append(got is False and w.clicks == [] and "KHÔNG trở lại" in (n.miss or ""))
+        ok(all(res), "nút KHÁC MÀU cùng chữ «Login» (xanh lá thay đỏ) ở đúng chỗ → không bấm (lúc con trỏ ra khỏi nút, nút không trở lại như lúc "
+           "tìm thấy) — bản trước bấm (đường nét y hệt)", res)
+        res = []
+        for sh in (3, 8):
+            got, w, n, _ = run(swap=("Login", 4), swap_at=(T[0] + sh, T[1]))
+            res.append(got is False and w.clicks == [])
+            got, w, n, _ = run(swap=("Login", None), swap_at=(T[0], T[1] + sh), swap_after=True)
+            # (dời 3 px: phép so từng ô trượt; dời 8 px: chữ đổi chỗ trong nút nhạt màu → không còn «đổi đều», bộ dò không tách được con trỏ
+            # ra khỏi nút nữa → không xác nhận được con trỏ đã quay lại — cũng không bấm)
+            res.append(got is False and w.clicks == [] and (n.miss or "").startswith(navmod.VANISHED))
+        ok(all(res), "chữ «Login» DỜI chỗ 3–8 px (trước khi con trỏ tới / giữa hai ảnh của phép thử) → không bấm", res)
+
+        # ---- Đổi ĐÚNG GIỮA ảnh `away` (con trỏ ở ngoài, hàm kiểm thấy) và ảnh `back` (con trỏ quay lại) ----
+        # (a) một ký tự KHÁC ở xa con trỏ: đã có ở trên («late»: 5 nhãn × 2 cỡ con trỏ → không bấm, «đường nét đã khác»).
+        # (b)/(c) dưới đây là RỦI RO CÒN LẠI ĐÃ BIẾT (HANDOFF: W1 / W2) — test GHIM hành vi hiện tại (BẤM), không phải hành vi mong muốn. Đổi
+        # thuật toán mà làm các ca này thành «không bấm» thì sửa test + HANDOFF cho khớp.
+        def pinned(w, n, got, key):
+            """Bấm đúng 1 lần, qua đường «đổi màu dưới con trỏ», và thứ đổi ĐÃ hiện trên ảnh trước lúc bấm (ảnh `back`)."""
+            return bool(got) and on_target(w) and used_hover(n) and (w.web_button.get(key) or (10 ** 9,))[0] <= w.shots
+        res = []
+        for seed in range(3):
+            for ring in (False, True):
+                for colours in (((40, 160, 40), (200, 235, 200)), ((40, 160, 40),)):
+                    got, w, n, _ = run(seed=seed, ring=ring, fill_after=colours)
+                    res.append(pinned(w, n, got, "fill_from"))
+        ok(all(res), "RỦI RO CÒN LẠI W1 (ghim hành vi hiện tại): nút «Login» KHÁC MÀU (xanh lá; lúc rê lên xanh nhạt / hồng nhạt như nút cũ) thay "
+           "vào ĐÚNG GIỮA ảnh `away` và `back` → VẪN BẤM (%d/%d) — ở `back` nút nào cũng đang nhạt màu dưới con trỏ, phép so nét chữ không xét màu; "
+           "đường bấm thường (hàm kiểm thấy ngay) cũng không xét màu" % (sum(res), len(res)), res)
+        glyph = (T[0] + 60, BOX[3] + 12, T[0] + 68, BOX[3] + 28)        # 9×17 điểm ảnh, sát dưới nút, trong lề D (38)
+        res = []
+        for seed in range(3):
+            for ring in (False, True):
+                got, w, n, _ = run(seed=seed, ring=ring, glyph_after=glyph)
+                res.append(pinned(w, n, got, "glyph_from"))
+        ok(all(res), "RỦI RO CÒN LẠI W2 (ghim hành vi hiện tại): một ký hiệu NHỎ mới (9×17 px) hiện ra sát ngoài nút, trong lề D, ĐÚNG GIỮA ảnh "
+           "`away` và `back` → VẪN BẤM (%d/%d) — «quanh nút không gì khác đổi» là tỉ lệ diện tích ≤ HOVER_BAND (3%%); thứ được bấm vẫn là nút"
+           % (sum(res), len(res)), res)
+    finally:
+        Nav.rng, Nav.gain, Nav.gain_sure = saved
 
 
 def main():
@@ -545,6 +881,8 @@ def main():
     msg = stepexec._tap(n, 186, 831, verify=lambda img: False)
     ok(msg[0] is False and msg[1].endswith("— " + n.miss), "thông báo lỗi của bước nêu lý do cụ thể", msg)
     ok(n.tap_at(186, 831) is True and n.miss is None, "lần bấm sau được → không còn lý do cũ", n.miss)
+
+    hover_tests()
     real_keep = Nav.MISS_KEEP
     try:
         Nav.MISS_KEEP = 2

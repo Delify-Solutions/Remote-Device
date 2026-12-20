@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
 Test đầu-cuối CHẾ ĐỘ API của tool:   ./.venv/bin/python app/tests/test_api_mode.py   (Windows: .venv\Scripts\python.exe)
+  Thêm `--old-shop` (hoặc FARM_TEST_OLD_SHOP=1): cả bộ chạy với web nạp CHƯA có «chờ khách» (features = ()), bỏ phần 41.
 
   tool (code nạp THẬT: runner.py + jobflow.py + stepexec.py + gateway.py)
      │  điều khiển một iPHONE GIẢ (mô phỏng game: đăng nhập, OTP, cửa hàng, xác nhận mua…)
@@ -27,7 +28,9 @@ import jobflow, stepexec
 from jobflow import Journal
 from eyes import norm_text
 from gateway import Gateway, GatewayError
+from nav import VANISHED
 from runner import Runner
+import fake_shop
 from fake_shop import FakeShop
 
 # ---- chạy nhanh: bỏ các quãng nghỉ dành cho máy thật (vẫn giữ kiểm «Dừng ngay») ----
@@ -39,6 +42,13 @@ stepexec._sleep = _fast_sleep
 stepexec.STEP_GAP = 0
 PROD_NEG_GRACE = jobflow.JobFlow.NEG_GRACE        # hằng số THẬT — có một bài thử riêng chạy với nó (đồng hồ giả)
 jobflow.JobFlow.NEG_GRACE = 0.25         # (thật: 30 giây) thời gian chữ báo lỗi phải hiện ổn định trước khi được tin
+
+# ---- chạy CẢ BỘ với web nạp CHƯA có «chờ khách» (features = ()): `--old-shop` hoặc biến môi trường FARM_TEST_OLD_SHOP=1 ----
+#   PYTHONUTF8=1 .venv/Scripts/python.exe app/tests/test_api_mode.py --old-shop
+# Mọi phần chạy với web bản cũ (không `features`, job không có `run`, không API pause / login_refused / bằng chứng mua), trừ phần 41 (chỉ có
+# nghĩa với web bản mới — bỏ qua). Kiểm lời hứa «tool gặp web bản cũ thì làm ĐÚNG như trước».
+OLD_SHOP = "--old-shop" in sys.argv[1:] or os.environ.get("FARM_TEST_OLD_SHOP", "").strip() == "1"
+BASE_FEATURES = () if OLD_SHOP else fake_shop.FEATURES
 
 PASS = FAIL = 0
 def ok(cond, name, ctx=None):
@@ -83,6 +93,8 @@ SCREENS = {
     # behavior otp_ttl: trang nhập mã hết phiên (KONAMI ID, đo thật 2026-12-20) — phải đăng nhập lại từ đầu, game gửi mã MỚI
     "otp_gone": "Your session has expired due to inactivity. Please use the link below to return to the service and start over from the beginning. Top",
     "launch_broken": "Đang tải dữ liệu cập nhật…",            # behavior launch_break_after_otp: đã từng tới trang nhập mã thì lần mở game sau kẹt ở màn tải
+    # behavior refuse="login" | "otp": game TỪ CHỐI đăng nhập vì lý do khách không tự sửa được (hết lượt Data Transfer của tháng)
+    "refused": "Data transfer failed. You have reached your data transfer limit for this month. OK",
 }
 
 
@@ -150,7 +162,17 @@ class FakeGame:
             t += " Xong Dán mã từ tin nhắn"                  # thanh của bàn phím hiện ra khi ô mã có con trỏ (không phải lời của game)
         if self.behavior.get("hide_under_pointer") and self.pointer is not None:
             t = t.replace("Mua thành công!", "")              # con trỏ đang nằm đè lên đúng dòng chữ kết quả
+        hd = self._hovered()
+        if hd and hd[2] > 0 and hd[1] in t:
+            self.behavior["hover_drop"] = (hd[0], hd[1], hd[2] - 1)
+            t = t.replace(hd[1], "")
         return t
+
+    def _hovered(self):
+        """behavior hover_drop=(màn hình, chữ, số lần): con trỏ đang đứng trên màn đó thì nút đổi màu (hiệu ứng rê chuột của iOS — ảnh khác ảnh
+        lúc không có con trỏ) và bộ đọc chữ đọc HỤT chữ đó chừng ấy lần (đo thật: nút «Login» đỏ sẫm chữ trắng thành hồng nhạt chữ xám)."""
+        hd = self.behavior.get("hover_drop")
+        return hd if hd and self.pointer is not None and hd[0] == self.screen else None
 
     def swipe(self, direction):
         if self.screen == "shop" and direction == "left":
@@ -203,6 +225,8 @@ class FakeGame:
             self.typed.update(user="", **{"pass": ""})
             if not acc or acc["password"] != p:
                 self.screen, self.focus = "login_error", None
+            elif self.behavior.get("refuse") == "login":
+                self.screen, self.focus = "refused", None
             elif acc.get("otp") and not (self.behavior.get("otp_once") and self.otp_shown >= 1):
                 self.pending_user = u
                 self.screen, self.focus = "otp", "otp"
@@ -225,7 +249,11 @@ class FakeGame:
                 self.screen, self.focus, self.typed["otp"] = "otp_busy", "otp", ""
                 return
             acc = self.accounts[self.pending_user]
-            if self.typed["otp"] == acc["otp"]:
+            if self.typed["otp"] == acc["otp"] and self.behavior.get("refuse") == "otp":
+                self.screen, self.focus = "refused", None   # mã đúng nhưng game từ chối chuyển dữ liệu
+            elif self.typed["otp"] == acc["otp"] and self.behavior.get("fail_after_otp"):
+                self.screen, self.focus = "login_error", None   # mã đúng rồi game mới báo sai email / mật khẩu
+            elif self.typed["otp"] == acc["otp"]:
                 self.user, self.screen, self.focus = self.pending_user, "main", None
             else:
                 self.screen, self.focus = "otp_error", "otp"
@@ -347,6 +375,8 @@ class FakeEyes:
         k = list(SCREENS).index(self.g.screen) + 1
         img = np.zeros((80, 45, 3), dtype=np.uint8)
         img[(np.add.outer(np.arange(80), np.arange(45)) // k) % 2 == 1] = 255
+        if self.g._hovered():                                   # nút dưới con trỏ đổi màu → ảnh khác ảnh lúc chưa có con trỏ
+            img = 255 - img
         return img
 
     def read_text(self, img=None, **kw):
@@ -380,16 +410,31 @@ class FakeNav:
         self.e = FakeEyes(game)
 
     def tap_at(self, x, y, click=True, verify=None, **kw):
+        self.miss = None
         if self.g.behavior.get("pointer_fail"):
             return False
         self.g.pointer = (x, y)
         if self.g.behavior.get("change_before_click"):          # trong lúc đưa con trỏ tới, màn hình đã đổi
             self.g.screen = "frozen"
-        if verify is not None and not verify(self.e.screenshot()):    # thứ cần bấm không còn ở đó → không bấm
+        if verify is not None and not verify(self.e.screenshot()) and not self._hover_only(verify):
+            self.miss = VANISHED + " (màn hình đã đổi)"            # thứ cần bấm không còn ở đó → không bấm (lý do y như Nav thật)
             return False
         if click:
             self.h.send("click")
         return True
+
+    def _hover_only(self, verify) -> bool:
+        """Theo HỢP ĐỒNG của Nav thật (nav._tap_at → hover_park — kiểm bằng ảnh dựng ở test_nav, phần 3c): hàm kiểm không thấy thứ cần bấm,
+        mà khác biệt so với ảnh nền CHỈ là nút đổi màu dưới con trỏ (FakeGame `hover_drop` — sự thật của máy giả) và KHÔNG ở giai đoạn MUA
+        (stepexec.money: nav.buying hoặc careful_ocr) → Nav đưa con trỏ ra khỏi nút và kiểm lại bằng chính hàm kiểm trên ảnh HIỆN TẠI lúc con
+        trỏ không còn trên nút (ở đây: ảnh của máy giả khi không có con trỏ)."""
+        if stepexec.money(self) or not self.g._hovered():
+            return False
+        keep, self.g.pointer = self.g.pointer, None
+        try:
+            return bool(verify(self.e.screenshot()))
+        finally:
+            self.g.pointer = keep
 
     def flick(self, direction, at=None):
         if self.g.behavior.get("pointer_fail"):
@@ -436,6 +481,7 @@ COIN = {"code": "coin_1050", "name": "1050 Coins", "ocr_text": "1050|1,050", "pr
 def make_shop():
     """Web nạp giả với các game (pool) của bài thử. Bước của đơn soạn ở TOOL (BASE_STEPS bên dưới) — pool trên web nạp chỉ có luật + gói."""
     shop = FakeShop()
+    shop.features = BASE_FEATURES                  # `--old-shop`: web chưa có «chờ khách»
     shop.add_game("game-test", "Game test", RULES, OTP_CFG, packages=[
         COIN,
         {"code": "starter", "name": "Gói Khởi đầu", "ocr_text": "Khởi đầu", "price_text": "25.000", "limit_type": "once"},
@@ -1118,6 +1164,988 @@ def gamecenter_tests():
        getattr(nav, "_ai_watch", 1))
 
 
+def wait_tests(shop, rig):
+    """41. «CHỜ KHÁCH» (web nạp bản mới — FARM-TOOL.md §4.1): tạm dừng thay cho tự đăng nhập lại / báo thất bại, lần chạy (`run`), stale_run,
+    login_refused. `rig(game, **kw)` tạo một máy giả + bộ chạy thật (như run_all)."""
+    print("\n== 41. «Chờ khách»: tạm dừng (otp_timeout / otp_limit / bad_login), khách cho chạy lại (run + 1), stale_run, login_refused ==")
+    shop.features = fake_shop.FEATURES
+    OTPW = {"enabled": True, "timeout": 30, "max_requests": 3, "hint": ""}
+    REFUSED = {"when": "login_refused", "value": "data transfer limit|Data transfer failed", "note": "hết lượt chuyển dữ liệu"}
+    shop.add_game("game-wait", "Game chờ khách", RULES + [REFUSED], OTPW, packages=[COIN])
+    # kịch bản kiểu eFootball (đổi tài khoản bằng Data Transfer): «Kết thúc đơn» chạy được từ mọi màn hình → máy nhả đơn rồi nhận đơn khác
+    swap = {"login": [{"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Data Transfer", "timeout": 3},
+                      {"type": "tap_text", "text": "Data Transfer"}, {"type": "wait_text", "text": "Konami ID", "timeout": 3}] + BASE_STEPS["login"][2:],
+            "finish": [{"type": "tap_text", "text": "Đóng", "optional": True}, {"type": "home"}]}
+    one = [{"code": "coin_1050", "qty": 1}]
+    ends = ("done", "failed", "review")
+    CODES = ("414141", "424242", "434343")
+    secrets41 = ["PassW#4", "SaiMatKhau41", "MoiMatKhau#41", "000001", "000002", "000003"] + list(CODES)
+
+    def acc41():
+        a = accounts()
+        a["otp@test.vn"].update(otp=CODES[0], otp_codes=list(CODES))         # game gửi mã MỚI mỗi lần đăng nhập
+        a["w@test.vn"] = {"password": "PassW#4", "otp": None, "owned": set()}
+        return a
+
+    def wrig(game, **kw):
+        r = rig(game, pool="game-wait", local_steps=swap, **kw)
+        r.runner.MAX_FAULTS = 1                       # nếu tool coi tình huống nào ở đây là lỗi máy thì máy dừng ngay
+        return r
+
+    def customer41(h, plan):
+        """Khách theo kịch bản: plan[(lần chạy, lần xin)] = mã sẽ nhập | None (không nhập → dời đồng hồ web nạp qua hạn 30 giây) | "moved" (job
+        bỗng sang lần chạy khác giữa lúc máy chờ mã — như web đã nhận tạm dừng mà tool mất phản hồi rồi khách bấm «Đăng nhập lại»)."""
+        def run():
+            seen, end = set(), time.time() + 120
+            while time.time() < end:
+                j = shop.job(h)
+                if j["status"] in ("done", "failed", "review", "manual", "paused"):
+                    return
+                key = (j.get("run") or 1, j["otp"]["seq"])
+                if j["status"] == "need_otp" and j["otp"]["state"] == "waiting" and key not in seen and key in plan:
+                    seen.add(key)
+                    if plan[key] is None:
+                        shop.shift += 31
+                    elif plan[key] == "moved":
+                        shop.simulate_run_moved(h)
+                    else:
+                        shop.submit_otp(h, plan[key])
+                time.sleep(0.1)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    def journal_rows(r):
+        try:
+            return [json.loads(x) for x in open(os.path.join(r.jdir, "api_journal.jsonl"), encoding="utf-8") if x.strip()]
+        except OSError:
+            return []
+
+    def calls(h, **match):
+        jid = shop.job_id(h)
+        return [c for c in list(shop.job_calls) if c["job"] == jid and all(c.get(k) == v for k, v in match.items())]
+
+    def free(r, t=10):
+        return wait_until(lambda: r.status().get("status") == "Chờ đơn" and r.running(), t)
+
+    # (a) khách KHÔNG nhập mã kịp hạn của web → tạm dừng «otp_timeout» (KHÔNG tự đăng nhập lại), máy nhả đơn → khách bấm «Đăng nhập lại» →
+    #     MỘT MÁY KHÁC nhận lại job (lần chạy 2) → khách nhập mã MỚI → hoàn tất
+    ga = FakeGame(acc41(), transfer=True)
+    ra = wrig(ga)
+    ha = shop.create_order("T-041a", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(ha, {(1, 1): None})
+    ra.start()
+    job = shop.wait_job(ha, ends + ("paused",), 60)
+    row = shop.job_row(ha)
+    ok(job["status"] == "paused" and row["wait_reason"] == "otp_timeout" and row["run"] == 1 and ga.keylog.count("otp@test.vn") == 1
+       and ga.purchases == [] and "đăng nhập lại để lấy mã mới" not in ra.text(),
+       "khách không kịp nhập mã → TẠM DỪNG chờ khách «otp_timeout» (không tự đăng nhập lại, không mua gì)",
+       (job["status"], row.get("wait_reason"), ga.keylog.count("otp@test.vn"), ra.text()[-300:]))
+    ok(free(ra) and (shop.device(ra.name) or {}).get("state") == "free" and ra.status()["counts"] == {"done": 0, "failed": 0, "review": 0},
+       "máy làm bước kết thúc đơn rồi về «Chờ đơn» (nhả đơn); bộ đếm kết quả không đổi (tạm dừng không phải kết quả)", (ra.status(), shop.device(ra.name)))
+    pr = [x for x in journal_rows(ra) if x.get("ref") == "T-041a"]
+    ok(pr and pr[-1].get("paused") == "otp_timeout" and pr[-1].get("fault") is False and pr[-1].get("result") is None,
+       "sổ đơn ghi «tạm dừng chờ khách» (không phải lỗi máy, không có kết quả cuối)", pr[-1:] if pr else pr)
+    ok(not calls(ha, what="result") and [c["code"] for c in calls(ha, what="pause")] == [200]
+       and all(str(c["run"]) == "1" for c in calls(ha)),
+       "sau khi web nhận tạm dừng: không gửi kết quả nào; mọi lời báo của lần chạy 1 mang run=1", [(c["what"], c["run"], c["code"]) for c in calls(ha)])
+    ok("run" in (shop.last_caps or []) and "ident2" in (shop.last_caps or []), "lời xin đơn báo năng lực «run» (+ «ident2»)", shop.last_caps)
+    ra.stop()
+    ok(shop.resume_by_customer(ha) is None and shop.job_row(ha)["status"] == "requeued" and shop.job_row(ha)["run"] == 2,
+       "(khách bấm «Đăng nhập lại» → job xếp hàng lại, lần chạy 2)", shop.job_row(ha))
+    ga2 = FakeGame(acc41(), transfer=True)
+    ga2.otp_shown = 1                                # tài khoản khách đã nhận mã lần 1 ở máy trước: lần đăng nhập này game gửi mã 2
+    ra2 = wrig(ga2)
+    customer41(ha, {(2, 1): CODES[1]})
+    ra2.start()
+    job = shop.wait_job(ha, ends, 60)
+    row = shop.job_row(ha)
+    keys = sorted(int(k) for k in row["images"])
+    ok(job["status"] == "done" and row["run"] == 2 and job["otp"]["seq"] == 1 and ga2.purchases == [("otp@test.vn", "coin_1050")] and ga.purchases == []
+       and "lần 2" in ra2.text(),
+       "MÁY KHÁC nhận lại job (lần chạy 2), vòng xin mã đếm lại từ 1, khách nhập mã mới → hoàn tất, mua đúng 1 gói",
+       (job["status"], job["message"], row["run"], job["otp"]["seq"], ga2.purchases))
+    ok(keys == [1, 31, 32] and [row["images"][str(k)]["kind"] for k in keys] == ["screenshot", "screenshot", "bill"],
+       "số thứ tự ảnh đếm lại từ 1 ở lần chạy 2 (web lưu ở khoá 31, 32 — ảnh trang nhập mã của lần 1 vẫn giữ)", (keys, row["images"]))
+    ok(all(str(c["run"]) == "2" for c in calls(ha) if c["t"] > max(x["t"] for x in calls(ha, what="pause"))),
+       "mọi lời báo của lần chạy 2 mang run=2", [(c["what"], c["run"]) for c in calls(ha)][-8:])
+    ok(free(ra2), "(máy thứ hai chờ đơn tiếp)", ra2.status())
+    ra2.stop()
+
+    # (b) hết số lần xin mã (3 mã đều sai) → tạm dừng «otp_limit»; lời tạm dừng đầu gặp lỗi tạm của web → gửi lại ĐÚNG lời đó.
+    #     Khách «Đăng nhập lại»; phản hồi giao lại job bị MẤT (máy vẫn giữ job lần 2) → tool mở lại nhận đúng job đó, chạy lần 2 (sổ đơn của
+    #     lần 1 là «tạm dừng» — không phải ghi chép của lần 2) → hoàn tất
+    gb = FakeGame(acc41(), transfer=True)
+    rb = wrig(gb)
+    hb = shop.create_order("T-041b", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(hb, {(1, 1): "000001", (1, 2): "000002", (1, 3): "000003"})
+    shop.pause_flaky = 1
+    rb.start()
+    job = shop.wait_job(hb, ends + ("paused",), 90)
+    row = shop.job_row(hb)
+    ok(job["status"] == "paused" and row["wait_reason"] == "otp_limit" and row["otp_seq"] == 3 and gb.keylog.count("otp@test.vn") == 1 and gb.purchases == [],
+       "3 mã đều sai (hết 3/3 lần xin) → TẠM DỪNG «otp_limit», không đăng nhập lại, không mua gì", (job["status"], row.get("wait_reason"), row.get("otp_seq")))
+    ok([c["code"] for c in calls(hb, what="pause")] == [503, 200], "lỗi tạm của web khi tạm dừng → gửi lại đúng lời tạm dừng đó (call_retry)",
+       [(c["code"], c["error"]) for c in calls(hb, what="pause")])
+    ok(free(rb), "máy nhả đơn, về «Chờ đơn» (không phải lỗi máy)", rb.status())
+    rb.stop()
+    ok(shop.resume_by_customer(hb) is None, "(khách bấm «Đăng nhập lại»)")
+    lost = rb.client.claim(rb.name, "game-wait")         # web đã giao lại job cho máy này nhưng phản hồi không tới bộ chạy
+    ok((lost.get("job") or {}).get("run") == 2 and "pause" in (lost.get("features") or []), "(web giao lại job lần chạy 2 — phản hồi «mất»)", lost)
+    customer41(hb, {(2, 1): CODES[1]})
+    rb.start()
+    job = shop.wait_job(hb, ends, 60)
+    ok(job["status"] == "done" and shop.job_row(hb)["run"] == 2 and gb.purchases == [("otp@test.vn", "coin_1050")]
+       and "lần giao trước chưa tới tool" in rb.text() and "không có ghi chép" not in rb.text(),
+       "tool mở lại: máy đang giữ job lần 2 mà sổ đơn chỉ có lần 1 (tạm dừng) → chạy lần 2 từ đầu (KHÔNG chuyển đối soát) → hoàn tất",
+       (job["status"], job["message"], gb.purchases, rb.text()[-300:]))
+    rb.stop()
+
+    # (c) sai mật khẩu → tạm dừng «bad_login» → khách SỬA mật khẩu → lần chạy 2 đăng nhập bằng mật khẩu MỚI (mật khẩu cũ không gõ lại) → hoàn tất
+    gc = FakeGame(acc41(), transfer=True)
+    gc.accounts["w@test.vn"]["password"] = "MoiMatKhau#41"
+    rc = wrig(gc)
+    hc = shop.create_order("T-041c", "w@test.vn", "SaiMatKhau41", one, pool="game-wait")
+    rc.start()
+    job = shop.wait_job(hc, ends + ("paused",), 30)
+    row = shop.job_row(hc)
+    ok(job["status"] == "paused" and row["wait_reason"] == "bad_login" and gc.keylog.count("SaiMatKhau41") == 1 and gc.purchases == [],
+       "game báo sai email / mật khẩu → TẠM DỪNG «bad_login» (không báo thất bại)", (job["status"], row.get("wait_reason"), job["message"]))
+    ok(free(rc), "máy nhả đơn, về «Chờ đơn»", rc.status())
+    ok(shop.resume_by_customer(hc) is not None and shop.update_account_and_resume(hc, {"username": "w@test.vn", "password": ""}) is not None,
+       "(web: «Đăng nhập lại» không dùng được cho sai mật khẩu; sửa mà không đổi gì → từ chối)")
+    mark = len(gc.keylog)
+    ok(shop.update_account_and_resume(hc, {"username": "w@test.vn", "password": "MoiMatKhau#41"}) is None, "(khách sửa mật khẩu → xếp hàng lại)")
+    job = shop.wait_job(hc, ends, 30)
+    after = gc.keylog[mark:]
+    ok(job["status"] == "done" and shop.job_row(hc)["run"] == 2 and gc.purchases == [("w@test.vn", "coin_1050")]
+       and after.count("MoiMatKhau#41") == 1 and "SaiMatKhau41" not in after,
+       "lần chạy 2: đăng nhập bằng mật khẩu MỚI (gõ đúng 1 lần), mật khẩu cũ không được gõ lại → hoàn tất", (job["status"], job["message"], gc.purchases))
+    ok(free(rc), "(máy chờ đơn tiếp)", rc.status())
+
+    # (d) game TỪ CHỐI đăng nhập vì lý do khách không tự sửa được → failed + reason «login_refused» → web huỷ + hoàn tiền; KHÔNG phải lỗi máy
+    gc.behavior["refuse"] = "login"
+    hd = shop.create_order("T-041d", "w@test.vn", "MoiMatKhau#41", one, pool="game-wait")
+    job = shop.wait_job(hd, ends, 30)
+    time.sleep(0.6)
+    row = shop.job_row(hd)
+    dr = [x for x in journal_rows(rc) if x.get("ref") == "T-041d"]
+    ok(job["status"] == "failed" and row["end_reason"] == "login_refused" and shop.order_status(hd) == "cancelled" and shop.refunded(hd) == 1
+       and dr and dr[-1].get("reason") == "login_refused" and dr[-1].get("fault") is False and gc.purchases == [("w@test.vn", "coin_1050")],
+       "game báo hết lượt Data Transfer → báo failed + reason «login_refused» → web huỷ đơn + hoàn tiền đúng 1 lần, không lỗi máy",
+       (job["status"], row.get("end_reason"), shop.order_status(hd), shop.refunded(hd), dr[-1:] if dr else dr))
+    ok(free(rc) and not rc.runner.hold_reason(rc.name), "máy KHÔNG dừng (MAX_FAULTS = 1 mà vẫn chạy)", rc.status())
+    # …sau khi nhập mã (game nhận mã rồi mới từ chối chuyển dữ liệu)
+    gc.behavior["refuse"] = "otp"
+    hd2 = shop.create_order("T-041d2", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(hd2, {(1, 1): CODES[0]})
+    job = shop.wait_job(hd2, ends, 40)
+    ok(job["status"] == "failed" and shop.job_row(hd2)["end_reason"] == "login_refused" and shop.refunded(hd2) == 1 and free(rc),
+       "từ chối hiện SAU khi nhập mã → cũng là «login_refused» (trước đây: «không xác định được kết quả», lỗi máy)", (job["status"], job["message"]))
+    rc.stop()
+    # …web CHƯA có «chờ khách»: luật «login_refused» không được xét — y như trước (không nhận ra màn hình → lỗi máy, đơn về nhân viên)
+    shop.features = ()
+    try:
+        gd = FakeGame(acc41(), transfer=True, refuse="login")
+        rd = wrig(gd)
+        rd.runner.MAX_FAULTS = 2
+        hd3 = shop.create_order("T-041d3", "w@test.vn", "PassW#4", one, pool="game-wait")
+        rd.start()
+        job = shop.wait_job(hd3, ends, 30)
+        time.sleep(0.6)
+        d3 = [x for x in journal_rows(rd) if x.get("ref") == "T-041d3"]
+        ok(job["status"] == "failed" and "Không xác định được kết quả đăng nhập" in (job["message"] or "") and shop.order_status(hd3) == "pending"
+           and shop.refunded(hd3) == 0 and d3 and d3[-1].get("fault") is True and "reason" not in d3[-1],
+           "web bản cũ: không xét «login_refused», không gửi reason → như trước (lỗi máy, đơn về nhân viên, không hoàn tiền)",
+           (job["status"], job["message"], shop.order_status(hd3), d3[-1:] if d3 else d3))
+        ok(calls(hd3) and all(c["run"] is None for c in calls(hd3)) and "run" not in job,
+           "web bản cũ: job không có `run`, tool không gửi `run` ở lời báo nào (đúng lời gọi của bản trước)", [(c["what"], c["run"]) for c in calls(hd3)])
+        rd.stop()
+    finally:
+        shop.features = fake_shop.FEATURES
+
+    # (e) job bỗng sang lần chạy khác giữa lúc máy chờ mã (409 «stale_run») → bỏ lần chạy đó NGAY, không gọi gì thêm với run cũ, không lỗi máy;
+    #     máy nhận lại job ở lần chạy mới và làm xong
+    ge = FakeGame(acc41(), transfer=True)
+    re_ = wrig(ge)
+    he = shop.create_order("T-041e", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(he, {(1, 1): "moved", (2, 1): CODES[1]})
+    re_.start()
+    job = shop.wait_job(he, ends, 60)
+    ce = calls(he)
+    first = next((i for i, c in enumerate(ce) if c["error"] == "stale_run"), None)
+    ok(first is not None and all(str(c["run"]) == "2" for c in ce[first + 1:]),
+       "sau lần đầu web trả «stale_run»: KHÔNG lời báo nào nữa với run cũ (không kết quả, không ảnh lỗi)", [(c["what"], c["run"], c["code"]) for c in ce])
+    er = [x for x in journal_rows(re_) if x.get("ref") == "T-041e"]
+    ok(job["status"] == "done" and shop.job_row(he)["run"] == 2 and ge.purchases == [("otp@test.vn", "coin_1050")]
+       and any(x.get("stale") is True and x.get("fault") is False for x in er) and free(re_),
+       "lần chạy cũ bỏ (sổ đơn: «stale», không lỗi máy), máy nhận lại job lần 2 → hoàn tất", (job["status"], job["message"], er))
+    re_.stop()
+
+    # (f) web TỪ CHỐI tạm dừng → làm như trước: khách không kịp → đăng nhập lại lấy mã mới; sai mật khẩu → thất bại (chưa nạp)
+    shop.pause_refuse = (409, "stage_not_pausable")
+    try:
+        gf = FakeGame(acc41(), transfer=True)
+        rf = wrig(gf)
+        hf = shop.create_order("T-041f", "otp@test.vn", "PassB#2", one, pool="game-wait")
+        customer41(hf, {(1, 1): None, (1, 2): CODES[1]})
+        rf.start()
+        job = shop.wait_job(hf, ends + ("paused",), 60)
+        ok(job["status"] == "done" and gf.keylog.count("otp@test.vn") == 2 and "không nhận tạm dừng chờ khách" in rf.text()
+           and "đăng nhập lại để lấy mã mới" in rf.text(),
+           "web từ chối tạm dừng «otp_timeout» → ghi lý do, đăng nhập lại lấy mã mới như trước → hoàn tất", (job["status"], job["message"], rf.text()[-300:]))
+        hf2 = shop.create_order("T-041f2", "w@test.vn", "SaiMatKhau41", one, pool="game-wait")
+        job = shop.wait_job(hf2, ends + ("paused",), 30)
+        ok(job["status"] == "failed" and "Đăng nhập thất bại" in (job["message"] or "") and free(rf),
+           "web từ chối tạm dừng «bad_login» → thất bại (chưa nạp) như trước, máy chạy tiếp", (job["status"], job["message"]))
+        rf.stop()
+    finally:
+        shop.pause_refuse = None
+
+    # (g) KHÔNG BAO GIỜ tạm dừng khi không chắc chưa tới bước mua (chốt của tool, trước cả khi hỏi web)
+    class SpyGw:
+        def __init__(self):
+            self.paused = []
+
+        def pause(self, *a, **k):
+            self.paused.append(a)
+            return {"ok": True, "status": "paused"}
+    spy = SpyGw()
+
+    def flow(job=None, features=fake_shop.FEATURES):
+        return jobflow.JobFlow(None, spy, job or {"id": "9", "run": 1}, {"rules": RULES}, BASE_STEPS, device="may-thu", features=features)
+    got = []
+    for setup in ("reached_nav", "_marked", "risky", "bought", "results"):
+        f = flow()
+        setattr(f, setup, [1] if setup == "results" else True)
+        got.append(f._pause("bad_login", "thử"))
+    ok(got == [None] * 5 and spy.paused == [],
+       "đã qua đăng nhập / đã ghi sổ «bắt đầu mua» / đã chạm bước mua / đã mua / đã xét gói → KHÔNG tạm dừng, không gọi web", (got, spy.paused))
+    no = [flow(features=())._pause("bad_login", "x"), flow(job={"id": "9"})._pause("bad_login", "x")]
+    ok(no == [None, None] and spy.paused == [], "web không có tính năng «pause» / job không có lần chạy → không tạm dừng", no)
+    yes = flow()._pause("otp_timeout", "thử")
+    ok(yes is not None and yes.paused == "otp_timeout" and yes.result is None and spy.paused == [("9", "otp_timeout", 1, "may-thu", "Máy dừng chờ khách: "
+                                                                                                    + jobflow.WAIT_LABEL["otp_timeout"])],
+       "chưa chạm gì → gửi tạm dừng (đúng job, lý do, lần chạy, máy)", (yes.to_dict() if yes else None, spy.paused))
+
+    # (h) job ĐÃ TỪNG chạm bước mua (sổ đơn của tool) mà web giao lại ở lần chạy mới → KHÔNG chạy lại, đối soát, không chạm vào máy
+    gh = FakeGame(acc41(), transfer=True)
+    rh = wrig(gh)
+    hh = shop.create_order("T-041h", "w@test.vn", "PassW#4", one, pool="game-wait")
+    held = rh.client.claim(rh.name, "game-wait")["job"]
+    rh.journal.set(rh.name, job=held["id"], ref="T-041h", run=1, phase="claimed", outcome=None, delivered=False)
+    rh.journal.mark_purchasing(rh.name)
+    rh.journal.set(rh.name, phase="finished", outcome=jobflow.Outcome("review", "x").to_dict(), delivered=True)
+    ok(rh.journal.touched_job(held["id"]) and rh.journal.get(rh.name)["phase"] == "finished", "(sổ đơn: «đã chạm bước mua» không bị phase ghi đè)")
+    shop.simulate_run_moved(hh)
+    rh.start()
+    job = shop.wait_job(hh, ends, 20)
+    ok(job["status"] == "review" and gh.keylog == [] and gh.purchases == [] and wait_until(lambda: not rh.running(), 8),
+       "web giao lại (lần 2) job mà tool ghi đã chạm bước mua → đối soát, không gõ / không mua gì, máy dừng chờ người kiểm",
+       (job["status"], job["message"], gh.keylog))
+
+    def retire(h):
+        """Bài thử để lại job ở hàng chờ máy (requeued) → đưa về nhân viên ngay, kẻo máy của phần sau nhận nhầm."""
+        with shop.lock:
+            j = shop._job_of(int(h))
+            if j is not None and j["status"] in ("requeued", "sent", "paused"):
+                j.update(status="failed", stage="failed", end_reason="admin_staff", requeued_at=None, wait_until=None)
+
+    def alerts_of(r):
+        got = []
+        r.runner.alert = lambda ev, name, lines, photo=None: got.append((ev, name, " ".join(lines)))
+        return got
+
+    # (h2) sổ đơn HỎNG đã cất (<tệp>.corrupt-*) không còn dấu vết gì → vẫn KHÔNG chạy lại, nhưng không được nói «đơn này ĐÃ tới bước mua»:
+    #      nói «không loại trừ được», nêu tên tệp; lời đó thành lý do đối soát → máy dừng giữ + báo admin (mỗi lần từ chối, không chỉ lúc sổ hỏng)
+    gh2 = FakeGame(acc41(), transfer=True)
+    rh2 = wrig(gh2)
+    al_h2 = alerts_of(rh2)
+    bad_name = "api_state.json.corrupt-20000101-000000-000"
+    with open(os.path.join(rh2.jdir, bad_name), "wb") as f:
+        f.write(b"\x00" * 64)
+    hh2 = shop.create_order("T-041h2", "w@test.vn", "PassW#4", one, pool="game-wait")
+    rh2.client.claim(rh2.name, "game-wait")
+    shop.simulate_run_moved(hh2)
+    rh2.start()
+    job = shop.wait_job(hh2, ends, 20)
+    said_h2 = [a[2] for a in al_h2 if a[0] == "review"]
+    ok(job["status"] == "review" and gh2.keylog == [] and gh2.purchases == [] and wait_until(lambda: not rh2.running(), 8)
+       and any(bad_name in t and "Không loại trừ được" in t for t in said_h2)
+       and not any("ĐÃ tới bước mua" in t or "ĐÃ từng" in t for t in said_h2 + [job["message"] or ""]),
+       "sổ đơn hỏng đã cất không còn dấu vết gì, web giao lại job (lần 2) → đối soát, không chạy; lời báo admin nói «không loại trừ được» + tên "
+       "tệp .corrupt-*, KHÔNG nói «đơn này ĐÃ tới bước mua»", (job["status"], job["message"], said_h2))
+
+    def after_pause(h):
+        """Các lời báo theo job SAU lời tạm dừng đầu tiên (không được có gì ngoài gửi lại đúng lời tạm dừng / hỏi trạng thái job)."""
+        cs = calls(h)
+        first = next((i for i, c in enumerate(cs) if c["what"] == "pause"), None)
+        return [] if first is None else [(c["what"], c["code"]) for c in cs[first:] if c["what"] not in ("pause", "job")]
+
+    # (i) job sang lần chạy CÁCH XA (khách cho chạy lại 2 lần — web không còn nhận bằng chứng mua của lần này: stale_run) đúng lúc máy vừa MUA →
+    #     không bỏ im lặng: đơn «đối soát», máy GIỮ chờ người kiểm, kết quả không gửi được thì BÁO ADMIN (bằng chứng mất tiền)
+    gi = FakeGame(acc41(), transfer=True)
+    ri = wrig(gi)
+    al_i = alerts_of(ri)
+    hi = shop.create_order("T-041i", "w@test.vn", "PassW#4", one, pool="game-wait")
+    gi.on_purchase = lambda: (shop.simulate_run_moved(hi), shop.simulate_run_moved(hi))
+    ri.start()
+    ok(wait_until(lambda: not ri.running(), 30) and bool(ri.runner.hold_reason(ri.name)) and gi.purchases == [("w@test.vn", "coin_1050")],
+       "mua xong thì web báo «stale_run» (job đã sang lần chạy 3) → máy DỪNG + GIỮ chờ người kiểm (không nhận đơn khác)",
+       (ri.running(), ri.runner.hold_reason(ri.name), ri.text()[-300:]))
+    ji = [x for x in journal_rows(ri) if x.get("ref") == "T-041i"]
+    ok(ji and ji[-1].get("result") == "review" and not ji[-1].get("stale"),
+       "sổ đơn: «đối soát» (đã mua — KHÔNG phải «bỏ lần chạy»)", ji[-1:])
+    ok([(c["what"], c["error"]) for c in calls(hi, what="result")] == [("result", "stale_run")]
+       and any(ev == "review" and "lần chạy cũ" in txt and "đối soát" in txt for ev, _, txt in al_i),
+       "kết quả «đối soát» web không nhận (stale_run) → BÁO ADMIN đối soát tay (không im lặng bỏ)", (al_i, calls(hi, what="result")))
+    retire(hi)
+
+    # (i2) BẰNG CHỨNG MUA của lần chạy NGAY TRƯỚC (job vừa sang lần 2 đúng lúc máy mua xong — web §4.1 «bằng chứng mua sau khi máy đã nhả job»):
+    #      ảnh hoá đơn được LƯU (theo lần chạy của ảnh) + 200 kèm status review, kết quả «done» → 200 review; job → đối soát «wait_touched»,
+    #      cờ đã chạm bước mua bật, không máy nào được giao lại
+    gi2 = FakeGame(acc41(), transfer=True)
+    ri2 = wrig(gi2)
+    hi2 = shop.create_order("T-041i2", "w@test.vn", "PassW#4", one, pool="game-wait")
+    gi2.on_purchase = lambda: shop.simulate_run_moved(hi2)
+    ri2.start()
+    ok(wait_until(lambda: any(x.get("ref") == "T-041i2" for x in journal_rows(ri2)) and calls(hi2, what="result"), 30), "(mua xong, báo kết quả)",
+       ri2.text()[-300:])
+    row = shop.job_row(hi2)
+    bill = [c for c in calls(hi2, what="images") if c["code"] == 200]
+    ok(row["status"] == "review" and row["review_reason"] == "wait_touched" and row["purchase_touched"] is True and row["run"] == 2
+       and [(k, v["kind"], v["run"]) for k, v in row["images"].items()] == [("1", "bill", 1)] and bill and str(bill[0]["run"]) == "1",
+       "web: ảnh hoá đơn của lần chạy 1 (job đã sang lần 2) được LƯU ở khoá của lần 1, job → đối soát «wait_touched», cờ đã chạm bước mua bật",
+       {k: row.get(k) for k in ("status", "review_reason", "purchase_touched", "run", "images")})
+    ok([(c["code"], c["error"]) for c in calls(hi2, what="result")] == [(200, None)] and "Tool báo muộn: done" in (row.get("late_report") or "")
+       and shop.job(hi2)["status"] == "review",
+       "web: kết quả «done» của lần chạy trước → 200 «review» (lời báo lưu làm bằng chứng), không «stale_run»", (calls(hi2, what="result"), row.get("late_report")))
+    ok(Gateway(shop.url, shop.key).claim("may-khac-41", "game-wait").get("job") is None and shop.job_row(hi2)["status"] == "review",
+       "web: job đối soát vì bằng chứng mua KHÔNG được giao lại cho máy nào", shop.job_row(hi2)["status"])
+    ri2.stop()
+
+    # (j) runner đổi «thất bại» thành «bỏ lần chạy»: job vừa sang lần chạy khác đúng lúc gửi ảnh lỗi → không gửi kết quả, không lỗi máy
+    class MoveOnErrorShot(Gateway):
+        def upload_image(self, job_id, seq, kind, data, *a, **k):
+            if kind == "error" and not getattr(self, "moved", False):
+                self.moved = True
+                h = shop.jobs[int(job_id)]["order_id"]
+                shop.simulate_run_moved(h)             # khách vừa cho chạy lại đúng lúc này
+                try:
+                    return Gateway.upload_image(self, job_id, seq, kind, data, *a, **k)
+                finally:
+                    retire(h)                           # (bài thử) lần chạy 2 không để máy nào nhận
+            return Gateway.upload_image(self, job_id, seq, kind, data, *a, **k)
+    shop.pause_refuse = (409, "stage_not_pausable")             # web không cho tạm dừng → sai mật khẩu = «thất bại» như trước
+    try:
+        gj = FakeGame(acc41(), transfer=True)
+        rj = wrig(gj, gateway_cls=MoveOnErrorShot)
+        hj = shop.create_order("T-041j", "w@test.vn", "SaiMatKhau41", one, pool="game-wait")
+        rj.start()
+        ok(wait_until(lambda: any(x.get("ref") == "T-041j" for x in journal_rows(rj)) and free(rj, 1), 30),
+           "(sai mật khẩu → thất bại; job sang lần 2 lúc gửi ảnh lỗi)", (shop.job_row(hj).get("status"), rj.status()))
+    finally:
+        shop.pause_refuse = None
+    jj = [x for x in journal_rows(rj) if x.get("ref") == "T-041j"]
+    ok(jj and jj[-1].get("stale") is True and jj[-1].get("result") is None and jj[-1].get("fault") is False
+       and not calls(hj, what="result") and rj.status()["counts"] == {"done": 0, "failed": 0, "review": 0},
+       "«thất bại» của lần chạy cũ → «bỏ lần chạy» (sổ đơn stale, không lỗi máy), KHÔNG gửi kết quả, bộ đếm kết quả không đổi",
+       (jj[-1:], [(c["what"], c["code"]) for c in calls(hj)]))
+    ok("sang lần chạy khác" in (rj.status().get("last_msg") or ""), "kết quả gần nhất của máy ghi «BỎ — đơn đã sang lần chạy khác»", rj.status())
+    rj.stop()
+    retire(hj)
+
+    # (k) gửi tạm dừng mà web LỖI TẠM MÃI (chưa nhận lần nào): gửi lại ĐÚNG lời đó, nghỉ dài dần (đủ lượt), KHÔNG làm gì khác với job trong lúc
+    #     đó; rồi HỎI trạng thái job: web xác nhận job CHƯA tạm dừng → làm như cũ (đăng nhập lại lấy mã mới) → hoàn tất
+    gk = FakeGame(acc41(), transfer=True)
+    rk = wrig(gk)
+    hk = shop.create_order("T-041k", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(hk, {(1, 1): None, (1, 2): CODES[1]})
+    shop.pause_flaky = 99
+    try:
+        rk.start()
+        job = shop.wait_job(hk, ends + ("paused",), 90)
+    finally:
+        shop.pause_flaky = 0
+    ck = calls(hk)
+    pk = [c for c in ck if c["what"] == "pause"]
+    gi_ = next((i for i, c in enumerate(ck) if c["what"] == "job"), None)
+    first_p = next((i for i, c in enumerate(ck) if c["what"] == "pause"), None)
+    ok(len(pk) == len(jobflow.JobFlow.PAUSE_BACKOFF) + 1 and all(c["code"] == 503 and str(c["run"]) == "1" for c in pk),
+       "web lỗi tạm mãi → gửi lại ĐÚNG lời tạm dừng đủ %d lần (nghỉ dài dần), không bỏ cuộc sau 3 lần" % (len(jobflow.JobFlow.PAUSE_BACKOFF) + 1),
+       [(c["code"], c["run"]) for c in pk])
+    ok(gi_ is not None and first_p is not None and all(c["what"] == "pause" for c in ck[first_p:gi_]),
+       "trong lúc gửi lại: KHÔNG lời báo nào khác cho job (không tiến độ / ảnh / kết quả); hết lượt thì HỎI trạng thái job",
+       [(c["what"], c["code"]) for c in ck[first_p or 0:(gi_ or 0) + 2]])
+    ok(job["status"] == "done" and gk.keylog.count("otp@test.vn") == 2 and "CHƯA tạm dừng" in rk.text()
+       and any(c["what"] == "progress" for c in ck[(gi_ or 0) + 1:]),
+       "web xác nhận job CHƯA tạm dừng → làm như cũ: đăng nhập lại lấy mã mới → hoàn tất", (job["status"], job["message"], rk.text()[-300:]))
+    rk.stop()
+
+    # (l) web ĐÃ NHẬN tạm dừng nhưng phản hồi bị mất (một lần) → gửi lại đúng lời đó → web trả «replayed» → tạm dừng (không làm gì khác)
+    gl = FakeGame(acc41(), transfer=True)
+    rl = wrig(gl)
+    hl = shop.create_order("T-041l", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(hl, {(1, 1): None})
+    shop.pause_lost = 1
+    try:
+        rl.start()
+        job = shop.wait_job(hl, ends + ("paused",), 60)
+        ok(free(rl), "(máy nhả đơn, về «Chờ đơn»)", rl.status())
+    finally:
+        shop.pause_lost = 0
+    ok(job["status"] == "paused" and [c["code"] for c in calls(hl, what="pause")] == [503, 200] and "nhận lời gửi lại" in rl.text()
+       and after_pause(hl) == [] and not calls(hl, what="job"),
+       "phản hồi tạm dừng bị mất → gửi lại → web trả «replayed» → tạm dừng; không lời báo nào khác sau đó",
+       ([c["code"] for c in calls(hl, what="pause")], after_pause(hl), rl.text()[-200:]))
+    rl.stop()
+
+    # (m) web nhận tạm dừng nhưng MỌI phản hồi đều mất → hỏi trạng thái job: «paused» → tạm dừng (không đăng nhập lại, không báo gì thêm)
+    gm = FakeGame(acc41(), transfer=True)
+    rm = wrig(gm)
+    hm = shop.create_order("T-041m", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(hm, {(1, 1): None})
+    shop.pause_lost = 99
+    try:
+        rm.start()
+        job = shop.wait_job(hm, ends + ("paused",), 60)
+        ok(wait_until(lambda: calls(hm, what="job") and free(rm, 1), 30), "(máy hỏi trạng thái job rồi nhả đơn)", rm.status())
+    finally:
+        shop.pause_lost = 0
+    ok(job["status"] == "paused" and gm.keylog.count("otp@test.vn") == 1 and after_pause(hm) == [] and "xác nhận qua trạng thái đơn" in rm.text()
+       and [x.get("paused") for x in journal_rows(rm) if x.get("ref") == "T-041m"][-1:] == ["otp_timeout"],
+       "mọi phản hồi tạm dừng đều mất → hỏi job: web ĐÃ tạm dừng → coi là tạm dừng; không đăng nhập lại, không báo gì thêm",
+       (job["status"], after_pause(hm), rm.text()[-300:]))
+    rm.stop()
+
+    # (n) …và hỏi trạng thái job cũng không được → KHÔNG BIẾT web đã nhận hay chưa → không báo gì thêm, máy DỪNG + GIỮ chờ người kiểm
+    gn = FakeGame(acc41(), transfer=True)
+    rn = wrig(gn)
+    hn = shop.create_order("T-041n", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(hn, {(1, 1): None})
+    shop.pause_lost, shop.job_flaky = 99, 99
+    try:
+        rn.start()
+        held_n = wait_until(lambda: not rn.running(), 60)
+    finally:
+        shop.pause_lost, shop.job_flaky = 0, 0
+    jn = [x for x in journal_rows(rn) if x.get("ref") == "T-041n"]
+    ok(held_n and bool(rn.runner.hold_reason(rn.name)) and "không biết web nạp đã nhận" in (rn.runner.hold_reason(rn.name) or "")
+       and after_pause(hn) == [] and jn and jn[-1].get("pause_unsure") == "otp_timeout" and jn[-1].get("result") is None,
+       "không biết web đã nhận tạm dừng → không lời báo nào nữa (không kết quả / ảnh), máy dừng GIỮ chờ người kiểm, sổ đơn ghi «không chắc»",
+       (rn.runner.hold_reason(rn.name), after_pause(hn), jn[-1:]))
+
+    # (n2) gửi tạm dừng mà web LỖI TẠM MÃI (web CHƯA nhận) + hỏi job cũng lỗi → không chắc, máy GIỮ. Web ổn lại, người vận hành bấm «Chạy lại»:
+    #      web vẫn giao job cho máy (resumed, cùng lần chạy) → tool HỎI job: còn giao cho máy, sổ đơn ghi chưa chạm bước mua → làm lại từ đầu
+    #      như đơn «claimed» (trước đây: «tool không còn dữ liệu» → ĐỐI SOÁT một job chưa hề chạm bước mua) → khách nhập mã mới → hoàn tất
+    gu = FakeGame(acc41(), transfer=True)
+    ru = wrig(gu)
+    hu = shop.create_order("T-041u", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(hu, {(1, 1): None, (1, 2): CODES[1]})
+    shop.pause_flaky, shop.job_flaky = 99, 99
+    try:
+        ru.start()
+        held_u = wait_until(lambda: not ru.running(), 90)
+    finally:
+        shop.pause_flaky, shop.job_flaky = 0, 0
+    ju = [x for x in journal_rows(ru) if x.get("ref") == "T-041u"]
+    ok(held_u and bool(ru.runner.hold_reason(ru.name)) and ju and ju[-1].get("pause_unsure") == "otp_timeout"
+       and shop.job_row(hu)["status"] not in ("paused", "review", "done", "failed"),
+       "(không chắc web đã nhận tạm dừng → máy GIỮ; web thật ra CHƯA tạm dừng — job vẫn giao cho máy)",
+       (held_u, ru.runner.hold_reason(ru.name), ju[-1:], shop.job_row(hu)["status"]))
+    ru.start()                                       # người vận hành bấm «Chạy lại»
+    job = shop.wait_job(hu, ends, 90)
+    ok(job["status"] == "done" and gu.purchases == [("otp@test.vn", "coin_1050")] and "CHƯA tạm dừng, vẫn giao cho máy" in ru.text()
+       and [c["what"] for c in calls(hu, what="result")] == ["result"] and any(c["what"] == "job" and c["code"] == 200 for c in calls(hu)),
+       "«Chạy lại»: web vẫn giao job ở lần chạy này, sổ đơn ghi chưa chạm bước mua → hỏi job, làm lại từ đầu (KHÔNG đối soát) → khách nhập "
+       "mã mới → hoàn tất", (job["status"], job["message"], ru.text()[-400:]))
+    ru.stop()
+
+    # (o) kịch bản KIỂU CŨ (đăng xuất ở «Kết thúc đơn» — không có Data Transfer): sau khi tạm dừng ở trang nhập mã, bước kết thúc đơn chạy ở chế
+    #     độ chặt (game có thể đang ở tài khoản của khách) — không có nút «Đăng xuất» ở trang nhập mã → máy dừng GIỮ, không báo gì thêm cho job
+    go = FakeGame(acc41())
+    ro = rig(go, pool="game-wait")
+    ro.runner.MAX_FAULTS = 1
+    ho = shop.create_order("T-041o", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(ho, {(1, 1): None})
+    ro.start()
+    job = shop.wait_job(ho, ends + ("paused",), 60)
+    ok(job["status"] == "paused" and wait_until(lambda: not ro.running(), 20) and "kết thúc đơn" in (ro.runner.hold_reason(ro.name) or "")
+       and after_pause(ho) == [],
+       "kịch bản đăng xuất kiểu cũ: tạm dừng ở trang nhập mã → bước kết thúc đơn (chặt) không chạy được → máy dừng GIỮ chờ người kiểm; "
+       "không lời báo nào nữa cho job đã tạm dừng", (job["status"], ro.runner.hold_reason(ro.name), after_pause(ho)))
+
+    # (p) game báo sai email / mật khẩu SAU khi nhập mã đúng → tạm dừng «bad_login» (khách sửa thông tin)
+    gp = FakeGame(acc41(), transfer=True, fail_after_otp=True)
+    rp = wrig(gp)
+    hp = shop.create_order("T-041p", "otp@test.vn", "PassB#2", one, pool="game-wait")
+    customer41(hp, {(1, 1): CODES[0]})
+    rp.start()
+    job = shop.wait_job(hp, ends + ("paused",), 60)
+    ok(job["status"] == "paused" and shop.job_row(hp)["wait_reason"] == "bad_login" and gp.purchases == [] and free(rp),
+       "sai email / mật khẩu báo SAU khi nhập mã → TẠM DỪNG «bad_login», máy nhả đơn", (job["status"], shop.job_row(hp).get("wait_reason"), job["message"]))
+    rp.stop()
+
+    # (q) hết lượt xin mã mà web KHÔNG cho biết số lần tối đa (web cũ hơn: không `max`) → lần xin thứ 4 bị từ chối 409 «otp_limit» → tạm dừng
+    shop.legacy_otp = True
+    try:
+        gq = FakeGame(acc41(), transfer=True)
+        rq = wrig(gq)
+        hq = shop.create_order("T-041q", "otp@test.vn", "PassB#2", one, pool="game-wait")
+        customer41(hq, {(1, 1): "000001", (1, 2): "000002", (1, 3): "000003"})
+        rq.start()
+        job = shop.wait_job(hq, ends + ("paused",), 90)
+    finally:
+        shop.legacy_otp = False
+    ok(job["status"] == "paused" and shop.job_row(hq)["wait_reason"] == "otp_limit"
+       and [(c["code"], c["error"]) for c in calls(hq, what="otp/request")][-1] == (409, "otp_limit") and free(rq),
+       "lần xin mã thứ 4 bị web từ chối 409 «otp_limit» → TẠM DỪNG «otp_limit» (không thất bại)",
+       (job["status"], [(c["code"], c["error"]) for c in calls(hq, what="otp/request")]))
+    rq.stop()
+
+    # (r) web từ chối tạm dừng vì job ĐÃ tới bước mua theo web (409 purchase_touched) → KHÔNG «thất bại»: đối soát + máy giữ
+    shop.pause_refuse = (409, "purchase_touched")
+    try:
+        gr = FakeGame(acc41(), transfer=True)
+        rr_ = wrig(gr)
+        hr = shop.create_order("T-041r", "w@test.vn", "SaiMatKhau41", one, pool="game-wait")
+        rr_.start()
+        job = shop.wait_job(hr, ends + ("paused",), 30)
+        ok(job["status"] == "review" and wait_until(lambda: not rr_.running(), 15) and bool(rr_.runner.hold_reason(rr_.name)),
+           "web từ chối tạm dừng «purchase_touched» → đơn ĐỐI SOÁT (không báo thất bại), máy dừng giữ", (job["status"], job["message"]))
+    finally:
+        shop.pause_refuse = None
+
+    # (s) tạm dừng / bỏ lần chạy KHÔNG xoá bộ đếm đơn lỗi máy liên tiếp: lỗi máy → tạm dừng → lỗi máy = 2 lỗi liên tiếp → máy dừng
+    shop.add_game("game-wait-nr", "Game chờ khách (không khai luật từ chối)", RULES, OTPW, packages=[COIN])
+    gs = FakeGame(acc41(), transfer=True, refuse="login")
+    rs = rig(gs, pool="game-wait-nr", local_steps=swap)
+    rs.runner.MAX_FAULTS = 2
+    rs.start()
+    hs1 = shop.create_order("T-041s1", "w@test.vn", "PassW#4", one, pool="game-wait-nr")
+    job = shop.wait_job(hs1, ends, 30)
+    ok(job["status"] == "failed" and "Không xác định được kết quả đăng nhập" in (job["message"] or "") and free(rs), "(đơn 1: lỗi máy)", job["message"])
+    gs.behavior["refuse"] = None
+    hs2 = shop.create_order("T-041s2", "w@test.vn", "SaiMatKhau41", one, pool="game-wait-nr")
+    job = shop.wait_job(hs2, ends + ("paused",), 30)
+    ok(job["status"] == "paused" and free(rs), "(đơn 2: tạm dừng chờ khách)", job["status"])
+    gs.behavior["refuse"] = "login"
+    hs3 = shop.create_order("T-041s3", "w@test.vn", "PassW#4", one, pool="game-wait-nr")
+    job = shop.wait_job(hs3, ends, 30)
+    ok(job["status"] == "failed" and wait_until(lambda: not rs.running(), 15) and "liên tiếp" in (rs.runner.hold_reason(rs.name) or ""),
+       "lỗi máy → tạm dừng chờ khách → lỗi máy: vẫn là 2 lỗi máy LIÊN TIẾP → máy dừng (tạm dừng không xoá bộ đếm)",
+       (job["status"], rs.runner.hold_reason(rs.name)))
+
+    # (t) chốt trong code (không cần máy): lần chạy sai dạng, sổ đơn hỏng, «stale_run» sau khi đã ghi sổ «bắt đầu mua», gửi tạm dừng khi bấm Dừng
+    from gateway import run_of, _with_run
+    ok([run_of(v) for v in (1, "2", 3.0, " 4 ", None, "", "abc", -1, 0, True, 2.5, "1e3", [1])] == [1, 2, 3, 4] + [None] * 9
+       and _with_run({}, "abc") == {} and _with_run({}, "3") == {"run": 3} and _with_run({}, None) == {},
+       "lần chạy (`run`) sai dạng → coi như KHÔNG có (không gửi, không ném lỗi); số / chuỗi số → số", [run_of(v) for v in (1, "2", "abc", True)])
+    ok(jobflow.JobFlow(None, spy, {"id": "9", "run": "abc"}, {"rules": RULES}, BASE_STEPS).run_no is None,
+       "JobFlow: `run` sai dạng → không có lần chạy (không ném lỗi)")
+    jd = tempfile.mkdtemp(prefix="journal-bad-")
+    try:
+        jr = Journal(jd)
+        miss_ok = jr.touched_job("77") is False
+        jr.set("may", job="77", ref="R", run=1, phase="claimed")
+        jr.mark_purchasing("may")
+        good = jr.touched_job("77") is True and jr.touched_job("78") is False
+        with open(jr.state_file, "w", encoding="utf-8") as f:
+            f.write("{hỏng")
+        broken = jr.touched_job("78")
+        with open(jr.state_file, "w", encoding="utf-8") as f:
+            json.dump({"may": {"touched": "77"}}, f)
+        odd = jr.touched_job("78")
+        with open(jr.state_file, "w", encoding="utf-8") as f:
+            json.dump([1, 2], f)
+        notdict = jr.touched_job("78")
+    finally:
+        shutil.rmtree(jd, ignore_errors=True)
+    ok(miss_ok and good and broken is True and odd is True and notdict is True,
+       "sổ đơn: chưa có tệp = chưa chạm; tệp HỎNG / sai dạng → coi như ĐÃ chạm bước mua (đóng an toàn — không chạy lại job)",
+       (miss_ok, good, broken, odd, notdict))
+    bad_runs = ["\xb2", "1\xb2", "\u0661", "\uff11", "\u2460"]       # «²», «1²», chữ số Ả Rập «١», «１» toàn khổ, «①»: str.isdigit() nhận hết
+    try:
+        got_runs = [run_of(v) for v in bad_runs]
+    except Exception as e:                                          # (trước đây: int("²") → ValueError giữa lúc làm đơn)
+        got_runs = e
+    ok(got_runs == [None] * len(bad_runs), "lần chạy là chuỗi chữ số KHÔNG phải ASCII («²», «١», «１»…) → coi như không có, không ném lỗi", got_runs)
+
+    class ShopStub:                                                 # đọc `run` của web nạp giả (không cần mở máy chủ HTTP)
+        features = fake_shop.FEATURES
+        _has = fake_shop.FakeShop._has
+    stub, fake_runs = ShopStub(), []
+    for v in bad_runs:
+        try:
+            fake_shop.FakeShop._stale(stub, {"run": 1}, v)
+            stale_got = "ok"
+        except fake_shop.ApiError as e:
+            stale_got = e.body["error"]
+        except Exception as e:                                      # (trước đây: int("²") → ValueError — web nạp giả trả 500)
+            stale_got = type(e).__name__
+        try:
+            cls_got = fake_shop.FakeShop._run_class(stub, {"run": 2}, v)
+        except Exception as e:
+            cls_got = type(e).__name__
+        fake_runs.append((stale_got, cls_got))
+    ok(fake_runs == [("stale_run", ("stale", -1))] * len(bad_runs),
+       "web nạp giả đọc `run` như gateway.run_of: chuỗi chữ số không phải ASCII → lời báo của lần chạy khác (409 stale_run), không ném lỗi",
+       fake_runs)
+
+    # Sổ đơn HỎNG khi đang ghi: không ghi đè (mất danh sách «đã chạm bước mua») — cất sang <tệp>.corrupt-<thời điểm>, báo to, rồi mới sổ mới
+    jd = tempfile.mkdtemp(prefix="journal-corrupt-")
+    try:
+        jr = Journal(jd)
+        heard = []
+        jr.on_corrupt = lambda dev, text: heard.append((dev, text))
+        cut = '{"may": {"job": 77, "run": 1, "phase": "finished", "touched": ["76", "77"'        # sổ bị cắt cụt giữa danh sách
+        with open(jr.state_file, "w", encoding="utf-8") as f:
+            f.write(cut)
+        jr.set("may-2", job="90", ref="R90", run=1, phase="claimed")
+        olds = [n for n in os.listdir(jd) if n.startswith("api_state.json.corrupt-")]
+        kept = open(os.path.join(jd, olds[0]), encoding="utf-8").read() if len(olds) == 1 else None
+        fresh = json.load(open(jr.state_file, encoding="utf-8"))
+        logged = [json.loads(x) for x in open(jr.log_file, encoding="utf-8") if x.strip()]
+        ok(kept == cut and list(fresh) == ["may-2"] and len(heard) == 1 and heard[0][0] == "may-2" and olds[0] in heard[0][1]
+           and any(e.get("event") == "journal_corrupt" and e.get("file") == olds[0] for e in logged),
+           "sổ hỏng lúc ghi → đổi tên thành .corrupt-<thời điểm> (giữ NGUYÊN nội dung), ghi vào lịch sử, báo to (nhật ký + admin), rồi mới sổ mới",
+           (olds, kept == cut, list(fresh), heard))
+        ok(jr.touched_job("77") and jr.touched_job("76") and not jr.touched_job("78") and not jr.touched_job("7"),
+           "…job nhắc tới trong sổ hỏng đã cất → coi như ĐÃ chạm bước mua; job khác (kể cả mã là một phần của số khác) → không",
+           [jr.touched_job(x) for x in ("77", "76", "78", "7")])
+        jr.set("may-2", phase="finished")
+        ok(len([n for n in os.listdir(jd) if n.startswith("api_state.json.corrupt-")]) == 1 and jr.get("may-2")["phase"] == "finished",
+           "…sổ mới đọc được → ghi tiếp bình thường, không cất thêm tệp nào")
+        # tệp sổ toàn byte 0 (mất điện) → không còn dấu vết gì → mọi job coi như đã chạm, tới khi người vận hành xử lý
+        with open(jr.state_file, "wb") as f:
+            f.write(b"\x00" * 64)
+        jr.mark_purchasing("may-3", job="91")
+        zero_all = jr.touched_job("12345")
+        ok(zero_all and jr.touched_job("91") and len([n for n in os.listdir(jd) if n.startswith("api_state.json.corrupt-")]) == 2,
+           "sổ toàn byte 0 → cất đi; không đọc được gì trong đó → MỌI job coi như đã chạm; job đang mua vẫn được ghi vào sổ mới (mark_purchasing "
+           "nhận mã job từ bên gọi)", (zero_all, jr.get("may-3")))
+    finally:
+        shutil.rmtree(jd, ignore_errors=True)
+    jd = tempfile.mkdtemp(prefix="journal-corrupt-")
+    try:
+        jr = Journal(jd)
+        with open(jr.state_file, "w", encoding="utf-8") as f:
+            json.dump({"may": {"job": "77", "touched": "77"}}, f)       # sai dạng: «touched» là chuỗi (ghi tiếp sẽ tách thành từng ký tự)
+        jr.mark_purchasing("may", job="80")
+        ok(jr.touched_job("77") and jr.touched_job("80") and jr.get("may").get("touched") == ["80"],
+           "sổ sai dạng («touched» không phải danh sách) → cất đi thay vì ghi đè; job cũ vẫn coi như đã chạm", jr.get("may"))
+        os.mkdir(os.path.join(jd, "api_state.json.corrupt-20000101-000000-000"))           # một tệp sổ cũ đã cất mà KHÔNG đọc được
+        ok(jr.touched_job("12345"), "…tệp sổ đã cất không đọc được → mọi job coi như đã chạm (đóng an toàn)")
+    finally:
+        shutil.rmtree(jd, ignore_errors=True)
+    jd = tempfile.mkdtemp(prefix="journal-corrupt-")
+    try:
+        jr = Journal(jd)
+        rr = Runner(lambda n: None, journal=jr)                     # bộ chạy thật gắn lời báo «sổ hỏng» vào sổ của nó
+        got_alert = []
+        rr.alert = lambda ev, name, lines, photo=None: got_alert.append((ev, name, " ".join(lines)))
+        with open(jr.state_file, "w", encoding="utf-8") as f:
+            f.write("{hỏng")
+        jr.set("may", phase="claimed")
+        ok(len(got_alert) == 1 and got_alert[0][:2] == ("review", "may") and ".corrupt-" in got_alert[0][2]
+           and any("HỎNG" in e["text"] and e["kind"] == "bad" for e in rr.logs),
+           "bộ chạy: sổ đơn hỏng → nhật ký máy (đỏ) + báo admin «đối soát» kèm tên tệp đã cất", (got_alert, list(rr.logs)[-1:]))
+    finally:
+        shutil.rmtree(jd, ignore_errors=True)
+    jd = tempfile.mkdtemp(prefix="journal-corrupt-")
+    real_rename = jobflow.os.rename
+    try:
+        jr = Journal(jd)
+        with open(jr.state_file, "w", encoding="utf-8") as f:
+            f.write('{"may": {"touched": ["77"]')
+
+        def locked(*a, **k):
+            raise PermissionError(13, "tệp đang bị khoá (giả)")
+        jobflow.os.rename = locked
+        try:
+            jr.set("may", phase="claimed")
+            raised = None
+        except OSError as e:
+            raised = e
+        jobflow.os.rename = real_rename
+        ok(raised is not None and open(jr.state_file, encoding="utf-8").read() == '{"may": {"touched": ["77"]' and jr.touched_job("77")
+           and not [n for n in os.listdir(jd) if "corrupt" in n],
+           "sổ hỏng mà KHÔNG đổi tên được (tệp bị khoá) → ném lỗi, KHÔNG ghi sổ mới đè lên (bằng chứng còn nguyên)", raised)
+    finally:
+        jobflow.os.rename = real_rename
+        shutil.rmtree(jd, ignore_errors=True)
+
+    # Máy dừng vì «không chắc web đã nhận tạm dừng chờ khách» (sổ đơn: pause_unsure) → «Chạy lại», web giao lại đúng job + lần chạy:
+    # KHÔNG biến thành «đối soát» (job chưa hề chạm bước mua) — hỏi web như lúc gửi lại tạm dừng (phần tích hợp: (n2) ở trên)
+    class AskGw:
+        def __init__(self, reply):
+            self.reply, self.asked, self.results = reply, 0, []
+
+        def job(self, jid):
+            self.asked += 1
+            if isinstance(self.reply, GatewayError):
+                raise self.reply
+            return dict(self.reply, id=jid)
+
+        def result(self, *a, **k):
+            self.results.append(a[1])
+            return {"ok": True, "status": a[1]}
+
+    def resume_unsure(reply, touched=False):
+        jd = tempfile.mkdtemp(prefix="journal-unsure-")
+        try:
+            jr = Journal(jd)
+            jr.set("may", job="55", ref="R55", run=1, phase="finished", delivered=True,
+                   outcome=jobflow.Outcome(None, "không biết", halt=True, unsure="otp_timeout").to_dict())
+            if touched:
+                d = json.load(open(jr.state_file, encoding="utf-8"))
+                d["may"]["touched"] = ["55"]
+                with open(jr.state_file, "w", encoding="utf-8") as f:
+                    json.dump(d, f)
+            gw = AskGw(reply)
+            said = []
+            rr = Runner(lambda n: None, journal=jr)
+            rr.RESULT_BASE = 0.01
+            out = rr._do_job("may", {}, gw, None, {"id": "55", "ref": "R55", "run": 1, "status": "need_otp"}, True, {}, {}, {},
+                             threading.Event(), lambda t, k="": said.append(t), lambda t: None)
+            return out, gw, jr.get("may")
+        finally:
+            shutil.rmtree(jd, ignore_errors=True)
+    u_err, g_err, s_err = resume_unsure(GatewayError(503, "server_error", "lỗi (giả)"))
+    ok(u_err.result is None and u_err.unsure == "otp_timeout" and u_err.halt and g_err.results == [] and g_err.asked >= 1
+       and (s_err.get("outcome") or {}).get("pause_unsure") == "otp_timeout",
+       "«Chạy lại» máy giữ vì không chắc tạm dừng: hỏi job vẫn lỗi → vẫn KHÔNG BIẾT → máy giữ lần nữa, không báo gì (KHÔNG «đối soát»)",
+       (u_err.to_dict(), g_err.results))
+    u_p, g_p, _ = resume_unsure({"status": "paused", "run": 1})
+    u_s, g_s, _ = resume_unsure({"status": "need_otp", "run": 2})
+    u_d, g_d, _ = resume_unsure({"status": "failed", "run": 1})
+    u_g, g_g, _ = resume_unsure(GatewayError(404, "not_found", "không có (giả)"))
+    ok(u_p.paused == "otp_timeout" and u_p.result is None and not u_p.halt and u_s.stale and u_s.result is None
+       and u_d.result is None and not u_d.halt and u_g.result is None and not u_g.halt
+       and g_p.results == g_s.results == g_d.results == g_g.results == [],
+       "…web nói job đã tạm dừng → nhả đơn; job sang lần chạy khác → bỏ lần chạy; job đã kết thúc / không còn của máy → thôi; không gửi kết quả nào",
+       [o.to_dict() for o in (u_p, u_s, u_d, u_g)])
+    u_t, g_t, _ = resume_unsure({"status": "need_otp", "run": 1}, touched=True)
+    ok(u_t.result == "review" and g_t.asked == 0 and g_t.results == ["review"],
+       "…sổ đơn ghi job ĐÃ tới bước mua → đối soát như cũ (không hỏi, không chạy lại)", (u_t.to_dict(), g_t.results))
+
+    # Lời từ chối chạy lại phải nói ĐÚNG điều sổ đơn biết (Journal.touched_why), và lặp lại ở MỖI lần từ chối
+    def refuse(jd, job):
+        rr = Runner(lambda n: None, journal=Journal(jd))
+        rr.RESULT_BASE = 0.01
+        said, gw = [], AskGw({"status": "sent", "run": job["run"]})
+        out = rr._do_job("may", {}, gw, None, job, False, {}, {}, {}, threading.Event(), lambda t, k="": said.append(t), lambda t: None)
+        return out, gw, " ".join(said)
+    jd = tempfile.mkdtemp(prefix="journal-refuse-")
+    try:
+        bad_name = "api_state.json.corrupt-20000101-000000-000"
+        with open(os.path.join(jd, bad_name), "wb") as f:
+            f.write(b"\x00" * 64)
+        twice = [refuse(jd, {"id": "55", "ref": "R55", "run": 2, "status": "sent"}) for _ in range(2)]
+        why = Journal(jd).touched_why("55")
+    finally:
+        shutil.rmtree(jd, ignore_errors=True)
+    ok(why == (False, "sổ đơn hỏng đã cất «%s» không còn dấu vết nào đọc được (không biết đơn nào đã tới bước mua)" % bad_name)
+       and all(o.result == "review" and bad_name in o.message and "Không loại trừ được" in o.message and "ĐÃ" not in o.message
+               and bad_name in s and "ĐÃ tới bước mua" not in s and g.results == ["review"] for o, g, s in twice),
+       "sổ đơn hỏng đã cất KHÔNG còn dấu vết của job → từ chối chạy lại (lần 2) nhưng nói «không loại trừ được» + tên tệp .corrupt-*, không nói "
+       "«ĐÃ tới bước mua»; lần từ chối thứ hai nói y như lần đầu (lời này là lý do đối soát → máy dừng + báo admin mỗi lần)",
+       (why, [(o.message, s) for o, g, s in twice]))
+    jd = tempfile.mkdtemp(prefix="journal-refuse-")
+    try:
+        Journal(jd).mark_purchasing("may", job="55")
+        o_sure, _, s_sure = refuse(jd, {"id": "55", "ref": "R55", "run": 2, "status": "sent"})
+        with open(os.path.join(jd, "api_state.json"), "w", encoding="utf-8") as f:
+            f.write("{hỏng")
+        o_bad, _, s_bad = refuse(jd, {"id": "55", "ref": "R55", "run": 2, "status": "sent"})
+    finally:
+        shutil.rmtree(jd, ignore_errors=True)
+    ok(o_sure.result == "review" and "api_state.json» ghi đơn này ĐÃ tới bước mua" in o_sure.message and "loại trừ" not in o_sure.message
+       and o_bad.result == "review" and "Không loại trừ được" in o_bad.message and "không đọc được" in o_bad.message and "ĐÃ" not in o_bad.message,
+       "…sổ GHI job đã chạm bước mua → nói «ĐÃ tới bước mua»; sổ hiện tại không đọc được → «không loại trừ được» (không nói «ĐÃ»)",
+       (o_sure.message, o_bad.message))
+
+    # Sổ đơn không ghi được kết quả SAU khi mua → lời báo riêng (không phải câu chung «lỗi không mong đợi»), KHÔNG gửi kết quả, máy dừng giữ
+    class NoWriteJournal(Journal):
+        def set(self, device, **fields):
+            if fields.get("phase") == "finished":
+                raise PermissionError(13, "tệp sổ đang bị khoá (giả)")
+            return Journal.set(self, device, **fields)
+    real_run = jobflow.JobFlow.run
+
+    def bought_run(self):
+        self.bought, self._marked = 1, True
+        return jobflow.Outcome("done", "Nạp đủ 1 gói", [{"code": "coin_1050", "qty_done": 1, "status": "done", "message": ""}])
+    import history
+    jd, hist_dir = tempfile.mkdtemp(prefix="journal-nowrite-"), tempfile.mkdtemp(prefix="history-nowrite-")
+    jobflow.JobFlow.run = bought_run
+    try:
+        rr = Runner(lambda n: None, journal=NoWriteJournal(jd))
+        rr.history = history.History(hist_dir)
+        gw_w, said_w = AskGw({"status": "sent", "run": 1}), []
+        # qua _handle_job (lớp ghi lịch sử của đơn) — như vòng nhận đơn gọi
+        o_w = rr._handle_job("may", {}, gw_w, None, {"id": "56", "ref": "R56", "run": 1, "status": "sent", "items": [{"code": "coin_1050", "qty": 1}]},
+                             False, {"rules": RULES}, BASE_STEPS, {}, threading.Event(), lambda t, k="": said_w.append(t), lambda t: None)
+        rows_w = rr.history.orders()
+        state_w = rr.journal.state_file
+    finally:
+        jobflow.JobFlow.run = real_run
+        shutil.rmtree(jd, ignore_errors=True)
+        shutil.rmtree(hist_dir, ignore_errors=True)
+    ok(o_w.result is None and o_w.halt and o_w.unlogged and o_w.message.startswith("không ghi được sổ đơn sau khi mua — kiểm tra tệp sổ «%s»" % state_w)
+       and "R56" in o_w.message and "CHƯA gửi" in o_w.message and gw_w.results == [] and "không mong đợi" not in " ".join(said_w),
+       "sổ đơn không ghi được kết quả sau khi mua → «không ghi được sổ đơn sau khi mua — kiểm tra tệp sổ «<đường dẫn>»», không gửi kết quả (giữ "
+       "thứ tự ghi sổ rồi mới gửi), máy dừng giữ", (o_w.to_dict(), gw_w.results, said_w))
+    ok(len(rows_w) == 1 and rows_w[0].get("result") == "unlogged" and "CHƯA gửi" in (rows_w[0].get("msg") or ""),
+       "…lịch sử của đơn ghi kết quả «unlogged» (KHÔNG phải None = «web nạp đã đóng đơn»)", rows_w)
+
+    # Nhãn của trang Theo dõi cho kết quả đó: chạy ĐÚNG hàm monResult của monitor.js (node) — hai bên không lệch nhau
+    import shutil as _sh
+    node = _sh.which("node")
+    if node:
+        import nodejs
+        from test_ui_controls import function_source, ui_source
+        js = function_source(ui_source(), "monResult") + "\nconsole.log(JSON.stringify([\"unlogged\", null, \"pause_unsure\"].map(monResult)));"
+        node_run = nodejs.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+        labels = json.loads(node_run.stdout) if node_run.returncode == 0 and node_run.stdout else None
+        ok(labels and labels[0] == ["Không ghi được sổ đơn — chưa gửi kết quả, cần đối soát", "bad"] and labels[1] == ["Web nạp đã đóng đơn", "mut"],
+           "…trang Theo dõi: «Không ghi được sổ đơn — chưa gửi kết quả, cần đối soát» (đỏ), không phải «Web nạp đã đóng đơn»",
+           labels or node_run.stderr[-400:])
+    else:
+        print("  (bỏ qua phần nhãn trang Theo dõi: không có lệnh `node`)")
+
+    # Sổ đơn bị KHOÁ (không đọc được → touched_why «không loại trừ được»; ghi cũng không được) khi từ chối chạy lại → không phải «lỗi không mong
+    # đợi»: lời nêu ĐÚNG tệp sổ + lý do đối soát, không gửi gì, máy dừng giữ (đóng an toàn — đơn KHÔNG chạy)
+    class LockedJournal(Journal):
+        def set(self, device, **fields):
+            raise PermissionError(13, "tệp sổ đang bị khoá (giả)")
+    jd = tempfile.mkdtemp(prefix="journal-locked-")
+    ran = []
+    jobflow.JobFlow.run = lambda self: ran.append(1) or jobflow.Outcome("done", "")
+    try:
+        bad_name = "api_state.json.corrupt-20000101-000000-000"
+        with open(os.path.join(jd, bad_name), "wb") as f:
+            f.write(b"\x00" * 64)
+        r_lock = Runner(lambda n: None, journal=LockedJournal(jd))
+        r_lock.RESULT_BASE = 0.01
+        gw_l, said_l = AskGw({"status": "sent", "run": 2}), []
+        o_l = r_lock._do_job("may", {}, gw_l, None, {"id": "57", "ref": "R57", "run": 2, "status": "sent"}, False, {}, {}, {}, threading.Event(),
+                             lambda t, k="": said_l.append(t), lambda t: None)
+        gw_c, said_c = AskGw({"status": "sent", "run": 1}), []
+        o_c = r_lock._do_job("may", {}, gw_c, None, {"id": "58", "ref": "R58", "run": 1, "status": "sent"}, False, {}, {}, {}, threading.Event(),
+                             lambda t, k="": said_c.append(t), lambda t: None)
+        state_l = r_lock.journal.state_file
+    finally:
+        jobflow.JobFlow.run = real_run
+        shutil.rmtree(jd, ignore_errors=True)
+    ok(o_l.result is None and o_l.halt and o_l.unlogged and gw_l.results == [] and not ran
+       and o_l.message.startswith("không ghi được sổ đơn khi chuyển đơn sang đối soát (đơn KHÔNG chạy) — kiểm tra tệp sổ «%s»" % state_l)
+       and "tệp sổ đang bị khoá" in o_l.message and bad_name in o_l.message and "R57" in o_l.message
+       and "không mong đợi" not in " ".join(said_l + [o_l.message]),
+       "sổ đơn bị khoá lúc từ chối chạy lại (đối soát) → lời nêu đúng tệp sổ (đường dẫn) + lý do khoá + lý do đối soát; không gửi gì, máy dừng "
+       "giữ, đơn không chạy — trước đây: «lỗi không mong đợi»", (o_l.to_dict(), gw_l.results, said_l))
+    ok(o_c.result is None and o_c.halt and o_c.unlogged and gw_c.results == [] and not ran
+       and o_c.message.startswith("không ghi được sổ đơn lúc nhận đơn (chưa chạy bước nào) — kiểm tra tệp sổ «%s»" % state_l),
+       "…sổ đơn bị khoá lúc NHẬN đơn mới → không chạy đơn (lúc bắt đầu mua cũng không ghi sổ được), cùng lời nêu tệp sổ, máy dừng giữ",
+       (o_c.to_dict(), gw_c.results))
+
+    # «Chạy lại» sau khi máy dừng vì sổ không ghi được: sổ vẫn ở `purchasing` và VẪN KHOÁ → vòng nhận đơn chuyển đơn dở sang đối soát mà ghi
+    # sổ lỗi → lời nêu tệp sổ, máy dừng giữ + báo admin, không gửi gì, không chạm máy (trước đây: «lỗi không mong đợi»)
+    g_lk = FakeGame(acc41(), transfer=True)
+    r_lk = wrig(g_lk)
+    al_lk = alerts_of(r_lk)
+    r_lk.journal.set(r_lk.name, job="99041", ref="T-041lk", run=1, phase="claimed", outcome=None, delivered=False)
+    r_lk.journal.mark_purchasing(r_lk.name, job="99041")
+
+    def locked_set(device, **fields):
+        raise PermissionError(13, "tệp sổ đang bị khoá (giả)")
+    r_lk.journal.set = locked_set
+    r_lk.start()
+    stopped_lk = wait_until(lambda: not r_lk.running(), 15)
+    hold_lk = r_lk.runner.hold_reason(r_lk.name) or ""
+    ok(stopped_lk and hold_lk.startswith("không ghi được sổ đơn khi chuyển đơn dở giữa lúc mua sang đối soát — kiểm tra tệp sổ «%s»"
+                                         % r_lk.journal.state_file)
+       and "T-041lk" in hold_lk and "không mong đợi" not in r_lk.text() and g_lk.keylog == [] and g_lk.purchases == []
+       and r_lk.journal.get(r_lk.name).get("phase") == "purchasing"
+       and any(ev == "review" and "kiểm tra tệp sổ" in txt for ev, _, txt in al_lk),
+       "«Chạy lại» khi sổ vẫn ở «đang mua» và vẫn bị khoá → máy dừng giữ với lời nêu tệp sổ, báo admin, sổ giữ nguyên «đang mua», không chạm máy "
+       "— không phải «lỗi không mong đợi»", (hold_lk, al_lk, r_lk.text()[-400:]))
+
+    def stale_flow(marked):
+        f = jobflow.JobFlow(None, spy, {"id": "9", "run": 1, "items": [{"code": "c", "name": "C", "qty": 1}]}, {"rules": RULES}, BASE_STEPS,
+                            device="may-thu", features=fake_shop.FEATURES)
+        f._marked = marked
+
+        def boom():
+            raise jobflow.StaleRun("2")
+        f._flow = boom
+        return f.run()
+    s_marked, s_clean = stale_flow(True), stale_flow(False)
+    ok(s_marked.result == "review" and not s_marked.stale and s_clean.result is None and s_clean.stale is True,
+       "«stale_run» sau khi đã ghi sổ «bắt đầu mua» (dù chưa bấm) → đối soát; chưa tới bước mua → bỏ lần chạy", (s_marked.to_dict(), s_clean.to_dict()))
+
+    class FlakyGw:
+        """web lỗi tạm mãi khi tạm dừng; `state` = trạng thái job web trả khi được hỏi (None = hỏi cũng lỗi)."""
+        def __init__(self, state, stop_after=None):
+            self.state, self.sent, self.asked, self.stop_after = state, 0, 0, stop_after
+
+        def pause(self, *a, **k):
+            self.sent += 1
+            raise GatewayError(0, "network", "mất mạng (giả)")
+
+        def job(self, jid):
+            self.asked += 1
+            if self.state is None:
+                raise GatewayError(503, "server_error", "lỗi (giả)")
+            return {"id": jid, "status": self.state, "run": 1}
+
+    def pause_with(gw, abort=None):
+        f = jobflow.JobFlow(None, gw, {"id": "9", "run": 1}, {"rules": RULES}, BASE_STEPS, device="may-thu", features=fake_shop.FEATURES, abort=abort)
+        try:
+            return f._pause("otp_timeout", "thử")
+        except jobflow.JobGone as e:
+            return e
+    g_run, g_paused, g_none, g_done = FlakyGw("need_otp"), FlakyGw("paused"), FlakyGw(None), FlakyGw("failed")
+    o_run, o_paused, o_none, o_done = pause_with(g_run), pause_with(g_paused), pause_with(g_none), pause_with(g_done)
+    n_send = len(jobflow.JobFlow.PAUSE_BACKOFF) + 1
+    ok(o_run is None and g_run.sent == n_send and g_run.asked == 1, "mất mạng mãi, hỏi job: «đang chờ mã» (chưa tạm dừng) → làm như cũ", (o_run, g_run.sent))
+    ok(o_paused is not None and o_paused.paused == "otp_timeout" and o_paused.result is None, "…hỏi job: «paused» → đã tạm dừng",
+       o_paused.to_dict() if o_paused is not None else None)
+    ok(o_none is not None and not isinstance(o_none, Exception) and o_none.unsure == "otp_timeout" and o_none.halt and o_none.result is None,
+       "…hỏi job cũng lỗi → KHÔNG BIẾT: không kết quả, máy dừng giữ", o_none.to_dict() if hasattr(o_none, "to_dict") else o_none)
+    ok(isinstance(o_done, jobflow.JobGone) and not isinstance(o_done, jobflow.StaleRun), "…job đã kết thúc → dừng, không báo gì thêm (JobGone)", repr(o_done))
+    stop_flag = [False]
+    g_stop = FlakyGw("need_otp")
+    real_pause = g_stop.pause
+
+    def pause_then_stop(*a, **k):
+        stop_flag[0] = True                    # người vận hành bấm «Dừng» trong lúc gửi lần đầu
+        return real_pause(*a, **k)
+    g_stop.pause = pause_then_stop
+    o_stop = pause_with(g_stop, abort=lambda: stop_flag[0])
+    ok(o_stop is None and g_stop.sent == 1 and g_stop.asked == 1,
+       "bấm Dừng giữa lúc gửi lại → thôi gửi, hỏi job ĐÚNG một lần (không thử lại); web nói chưa tạm dừng → làm như cũ (rồi dừng)", (g_stop.sent, g_stop.asked))
+    g_stop2 = FlakyGw(None)
+    real_pause2 = g_stop2.pause
+
+    def pause_then_stop2(*a, **k):
+        stop_flag[0] = True
+        return real_pause2(*a, **k)
+    g_stop2.pause = pause_then_stop2
+    o_stop2 = pause_with(g_stop2, abort=lambda: True)
+    ok(o_stop2 is not None and o_stop2.unsure == "otp_timeout" and "bấm Dừng" in o_stop2.message,
+       "…bấm Dừng mà hỏi job không được → không biết web đã nhận → không báo gì thêm, máy giữ", o_stop2.to_dict() if o_stop2 is not None else None)
+
+    all41 = (ra, ra2, rb, rc, rd, re_, rf, rh, ri, ri2, rj, rk, rl, rm, rn, ru, ro, rp, rq, rr_, rs)
+    everything = " ".join(r.text() for r in all41)
+    jl = " ".join(open(os.path.join(r.jdir, f), encoding="utf-8").read() for r in all41
+                  for f in ("api_journal.jsonl", "api_state.json") if os.path.exists(os.path.join(r.jdir, f)))
+    msgs = " ".join(str(shop.job_row(h).get("message") or "") for h in (ha, hb, hc, hd, hd2, hd3, he, hf, hf2, hh, hi, hi2, hj, hk, hl, hm, hn, hu, ho, hp, hq, hr,
+                                                                          hs1, hs2, hs3))
+    leaked = [s for s in secrets41 if s in everything or s in jl or s in msgs]
+    ok(not leaked, "mật khẩu (cũ + mới) / mã OTP không lọt vào nhật ký, sổ đơn, lời báo gửi web (kể cả lời tạm dừng)", leaked)
+
+
 def main():
     find_wait_tests()
     rules_tests()
@@ -1135,7 +2163,8 @@ def main():
         shop.close()
         for r in rigs:
             shutil.rmtree(r.jdir, ignore_errors=True)
-    print("\n" + ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if FAIL == 0 else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
+    mode = " (web nạp CHƯA có «chờ khách» — --old-shop, bỏ phần 41)" if OLD_SHOP else ""
+    print("\n" + ("✅ TẤT CẢ %d kiểm tra đều đạt%s." % (PASS, mode) if FAIL == 0 else "❌ %d lỗi / %d kiểm tra%s." % (FAIL, PASS + FAIL, mode)))
     return 0 if FAIL == 0 else 1
 
 
@@ -1209,9 +2238,23 @@ def run_all(shop, rigs):
     g = FakeGame(accounts())
     r = rig(g)
     j1 = shop.create_order("T-001", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
-    r.start()
-    job = shop.wait_job(j1, ("done", "failed", "review"))
+    phase_money, real_phase = [], jobflow.JobFlow._phase
+
+    def spy_phase(self, phase, vars):
+        # mỗi giai đoạn chạy khi máy có đang ở chế độ «luồng tiền» (stepexec.money: nav.buying hoặc careful_ocr) không
+        phase_money.append((phase, stepexec.money(self.nav)))
+        return real_phase(self, phase, vars)
+    jobflow.JobFlow._phase = spy_phase
+    try:
+        r.start()
+        job = shop.wait_job(j1, ("done", "failed", "review"))
+    finally:
+        jobflow.JobFlow._phase = real_phase
     ok(job["status"] == "done", "đơn hoàn tất", job)
+    after_money = [m for ph, m in phase_money if ph == "after"]
+    ok(len(after_money) == 2 and all(after_money) and [m for ph, m in phase_money if ph == "nav"] == [False],
+       "giai đoạn «Sau khi mua» (cả lần giữa hai lần mua) chạy trong careful_ocr như giai đoạn MUA — Nav không xét «nút chỉ đổi màu», không đưa "
+       "lại con trỏ; giai đoạn vào danh sách gói thì không", phase_money)
     ok(g.purchases == [("a@test.vn", "coin_1050")] * 2, "game ghi nhận đúng 2 lần mua cho đúng tài khoản", g.purchases)
     ok(len([i for i in job["images"] if i["kind"] == "bill"]) == 2, "gửi 2 ảnh bill (mỗi lần mua một ảnh)", job["images"])
     ok(job["result"] == [{"code": "coin_1050", "qty_done": 2, "status": "done", "message": ""}], "kết quả từng gói đúng", job["result"])
@@ -1269,13 +2312,17 @@ def run_all(shop, rigs):
     ok(g.purchases[-1] == ("otp@test.vn", "coin_1050") and len(g.purchases) == 3, "mua đúng 1 gói cho tài khoản có OTP", g.purchases)
     ok("654321" in g.keylog and "111111" in g.keylog, "tool đã gõ cả hai mã khách gửi")
 
-    print("\n== 3. Sai mật khẩu → thất bại (chưa nạp), máy vẫn chạy tiếp ==")
-    j3 = shop.create_order("T-003", "a@test.vn", "SaiMatKhau", [{"code": "coin_1050", "qty": 1}])
-    job = shop.wait_job(j3, ("done", "failed", "review"))
-    ok(job["status"] == "failed" and "Đăng nhập thất bại" in (job["message"] or ""), "báo failed kèm lý do", job["message"])
-    ok(len(g.purchases) == 3, "không mua gì")
-    ok([i["kind"] for i in job["images"]] == ["error"], "có ảnh màn hình lúc lỗi để người đối soát xem", job["images"])
-    ok(wait_until(lambda: r.status().get("status") == "Chờ đơn", 8) and r.running(), "lỗi do khách → máy KHÔNG tự dừng", r.status())
+    print("\n== 3. Sai mật khẩu → thất bại (chưa nạp), máy vẫn chạy tiếp (web nạp CHƯA có «chờ khách» — web bản mới: xem 41c) ==")
+    shop.features = ()
+    try:
+        j3 = shop.create_order("T-003", "a@test.vn", "SaiMatKhau", [{"code": "coin_1050", "qty": 1}])
+        job = shop.wait_job(j3, ("done", "failed", "review"))
+        ok(job["status"] == "failed" and "Đăng nhập thất bại" in (job["message"] or ""), "báo failed kèm lý do", job["message"])
+        ok(len(g.purchases) == 3, "không mua gì")
+        ok([i["kind"] for i in job["images"]] == ["error"], "có ảnh màn hình lúc lỗi để người đối soát xem", job["images"])
+        ok(wait_until(lambda: r.status().get("status") == "Chờ đơn", 8) and r.running(), "lỗi do khách → máy KHÔNG tự dừng", r.status())
+    finally:
+        shop.features = BASE_FEATURES
 
     print("\n== 4. Gói 1-lần đã mua từ trước → thất bại (chưa nạp) ==")
     j4 = shop.create_order("T-004", "owned@test.vn", "PassC#3", [{"code": "starter", "qty": 1}])
@@ -1790,6 +2837,54 @@ def run_all(shop, rigs):
     gc2 = FakeGame(accounts(), change_before_click=True); gc2.screen = "main"
     r = stepexec.exec_step(FakeNav(gc2), {"type": "hold_text", "text": "Cửa hàng", "seconds": 1}, {})
     ok(r[0] is False and gc2.gestures == [], "giữ chữ: màn hình đổi trước khi kịp nhấn → không nhấn", (r, gc2.gestures))
+
+    # Nút «Login» (trang e-mail KONAMI, đơn thật 2026-12-20): con trỏ đứng trên nút thì CẢ nút đổi màu (hiệu ứng rê chuột) → bộ đọc chữ hụt chữ
+    # ở MỌI lần đọc lúc con trỏ còn trên nút, màn hình KHÔNG đổi. Trước đây: bước hỏng «thứ cần bấm không còn ở đó». Cách sửa nằm trong Nav
+    # (nav._tap_at → hover_park — kiểm bằng ảnh dựng ở test_nav phần 3c); ở đây FakeNav làm theo đúng hợp đồng đó (FakeNav._hover_only) để kiểm phần
+    # bộ chạy bước / đơn: bấm đúng MỘT lần, MỘT lần đưa con trỏ (không còn lớp «nhìn lại / đưa lại»), giai đoạn MUA giữ nguyên cách cũ.
+    class CountNav(FakeNav):
+        tries = 0
+
+        def tap_at(self, x, y, click=True, verify=None, **kw):
+            self.tries += 1
+            return FakeNav.tap_at(self, x, y, click, verify, **kw)
+    gv3 = FakeGame(accounts(), hover_drop=("login", "Đăng nhập", 99)); gv3.screen = "login"
+    nv3 = CountNav(gv3)
+    rv3 = stepexec.exec_step(nv3, {"type": "tap_text", "text": "Đăng nhập"}, {})
+    ok(rv3[0] is True and gv3.clicks == 1 and gv3.focus == "user" and nv3.tries == 1,
+       "bấm chữ: lần nào con trỏ đứng trên nút cũng đọc hụt (nút đổi màu dưới con trỏ, màn hình không đổi) → Nav kiểm trên ảnh lúc con "
+       "trỏ đã ra khỏi nút → bấm đúng MỘT lần, một lần đưa con trỏ", (rv3, gv3.clicks, gv3.focus, nv3.tries))
+    gv2 = FakeGame(accounts(), hover_drop=("login", "Đăng nhập", 99)); gv2.screen = "login"
+    nv2 = CountNav(gv2); nv2.buying = True
+    rv2 = stepexec.exec_step(nv2, {"type": "tap_text", "text": "Đăng nhập"}, {})
+    ok(rv2[0] is False and rv2[2] is False and gv2.clicks == 0 and nv2.tries == 1 and VANISHED in rv2[1],
+       "…giai đoạn MUA (nav.buying): giữ cách cũ — không xét «đổi màu», không đưa lại, không bấm (báo hỏng ngay)", (rv2, nv2.tries))
+    gv2c = FakeGame(accounts(), hover_drop=("login", "Đăng nhập", 99)); gv2c.screen = "login"
+    nv2c = CountNav(gv2c)
+    with stepexec.careful_ocr(nv2c):
+        rv2c = stepexec.exec_step(nv2c, {"type": "tap_text", "text": "Đăng nhập"}, {})
+    ok(rv2c[0] is False and rv2c[2] is False and gv2c.clicks == 0 and nv2c.tries == 1 and VANISHED in rv2c[1],
+       "…giai đoạn MUA qua careful_ocr (bước bấm gói — nav.buying KHÔNG bật): cũng giữ cách cũ, không bấm, không đưa lại", (rv2c, nv2c.tries))
+    gv4 = FakeGame(accounts(), change_before_click=True); gv4.screen = "main"
+    nv4 = CountNav(gv4)
+    rv4 = stepexec.exec_step(nv4, {"type": "tap_text", "text": "Cửa hàng"}, {})
+    ok(rv4[0] is False and gv4.clicks == 0 and nv4.tries == 1,
+       "…màn hình đổi THẬT → không đưa lại, không bấm, báo hỏng như cũ", (rv4, nv4.tries))
+    seen = iter([False, True])                     # hàm kiểm: lần con trỏ tới nơi không thấy (không phải nút đổi màu); lần sau (nếu có) thấy
+    gv5 = FakeGame(accounts()); gv5.screen = "main"; nv5 = CountNav(gv5)
+    rv5 = stepexec._tap(nv5, 300, 40, verify=lambda img: next(seen, True))
+    ok(rv5[0] is False and nv5.tries == 1 and gv5.clicks == 0,
+       "bấm toạ độ có hàm kiểm (ô gói / ảnh / chữ): «không còn ở đó» → không đưa lại con trỏ lần hai (không có lớp «nhìn lại» chồng lên Nav)",
+       (rv5, nv5.tries))
+    # cả một đơn: nút «Đăng nhập» nhạt màu dưới con trỏ ở MỌI lần đọc → đơn vẫn hoàn tất, không lỗi máy
+    gv6 = FakeGame(accounts(), hover_drop=("login", "Đăng nhập", 99))
+    rv6 = rig(gv6)
+    jv6 = shop.create_order("T-0V6", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    rv6.start()
+    job = shop.wait_job(jv6, ("done", "failed", "review"))
+    ok(job["status"] == "done" and gv6.purchases == [("a@test.vn", "coin_1050")] and gv6.behavior["hover_drop"][2] < 99,
+       "đơn thật: nút đăng nhập đọc hụt MỌI lần khi con trỏ đứng trên nó → bấm được, đơn hoàn tất", (job["status"], job["message"], gv6.behavior))
+    rv6.stop()
     # cử chỉ hỏng: đã nhấn nút hay chưa?
     class Press:                                           # board có đếm số lần nhấn nút (như Hands thật)
         presses = 0
@@ -3455,6 +4550,9 @@ def run_all(shop, rigs):
        "cờ «cần Setup» đi qua sổ đơn (to_dict / from_dict); sổ đời cũ không có cờ → False")
 
     print("\n== 40. OTP hết hạn → đăng nhập LẠI lấy mã mới; số lần xin tối đa theo web nạp (máy phụ 2026-12-20: «session has expired») ==")
+    # Cả phần này chạy với web nạp CHƯA có «chờ khách» (không `features`): tool phải làm ĐÚNG như trước. Web bản mới (tạm dừng chờ khách
+    # thay cho tự đăng nhập lại khi khách không kịp nhập mã / hết lượt xin mã): phần 41.
+    shop.features = ()
     OTP3 = {"enabled": True, "timeout": 30, "max_requests": 3, "hint": ""}
     shop.add_game("game-otp3", "Game OTP ba lần", RULES, OTP3, packages=[COIN])
     shop.add_game("game-otp3r", "Game OTP ba lần (khai luật hết phiên)", RULES + [{"when": "otp_expired", "value": "start over from the beginning"}],
@@ -3661,10 +4759,17 @@ def run_all(shop, rigs):
        "mã sai → xin lại → hết hạn → đăng nhập lại → mã mới đúng → hoàn tất (3 lần xin, 2 lần đăng nhập)",
        (job["status"], job["message"], job["otp"]["seq"], logins(g40h)))
     r40h.stop()
+    shop.features = BASE_FEATURES
+
+    if OLD_SHOP:
+        print("\n== 41. «Chờ khách» — BỎ QUA (chạy với web nạp chưa có «chờ khách», --old-shop) ==")
+    else:
+        wait_tests(shop, rig)
 
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)
-    leaked = [s for s in ("PassA#1", "PassB#2", "PassC#3", "SaiMatKhau", "654321", "111111", "111222", "333444", "555666", "000999") if s in everything]
+    leaked = [s for s in ("PassA#1", "PassB#2", "PassC#3", "SaiMatKhau", "654321", "111111", "111222", "333444", "555666", "000999",
+                          "PassW#4", "MoiMatKhau#41", "414141", "424242", "434343") if s in everything]
     ok(not leaked, "mật khẩu / OTP không xuất hiện trong nhật ký tool", leaked)
     shown = stepexec.describe({"type": "type", "text": "{{password}}"}, {"password": "PassA#1"})
     ok(shown == "Gõ «{{password}}»" and stepexec.describe({"type": "tap_text", "text": "{{package.ocr_text}}"}, {"package.ocr_text": "1050"}) == "Tap chữ «1050»",

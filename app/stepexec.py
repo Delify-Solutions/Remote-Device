@@ -345,6 +345,8 @@ def _tap(nav, x: int, y: int, verify=None, abort=None):
         why = getattr(nav, "miss", None)
         if not isinstance(why, str) or money(nav):   # giai đoạn MUA: không đưa lại lần nào
             break
+        # (nav.VANISHED — con trỏ tới nơi mà thứ cần bấm không còn ở đó: KHÔNG đưa lại. Nút chỉ đổi màu dưới con trỏ đã được Nav xét ngay tại
+        # chỗ — nav._tap_at → hover_park; đưa lại con trỏ không làm nút hết đổi màu.)
         if why.startswith(LOST) and lost < 1:
             # Hết lượt nhìn mà chưa xác nhận được con trỏ — chưa có cú bấm nào. Đo thật 2026-12-16 (vòng 60 phút, eFootball): 2/17 lượt hỏng
             # đúng kiểu này trên nền game chuyển động (bong bóng màn tiêu đề, banner màn Home) dù con trỏ có viền vẫn hiện rõ; các cú bấm khác

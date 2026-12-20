@@ -20,7 +20,11 @@ function monClock(t, withDay) {               // giờ địa phương HH:MM:SS 
 }
 // Kết quả của một đơn → [chữ, kiểu nhãn]
 function monResult(r) {
-  return ({ done: ["Hoàn tất", "ok"], failed: ["Thất bại", "bad"], review: ["Chờ đối soát", "warn"], error: ["Bộ chạy lỗi giữa chừng", "bad"] })[r] || ["Web nạp đã đóng đơn", "mut"];
+  return ({ done: ["Hoàn tất", "ok"], failed: ["Thất bại", "bad"], review: ["Chờ đối soát", "warn"], error: ["Bộ chạy lỗi giữa chừng", "bad"],
+            paused: ["Tạm dừng chờ khách", "warn"], stale: ["Bỏ — đơn đã sang lần chạy khác", "mut"],
+            pause_unsure: ["Không chắc web đã nhận tạm dừng — kiểm tra đơn", "bad"],
+            // sổ đơn không ghi được → kết quả CHƯA gửi web nạp (đơn có thể đã mua) — tuyệt đối không phải «web đã đóng đơn»
+            unlogged: ["Không ghi được sổ đơn — chưa gửi kết quả, cần đối soát", "bad"] })[r] || ["Web nạp đã đóng đơn", "mut"];
 }
 function monItems(items) {                    // «1050 Coins ×2, Gói khởi đầu ×1»
   return (Array.isArray(items) ? items : []).map(it => `${(it && (it.name || it.code)) || "?"} ×${(it && it.qty) || 1}`).join(", ");

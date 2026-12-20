@@ -17,6 +17,17 @@ NGUYÊN TẮC TIỀN (khớp với web nạp — đừng nới):
     nạp vào tài khoản của khách trước còn đăng nhập sót.
   * Mật khẩu / OTP không bao giờ xuất hiện trong nhật ký (chỉ ghi tên biến {{password}}).
 
+«CHỜ KHÁCH» (web nạp báo `features` có «pause» — docs/FARM-TOOL.md §4.1 của web nạp): kẹt ở chỗ CHỈ KHÁCH gỡ được thì tool TẠM DỪNG job
+(`POST jobs/{id}/pause`, `untouched: true`) thay vì tự đăng nhập lại / báo thất bại, rồi nhả máy:
+  * web báo khách chưa nhập mã kịp hạn (`GET otp` → `expired`)              → `otp_timeout`
+  * đã dùng hết số lần xin mã của lượt đăng nhập (`otp.max` / 409 otp_limit) → `otp_limit`
+  * game báo sai email / mật khẩu (luật `login_fail`)                        → `bad_login`
+  Chỉ tạm dừng khi CHẮC CHẮN chưa tới giai đoạn mua (xem _untouched); không chắc → như cũ. Web từ chối → như cũ (ghi lý do). Khách bấm
+  «Đăng nhập lại» / sửa thông tin → job quay về hàng chờ với `run` + 1, máy nào rảnh cũng nhận được. Khách ĐÃ nhập mã mà trang báo hết phiên
+  (`otp_expired`) thì vẫn đăng nhập lại ngay như trước. Game từ chối đăng nhập vì lý do khách không tự sửa được (luật `login_refused`, web báo
+  tính năng «login_refused») → `failed` + `reason: login_refused` (web huỷ + hoàn tiền). Mọi lời báo mang `run` của job; web trả 409
+  `stale_run` (lời báo của lần chạy cũ) → bỏ job ngay, không gọi gì thêm (StaleRun). Web bản cũ (không có `features`) → y như trước.
+
 Chỉ dùng các thao tác cơ bản của máy (để test được bằng máy giả):
   nav.h.send(cmd, wait)  nav.h.wait_connected(t)
   nav.e.screenshot()  nav.e.read_text(img)  nav.e.find_text(chữ, img)
@@ -30,7 +41,7 @@ import cv2
 
 import stepexec
 from eyes import text_has
-from gateway import GatewayError, call_retry
+from gateway import GatewayError, call_retry, run_of
 
 PHASES = ["login", "otp", "nav", "purchase", "after", "finish"]
 
@@ -65,6 +76,28 @@ REQUIRED_PHASES = ("login", "purchase", "finish")
 
 class JobGone(Exception):
     """Web nạp không còn coi đơn này là đang chạy (đã đối soát/quá hạn) → dừng, không báo kết quả."""
+
+
+class StaleRun(JobGone):
+    """Web nạp trả 409 `stale_run`: job đã sang lần chạy khác (khách cho chạy lại) — lời báo của lần chạy NÀY không còn giá trị → bỏ job ngay,
+    không gọi thêm gì cho job đó (mọi lời báo sau cũng sẽ bị từ chối). `str(e)` = lần chạy hiện tại của web (nếu web cho biết)."""
+
+
+def gone_error(e) -> None:
+    """Lỗi web nạp nghĩa là «đơn không còn là của lần chạy / của máy này» → ném StaleRun / JobGone; lỗi khác thì không làm gì (nơi gọi xử lý).
+    MỘT chỗ quyết định cho mọi lời báo theo job (tiến độ, xin / đọc OTP, ảnh, tạm dừng)."""
+    if not isinstance(e, GatewayError):
+        return
+    if e.error == "stale_run":
+        raise StaleRun(str(e.body.get("run") or ""))
+    if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
+        raise JobGone(e.body.get("status") or e.error)
+
+
+# lý do tạm dừng chờ khách (FARM-TOOL.md §4.1) → lời cho người vận hành / web
+WAIT_LABEL = {"otp_timeout": "khách chưa nhập mã xác minh kịp hạn",
+              "otp_limit": "đã dùng hết số lần xin mã xác minh của lượt đăng nhập này",
+              "bad_login": "game báo sai email / mật khẩu"}
 
 
 class NotAtLogin(Exception):
@@ -171,6 +204,17 @@ def legacy_blocked_text(blocked: dict) -> str:
 
 
 # ====================== nhận diện trạng thái bằng luật ======================
+# Loại luật (`rules[].when` của pool trên web nạp — FarmTool::RULE_WHEN) tool dùng:
+#   logged_out / login_success      màn hình CHƯA đăng nhập / đăng nhập THÀNH CÔNG (bắt buộc — REQUIRED_RULES)
+#   login_fail                      game báo sai email / mật khẩu → thất bại; web có «chờ khách» → tạm dừng `bad_login`
+#   login_refused                   game TỪ CHỐI đăng nhập vì lý do khách không tự sửa được (vd «Data transfer failed», hết lượt chuyển dữ liệu
+#                                   trong tháng) → failed + reason «login_refused» (web huỷ + hoàn tiền). Chỉ xét khi web báo tính năng đó;
+#                                   xét TRƯỚC login_fail (chữ riêng, cụ thể hơn). Có thể hiện sau khi nhập mã.
+#   need_otp / otp_wrong            game đòi mã xác minh / mã sai
+#   otp_expired                     trang nhập mã HẾT PHIÊN («session has expired») → đăng nhập lại ngay để game gửi mã mới (pool chưa khai thì
+#                                   tool dùng OTP_EXPIRED_DEFAULT)
+#   purchase_success / purchase_fail / package_unavailable / payment_problem (+ BUILTIN_RULES)   kết quả một lần mua
+#   once_left / card_marker         gói «1 lần» còn mua được / dòng mốc của ô gói (nhận diện gói)
 def match_rule(text_norm: str, rules: list, when: str):
     extra = [{"when": when, "value": BUILTIN_RULES[when]}] if when in BUILTIN_RULES else []
     for r in list(rules) + extra:
@@ -355,8 +399,21 @@ def session_probe(nav, steps: dict, rules: list, timeout: float, abort=None, all
 # ====================== kết quả 1 đơn ======================
 class Outcome:
     def __init__(self, result, message: str = "", items: list | None = None, fault: bool = False, halt: bool = False,
-                 session: str = "unknown", setup: bool = False):
-        self.result = result          # "done" | "failed" | "review" | None (gateway đã đóng đơn → không báo)
+                 session: str = "unknown", setup: bool = False, reason: str = "", paused: str = "", stale: bool = False,
+                 unsure: str = "", unlogged: bool = False):
+        # "done" | "failed" | "review" | None (gateway đã đóng đơn / đã tạm dừng chờ khách / lần chạy cũ / sổ đơn không ghi được → không báo)
+        self.result = result
+        # mã lý do gửi KÈM kết quả cho web nạp (không phải lời cho người): «login_refused» (chỉ với failed) — web huỷ đơn + hoàn tiền
+        self.reason = reason
+        # job đã được web nạp NHẬN tạm dừng chờ khách — lý do otp_timeout | otp_limit | bad_login; "" = không. Không báo gì thêm cho job đó
+        self.paused = paused
+        self.stale = stale            # True = web nạp trả «stale_run»: job đã sang lần chạy khác — bỏ, không báo gì thêm
+        # đã GỬI tạm dừng chờ khách (lý do otp_timeout | otp_limit | bad_login) mà không biết web đã nhận hay chưa (lỗi tạm mãi, hỏi trạng thái
+        # job cũng không được, hoặc người vận hành bấm Dừng giữa lúc gửi lại): không báo gì thêm cho job đó, máy dừng chờ người kiểm
+        self.unsure = unsure
+        # True = sổ đơn (Journal) KHÔNG ghi được kết quả của đơn (tệp bị khoá / đầy đĩa…) nên kết quả CHƯA gửi web nạp (giữ thứ tự «ghi sổ rồi
+        # mới gửi»): đơn có thể đã mua mà web chưa biết — KHÔNG phải «web đã đóng đơn»; máy dừng giữ, người vận hành đối soát đơn đó
+        self.unlogged = unlogged
         self.message = message
         self.items = items or []
         self.fault = fault            # True = lỗi phía tool/máy (không phải do tài khoản của khách)
@@ -369,13 +426,27 @@ class Outcome:
         self.session = session
 
     def to_dict(self) -> dict:
-        return {"result": self.result, "message": self.message, "items": self.items, "fault": self.fault,
-                "halt": self.halt, "session": self.session, "setup": self.setup}
+        d = {"result": self.result, "message": self.message, "items": self.items, "fault": self.fault,
+             "halt": self.halt, "session": self.session, "setup": self.setup}
+        # trường mới chỉ ghi khi có (sổ đơn / lịch sử của đơn thường giữ y dạng cũ)
+        if self.reason:
+            d["reason"] = self.reason
+        if self.paused:
+            d["paused"] = self.paused
+        if self.stale:
+            d["stale"] = True
+        if self.unsure:
+            d["pause_unsure"] = self.unsure
+        if self.unlogged:
+            d["unlogged"] = True
+        return d
 
     @staticmethod
     def from_dict(d: dict) -> "Outcome":
         return Outcome(d.get("result"), d.get("message") or "", d.get("items") or [], bool(d.get("fault")),
-                       bool(d.get("halt")), d.get("session") or "unknown", bool(d.get("setup")))
+                       bool(d.get("halt")), d.get("session") or "unknown", bool(d.get("setup")),
+                       str(d.get("reason") or ""), str(d.get("paused") or ""), bool(d.get("stale")), str(d.get("pause_unsure") or ""),
+                       bool(d.get("unlogged")))
 
 
 def ident_problem(pool: dict, steps: dict, scan_all: bool = False) -> str:
@@ -396,9 +467,21 @@ def ident_problem(pool: dict, steps: dict, scan_all: bool = False) -> str:
 class JobFlow:
     """Chạy trọn 1 đơn. `run()` luôn trả Outcome, không ném lỗi ra ngoài."""
 
+    # Giá trị mặc định của phần «chờ khách» = web bản cũ (không tính năng, không lần chạy) — __init__ đặt lại theo đơn
+    features = frozenset()
+    device = None
+    run_no = None
+    reached_nav = False
+
     def __init__(self, nav, gw, job: dict, pool: dict, steps: dict, opts: dict | None = None,
-                 status=None, log=None, abort=None, on_purchase_start=None, apple=None):
+                 status=None, log=None, abort=None, on_purchase_start=None, apple=None, device: str | None = None, features=None):
         self.nav, self.gw, self.job, self.pool, self.steps = nav, gw, job, pool, steps
+        # «chờ khách» (FARM-TOOL.md §4.1): tính năng web nạp báo ở phản hồi `claim` đã giao đơn này; tên máy (API pause đòi đúng máy giữ job);
+        # lần chạy của job — gửi lại ở MỌI lời báo theo job (None = web bản cũ: không gửi gì thêm). Số thứ tự ảnh đếm lại từ 1 mỗi lần chạy.
+        self.features = frozenset(features or ())
+        self.device = device
+        self.run_no = run_of(job.get("run"))          # thiếu / sai dạng → None (như web bản cũ)
+        self.reached_nav = False      # True = đã qua đăng nhập, sắp / đang vào danh sách gói (từ đây KHÔNG BAO GIỜ tạm dừng chờ khách)
         self.apple = dict(apple or {})        # tài khoản / mật khẩu Apple ID của MÁY (ví ở tool) — biến {{apple.account}} / {{apple.password}}
         opts = opts or {}
         self.login_wait = float(opts.get("login_wait", 45))
@@ -436,11 +519,120 @@ class JobFlow:
     def _progress(self, stage, message=None):
         self._status(message or stage)
         try:
-            call_retry(lambda: self.gw.progress(self.jid, stage, message), tries=3)
+            call_retry(lambda: self.gw.progress(self.jid, stage, message, run=self.run_no), tries=3)
         except GatewayError as e:
-            if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
-                raise JobGone(e.body.get("status") or e.error)
+            gone_error(e)                       # 409 stale_run → StaleRun; 404 / 409 / đơn của bản tool khác → JobGone (dừng, không mua)
             raise
+
+    # ---------- chờ khách (FARM-TOOL.md §4.1) ----------
+    def _untouched(self) -> bool:
+        """CHẮC CHẮN chưa tới giai đoạn mua: chưa qua đăng nhập (chưa báo «logged_in» / vào danh sách gói), chưa ghi sổ «bắt đầu mua»
+        (on_purchase_start), không bước mua nào đã chạm (risky), chưa mua / chưa xét gói nào. Một điều không chắc → False (không tạm dừng)."""
+        return not (self.reached_nav or self._marked or self.risky or self.bought or self.results)
+
+    # Gửi lại lời tạm dừng khi web nạp lỗi tạm / mất phản hồi: nghỉ chừng này giây trước mỗi lần gửi lại. Giới hạn theo SỐ LẦN (không theo
+    # đồng hồ): 9 lần gửi, ~2,5 phút nghỉ (+ thời gian chờ của từng lần gửi). Hết lượt → hỏi trạng thái job rồi mới quyết.
+    PAUSE_BACKOFF = (2, 4, 8, 15, 30, 30, 30, 30)
+    JOB_STATES_SENT = ("claimed", "running", "need_otp")     # trạng thái API của job web nạp ĐANG giao cho máy (chưa tạm dừng)
+
+    def _pause(self, reason: str, why: str):
+        """Tạm dừng job CHỜ KHÁCH (`reason` ∈ WAIT_LABEL) — FARM-TOOL.md §4.1. Ba lối ra:
+          * web nạp ĐÃ NHẬN (200 paused / replayed, hoặc hỏi lại thấy job đang `paused`) → Outcome(result None, paused=reason): từ đó không báo
+            gì thêm cho job này;
+          * KHÔNG tạm dừng (web không có tính năng / job không có lần chạy / không chắc chưa tới bước mua / web TỪ CHỐI rõ ràng — hoặc hỏi lại
+            thấy job vẫn đang giao cho máy) → None: nơi gọi làm như trước. Web từ chối vì job đã tới bước mua (409 purchase_touched / touched)
+            → Outcome «review» (đối soát, giữ máy) thay vì «failed»;
+          * KHÔNG BIẾT web đã nhận chưa → Outcome(result None, unsure=reason, halt): không báo gì thêm, máy dừng chờ người kiểm.
+        Lời gửi đi có thể đã tới web (lỗi tạm / mất phản hồi / phản hồi lạ) thì CHỈ gửi lại ĐÚNG lời đó (web trả «replayed» nếu đã nhận) — không
+        làm gì khác với job (không tiến độ / kết quả / ảnh) cho tới khi biết chắc. 409 stale_run → StaleRun. Job đã kết thúc → JobGone."""
+        if "pause" not in self.features or self.run_no is None or not self.device:
+            return None
+        if not self._untouched():
+            self._say("Không tạm dừng chờ khách (%s): không chắc đơn chưa tới bước mua — làm như cũ" % WAIT_LABEL[reason], "warn")
+            return None
+        msg = "Máy dừng chờ khách: " + WAIT_LABEL[reason]
+        waits = list(self.PAUSE_BACKOFF)
+        stopped = False
+        while True:
+            try:
+                r = self.gw.pause(self.jid, reason, self.run_no, self.device, msg)
+            except GatewayError as e:
+                if e.error == "stale_run":
+                    gone_error(e)               # job đã sang lần chạy khác (vd web đã nhận tạm dừng, mất phản hồi, rồi khách cho chạy lại)
+                if 400 <= e.status < 500 and not e.retryable:
+                    return self._pause_refused(reason, e)          # web TỪ CHỐI rõ ràng: lời này chưa bao giờ được nhận (xem _pause_refused)
+                last = e.vi()                   # lỗi tạm / mất phản hồi / phản hồi không đọc được: web CÓ THỂ đã nhận
+            else:
+                if (r or {}).get("status") == "paused":
+                    return self._paused(reason, why, "web nạp nhận lời gửi lại (lần trước mất phản hồi)" if (r or {}).get("replayed") else "")
+                last = "web nạp trả lời lạ (%s)" % str((r or {}).get("status") or "không có trạng thái")[:40]
+            if not waits:
+                break
+            if self.abort and self.abort():
+                stopped = True
+                break
+            d = waits.pop(0)
+            self._say("Gửi tạm dừng chờ khách (%s) chưa có trả lời rõ: %s — gửi lại ĐÚNG lời đó sau %d giây" % (WAIT_LABEL[reason], last, d), "warn")
+            try:
+                stepexec._sleep(d, self.abort)
+            except stepexec.Aborted:
+                stopped = True                  # bấm «Dừng» giữa lúc chờ gửi lại: không gửi nữa, hỏi trạng thái job rồi quyết
+                break
+        return self._pause_check(reason, why, last, stopped)
+
+    def _paused(self, reason: str, why: str, how: str = "") -> Outcome:
+        """Web nạp ĐÃ NHẬN tạm dừng chờ khách → Outcome không có kết quả cuối (máy nhả đơn, không báo gì thêm)."""
+        self._say("%s → đã TẠM DỪNG chờ khách (%s)%s; máy nhả đơn" % (why, WAIT_LABEL[reason], (" — " + how) if how else ""), "warn")
+        return Outcome(None, "Tạm dừng chờ khách — %s (%s); khách xử lý ở trang đơn rồi đơn quay lại hàng chờ máy nạp"
+                       % (WAIT_LABEL[reason], why), paused=reason)
+
+    def _pause_refused(self, reason: str, e: GatewayError):
+        """Web nạp TỪ CHỐI tạm dừng (4xx có mã lỗi). Theo thứ tự kiểm của web (FarmJobRepository::pause), lời GỬI LẠI của một lần tạm dừng đã
+        được nhận luôn trả 200 «replayed» (hoặc stale_run nếu khách đã cho chạy lại) — nên lời từ chối nghĩa là CHƯA tạm dừng, kể cả khi lần gửi
+        trước mất phản hồi:
+          * 409 purchase_touched / touched: web ghi job đã tới bước mua → KHÔNG được báo «thất bại» — đối soát + giữ máy;
+          * 409 conflict / 403 / 404: job không còn do máy này giữ (đã kết thúc / bản tool khác) → JobGone (dừng, không báo gì thêm);
+          * còn lại (not_holder, stage_not_pausable, otp_pending, reason_mismatch, 422…): job vẫn đang giao cho máy → None, làm như cũ."""
+        label = WAIT_LABEL[reason]
+        if e.error in ("purchase_touched", "touched"):
+            self._say("Web nạp không cho tạm dừng chờ khách (%s): %s → đơn chuyển ĐỐI SOÁT, máy giữ" % (label, e.vi()), "bad")
+            out = self._finalize("Web nạp không cho tạm dừng chờ khách (%s) vì job đã tới bước mua theo web (%s) — cần đối soát" % (label, e.error))
+            out.result = "review"
+            return out
+        if e.error in ("conflict", "job_other_install") or e.status in (403, 404):
+            self._say("Web nạp không nhận tạm dừng chờ khách (%s): %s — đơn không còn do máy này giữ, dừng" % (label, e.vi()), "warn")
+            raise JobGone(e.body.get("status") or e.error)
+        self._say("Web nạp không nhận tạm dừng chờ khách (%s): %s — làm như cũ" % (label, e.vi()), "warn")
+        return None
+
+    def _pause_check(self, reason: str, why: str, last: str, stopped: bool):
+        """Đã gửi tạm dừng mà không có trả lời rõ (hết lượt gửi lại, hoặc người vận hành bấm Dừng): HỎI web trạng thái job (GET jobs/{id}) —
+        web chỉ đổi job sang `paused` khi nhận lời tạm dừng, chỉ tăng `run` khi khách cho chạy lại một job đã tạm dừng:
+          `paused` ở đúng lần chạy này → đã nhận · `run` lớn hơn → StaleRun · đang giao cho máy (claimed / running / need_otp) ở lần chạy này →
+          CHẮC CHƯA tạm dừng: None (làm như cũ) · đã kết thúc → JobGone · không hỏi được / trả lời lạ → KHÔNG BIẾT: Outcome(unsure, halt)."""
+        label = WAIT_LABEL[reason]
+        try:
+            j = call_retry(lambda: self.gw.job(self.jid), tries=1 if stopped else 3, sleep=stepexec._sleep)
+        except GatewayError as e:
+            if e.status in (403, 404) or e.error == "job_other_install":
+                gone_error(e)
+            j, last = None, "%s; hỏi trạng thái đơn cũng lỗi: %s" % (last, e.vi())
+        st = str((j or {}).get("status") or "")
+        cur = (run_of((j or {}).get("run")) or 1) if j else None
+        if cur is not None and cur > self.run_no:
+            raise StaleRun(str(cur))
+        if st == "paused" and cur == self.run_no:
+            return self._paused(reason, why, "web nạp xác nhận qua trạng thái đơn (các lần gửi đều mất phản hồi)")
+        if st in self.JOB_STATES_SENT and cur == self.run_no:
+            self._say("Gửi tạm dừng chờ khách (%s) không được (%s); web nạp xác nhận job CHƯA tạm dừng — làm như cũ" % (label, last), "warn")
+            return None
+        if st in ("done", "failed", "review", "requeued", "skipped"):
+            raise JobGone(st)
+        self._say("Đã gửi tạm dừng chờ khách (%s) nhưng KHÔNG BIẾT web nạp đã nhận hay chưa (%s) → không báo gì thêm cho đơn, máy dừng chờ "
+                  "người kiểm" % (label, last), "bad")
+        return Outcome(None, "Đã gửi tạm dừng chờ khách (%s) nhưng không biết web nạp đã nhận hay chưa (%s%s) — KHÔNG báo gì thêm cho đơn; "
+                       "kiểm tra đơn ở web nạp rồi bấm Chạy lại" % (label, last, ", người vận hành bấm Dừng" if stopped else ""),
+                       halt=True, unsure=reason)
 
     def _phase(self, phase, vars):
         steps = self.steps.get(phase) or []
@@ -458,10 +650,12 @@ class JobFlow:
         if not data:
             self._say("Không chụp được ảnh %s" % kind, "bad")
             return False
-        self.seq += 1
+        self.seq += 1                           # số thứ tự ảnh đếm TRONG lần chạy (JobFlow mới mỗi lần chạy → bắt đầu lại từ 1)
         try:
-            call_retry(lambda: self.gw.upload_image(self.jid, self.seq, kind, data, timeout=timeout), tries=tries)
+            call_retry(lambda: self.gw.upload_image(self.jid, self.seq, kind, data, timeout=timeout, run=self.run_no), tries=tries)
         except GatewayError as e:
+            if e.error == "stale_run":          # job đã sang lần chạy khác: không gửi gì thêm (ném StaleRun — bên gọi bỏ job)
+                gone_error(e)
             self._say("Gửi ảnh %s lỗi: %s" % (kind, e.vi()), "bad")
             return False
         if kind == "bill":
@@ -517,12 +711,20 @@ class JobFlow:
         try:
             return self._flow()
         except JobGone as e:
-            if self.bought or self.risky:
+            # «stale_run» khi đơn ĐÃ tới giai đoạn mua (đã báo «purchasing» + ghi sổ «bắt đầu mua» — _marked — dù chưa bấm gì): web không bao
+            # giờ cho chạy lại job như vậy — gặp thì là chuyện lạ, phải đối soát + giữ máy (khớp HANDOFF: «đã chạm bước mua → review»)
+            if self.bought or self.risky or (isinstance(e, StaleRun) and self._marked):
                 # gateway đã tự đóng đơn (vd tool im lặng quá lâu) nhưng tool ĐÃ mua / đã chạm mua →
-                # vẫn gửi lời báo để người đối soát có số liệu (gateway ghi vào nhật ký đơn, không đổi trạng thái)
-                out = self._finalize("Web nạp đã đóng đơn (%s) khi tool đang mua" % e)
+                # vẫn gửi lời báo để người đối soát có số liệu (gateway ghi vào nhật ký đơn, không đổi trạng thái).
+                out = self._finalize(("Web nạp báo đơn đã sang lần chạy khác%s khi tool đang mua (lần chạy %s)"
+                                      % ((" (lần %s)" % e) if str(e) else "", self.run_no or "?")) if isinstance(e, StaleRun)
+                                     else "Web nạp đã đóng đơn (%s) khi tool đang mua" % e)
                 out.result = "review"
                 return out
+            if isinstance(e, StaleRun):
+                # khách đã cho chạy lại đơn này (job sang lần chạy %s): lần chạy của máy này bỏ — KHÔNG gọi gì thêm cho job đó
+                return Outcome(None, "Web nạp báo đơn đã sang lần chạy khác%s — bỏ lần chạy %s của máy này, không báo gì thêm"
+                               % ((" (lần %s)" % e) if str(e) else "", self.run_no or "?"), stale=True)
             return Outcome(None, "Web nạp đã đóng đơn này (%s) — dừng, không báo kết quả" % e)
         except stepexec.Aborted:
             return self._finalize("Người vận hành dừng máy giữa chừng")
@@ -578,6 +780,7 @@ class JobFlow:
 
         # 3) tới danh sách gói
         self.session = "in"
+        self.reached_nav = True           # từ đây không bao giờ tạm dừng chờ khách (web cũng chỉ nhận tạm dừng ở bước đăng nhập / mã)
         self._progress("logged_in", "Đăng nhập thành công")
         ok, why, _, _ = self._phase("nav", vars)
         if not ok:
@@ -622,7 +825,11 @@ class JobFlow:
                     self._say("Đã mua %s (%d/%d)" % (name, n + 1, qty), "ok")
                     self._upload("bill")
                     last = item is (self.job.get("items") or [])[-1] and n == qty - 1
-                    ok, why2, _, _ = self._phase("after", pv)
+                    # «Sau khi mua» (đóng hộp «nạp thành công», quay lại danh sách gói — giữa hai lần mua khi qty > 1) vẫn nằm trong luồng TIỀN:
+                    # như giai đoạn MUA — chỉ bộ đọc chính, không xét «nút chỉ đổi màu dưới con trỏ» (nav hover_park), không đưa lại con trỏ khi
+                    # mất dấu, chờ / vuốt theo cách cũ (stepexec.money).
+                    with stepexec.careful_ocr(self.nav):
+                        ok, why2, _, _ = self._phase("after", pv)
                     if not ok and not last:
                         return self._finalize("Mua xong nhưng không quay lại được danh sách gói: " + why2, fault=True)
                     continue
@@ -949,13 +1156,32 @@ class JobFlow:
                     out.setup = True
                     return None, None, out
             return None, None, self._finalize("Lỗi bước đăng nhập: " + why, fault=True)
-        state, rule = wait_rules(self.nav, self.rules, ["login_fail", "need_otp", "login_success"], self.login_wait, self.abort)
+        # «login_refused» (game từ chối vì lý do khách không tự sửa được — chữ riêng, cụ thể) xét TRƯỚC «login_fail»; chỉ khi web nạp có tính năng đó
+        whens = (["login_refused"] if "login_refused" in self.features else []) + ["login_fail", "need_otp", "login_success"]
+        state, rule = wait_rules(self.nav, self.rules, whens, self.login_wait, self.abort)
         if state is None:
             return None, None, self._finalize("Không xác định được kết quả đăng nhập sau %d giây" % self.login_wait, fault=True)
+        if state == "login_refused":
+            return None, None, self._refused(rule)
         if state == "login_fail":
             self.session = "none"       # game từ chối → chắc chắn chưa có ai đăng nhập
-            return None, None, self._finalize("Đăng nhập thất bại" + self._note(rule))
+            return None, None, self._bad_login(rule, "Đăng nhập thất bại")
         return state, rule, None
+
+    def _bad_login(self, rule, said: str) -> Outcome:
+        """Game báo sai email / mật khẩu (luật «login_fail»): web có «chờ khách» → tạm dừng `bad_login` (khách sửa thông tin rồi máy đăng nhập
+        lại); không được → như cũ: thất bại (chưa nạp), không phải lỗi máy."""
+        out = self._pause("bad_login", said + self._note(rule))
+        return out if out is not None else self._finalize(said + self._note(rule))
+
+    def _refused(self, rule) -> Outcome:
+        """Game TỪ CHỐI đăng nhập vì lý do khách không tự sửa được (luật «login_refused», vd hết lượt Data Transfer của tháng): thất bại kèm
+        `reason: login_refused` — web huỷ đơn + hoàn tiền (job chưa từng tới bước mua). Không phải lỗi máy. Phiên trong game KHÔNG coi là
+        «chắc chắn chưa đăng nhập» (bước kết thúc đơn vẫn phải chạy được — như mọi kết quả không rõ)."""
+        out = self._finalize("Game từ chối đăng nhập" + self._note(rule))
+        if out.result == "failed":
+            out.reason = "login_refused"
+        return out
 
     # ---------- OTP ----------
     def _otp(self, vars: dict):
@@ -974,7 +1200,7 @@ class JobFlow:
             # nhập lại). Gửi MỘT lần, hạn ngắn; không được thì thôi — không dừng / không làm chậm đơn vì một tấm ảnh.
             self._upload("screenshot", tries=1, timeout=15)
             try:
-                asked = call_retry(lambda: self.gw.otp_request(self.jid, reason, attempt=attempt), tries=3)
+                asked = call_retry(lambda: self.gw.otp_request(self.jid, reason, attempt=attempt, run=self.run_no), tries=3)
                 try:
                     self.otp_max = int(((asked or {}).get("otp") or {}).get("max") or 0)
                 except (TypeError, ValueError):
@@ -984,8 +1210,7 @@ class JobFlow:
                     return self._otp_exhausted(unaccepted)
                 if e.error == "otp_disabled":
                     return self._finalize("Game đòi OTP nhưng pool chưa bật OTP", fault=True)
-                if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
-                    raise JobGone(e.body.get("status") or e.error)
+                gone_error(e)                   # stale_run → StaleRun; 404 / 409 / đơn của bản tool khác → JobGone
                 raise
             self._status("Chờ khách nhập OTP")
             self._say("Game đòi OTP → đã báo shop, chờ khách nhập" + (" (mã trước sai/hết hạn)" if reason != "first" else ""))
@@ -994,11 +1219,10 @@ class JobFlow:
                 if self.abort and self.abort():
                     raise stepexec.Aborted()
                 try:
-                    r = self.gw.otp_read(self.jid, wait=self.otp_wait)
+                    r = self.gw.otp_read(self.jid, wait=self.otp_wait, run=self.run_no)
                     net_since = None
                 except GatewayError as e:
-                    if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
-                        raise JobGone(e.body.get("status") or e.error)
+                    gone_error(e)               # stale_run → StaleRun; 404 / 409 / đơn của bản tool khác → JobGone
                     if not e.retryable:
                         raise
                     net_since = net_since or time.time()
@@ -1014,8 +1238,13 @@ class JobFlow:
                 elif st == "none":
                     raise JobGone(r.get("status") or "không còn chờ OTP")
             if otp is None:
-                # Hết hạn chờ của web mà khách chưa đưa mã. Trang nhập mã của game lúc này cũng đã (hoặc sắp) hết phiên, và game KHÔNG gửi thư
-                # mới nếu chỉ ngồi chờ tiếp → đăng nhập lại từ đầu để game gửi mã MỚI rồi mới xin khách lần nữa.
+                # Hết hạn chờ của web mà khách chưa đưa mã. Web có «chờ khách» → tạm dừng `otp_timeout`, nhả máy (khách bấm «Đăng nhập lại» ở
+                # trang đơn khi sẵn sàng nhập mã — máy nào rảnh nhận lại, lượt xin mã mới). Không được → như cũ: trang nhập mã của game lúc này
+                # cũng đã (hoặc sắp) hết phiên, và game KHÔNG gửi thư mới nếu chỉ ngồi chờ tiếp → đăng nhập lại từ đầu để game gửi mã MỚI rồi mới
+                # xin khách lần nữa.
+                out = self._pause("otp_timeout", "Khách chưa nhập OTP kịp")
+                if out is not None:
+                    return out
                 state, out = self._otp_renew(vars, "Khách chưa nhập OTP kịp", unaccepted)
                 if out is not None:
                     return out
@@ -1053,19 +1282,24 @@ class JobFlow:
                 reason = "wrong"
                 self._say("OTP sai → xin khách nhập lại")
                 continue
+            if w == "login_refused":
+                return self._refused(rule)
             if w == "login_fail":
                 self.session = "none"
-                return self._finalize("Đăng nhập thất bại sau khi nhập OTP" + self._note(rule))
+                return self._bad_login(rule, "Đăng nhập thất bại sau khi nhập OTP")
             if w is None:
                 return self._finalize("Không xác định được kết quả sau khi nhập OTP (%d giây)" % self.login_wait, fault=True)
             return None
 
     def _otp_exhausted(self, unaccepted: int):
         """Kết quả «hết số lần xin OTP» — MỘT chỗ quyết định cho mọi đường tới đây (web từ chối «otp_limit», hoặc tool biết trước nhờ số lần
-        tối đa web cho): từng có mã tool gõ mà trang không nhận thì là lỗi máy / tool; còn lại là do khách (nhập sai / không kịp)."""
+        tối đa web cho): từng có mã tool gõ mà trang không nhận thì là lỗi máy / tool (KHÔNG tạm dừng chờ khách — khách không gỡ được lỗi của
+        máy); còn lại là do khách (nhập sai / không kịp) → web có «chờ khách» thì tạm dừng `otp_limit` (khách bấm «Đăng nhập lại» = lượt xin
+        mã mới), không được thì thất bại như cũ."""
         if unaccepted:                # hết lượt vì trang không nhận mã tool gõ — KHÔNG phải do khách
             return self._finalize("Hết số lần xin OTP — trang nhập mã không nhận mã tool gõ vào (không phải do khách nhập sai)", fault=True)
-        return self._finalize("Hết số lần xin OTP (khách nhập sai hoặc không kịp nhập)")
+        out = self._pause("otp_limit", "Hết số lần xin OTP")
+        return out if out is not None else self._finalize("Hết số lần xin OTP (khách nhập sai hoặc không kịp nhập)")
 
     def _otp_renew(self, vars: dict, why: str, unaccepted: int = 0):
         """Mã / phiên nhập mã đã HẾT HẠN → đăng nhập lại từ đầu (đúng các bước + mọi chốt của lần đầu — _login) để game gửi mã mới.
@@ -1135,7 +1369,9 @@ class JobFlow:
             except Exception:
                 txt = None                               # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
             if txt is not None:
-                for w in ("otp_expired", "otp_wrong", "login_fail", "login_success"):
+                # «login_refused» (game từ chối vì lý do khách không tự sửa được — vd hết lượt Data Transfer, có thể hiện SAU khi nhận mã) chỉ
+                # xét khi web nạp có tính năng đó
+                for w in (("login_refused",) if "login_refused" in self.features else ()) + ("otp_expired", "otp_wrong", "login_fail", "login_success"):
                     r = match_rule(txt, self.rules, w)
                     if r:
                         return w, r, True
@@ -1160,7 +1396,7 @@ class JobFlow:
         (thiếu một số: trang không nhận), hoặc bước gõ báo lỗi giữa chừng mà game không trả lời gì — thì dọn ô và gõ lại CHÍNH mã đó
         (OTP_RETYPE lần) thay vì bỏ đơn: gõ lại cùng một mã không tốn lượt nào của khách. `dirty`: ô mã có thể còn số của lần trước.
         Trả (kết_quả, luật, None) — kết_quả: «otp_expired» (trang báo phiên nhập mã đã hết hạn → bên gọi đăng nhập lại lấy mã mới) |
-        «otp_wrong» | «login_fail» | «login_success» | «retry» (trang không nhận mã, hoặc game trả
+        «login_refused» (chỉ khi web nạp có tính năng đó) | «otp_wrong» | «login_fail» | «login_success» | «retry» (trang không nhận mã, hoặc game trả
         lời bằng câu tool không nhận ra → xin khách mã mới) | None (không còn ở màn nhập mã mà cũng không nhận ra màn hình) — hoặc
         (None, None, Outcome) khi phải dừng đơn."""
         why = ""
@@ -1218,18 +1454,24 @@ class JobFlow:
 class Journal:
     """Ghi lại đơn mỗi máy đang giữ + đã tới giai đoạn nào, BỀN qua lần khởi động lại.
 
-    state[máy] = {job, ref, phase: claimed|purchasing|finished, outcome, delivered, at}
+    state[máy] = {job, ref, run, phase: claimed|purchasing|finished, outcome, delivered, touched: [job…], at}
     - Tool chết SAU khi đã chạm luồng mua (phase=purchasing) → lần sau gặp lại đơn đó phải báo
       `review`, tuyệt đối không chạy lại từ đầu (tránh mua 2 lần).
-    - Đã có kết quả mà chưa gửi được (mất mạng) → lần sau gửi lại đúng kết quả đó.
+    - Đã có kết quả mà chưa gửi được (mất mạng) → lần sau gửi lại đúng kết quả đó (kèm `run` — lần chạy của lời báo).
+    - `run` (lần chạy của job, web có «chờ khách»; không có = 1): «đơn này của máy» là CÙNG job VÀ cùng lần chạy — job khách cho chạy lại là
+      lần chạy MỚI, được chạy (đơn tạm dừng chờ khách chưa bao giờ chạm bước mua).
+    - `touched`: mã các job máy đã từng bắt đầu mua (cờ MỘT CHIỀU, không bị phase ghi đè) — job đã chạm bước mua ở BẤT KỲ lần chạy nào thì
+      không bao giờ được chạy lại (xem `touched_job`).
     Kèm file .jsonl ghi lịch sử mọi đơn để người vận hành đối soát.
     """
+    TOUCHED_KEEP = 300            # số mã job «đã chạm bước mua» giữ lại cho mỗi máy
 
     def __init__(self, directory: str):
         self.dir = directory
         self.state_file = os.path.join(directory, "api_state.json")
         self.log_file = os.path.join(directory, "api_journal.jsonl")
         self.lock = threading.Lock()
+        self._alerts = []             # (máy, lời) sổ hỏng vừa gặp, chờ báo sau khi nhả khoá
 
     def _read(self) -> dict:
         try:
@@ -1256,28 +1498,178 @@ class Journal:
                 raise ValueError("sổ đơn không đúng dạng")
             return d.get(device)
 
-    def set(self, device: str, **fields):
-        with self.lock:
-            d = self._read()
-            cur = dict(d.get(device) or {})
-            cur.update(fields)
-            cur["at"] = time.time()
-            d[device] = cur
-            os.makedirs(self.dir, exist_ok=True)
-            tmp = self.state_file + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False, indent=2)
-                f.flush()
-                os.fsync(f.fileno())        # phải nằm trên đĩa TRƯỚC khi bấm mua
-            os.replace(tmp, self.state_file)
-            return cur
+    CORRUPT = ".corrupt-"         # sổ hỏng được đổi tên thành api_state.json.corrupt-<thời điểm> (giữ bằng chứng, không xoá)
+    # (máy, lời) → None: báo to khi sổ đơn hỏng (Runner gắn vào: nhật ký máy + báo admin). Không gắn = chỉ ghi lịch sử .jsonl.
+    on_corrupt = None
 
-    def record(self, **event):
-        event["t"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    @staticmethod
+    def _shape_ok(d) -> bool:
+        """Sổ đúng dạng: dict máy → dict; `touched` (nếu có) là danh sách. Sai dạng thì ghi đè lên là mất dữ liệu (vd `touched` là chuỗi «77» →
+        mark_purchasing tách thành từng ký tự)."""
+        return isinstance(d, dict) and all(isinstance(v, dict) and isinstance(v.get("touched", []), list) for v in d.values())
+
+    def _load_for_write(self, device: str) -> dict:
+        """Đọc sổ để GHI (bên gọi đang giữ khoá). Chưa có tệp → {}. Tệp HỎNG / sai dạng → ĐỔI TÊN thành <tệp>.corrupt-<thời điểm> (giữ bằng
+        chứng: touched_job vẫn xét các job nhắc tới trong đó), báo to, RỒI mới bắt đầu sổ mới. Không đọc được vì lỗi khác (tệp bị khoá, quyền…)
+        hoặc không đổi tên được → NÉM LỖI: tuyệt đối không ghi đè lên sổ cũ (trước đây: ghi đè bằng sổ mới → mất danh sách «đã chạm bước mua»)."""
+        try:
+            with open(self.state_file, "r", encoding="utf-8") as f:
+                d = json.load(f)
+        except FileNotFoundError:
+            return {}
+        except ValueError as e:                  # (gồm cả UnicodeDecodeError)
+            why = "không đọc được (%s)" % (str(e)[:80] or type(e).__name__)
+        else:
+            if self._shape_ok(d):
+                return d
+            why = "sai dạng"
+        dst = self._quarantine()
+        msg = ("Sổ đơn của tool bị HỎNG (%s) — đã đổi tên thành «%s» (giữ nguyên để đối soát) và bắt đầu sổ mới. Job nào nhắc tới trong tệp "
+               "đó bị coi là ĐÃ chạm bước mua (không chạy lại). Kiểm tra đơn dở của các máy ở web nạp; xử lý xong thì chuyển tệp đó ra khỏi thư mục."
+               % (why, os.path.basename(dst)))
+        self._record({"event": "journal_corrupt", "device": device, "file": os.path.basename(dst), "why": why})
+        self._alerts.append((device, msg))       # báo SAU khi nhả khoá (xem _raise_alerts) — bên nhận có thể đọc lại sổ
+        return {}
+
+    def _raise_alerts(self):
+        """Báo to các lần sổ hỏng vừa gặp (gọi SAU khi nhả khoá)."""
+        while True:
+            try:
+                device, msg = self._alerts.pop(0)        # (nhiều máy dùng chung một sổ: list.pop là nguyên tử)
+            except IndexError:
+                return
+            cb = self.on_corrupt
+            if cb is None:
+                continue
+            try:
+                cb(device, msg)
+            except Exception:
+                pass
+
+    def _quarantine(self) -> str:
+        """Đổi tên tệp sổ hỏng thành <tệp>.corrupt-<thời điểm>[-n] (không trùng tệp nào đã có). Lỗi → ném ra (bên gọi KHÔNG ghi sổ mới)."""
+        stamp = time.strftime("%Y%m%d-%H%M%S") + "-%03d" % (int(time.time() * 1000) % 1000)
+        dst = self.state_file + self.CORRUPT + stamp
+        k = 1
+        while os.path.exists(dst):
+            dst = "%s%s%s-%d" % (self.state_file, self.CORRUPT, stamp, k)
+            k += 1
+        os.rename(self.state_file, dst)
+        return dst
+
+    def _write(self, d: dict):
+        os.makedirs(self.dir, exist_ok=True)
+        tmp = self.state_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())        # phải nằm trên đĩa TRƯỚC khi bấm mua
+        os.replace(tmp, self.state_file)
+
+    def set(self, device: str, **fields):
+        try:
+            with self.lock:
+                d = self._load_for_write(device)
+                cur = dict(d.get(device) or {})
+                cur.update(fields)
+                cur["at"] = time.time()
+                d[device] = cur
+                self._write(d)
+                return cur
+        finally:
+            self._raise_alerts()
+
+    def mark_purchasing(self, device: str, job=None):
+        """Máy BẮT ĐẦU chạm luồng mua của đơn đang giữ: phase=purchasing + ghi mã job vào `touched` (một chiều) — MỘT lần ghi xuống đĩa
+        (fsync) TRƯỚC khi bấm mua. `job`: mã job bên gọi đang làm — ghi vào `touched` kể cả khi sổ vừa hỏng (bản ghi của máy mất `job`)."""
+        try:
+            with self.lock:
+                d = self._load_for_write(device)
+                cur = dict(d.get(device) or {})
+                if job is not None and not cur.get("job"):
+                    cur["job"] = job
+                jid = str(job if job is not None else (cur.get("job") or ""))
+                touched = [str(x) for x in (cur.get("touched") or []) if str(x) != jid]
+                if jid:
+                    touched.append(jid)
+                cur.update(phase="purchasing", touched=touched[-self.TOUCHED_KEEP:], at=time.time())
+                d[device] = cur
+                self._write(d)
+                return cur
+        finally:
+            self._raise_alerts()
+
+    def _quarantined(self) -> list:
+        base = os.path.basename(self.state_file) + self.CORRUPT
+        try:
+            return sorted(os.path.join(self.dir, n) for n in os.listdir(self.dir) if n.startswith(base))
+        except FileNotFoundError:
+            return []
+
+    @staticmethod
+    def _mentions(text: str, jid: str) -> bool:
+        """Mã job `jid` có xuất hiện như một mục riêng trong văn bản (sổ hỏng) không. Bắt THỪA là chiều an toàn (vd «"run": 9» cũng khớp job 9)."""
+        return re.search(r"(?<![0-9A-Za-z_.\-])" + re.escape(jid) + r"(?![0-9A-Za-z_.\-])", text) is not None
+
+    def touched_job(self, job) -> bool:
+        """Job này đã từng chạm luồng mua trên tool này (ở bất kỳ máy / lần chạy nào)? Đóng an toàn (fail CLOSED): sổ chưa từng có = chưa
+        chạm; sổ CÓ mà không đọc được / hỏng / sai dạng → coi như ĐÃ chạm (không chạy lại job — bên gọi báo đối soát), không bao giờ coi
+        «không đọc được» là «chưa chạm» (đọc lỏng như get() sẽ trả {} rồi cho chạy lại một job có thể đã mua).
+        Sổ hỏng đã cất (<tệp>.corrupt-*, xem _load_for_write): job được NHẮC TỚI trong đó → đã chạm; tệp không đọc được, hoặc không còn dấu vết
+        nào của sổ (không có «"job"» lẫn «"touched"» — vd tệp toàn byte 0) → không biết gì → mọi job coi như đã chạm, tới khi người vận hành
+        đối soát xong và chuyển tệp đó đi. Lý do cụ thể (để báo cho đúng): touched_why."""
+        return self.touched_why(job) is not None
+
+    def touched_why(self, job):
+        """Như touched_job nhưng nói VÌ SAO: None = chưa chạm; (True, lời) = sổ đơn GHI job này đã chạm bước mua; (False, lời) = KHÔNG LOẠI TRỪ
+        được (sổ hiện tại không đọc được / sai dạng; sổ hỏng đã cất <tệp>.corrupt-* có nhắc tới mã job — có thể chỉ trùng số — hoặc không đọc
+        được / không còn dấu vết nào): bên gọi vẫn KHÔNG chạy lại job, nhưng không được nói «đơn này ĐÃ tới bước mua». Lời nêu đúng tên tệp."""
+        jid = str(job)
+        cur = os.path.basename(self.state_file)
         with self.lock:
             try:
-                os.makedirs(self.dir, exist_ok=True)
-                with open(self.log_file, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(event, ensure_ascii=False) + "\n")
+                with open(self.state_file, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+            except FileNotFoundError:
+                d = {}
+            except (OSError, ValueError) as e:
+                return False, "sổ đơn «%s» không đọc được (%s)" % (cur, str(e)[:60] or type(e).__name__)
+            olds = self._quarantined()
+        if not isinstance(d, dict):
+            return False, "sổ đơn «%s» sai dạng" % cur
+        for dev, v in d.items():
+            if not isinstance(v, dict):
+                continue
+            t = v.get("touched")
+            if t is None:
+                continue
+            if not isinstance(t, list):       # `touched` không phải danh sách (sổ bị sửa / hỏng) → không chắc → coi như đã chạm
+                return False, "sổ đơn «%s» sai dạng (mục «đã chạm bước mua» của máy %s không phải danh sách)" % (cur, dev)
+            if jid in [str(x) for x in t]:
+                return True, "sổ đơn «%s» ghi đơn này ĐÃ tới bước mua (máy %s)" % (cur, dev)
+        for path in olds:
+            name = os.path.basename(path)
+            try:
+                with open(path, "rb") as f:
+                    text = f.read().decode("utf-8", "replace")
             except OSError:
-                pass
+                return False, "sổ đơn hỏng đã cất «%s» không đọc được" % name
+            if self._mentions(text, jid):
+                return False, "sổ đơn hỏng đã cất «%s» có nhắc tới mã đơn này" % name
+            if '"job"' not in text and '"touched"' not in text:
+                return False, "sổ đơn hỏng đã cất «%s» không còn dấu vết nào đọc được (không biết đơn nào đã tới bước mua)" % name
+        return None
+
+    def record(self, **event):
+        with self.lock:
+            self._record(event)
+
+    def _record(self, event: dict):
+        """Ghi một dòng lịch sử (.jsonl) — bên gọi đang giữ khoá."""
+        event["t"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            with open(self.log_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except OSError:
+            pass

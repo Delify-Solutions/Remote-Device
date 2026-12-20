@@ -18,6 +18,17 @@ hàng đợi của tool (về xử lý tay); huỷ đơn đang chờ = admin chu
 Đây là đồ giả cho bài thử, không phải sản phẩm: giữ ngắn, dễ đọc. Ngoài API của tool còn các hàm «phía shop / khách / admin» để bài thử
 dựng tình huống và đọc kết quả (create_order, job, submit_otp, move_to_manual, force_timeout, resolve, set_price, device, wallet_events…).
 
+«Chờ khách» (docs/FARM-TOOL.md §4.1 của shop, migration 2026_12_20_farm_customer_wait): `features` trả ở ping + mọi claim 200; job có `run`;
+lời báo theo job kiểm `run` (409 stale_run); `POST jobs/{id}/pause`; khách «Đăng nhập lại» / sửa thông tin (resume_by_customer /
+update_account_and_resume → requeued, run + 1) / huỷ (cancel_by_customer → hoàn tiền); `result` + `reason: login_refused` → huỷ + hoàn tiền
+khi job chưa từng tới bước mua (cờ một chiều purchase_touched). BẰNG CHỨNG MUA tới sau khi máy đã nhả job (tiến độ ở bước mua / ảnh hoá đơn /
+kết quả done · review · failed có gói đã mua — của lần chạy hiện tại hoặc ngay trước): job chờ khách / xếp hàng lại / máy khác đã nhận lại →
+đối soát (wait_touched) — progress → 409 conflict + status review, result → 200 review, ảnh hoá đơn → lưu, 200 + status review; lần chạy cũ
+hơn → stale_run như cũ; job đã kết thúc → ghi bằng chứng muộn (late_report). Ba thế hệ web để thử tương thích ngược:
+  * mặc định             — web bản mới (FEATURES).
+  * features = ()        — web CHƯA có «chờ khách»: không features, job không có run, không kiểm run, không có API pause, bỏ qua `reason`.
+  * + legacy_otp = True  — web cũ hơn nữa: không trả `max` của otp/request, «otp_relogin» không được ghi khi đang chờ mã quá hạn.
+
     shop = FakeShop()
     shop.add_game("game-test", "Game test", rules=[...], packages=[...])
     h = shop.create_order("T-001", "a@example.com", "Mk#1", [{"code": "coin_1050", "qty": 2}])
@@ -39,8 +50,15 @@ IMAGE_MAX_SEQ = 30
 MONEY_MAX = 10 ** 12            # trần số tiền ×100 (FarmMoney::MAX — chỉ cần đủ lớn)
 RATE_MAX = 20                   # sai khoá chừng này lần (một IP) → 429
 LIMIT_TYPES = ("multi", "once", "daily", "weekly", "monthly")
-RULE_WHEN = ("logged_out", "login_success", "login_fail", "need_otp", "otp_wrong", "otp_expired", "purchase_success", "purchase_fail",
-             "package_unavailable", "once_left")
+RULE_WHEN = ("logged_out", "login_success", "login_fail", "login_refused", "need_otp", "otp_wrong", "otp_expired", "purchase_success",
+             "purchase_fail", "package_unavailable", "once_left")
+FEATURES = ("pause", "run", "login_refused")          # FarmJobRepository::FEATURES
+CAP_RUN = "run"                                       # FarmTool::CAP_RUN
+WAIT_REASONS = ("otp_timeout", "otp_limit", "bad_login")
+WAIT_SECONDS = 7200
+PAUSE_STAGES = ("claimed", "login", "otp", "otp_entered", "otp_relogin")
+PRE_PURCHASE_STAGES = ("claimed", "login", "otp", "otp_entered", "otp_relogin", "logged_in")
+ACCOUNT_EDIT_MAX = 5
 STATUS = ("idle", "running", "orders", "paused", "hold", "manual", "offline")
 PHASES = ("login", "otp", "nav", "purchase", "after", "finish")
 _ID = r"[A-Za-z0-9_.-]{1,40}"
@@ -109,8 +127,12 @@ class FakeShop:
         self.devices, self.scripts, self.info = {}, {}, {}
         self.events, self.wallets, self.logs = [], {}, []
         self.fails = {}                                     # ip -> số lần sai khoá
+        self.edits = {}                                     # order_id -> số lần khách sửa thông tin đăng nhập (farm_account_edits)
         self._oid, self._jid, self._eid, self._img = 1000, 0, 0, 0
         self.calls = []                                     # (method, path) mọi lần gọi API — để bài thử soi nếu cần
+        # lời báo THEO JOB: {method, path, job, run (tool gửi; None = không gửi), code (HTTP), error} — soi «tool gửi gì, sau stale_run có gọi
+        # thêm không» mà không phải đoán
+        self.job_calls = []
         shop = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -134,9 +156,17 @@ class FakeShop:
         self.server.server_close()
 
     legacy_otp = False              # True = web nạp bản CŨ: không trả `max`, không ghi «otp_relogin» khi đang chờ mã quá hạn
+    features = FEATURES             # () = web nạp chưa có «chờ khách» (không features / run / pause / login_refused) — xem đầu tệp
+    pause_refuse = None             # bài thử: (HTTP, error) — API pause từ chối như vậy (không đổi gì), vd (409, "stage_not_pausable")
+    pause_flaky = 0                 # bài thử: số lần ĐẦU gọi pause bị lỗi tạm (503) — tool phải gửi lại đúng lời đó
+    pause_lost = 0                  # bài thử: số lần gọi pause mà web ĐÃ XỬ LÝ (nhận / trả lại «replayed») nhưng phản hồi bị mất (503)
+    job_flaky = 0                   # bài thử: số lần ĐẦU gọi GET jobs/{id} bị lỗi tạm (503)
 
     def now(self) -> float:
         return time.time() + self.shift
+
+    def _has(self, feature) -> bool:
+        return feature in (self.features or ())
 
     # ------------------------------------------------------------------ HTTP
     def _serve(self, h, method):
@@ -150,6 +180,19 @@ class FakeShop:
             code, out = e.code, e.body
         except Exception as e:                              # lỗi của chính đồ giả → 500 như máy chủ thật (tool gửi lại được)
             code, out = 500, {"ok": False, "error": "server_error", "message": "Lỗi máy chủ (đồ giả): %r" % e}
+        parts = u.path[len(PREFIX) + 1:].split("/") if u.path.startswith(PREFIX + "/") else []
+        if len(parts) >= 2 and parts[0] == "jobs":
+            run = q.get("run")
+            if run is None and raw:
+                try:
+                    b = json.loads(raw.decode("utf-8"))
+                    run = b.get("run") if isinstance(b, dict) else None
+                except ValueError:
+                    run = None
+            with self.lock:
+                self.job_calls.append({"method": method, "path": u.path, "job": parts[1], "what": "/".join(parts[2:]) or "job",
+                                       "run": run, "code": code, "error": out.get("error") if isinstance(out, dict) else None,
+                                       "t": time.time()})
         data = json.dumps(out, ensure_ascii=False).encode("utf-8")
         h.send_response(code)
         h.send_header("Content-Type", "application/json; charset=utf-8")
@@ -163,7 +206,7 @@ class FakeShop:
             raise ApiError(404, "not_found", "Không có API này.")
         parts = path[len(PREFIX) + 1:].split("/")
         routes = {
-            ("GET", ("ping",)): lambda: (200, {"ok": True, "paused": self.paused, "server_time": iso(self.now())}),
+            ("GET", ("ping",)): lambda: (200, self._with_features({"ok": True, "paused": self.paused, "server_time": iso(self.now())})),
             ("GET", ("pools",)): self.api_pools,
             ("POST", ("heartbeat",)): lambda: self.api_heartbeat(self._json(raw)),
             ("POST", ("sync",)): lambda: self.api_sync(self._json(raw, 1048576)),
@@ -177,14 +220,17 @@ class FakeShop:
             wait = q.get("wait", "")
             seq = q.get("seq", "")
             fn = {
-                ("GET", ()): lambda: (200, {"ok": True, "job": self.view(self._job404(jid), True, False)}),
+                ("GET", ()): lambda: self.api_job(jid),
                 ("POST", ("progress",)): lambda: self.api_progress(self._job404(jid), self._json(raw)),
                 ("POST", ("otp", "request")): lambda: self.api_otp_request(self._job404(jid), self._json(raw)),
-                ("GET", ("otp",)): lambda: self.api_otp_read(jid, int(wait) if wait.isdigit() and len(wait) <= 3 else 0),
+                ("GET", ("otp",)): lambda: self.api_otp_read(jid, int(wait) if wait.isdigit() and len(wait) <= 3 else 0, q.get("run")),
+                # thiếu `kind` / loại lạ → «error» (nội bộ) — không bao giờ tự thành hoá đơn (FarmJobRepository::addImage)
                 ("POST", ("images",)): lambda: self.api_image(self._job404(jid), int(seq) if seq.isdigit() and len(seq) <= 3 else 0,
-                                                              q.get("kind", "bill"), raw),
+                                                              q.get("kind", ""), raw, q.get("run")),
                 ("POST", ("result",)): lambda: self.api_result(self._job404(jid), self._json(raw)),
             }.get((method, rest))
+            if fn is None and (method, rest) == ("POST", ("pause",)) and self._has("pause"):     # web bản cũ: không có API này (404)
+                fn = lambda: self.api_pause(self._job404(jid), self._json(raw))
         if fn is None:
             raise ApiError(404, "not_found", "Không có API này.")
         self._auth(headers, ip)
@@ -369,6 +415,128 @@ class FakeShop:
                 o["status"] = "pending"
             self._log(o["id"], "tool_resolved", "Quản trị đối soát: " + ("ĐÃ nạp đủ" if to == "done" else "CHƯA nạp"))
 
+    # ---- «chờ khách» (FarmJobRepository: resumeByCustomer / updateAccountAndResume / cancelByCustomer / expireWaits) ----
+    def _customer_job(self, handle, action):
+        """(job, None) hoặc (None, câu từ chối) — customerRefusal rút gọn: chỉ job ĐANG CHỜ KHÁCH, chưa từng tới bước mua."""
+        j = self._job_of(int(handle))
+        if j is None:
+            return None, "Đơn không do máy nạp tự động xử lý."
+        if j["status"] == "requeued":
+            return None, "Đơn đã xếp hàng chờ máy nạp đăng nhập lại."
+        if j["status"] != "paused":
+            return None, "Đơn không còn ở trạng thái chờ bạn."
+        if j["purchase_touched"]:
+            return None, "Máy nạp đã tới bước mua gói — không huỷ / sửa được; cửa hàng sẽ đối soát."
+        if action != "cancel" and j["wait_until"] is not None and self.now() > j["wait_until"]:
+            return None, "Đã hết thời gian chờ — đơn sẽ tự huỷ và hoàn tiền."
+        if action == "resume" and j["wait_reason"] not in ("otp_timeout", "otp_limit"):
+            return None, "Game báo sai email / mật khẩu — sửa thông tin đăng nhập rồi máy mới đăng nhập lại."
+        if action == "edit" and j["wait_reason"] != "bad_login":
+            return None, "Đơn không chờ sửa thông tin đăng nhập — bấm «Đăng nhập lại»."
+        return j, None
+
+    def _requeue(self, j):
+        """Job đang chờ khách → xếp hàng chờ máy nhận lại: lần chạy mới, vòng xin mã mới (otp_seq = 0)."""
+        j.update(status="requeued", run=j["run"] + 1, otp_seq=0, otp_state=None, otp_enc=None, otp_deadline=None, otp_message=None,
+                 wait_reason=None, wait_until=None, requeued_at=self.now(), stage=None, message=None)
+        self.changed.notify_all()
+        return j["run"]
+
+    def resume_by_customer(self, handle):
+        """Khách bấm «Đăng nhập lại» (máy dừng vì không kịp nhập mã / hết lượt xin mã). Trả None hoặc câu từ chối."""
+        with self.lock:
+            j, why = self._customer_job(handle, "resume")
+            if why:
+                return why
+            run = self._requeue(j)
+            self._log(j["order_id"], "tool_resumed", "Khách bấm «Đăng nhập lại» — đơn xếp hàng chờ máy nạp (lần chạy %d)." % run)
+            return None
+
+    def update_account_and_resume(self, handle, fields: dict):
+        """Khách sửa thông tin đăng nhập (máy dừng vì sai email / mật khẩu) rồi cho đăng nhập lại. Ô bí mật để trống = giữ giá trị cũ;
+        không đổi gì → từ chối. Trả None hoặc câu từ chối."""
+        with self.lock:
+            j, why = self._customer_job(handle, "edit")
+            if why:
+                return why
+            o = self.orders[j["order_id"]]
+            g = self.games[o["game"]]
+            if self.edits.get(o["id"], 0) >= ACCOUNT_EDIT_MAX:
+                return "Bạn đã sửa thông tin đăng nhập %d lần cho đơn này — huỷ đơn để nhận lại tiền hoặc liên hệ hỗ trợ." % ACCOUNT_EDIT_MAX
+            new = {}
+            for f in g["fields"]:
+                v = str(fields.get(f["key"]) or "").strip()
+                new[f["key"]] = o["login"].get(f["key"], "") if (v == "" and f["secret"]) else v
+            if all(new[k] == o["login"].get(k, "") for k in new):
+                return "Thông tin đăng nhập chưa thay đổi — sửa ô bị sai rồi gửi lại."
+            o["login"] = new
+            self.edits[o["id"]] = self.edits.get(o["id"], 0) + 1
+            run = self._requeue(j)
+            self._log(o["id"], "tool_account_edited", "Khách sửa thông tin đăng nhập — đơn xếp hàng chờ máy nạp đăng nhập lại (lần chạy %d)." % run)
+            return None
+
+    def cancel_by_customer(self, handle):
+        """Khách huỷ đơn đang chờ khách → huỷ + hoàn tiền đúng một lần. Trả None hoặc câu từ chối."""
+        with self.lock:
+            j, why = self._customer_job(handle, "cancel")
+            if why:
+                return why
+            self._refund(j, "customer", "Khách huỷ đơn khi máy nạp đang chờ")
+            return None
+
+    def _refund(self, j, end_reason, why):
+        """Huỷ đơn + hoàn tiền cho job CHƯA TỪNG tới bước mua (refundLocked): job failed + end_reason, ví máy «không trừ», đơn huỷ."""
+        if j["purchase_touched"]:
+            raise ValueError("Máy nạp đã tới bước mua gói — không tự huỷ / hoàn tiền được.")
+        o = self.orders[j["order_id"]]
+        if o["status"] == "cancelled":
+            raise ValueError("Đơn đã huỷ.")
+        j.update(status="failed", stage="failed", end_reason=end_reason, message=why[:500], finished_at=self.now(), otp_enc=None, otp_state=None,
+                 otp_deadline=None, otp_message=None, wait_until=None, requeued_at=None)
+        self._settle(j, "failed", [], "system")
+        o["status"] = "cancelled"
+        o["refunded"] = o.get("refunded", 0) + 1
+        o["login"].pop("password", None)
+        self._log(o["id"], "tool_refunded", "Máy nạp iPhone Farm: %s — đã huỷ + hoàn tiền." % end_reason)
+        self.changed.notify_all()
+
+    def expire_waits(self) -> int:
+        """Cron farm.waits: `paused` quá wait_until → huỷ + hoàn tiền (expired); `requeued` quá 30 phút → về nhân viên (requeue_timeout)."""
+        n = 0
+        with self.lock:
+            for j in list(self.jobs.values()):
+                if j["status"] == "paused" and j["wait_until"] is not None and self.now() > j["wait_until"]:
+                    self._refund(j, "expired", "Hết thời gian chờ khách")
+                    n += 1
+                elif j["status"] == "requeued" and j["requeued_at"] is not None and j["requeued_at"] <= self.now() - MAX_WAIT_MINUTES * 60:
+                    j.update(status="failed", stage="failed", end_reason="requeue_timeout", finished_at=self.now(), requeued_at=None, otp_enc=None)
+                    self.orders[j["order_id"]]["status"] = "pending"
+                    n += 1
+        return n
+
+    def simulate_run_moved(self, handle) -> int:
+        """Bài thử: job ĐANG do máy giữ bỗng sang lần chạy mới (như web đã nhận lời tạm dừng mà tool mất phản hồi, rồi khách bấm «Đăng nhập
+        lại») — job `requeued`, run + 1. Mọi lời báo sau đó của lần chạy cũ → 409 stale_run. Trả run mới."""
+        with self.lock:
+            j = self._job_of(int(handle))
+            self._device_free(j["device"])
+            return self._requeue(j)
+
+    def refunded(self, handle) -> int:
+        """Số lần đơn đã được hoàn tiền (phải luôn ≤ 1)."""
+        with self.lock:
+            return int(self._order(handle).get("refunded", 0))
+
+    def order_status(self, handle) -> str:
+        with self.lock:
+            return self._order(handle)["status"]
+
+    def job_row(self, handle) -> dict:
+        """Dòng job thô (để bài thử soi run / wait_reason / end_reason / purchase_touched / ảnh theo khoá)."""
+        with self.lock:
+            j = self._job_of(int(handle))
+            return json.loads(json.dumps(j, default=str)) if j else {}
+
     def secrets_cleared(self, handle) -> bool:
         """Đơn đã kết thúc: mật khẩu khách đã bị xoá khỏi đơn và mã OTP đã bị bỏ khỏi job."""
         with self.lock:
@@ -453,7 +621,17 @@ class FakeShop:
         return (o["status"] == "pending" and o["mode"] != "manual" and self._job_of(o["id"]) is None
                 and o["created_at"] > self.now() - MAX_WAIT_MINUTES * 60)
 
+    def _with_features(self, out: dict) -> dict:
+        """Mọi phản hồi 200 của ping / claim mang `features` (web bản mới). Web chưa có «chờ khách» → không có trường này."""
+        if self.features:
+            out["features"] = list(self.features)
+        return out
+
     def api_claim(self, body):
+        code, out = self._claim(body)
+        return code, (self._with_features(out) if code == 200 else out)
+
+    def _claim(self, body):
         device = clean(body.get("device"), 80)
         if not device:
             raise ApiError(422, "missing_device", "Thiếu device (tên máy).")
@@ -461,7 +639,15 @@ class FakeShop:
         if g is None:
             raise ApiError(404, "pool_not_found", "Không có pool này (game chưa nối tool iPhone Farm).")
         self.expire_stale()
+        self.last_caps = caps = [str(c) if isinstance(c, (str, int)) and not isinstance(c, bool) else "" for c in body.get("caps")] \
+            if isinstance(body.get("caps"), list) else []
+        run_cap = self._has("run") and CAP_RUN in caps
         held = next((j for j in sorted(self.jobs.values(), key=lambda x: x["id"]) if j["device"] == device and j["status"] == "sent"), None)
+        if held is not None and not run_cap and held["run"] > 1:
+            # máy giữ job khách đã cho chạy lại mà bản tool đang xin không hiểu `run` → không trả job (mọi lời báo của nó sẽ là stale_run)
+            self._device_touch(device, g["slug"], "busy", held["id"])
+            return 200, {"ok": True, "paused": False, "job": None, "update_required": "Máy đang giữ đơn khách đã cho chạy lại (lần %d) mà bản tool "
+                         "đang chạy không báo năng lực «run» — cài lại bản tool mới." % held["run"]}
         if held is not None:                               # máy còn giữ một job chưa xong (tool khởi động lại / mất phản hồi) → trả lại đúng job đó
             held["seen_at"] = self.now()
             self._device_touch(device, g["slug"], "busy", held["id"])
@@ -478,9 +664,16 @@ class FakeShop:
             applied = list(tw.get("applied") or [])[-500:] if isinstance(tw.get("applied"), list) else []
             wallet = {"currency": cur, "available": av + self._pending_effect(device, cur, applied)}
         cands = sorted((o for o in self.orders.values() if o["game"] == g["slug"] and self._awaiting(o)), key=lambda o: (o["created_at"], o["id"]))
+        cands = [(o, None) for o in cands[:100 if wallet is not None else 10]]
+        if run_cap:
+            # job khách vừa cho chạy lại (requeued) đi TRƯỚC đơn mới (cũ trước); quá 30 phút không máy nào nhận thì không giao nữa
+            req = sorted((j for j in self.jobs.values() if j["status"] == "requeued" and self.orders[j["order_id"]]["game"] == g["slug"]
+                          and j["requeued_at"] is not None and j["requeued_at"] > self.now() - MAX_WAIT_MINUTES * 60),
+                         key=lambda j: (j["requeued_at"], j["id"]))
+            cands = [(self.orders[j["order_id"]], j) for j in req] + cands
         skipped = {}
-        for o in cands[:100 if wallet is not None else 10]:
-            r = self._dispatch(o, g, device, wallet)
+        for o, again in cands:
+            r = self._dispatch(o, g, device, wallet, again)
             if "job" in r:
                 self._device_touch(device, g["slug"], "busy", r["job"]["id"])
                 return 200, {"ok": True, "paused": False, "job": self.view(r["job"], True, True)}
@@ -519,14 +712,22 @@ class FakeShop:
     def _bought_once(self, account_key, items, order_id):
         want = {it["code"]: it["name"] for it in items if it["limit_type"] == "once"}
         for j in self.jobs.values():
-            if j["account_key"] == account_key and j["order_id"] != order_id and j["status"] in ("sent", "review", "done"):
+            if j["account_key"] == account_key and j["order_id"] != order_id and j["status"] in ("sent", "review", "done", "paused", "requeued"):
                 for it in j["payload"]["items"]:
                     if it["code"] in want:
                         return want[it["code"]]
         return None
 
-    def _dispatch(self, o, g, device, wallet):
+    def _dispatch(self, o, g, device, wallet, again=None):
+        """Giao MỘT đơn cho máy. `again`: job `requeued` (khách cho chạy lại) — giao lại CÙNG dòng job, kiểm lại mọi điều kiện như lần đầu (ô
+        đăng nhập đọc lại, gói 1 lần, ví của máy nhận lần này); không còn hợp lệ → failed (requeue_invalid), đơn về nhân viên."""
         def skip(why):
+            if again is not None:
+                again.update(status="failed", stage="failed", end_reason="requeue_invalid", message=why[:500], finished_at=self.now(),
+                             requeued_at=None, otp_enc=None)
+                o["status"] = "pending"
+                self._log(o["id"], "tool_failed", "Máy nạp iPhone Farm: giao lại không được (" + why + "). Đơn về hàng chờ để xử lý tay.")
+                return {}
             self._new_job(o, status="skipped", message=why[:500], finished_at=self.now())
             self._log(o["id"], "tool_skipped", "Tool iPhone Farm bỏ qua đơn: " + why + " Đơn ở lại hàng chờ để xử lý tay.")
             return {}
@@ -545,6 +746,11 @@ class FakeShop:
             if q["cost"] > wallet["available"]:
                 return {"short": ("insufficient", q)}
             items, cost = q["items"], q["cost"]
+        if again is not None:
+            again.update(status="sent", device=device, stage="claimed", payload={"pool": g["slug"], "items": items}, account_key=account_key,
+                         currency=wallet["currency"] if wallet else None, cost=cost, sent_at=self.now(), seen_at=self.now(), requeued_at=None)
+            self._log(o["id"], "tool_sent", "Giao lại cho máy «%s» (job #%d, lần chạy %d)." % (device, again["id"], again["run"]))
+            return {"job": again}
         j = self._new_job(o, status="sent", device=device, stage="claimed", payload={"pool": g["slug"], "items": items},
                           account_key=account_key, currency=wallet["currency"] if wallet else None, cost=cost,
                           sent_at=self.now(), seen_at=self.now())
@@ -557,7 +763,9 @@ class FakeShop:
         j = {"id": self._jid, "order_id": o["id"], "status": None, "device": None, "stage": None, "payload": {"pool": o["game"], "items": []},
              "account_key": None, "currency": None, "cost": None, "otp_state": None, "otp_seq": 0, "otp_enc": None, "otp_deadline": None,
              "otp_message": None, "message": None, "review_reason": None, "result": None, "images": {}, "late_report": None,
-             "wallet_state": None, "resolved_by": None, "sent_at": None, "seen_at": None, "finished_at": None, "created_at": self.now()}
+             "wallet_state": None, "resolved_by": None, "sent_at": None, "seen_at": None, "finished_at": None, "created_at": self.now(),
+             # «chờ khách» (§4.1): lần chạy, lý do / hạn chờ khách, lúc xếp hàng lại, cờ MỘT CHIỀU «đã từng tới bước mua», lý do kết thúc
+             "run": 1, "wait_reason": None, "wait_until": None, "requeued_at": None, "purchase_touched": False, "end_reason": None}
         j.update(kw)
         self.jobs[j["id"]] = j
         return j
@@ -588,11 +796,21 @@ class FakeShop:
                "items": items, "result": j["result"] or None,
                "images": [{"seq": s, "kind": im["kind"], "url": im["url"]} for s, im in sorted(j["images"].items())],
                "created_at": iso(j["created_at"]), "claimed_at": iso(j["sent_at"]), "finished_at": iso(j["finished_at"])}
+        if self._has("run"):                               # lần chạy (tool gửi lại ở mọi lời báo theo job) + lý do đang chờ khách
+            out.update(run=j["run"], wait_reason=j["wait_reason"])
         if for_tool and j["currency"] and j["device"]:
             out["wallet"] = {"source": "tool", "currency": j["currency"], "cost": j["cost"]}
         if with_login:                                     # chỉ job máy ĐANG làm mới kèm thông tin đăng nhập
             out["login"] = dict(o["login"]) if j["status"] == "sent" and o else {}
         return out
+
+    def api_job(self, jid):
+        """GET jobs/{id} — xem job (FarmApiController::job)."""
+        j = self._job404(jid)
+        if self.job_flaky > 0:                             # (bài thử) lỗi tạm của máy chủ
+            self.job_flaky -= 1
+            raise ApiError(503, "server_error", "Lỗi máy chủ (đồ giả, tạm thời).")
+        return 200, {"ok": True, "job": self.view(j, True, False)}
 
     # ------------------------------------------------------------------ nhịp tim, tiến độ
     def api_heartbeat(self, body):
@@ -614,15 +832,117 @@ class FakeShop:
         self.expire_stale()
         return 200, {"ok": True, "server_time": iso(self.now())}
 
+    def _stale(self, j, run):
+        """FarmJobRepository::staleRun: lời báo không thuộc lần chạy hiện tại → 409 stale_run (kèm `run` hiện tại). Không gửi `run` chỉ được khi
+        job chưa từng chạy lại. Web chưa có «chờ khách» (features rỗng) không biết `run` → bỏ qua."""
+        if not self._has("run"):
+            return
+        cur = j["run"]
+        if run is None or run == "":
+            if cur == 1:
+                return
+        else:
+            # (chỉ chữ số ASCII — như gateway.run_of: str.isdigit() nhận cả «²», «١» mà int() ném lỗi / đọc khác ý)
+            n = run if is_int(run) else (int(run) if isinstance(run, str) and run.isascii() and run.isdigit() and len(run) <= 5 else -1)
+            if n == cur:
+                return
+        raise ApiError(409, "stale_run", "Lời báo của lần chạy cũ — job đang ở lần chạy %d." % cur, run=cur)
+
+    def _stale_out(self, j, run):
+        """409 stale_run cho lời báo `run` (staleOut): câu của _stale; lần chạy vừa đổi giữa chừng thì câu chung."""
+        self._stale(j, run)
+        raise ApiError(409, "stale_run", "Lời báo của lần chạy cũ — job đang ở lần chạy %d." % j["run"], run=j["run"])
+
+    # ---- BẰNG CHỨNG MUA tới sau khi máy đã nhả job (FarmJobRepository::runClass / evidenceLocked / waitTouchedLocked / lateEvidenceLocked) ----
+    def _run_class(self, j, run):
+        """Lời báo thuộc lần chạy nào (runClass): ('current' | 'previous' (run − 1: lần đã tạm dừng chờ khách) | 'stale', lần chạy của lời báo).
+        Thiếu `run` = lần chạy 1. Web chưa có «chờ khách» (không biết `run`) → luôn 'current'."""
+        cur = j["run"]
+        if not self._has("run"):
+            return "current", cur
+        if run is None or run == "":
+            n = 1
+        else:
+            n = run if is_int(run) else (int(run) if isinstance(run, str) and run.isascii() and run.isdigit() and len(run) <= 5 else -1)
+        return ("current" if n == cur else "previous" if cur > 1 and n == cur - 1 else "stale"), n
+
+    def _evidence(self, j, report_run, what) -> str:
+        """Xếp một bằng chứng mua (tiến độ ở bước mua / ảnh hoá đơn / kết quả đã mua) của lần chạy `report_run` (evidenceLocked):
+          'running' — job `sent` ở ĐÚNG lần chạy báo (nơi gọi xử lý như thường) · 'moved' — job chờ khách / xếp hàng lại / máy khác đã nhận lại
+          (`sent` ở lần chạy sau): VỪA chuyển đối soát (wait_touched) · 'review' — đã đối soát từ trước · 'closed' — đã kết thúc · 'stale' — cũ
+          hơn lần chạy ngay trước."""
+        cls, _ = self._run_class(j, report_run)
+        if cls == "stale":
+            return "stale"
+        st = j["status"]
+        if st == "sent" and cls == "current":
+            return "running"
+        if st == "review":
+            if cls == "previous" and not self._accepts_evidence(j):
+                self._late_evidence(j, report_run, what)          # máy khác đã nhận lại và báo xong mà lần chạy trước cũng báo đã mua
+            return "review"
+        if st in ("paused", "requeued", "sent"):
+            self._wait_touched(j, report_run, what)
+            return "moved"
+        if st == "failed" or (st == "done" and cls == "previous"):
+            self._late_evidence(j, report_run, what)
+        return "closed"
+
+    def _wait_touched(self, j, report_run, what):
+        """Máy gửi bằng chứng mua cho job đã NHẢ (waitTouchedLocked): job → review (wait_touched), cờ một chiều purchase_touched, xoá hạn chờ /
+        hàng chờ / lần xin mã, tạm giữ ví, nhật ký; nhả máy chỉ nếu máy đó còn ghi giữ đúng job này (deviceRelease)."""
+        where = {"paused": "đơn đang chờ khách (%s)" % (j["wait_reason"] or "chờ khách"),
+                 "requeued": "đơn đang xếp hàng chờ máy nạp đăng nhập lại"}.get(j["status"], "máy «%s» đã nhận lại đơn (lần chạy %d)" % (j["device"], j["run"]))
+        why = ("máy nạp gửi %s của lần chạy %d trong lúc %s — có thể đã mua gói. Không huỷ / hoàn tiền / chạy lại được nữa; đối soát ở trang "
+               "«Tool nạp tự động»." % (what, report_run, where))
+        j.update(status="review", stage="review", review_reason="wait_touched", message=why[:500], purchase_touched=True, wait_reason=None,
+                 wait_until=None, requeued_at=None, otp_enc=None, otp_state=None, otp_deadline=None, otp_message=None)
+        self._settle(j, "review", [], "tool")
+        self._log(j["order_id"], "tool_review", "Tool iPhone Farm: chờ đối soát — " + why)
+        d = self.devices.get(j["device"]) if j["device"] else None
+        if d is not None and d.get("job_id") == j["id"]:
+            self._device_free(j["device"])
+        self.changed.notify_all()
+
+    def _late_evidence(self, j, report_run, what):
+        """Bằng chứng mua tới job không nhận nữa (lateEvidenceLocked): ghi `late_report` + nhật ký đơn, một lần cho mỗi lời khác nhau."""
+        state = {"done": "đơn đã hoàn thành ở lần chạy %d — có thể đã mua HAI lần" % j["run"], "review": "job đang chờ đối soát"}.get(
+            j["status"], "đơn đã huỷ + hoàn tiền" if j["end_reason"] in ("customer", "admin_cancel", "expired", "login_refused") else "đơn đã về nhân viên")
+        late = ("Máy nạp gửi %s của lần chạy %d SAU KHI job đã kết thúc / không còn nhận (%s) — có thể đã mua gói, cần đối soát tay"
+                % (what, report_run, state))[:700]
+        if late != (j["late_report"] or ""):
+            j["late_report"] = late
+            self._log(j["order_id"], "tool_late", late + ".")
+
     def api_progress(self, j, body):
         stage = clean(body.get("stage"), 40).lower()
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", stage):
             raise ApiError(422, "invalid_stage", "stage gồm chữ thường/số/_ (vd login, logged_in, purchasing).")
+        cls, report_run = self._run_class(j, body.get("run"))
+        touch = stage not in PRE_PURCHASE_STAGES
+        if cls == "stale" or (cls == "previous" and not touch):
+            self._stale_out(j, body.get("run"))
+        # giai đoạn ngoài danh sách «chắc chắn trước bước mua» → cờ MỘT CHIỀU purchase_touched, kể cả khi giai đoạn không được ghi (đang chờ mã).
+        # Web có «chờ khách»: đó là BẰNG CHỨNG MUA — máy đã nhả job (chờ khách / xếp hàng lại / máy khác nhận lại) mà vẫn tới bước mua → đối soát
+        if touch and self._has("run"):
+            ev = self._evidence(j, report_run, "tiến độ «%s»" % stage)
+            if ev == "stale":
+                self._stale_out(j, report_run)
+            if ev != "running":
+                raise ApiError(409, "conflict", "Đơn đã kết thúc." if ev == "closed" else "Đơn đang chờ đối soát — máy dừng job này, không mua gì thêm.",
+                               status="review" if ev == "moved" else self.api_status(j))
+            j["purchase_touched"] = True
+        elif touch and j["status"] == "sent":
+            j["purchase_touched"] = True
         msg = clean(body.get("message"), 300)
-        # đang chờ mã mà ĐÃ QUÁ HẠN (khách không kịp nhập): tool báo «otp_relogin» (đăng nhập lại lấy mã mới) thì ghi nhận được — web bản cũ
-        # (self.legacy_otp) bỏ qua, chỉ ghi nhận còn sống
-        late = (not self.legacy_otp and j["otp_state"] == "waiting" and j["otp_deadline"] is not None and self.now() > j["otp_deadline"])
+        # đang chờ mã mà ĐÃ QUÁ HẠN (khách không kịp nhập): tool báo «otp_relogin» (đăng nhập lại lấy mã mới) thì ghi nhận được VÀ lần xin quá
+        # hạn bị ĐÓNG (otp_state / hạn / lời nhắn / mã về None, giữ otp_seq) — web bản cũ (self.legacy_otp) bỏ qua, chỉ ghi nhận còn sống
+        late = (not self.legacy_otp and stage == "otp_relogin" and j["otp_state"] == "waiting" and j["otp_deadline"] is not None
+                and self.now() > j["otp_deadline"])
         if j["status"] == "sent" and (j["otp_state"] in (None, "read") or late):
+            if late:
+                j.update(otp_state=None, otp_deadline=None, otp_message=None, otp_enc=None)
+                self._log(j["order_id"], "tool_otp", "Lần xin mã xác minh (OTP) %d hết hạn mà chưa có mã — đã đóng; máy đăng nhập lại." % j["otp_seq"])
             if stage != j["stage"]:
                 self._log(j["order_id"], "tool_progress", "Máy «%s»: %s%s" % (j["device"], stage, (" — " + msg) if msg else ""))
             j.update(stage=stage, message=msg or None, seen_at=self.now())
@@ -637,6 +957,7 @@ class FakeShop:
         otp = self.games[self.orders[j["order_id"]]["game"]]["otp"]
         if not otp["enabled"]:
             raise ApiError(409, "otp_disabled", "Pool này không bật OTP.")
+        self._stale(j, body.get("run"))
         if j["status"] != "sent":
             raise ApiError(409, "conflict", "Đơn đã kết thúc.", status=self.api_status(j))
         a = body.get("attempt")
@@ -662,12 +983,14 @@ class FakeShop:
             v["max"] = otp["max_requests"]
         return v
 
-    def api_otp_read(self, jid, wait):
-        """Lấy OTP khách vừa nhập, chờ tối đa `wait` giây (≤ 25). Lần đọc đầu đổi trạng thái sang «đã đọc»; đọc lại trả đúng mã cũ."""
+    def api_otp_read(self, jid, wait, run=None):
+        """Lấy OTP khách vừa nhập, chờ tối đa `wait` giây (≤ 25). Lần đọc đầu đổi trạng thái sang «đã đọc»; đọc lại trả đúng mã cũ.
+        `run` (?run=) kiểm ở MỖI vòng chờ: khách cho chạy lại giữa lúc chờ → 409 stale_run ngay."""
         until = time.time() + max(0, min(OTP_WAIT_MAX, wait))
         with self.changed:
             while True:
                 j = self._job404(jid)
+                self._stale(j, run)
                 if j["status"] == "sent":
                     j["seen_at"] = self.now()
                 if j["otp_enc"] is not None and j["otp_state"] in ("submitted", "read"):
@@ -687,26 +1010,55 @@ class FakeShop:
     # ------------------------------------------------------------------ ảnh
     @staticmethod
     def _accepts_evidence(j) -> bool:
-        """Còn nhận ảnh / lời báo: đang làm, hoặc chờ đối soát VÌ QUÁ HẠN mà admin chưa chốt (ảnh muộn = bằng chứng)."""
-        return j["status"] == "sent" or (j["status"] == "review" and j["review_reason"] == "timeout" and j["resolved_by"] is None)
+        """Còn nhận ảnh / lời báo: đang làm, hoặc chờ đối soát mà admin chưa chốt VÌ QUÁ HẠN (ảnh muộn = bằng chứng) hoặc VÌ MÁY MUA LÚC ĐƠN
+        ĐANG CHỜ KHÁCH (wait_touched)."""
+        return j["status"] == "sent" or (j["status"] == "review" and j["review_reason"] in ("timeout", "wait_touched") and j["resolved_by"] is None)
 
-    def api_image(self, j, seq, kind, data):
+    def api_image(self, j, seq, kind, data, run=None):
+        """Ảnh tool gửi. `seq` đếm TRONG lần chạy; lưu ở khoá (run − 1) × 30 + seq (run = lần chạy CỦA ẢNH) → ảnh lần chạy trước không bị lần
+        sau ghi đè. Ảnh HOÁ ĐƠN là bằng chứng mua: của lần chạy hiện tại / ngay trước cho job đã nhả (chờ khách / xếp hàng lại / máy khác nhận
+        lại) → job sang đối soát, ảnh được LƯU, trả kèm `status: review`; job đã kết thúc → không lưu, ghi bằng chứng muộn. Ảnh loại khác của
+        lần chạy trước → stale_run như cũ."""
         if not 1 <= seq <= IMAGE_MAX_SEQ:
             raise ApiError(422, "invalid_seq", "seq phải trong 1..%d." % IMAGE_MAX_SEQ)
-        kind = kind if kind in ("bill", "screenshot", "error") else "bill"
-        if not self._accepts_evidence(j):
+        kind = kind if kind in ("bill", "screenshot", "error") else "error"
+        bill = kind == "bill"
+        cls, img_run = self._run_class(j, run)
+        if cls == "stale" or (cls == "previous" and not bill):
+            self._stale_out(j, run)
+        what = "ảnh hoá đơn (số %d)" % seq
+        evidence = self._has("run")                        # web chưa có «chờ khách»: không có đường «bằng chứng mua» (y như trước)
+        if not self._accepts_evidence(j) and not (evidence and bill and j["status"] in ("sent", "paused", "requeued", "review")):
+            if evidence and bill and j["status"] in ("failed", "done"):
+                self._evidence(j, img_run, what + " — không lưu vì job đã kết thúc")      # không lưu ảnh, chỉ ghi bằng chứng muộn
             raise ApiError(409, "conflict", "Đơn không còn nhận ảnh (gửi ảnh TRƯỚC khi báo kết quả).", status=self.api_status(j))
         if not data or len(data) > IMAGE_MAX_BYTES:
             raise ApiError(413, "too_large", "Ảnh rỗng hoặc lớn hơn 5 MB.")
         ext = _image_type(data)
         if ext is None:
             raise ApiError(415, "not_image", "Không phải ảnh PNG / JPEG / WEBP hợp lệ.")
+        if evidence and bill:
+            ev = self._evidence(j, img_run, what)
+            if ev == "stale":
+                self._stale_out(j, img_run)
+            if ev == "closed" or not self._accepts_evidence(j):
+                raise ApiError(409, "conflict", "Đơn không còn nhận ảnh.", status=self.api_status(j))
+        elif cls != "current":
+            self._stale_out(j, run)
         self._img += 1
         url = "/files/tool-farm/%08x.%s" % (self._img, ext)
-        j["images"][seq] = {"kind": kind, "url": url, "size": len(data)}
+        key = (max(1, img_run) - 1) * IMAGE_MAX_SEQ + seq
+        j["images"][key] = {"kind": kind, "url": url, "size": len(data), "run": img_run}
         if j["status"] == "sent":
             j["seen_at"] = self.now()
-        return 200, {"ok": True, "seq": seq, "url": url}
+        if bill:
+            j["purchase_touched"] = True                   # có hoá đơn = có thể đã mua: cờ một chiều
+        out = {"ok": True, "seq": seq, "url": url}
+        if self._has("run"):
+            out.update(run=img_run, key=key)
+            if self.api_status(j) == "review":
+                out["status"] = "review"                   # job đang chờ đối soát: máy dừng job này (không mua gì thêm)
+        return 200, out
 
     # ------------------------------------------------------------------ kết quả
     def api_result(self, j, body):
@@ -716,6 +1068,9 @@ class FakeShop:
         res = body.get("result") if isinstance(body.get("result"), str) else ""
         if res not in ("done", "failed", "review"):
             raise ApiError(422, "invalid_result", "result phải là done | failed | review.")
+        cls, report_run = self._run_class(j, body.get("run"))
+        # lý do kèm «failed»: chỉ «login_refused» có nghĩa (web chưa có tính năng này thì bỏ qua → failed thường)
+        refused = res == "failed" and body.get("reason") == "login_refused" and self._has("login_refused")
         msg = clean(body.get("message"), 500)
         items = []
         for it in (body.get("items") if isinstance(body.get("items"), list) else [])[:30]:
@@ -724,35 +1079,63 @@ class FakeShop:
                 items.append({"code": clean(it.get("code"), 60), "qty_done": max(0, min(1000, int(q) if is_int(q) or isinstance(q, float) else 0)),
                               "status": it.get("status") if it.get("status") in ("done", "unavailable", "failed", "skipped") else "done",
                               "message": clean(it.get("message"), 200)})
+        # BẰNG CHỨNG MUA: máy nói đã xong / không chắc, hoặc «chưa xong» mà có gói đã mua được — từ job đã nhả (chờ khách…) cũng không bỏ qua
+        evidence = res != "failed" or any(i["qty_done"] > 0 for i in items)
+        if cls == "stale" or (cls == "previous" and not evidence):
+            self._stale_out(j, body.get("run"))
         o = self.orders[j["order_id"]]
+        per = ", ".join("%s %s %d" % (i["code"], i["status"], i["qty_done"]) for i in items)
+        if evidence and self._has("run"):
+            ev = self._evidence(j, report_run, "kết quả «%s» (lần chạy %d)%s%s" % (res, report_run, (" — " + msg) if msg else "",
+                                                                                  (" [" + per + "]") if per else ""))
+            if ev == "stale":
+                self._stale_out(j, report_run)
+            if ev == "moved":
+                # máy đã nhả job (chờ khách / xếp hàng lại / máy khác nhận lại) mà vẫn báo đã mua: lưu lời báo cho người đối soát
+                j["late_report"] = ("Tool báo muộn: " + res + ((" — " + msg) if msg else "") + ((" [" + per + "]") if per else ""))[:700]
+                if items:
+                    j["result"] = items
+                self.changed.notify_all()
+                return 200, {"ok": True, "status": "review"}
         st = j["status"]
         conflict = ApiError(409, "conflict", "Mâu thuẫn với kết quả đã chốt.", status=self.api_status(j))
         if st in ("done", "failed"):
-            if res != st:
+            # lời báo của lần chạy TRƯỚC cho job đã chốt (bởi lần chạy sau / huỷ + hoàn / về nhân viên) không bao giờ là «gửi lại» của kết quả đó
+            if res != st or cls == "previous":
                 raise conflict
             out = {"ok": True, "status": st}
-        elif st == "skipped":
+            if st == "failed" and j["end_reason"] == "login_refused":
+                out["refunded"] = True                     # gửi lại lời «bị từ chối đăng nhập» đã huỷ + hoàn → đúng phản hồi cũ, không hoàn thêm
+        elif st in ("skipped", "paused", "requeued"):      # paused / requeued: máy đã nhả job — lời báo không chốt được gì
             raise conflict
         elif st == "review":
             if self._accepts_evidence(j):
-                per = ", ".join("%s %s %d" % (i["code"], i["status"], i["qty_done"]) for i in items)
                 late = ("Tool báo muộn: " + res + ((" — " + msg) if msg else "") + ((" [" + per + "]") if per else ""))[:700]
                 if late != (j["late_report"] or ""):
                     j["late_report"] = late
                     self._log(o["id"], "tool_late", late + ". Đơn vẫn chờ đối soát.")
-            if res == "failed":
+            # «chưa nạp» mà không có gói nào đã mua là mâu thuẫn với «chờ đối soát»; có gói đã mua (web có «chờ khách») thì đúng là đối soát
+            if res == "failed" and not (evidence and self._has("run")):
                 raise conflict
             out = {"ok": True, "status": "review"}
         else:                                              # st == "sent"
             base = {"result": items or None, "otp_enc": None}
             no_bill = not any(im["kind"] == "bill" for im in j["images"].values())      # chỉ ảnh BILL mới là bằng chứng đã nạp
-            if res == "review" or (res == "done" and self.games[o["game"]]["require_image"] and no_bill):
+            touched = j["purchase_touched"] or not no_bill or any(i["qty_done"] > 0 for i in items)
+            if res == "review" or (res == "done" and self.games[o["game"]]["require_image"] and no_bill) or (refused and touched):
                 reason, why = ("tool", msg or "Tool không chắc đã nạp xong hay chưa.") if res == "review" else \
+                    ("tool", "Tool báo game từ chối đăng nhập (login_refused) nhưng job đã tới bước mua / có bill / có gói đã mua.") if res == "failed" else \
                     ("no_bill", "Tool báo đã nạp xong nhưng không gửi ảnh bill nào" + ((" (" + msg + ")") if msg else "") + ".")
-                j.update(base, status="review", stage="review", review_reason=reason, message=why[:500], seen_at=self.now())
+                j.update(base, status="review", stage="review", review_reason=reason, message=why[:500], seen_at=self.now(), purchase_touched=True)
                 self._settle(j, "review", [], "tool")
                 self._log(o["id"], "tool_review", "Tool iPhone Farm: chờ đối soát — " + why)
                 out = {"ok": True, "status": "review"}
+            elif refused:
+                # game từ chối đăng nhập vì lý do khách không sửa được, job CHƯA từng tới bước mua → huỷ đơn + hoàn tiền (đúng một lần)
+                if items:
+                    j["result"] = items
+                self._refund(j, "login_refused", "Game từ chối đăng nhập" + ((": " + msg) if msg else ""))
+                out = {"ok": True, "status": "failed", "refunded": True}
             elif res == "failed":
                 j.update(base, status="failed", stage="failed", message=msg or None, finished_at=self.now())
                 self._settle(j, "failed", items, "tool")
@@ -760,15 +1143,78 @@ class FakeShop:
                 self._log(o["id"], "tool_failed", "Tool iPhone Farm báo CHƯA nạp" + ((": " + msg) if msg else "") + ".")
                 out = {"ok": True, "status": "failed"}
             else:
-                j.update(base, status="done", stage="done", message=msg or None, finished_at=self.now())
+                j.update(base, status="done", stage="done", message=msg or None, finished_at=self.now(), purchase_touched=True)
                 self._settle(j, "done", items, "tool")
                 self._complete(o)
                 self._log(o["id"], "tool_done", "Tool iPhone Farm (máy «%s») đã nạp xong, %d ảnh." % (j["device"], len(j["images"])))
                 out = {"ok": True, "status": "done"}
         self.changed.notify_all()
         if out.get("status") in ("done", "failed", "review"):
-            self._device_free(j["device"])
+            d = self.devices.get(j["device"]) if j["device"] else None
+            if j["review_reason"] == "wait_touched" or cls == "previous":
+                # job đi qua «chờ khách» / lời báo của lần chạy trước: máy ghi ở job có thể đang làm job khác → chỉ nhả nếu còn giữ đúng job này
+                if d is not None and d.get("job_id") == j["id"]:
+                    self._device_free(j["device"])
+            else:
+                self._device_free(j["device"])
         return 200, out
+
+    # ------------------------------------------------------------------ tạm dừng chờ khách (FarmJobRepository::pause)
+    def api_pause(self, j, body):
+        """Tool tạm dừng job CHỜ KHÁCH. Chỉ nhận khi: job `sent`, đúng máy giữ, đúng lần chạy, `untouched === true`, chưa từng tới bước mua,
+        giai đoạn thuộc PAUSE_STAGES, lý do khớp tình trạng mã. Nhận → `paused`, hạn chờ 2 giờ, đóng lần xin mã (giữ otp_seq), nhả máy.
+        Gửi lại đúng lời đó (mất phản hồi) → 200 `replayed`. (Bài thử: `pause_lost` > 0 → web XỬ LÝ lời đó như thường rồi phản hồi bị mất — 503.)"""
+        code, out = self._pause(j, body)
+        if self.pause_lost > 0:
+            self.pause_lost -= 1
+            raise ApiError(503, "server_error", "Phản hồi bị mất (đồ giả: web đã xử lý lời tạm dừng).")
+        return code, out
+
+    def _pause(self, j, body):
+        if self.pause_flaky > 0:                           # (bài thử) lỗi tạm của máy chủ: không đổi gì, tool gửi lại được
+            self.pause_flaky -= 1
+            raise ApiError(503, "server_error", "Lỗi máy chủ (đồ giả, tạm thời).")
+        reason = body.get("reason") if isinstance(body.get("reason"), str) else ""
+        if reason not in WAIT_REASONS:
+            raise ApiError(422, "invalid_reason", "reason phải là " + " | ".join(WAIT_REASONS) + ".")
+        device = clean(body.get("device"), 80)
+        if not device:
+            raise ApiError(422, "missing_device", "Thiếu device (tên máy đang giữ job).")
+        if "run" not in body or body["run"] is None:
+            raise ApiError(422, "missing_run", "Thiếu run (lần chạy của job, lấy từ claim).")
+        self._stale(j, body["run"])
+        if body.get("untouched") is not True:
+            raise ApiError(409, "touched", "Chỉ tạm dừng được khi tool CHẮC CHẮN chưa bấm mua gì (untouched: true).")
+        if self.pause_refuse:                              # (bài thử) web từ chối vì một lý do của nó — không đổi gì
+            raise ApiError(self.pause_refuse[0], self.pause_refuse[1], "Từ chối (đồ giả).")
+        msg = clean(body.get("message"), 300)
+        if j["status"] == "paused" and j["wait_reason"] == reason and j["device"] == device:
+            return 200, {"ok": True, "status": "paused", "replayed": True, "run": j["run"], "wait_reason": reason, "wait_until": iso(j["wait_until"])}
+        if j["status"] != "sent":
+            raise ApiError(409, "conflict", "Job không còn do máy giữ.", status=self.api_status(j))
+        if j["device"] != device:
+            raise ApiError(409, "not_holder", "Job không do máy «%s» giữ." % device)
+        if j["purchase_touched"]:
+            raise ApiError(409, "purchase_touched", "Job đã tới bước mua — không tạm dừng được; báo result (done / review).")
+        stage = j["stage"] or "claimed"
+        if stage not in PAUSE_STAGES:
+            raise ApiError(409, "stage_not_pausable", "Chỉ tạm dừng được ở bước đăng nhập / mã xác minh; job đang ở «%s»." % stage, stage=stage)
+        mx = self.games[self.orders[j["order_id"]]["game"]]["otp"]["max_requests"]
+        if j["otp_state"] == "submitted":
+            raise ApiError(409, "otp_pending", "Khách vừa gửi mã xác minh — đọc mã (GET otp) thay vì tạm dừng.")
+        if reason == "otp_timeout" and j["otp_state"] == "waiting" and j["otp_deadline"] is not None and self.now() <= j["otp_deadline"]:
+            raise ApiError(409, "otp_pending", "Lần xin mã còn hạn — khách vẫn nhập được.")
+        if reason == "otp_timeout" and j["otp_seq"] < 1:
+            raise ApiError(409, "reason_mismatch", "otp_timeout nhưng job chưa xin mã xác minh lần nào.")
+        if reason == "otp_limit" and j["otp_seq"] < mx:
+            raise ApiError(409, "reason_mismatch", "otp_limit nhưng job mới xin %d/%d lần mã." % (j["otp_seq"], mx), max=mx)
+        until = self.now() + WAIT_SECONDS
+        j.update(status="paused", wait_reason=reason, wait_until=until, message=msg or None, otp_state=None, otp_enc=None, otp_deadline=None,
+                 otp_message=None, seen_at=self.now())
+        self._device_free(device)
+        self._log(j["order_id"], "tool_paused", "Máy «%s» tạm dừng, CHỜ KHÁCH: %s%s." % (device, reason, (" — " + msg) if msg else ""))
+        self.changed.notify_all()
+        return 200, {"ok": True, "status": "paused", "run": j["run"], "wait_reason": reason, "wait_until": iso(until)}
 
     def _complete(self, o):
         o["status"] = "completed"
@@ -782,7 +1228,7 @@ class FakeShop:
         with self.lock:
             for j in sorted(self.jobs.values(), key=lambda x: x["id"]):
                 if j["status"] == "sent" and (j["seen_at"] or j["sent_at"] or 0) < cutoff:
-                    j.update(status="review", review_reason="timeout", stage="review", otp_enc=None,
+                    j.update(status="review", review_reason="timeout", stage="review", otp_enc=None, purchase_touched=True,
                              message="Connector không nhắc tới job này suốt %d phút (tool không báo lại kết quả)." % TIMEOUT_MINUTES)
                     self._settle(j, "review", [], "system")
                     self._device_free(j["device"])
