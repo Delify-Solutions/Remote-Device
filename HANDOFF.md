@@ -32,6 +32,33 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **Đơn thật đầu tiên qua được trang «Login» — KONAMI trả «403 Bad Request» sau khi gửi mật khẩu (job 8, 2026-12-20 13:54, máy 04, bản `5b71700`). CHƯA RÕ NGUYÊN NHÂN.**
+  - Lịch sử đơn: 20 bước đăng nhập đều ✓ (chốt «Login» 1,3 s → gõ email → «Login» → «Password» → gõ mật khẩu → «Login» → thấy «save this
+    password» → Esc), rồi «Không xác định được kết quả đăng nhập sau 45 giây». Ảnh lỗi (web giữ, `tool_jobs.images`): trang my.konami.net
+    «KONAMI ID — 403 Bad Request — Sorry, you can't access this page». Trong 45 s chờ tool chỉ đọc màn hình (`wait_rules`), không bấm gì.
+  - Thử tách nguyên nhân bằng tài khoản GIẢ `…@example.com` trên chính máy 04 (cùng mạng, cùng các bước, `farm run`): email giả → sang bước
+    mật khẩu; mật khẩu giả → «Unable to log in. Please check your login ID and password.» (lỗi thường, KHÔNG 403, iOS không hỏi lưu mật
+    khẩu). ⇒ máy / mạng không bị chặn gửi đăng nhập. Esc trên trang đứng yên không làm gì. Bước «Esc khi iOS hỏi lưu mật khẩu» đã đo thật
+    từ tháng 11 (SETUP.md) và sau đó vẫn tới trang mã xác minh / vào game.
+  - iOS hỏi lưu mật khẩu khi trang sau lúc gửi KHÔNG còn ô mật khẩu — trang 403 cũng thế — nên KHÔNG kết luận được mật khẩu thật đã được
+    nhận. Còn hai khả năng: (a) KONAMI trả 403 ngay cho lần gửi tài khoản thật (tài khoản bị khoá / bị gắn cờ, ký tự trong mật khẩu…);
+    (b) đăng nhập đúng rồi hỏng ở chặng sau (chuyển tiếp về game / trang mã xác minh). Cần chủ dự án: thử đăng nhập TAY đúng tài khoản đó
+    (tốt nhất ngay trên iPhone 04 qua Data Transfer) xem có 403 không. Chưa từng có lần đăng nhập thành công nào qua tool trên máy phụ, và
+    chưa có lần nào kể từ bản game «2027» (giữa tháng 12).
+  - Việc nên làm sau khi biết nguyên nhân: luật nhận ra trang 403 (hiện rơi vào «không xác định», tính lỗi máy — 2 lần là dừng máy).
+    Lưu ý khi thử tay: bước `tap_text «Login»` có lúc tự huỷ («thứ cần bấm không còn ở đó» — con trỏ tới nơi thì iOS làm nổi nút, OCR
+    mất chữ) → chạy lại bước là được; đơn thật lần này không dính.
+  - **Laptop:** Claude Code đặt `NoDefaultCurrentDirectoryInExePath=1` nên `.mcp.json` («./farm») chạy `farm` trong PATH = bản CÀI cũ
+    (`%LOCALAPPDATA%\iPhoneFarm`, dữ liệu riêng → MCP nhận nhầm iPhone 06). Đã thêm mục MCP phạm vi «local» của máy này
+    (`claude mcp add iphone-farm -s local -- <repo>\farm.bat mcp`; `claude mcp get iphone-farm` → Local config, Connected) — phiên Claude MỞ
+    SAU mới dùng; `.mcp.json` trong repo giữ nguyên (dùng chung với Mac). Gõ `farm …` trong shell của Claude Code trên Windows cũng ra bản
+    cài cũ → gọi `<repo>\farm.bat` bằng đường dẫn đầy đủ. App laptop (chạy từ repo qua `run.bat`) đã đóng / mở lại lấy mã mới nhất; không
+    cho máy 06 nhận đơn.
+  - **iPhone 8 thứ hai ở máy phụ: CHƯA gán.** «Dò máy» (`probe_match`) từ chối khi còn máy đang chạy và đóng mọi phiên → phải dừng máy 04
+    (đơn chờ trên web tối đa 30 phút — `ToolConnector::MAX_WAIT_MINUTES`). Lúc 14:21: board 05 «Bluetooth đã nối» nhưng UDID đang gán không
+    cắm USB; board 01 / 02 / 03 Bluetooth CHƯA nối → nhiều khả năng iPhone chưa gán đang nối board 05 (bảng gán của 05 cũ) — dò board 05.
+    Không thêm máy mới vào nhóm nhận đơn khi chủ dự án chưa đồng ý.
+
 - **Chốt «Login» hỏng → dừng máy ngay đơn đầu + Setup tìm konami.net bằng ô Search + toast «đang chạy» (2026-12-20 sáng, chủ dự án giao).**
   - `jobflow`: bước đăng nhập hỏng TRƯỚC điểm chặn (chưa gõ gì của khách), sau phép kiểm «phiên khách trước còn sót», nếu bước hỏng là
     BƯỚC CHỐT (`guard_step`: bước `wait_text` / `assert_text` CUỐI CÙNG trước bước gõ tài khoản — «Login» của kịch bản eFootball; các bước
