@@ -32,6 +32,31 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-21: đợt «trang đơn + chờ khách + thông báo hệ thống» ĐÃ LÊN THẬT (tool `9aeb701` trên máy phụ; shop `b42309e` = PR #134).**
+  Shop: sao lưu DB + `.env` vào `/root/backups/shopgame-20261221-044654-*`; 3 migration `2026_12_20_*` áp ngay sau khi đổi code; PHP-FPM 84
+  nạp lại; khối nginx `location = /push-sw.js` thêm vào tệp rewrite của site (bản cũ cũng sao lưu ở `/root/backups/`); khoá VAPID tạo bằng
+  `bin/push-keygen.php` (subject lấy «Email hỗ trợ»). Cron `farm.waits` (60 s) + `push.send` (15 s) có mặt và bật. Cloudflare ghi đè
+  `Cache-Control` của `/push-sw.js` thành 4 giờ — chấp nhận được (trình duyệt tự kiểm bản service worker mới tối đa mỗi 24 giờ).
+  **Chạy thử đầu-cuối trên máy thật** (tài khoản THỬ `farm-test-iphone06@example.com` = khách id 19, cộng 300.000đ qua sổ cái loại `adjust`
+  ghi chú «TEST»; tài khoản game GIẢ `@example.com`; iPhone 06 của laptop làm «khách», máy 04 của máy phụ nhận đơn):
+  - Web app «Thêm vào MH chính» trên iOS 16.7 → bấm «Bật thông báo» → hộp xin quyền của iOS → Allow → đăng ký `web.push.apple.com` lưu.
+    Web app KHÔNG dùng chung đăng nhập với Safari (khách phải đăng nhập lại một lần trong web app).
+  - Thông báo hệ thống HIỆN THẬT ở màn khoá / trung tâm thông báo («Đơn đã huỷ và hoàn tiền về số dư», «Sai tên đăng nhập hoặc mật khẩu…»),
+    ~10 giây sau sự kiện. (Chuột Bluetooth không bấm mở được thông báo ở màn khoá — giới hạn iOS, phần «chạm mở đúng trang» do flow kiểm.)
+  - Đơn NG2612218EAA1 (100 Coin): máy 04 nhận → bấm «Login» KONAMI qua được → game báo sai → `paused/bad_login` (hạn 2 giờ) → khách sửa
+    tài khoản → `farm_account_edits` 1 dòng, job `run` 2 → máy chạy lại → `bad_login` lần 2 → khách «Huỷ đơn» → `cancelled/refunded`,
+    `end_reason = customer`, sổ cái đúng MỘT bút toán `refund` +40.000đ, KHÔNG có push (khách tự huỷ). Ví Apple của máy không bị đụng
+    (`wallet_state = none`, `purchase_touched = 0`). Đơn NG26122123236 (Starter Set) bị máy TỪ CHỐI đúng luật vì gói chưa khai giá USD
+    → admin huỷ + hoàn (push «đã huỷ + hoàn» tới iPhone). Tài khoản thử + 2 đơn thử để lại trên shop thật (không xoá: có bút toán).
+  - Game `goi-in-game-ios`: chỉ gói «100 Coin» có giá USD (`tool_meta.prices.USD`); các gói khác máy không nhận cho tới khi khai giá.
+  - Tool điều khiển web SHOP bằng chuột Bluetooth hay hỏng «con trỏ không tới được» ở thẻ / nút có hiệu ứng rê chuột (thẻ nhô lên, nút đổi
+    nền) và dòng chữ chạy ở trang chủ — không ảnh hưởng đơn thật (máy nạp không thao tác trên web shop), nhưng là cùng họ lỗi với nút
+    «Login» đổi màu (xem mục dưới).
+  - Máy phụ lại mất iPhone qua USB lần 4 khi cài bản mới: lần này khởi động lại app Apple Devices KHÔNG đủ; phải `pnputil /restart-device`
+    các `USB\VID_05AC&PID_12A8\…` bằng quyền quản trị (UAC bấm qua Remio) rồi `farm rescan`.
+  - Laptop: gọi `farm.bat` KHÔNG kèm đường dẫn đầy đủ là chạy vào BẢN CÀI CŨ (`%LOCALAPPDATA%\iPhoneFarm`, gán 06 sai) — tiến trình MCP cũ
+    của nó còn giữ cổng COM của board 06. Luôn gọi `C:\orca\Remote-Device\farm.bat`.
+
 - **Bước «bấm chữ» hỏng oan «thứ cần bấm không còn ở đó» (đơn thật 2026-12-20, nút «Login» trang e-mail KONAMI; CHƯA commit / CHƯA thử máy
   thật).** Bằng chứng (img.png + ref.png của lần hỏng): viền con trỏ nằm ĐÚNG trên chữ «Login», iOS tô CẢ nút đỏ sẫm → hồng nhạt, chữ trắng →
   xám (lệch ~150 mức xám; `same_around` chỉ chịu ≤ 30) → ảnh đưa cho hàm kiểm là ảnh nguyên có viền con trỏ đè lên chữ (hoặc nút nhạt màu vá
@@ -743,6 +768,13 @@
   `gui.py:220` (sổ đơn), `nav.py:395` (ảnh gỡ lỗi) — chưa sửa.
 
 ## 4. Việc đang dở / bước tiếp theo
+
+- **Sau đợt 2026-12-21 (đã lên thật):** (1) đơn thật ĐẦU TIÊN tới trang mã OTP: xem ảnh máy chụp có ô «Skip two-factor … 180 days» đã tích
+  chưa (chưa có bước tích); (2) xem dòng số đo `hover_park` trong trace của cú bấm «Login» ở đơn thật (lần thử 2026-12-21 qua được, chưa
+  biết qua đường thường hay `hover_park`); (3) khai giá USD cho các gói eFootball khác ngoài «100 Coin» (form gói của game trên web) —
+  không thì máy không nhận; (4) tool tự phát hiện + tự gỡ «Apple Devices mất iPhone» trên máy phụ (restart app → nếu vẫn mất thì
+  `pnputil /restart-device`, cần quyền quản trị) hoặc ít nhất báo admin; (5) luật `login_refused` (hết lượt Data Transfer, «Data transfer
+  failed») chủ dự án khai ở cấu hình game trên web — chữ đang là đoán; (6) gán iPhone 8 thứ hai trên máy phụ cho board 05 (Probe/Setup).
 
 - **Board iPhoneFarm-06 trên laptop có lúc IM LẶNG hoàn toàn (2026-12-19, khoảng 10 phút, rồi tự chạy lại) — chưa rõ nguyên nhân.** Lúc im:
   cổng CP2102 có mặt, không chương trình nào giữ cổng, nhưng ESP32 không trả lời `whoami`, nhấn reset qua RTS không in dòng khởi động nào,
