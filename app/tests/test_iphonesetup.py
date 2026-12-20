@@ -527,6 +527,16 @@ def main():
     finally:
         S.open_root, S.open_row, S._open_website_data, S.seek, S._look, S._line, S._step, S._tap, stepexec._sleep = saved_cs
 
+    # máy thật: lọc «konami» thì danh sách còn dòng «konami.com» (trang khác) — dòng cần xoá là konami.net, không được nhận nhầm
+    class KE:
+        def text_lines(self, img=None):
+            return [{"text": "Q konami", "x": 112, "y": 85}, {"text": "konami.com", "x": 109, "y": 248}, {"text": "66,0 KB", "x": 667, "y": 247}]
+
+    class KNav:
+        e = KE()
+    ok(S._line(KNav(), np.zeros((1334, 750, 3), np.uint8), "konami.net") is None,
+       "danh sách đã lọc chỉ có «konami.com» → không coi là dòng konami.net (không vuốt xoá nhầm trang khác)")
+
     print("\n[mở trang Website Data: chỉ bấm dòng ĐÚNG BẰNG «Website Data», không bao giờ «Remove All Website Data»]")
     saved_ow = (S._look, S._tap, S._wait_line)
     try:
