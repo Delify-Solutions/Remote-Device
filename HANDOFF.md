@@ -32,6 +32,20 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **Job 9 (2026-12-20 14:40, máy 04): đăng nhập QUA, tới trang «Two-Step Verification», nhập mã xong KONAMI báo «Your session has expired due
+  to inactivity» — khách đưa mã quá chậm so với hạn phiên của KONAMI.**
+  - Mốc giờ: 14:43:09 bấm «Login» sau mật khẩu (lần này iOS KHÔNG hỏi lưu mật khẩu) → trang nhập mã hiện ~14:43:20 → tool báo web, chờ khách →
+    mã về 14:47:10 (khách mất ~3 phút 45 giây; web cho 300 giây — `FarmTool` `otp.timeout`) → gõ mã + Enter 14:47:23 → trang «session has
+    expired… start over from the beginning» (nút «Top») → tool: «Không xác định được kết quả sau khi nhập OTP (45 giây)» (tính lỗi MÁY).
+    ⇒ hạn phiên trang nhập mã của KONAMI NGẮN HƠN ~4 phút (từ lúc trang hiện tới lúc gửi mã); chưa đo được chính xác (3 phút?).
+  - Hệ quả thiết kế (CHƯA sửa, chờ chủ dự án): (1) hạn chờ mã của web (300 s) dài hơn hạn phiên KONAMI → khách nhập ở phút thứ 4–5 chắc chắn
+    hỏng; (2) tool không nhận ra trang «session has expired» (cần: đăng nhập lại từ đầu → KONAMI gửi mã MỚI → xin khách mã mới, lý do
+    «expired»); (3) nhánh «khách chưa nhập kịp → xin lại» hiện xin mã lần nữa mà KHÔNG đăng nhập lại — phiên KONAMI lúc đó đã hết, và KONAMI
+    không gửi thư mới.
+  - Soi lại job 8: cùng luồng, nhưng 403 ngay sau mật khẩu. Khác biệt duy nhất biết được: job 8 chạy khi dữ liệu web konami.net VỪA BỊ XOÁ
+    SẠCH (Setup), job 9 chạy khi đã có dữ liệu (từ job 8 + lần thử tài khoản giả). Giả thuyết cần theo dõi (mới 1 lần): lần đăng nhập thật
+    ĐẦU TIÊN sau khi xoá dữ liệu web bị 403 — nếu lặp lại thì Setup nên mở trang đăng nhập một lần sau khi xoá.
+
 - **Đơn thật đầu tiên qua được trang «Login» — KONAMI trả «403 Bad Request» sau khi gửi mật khẩu (job 8, 2026-12-20 13:54, máy 04, bản `5b71700`). CHƯA RÕ NGUYÊN NHÂN.**
   - Lịch sử đơn: 20 bước đăng nhập đều ✓ (chốt «Login» 1,3 s → gõ email → «Login» → «Password» → gõ mật khẩu → «Login» → thấy «save this
     password» → Esc), rồi «Không xác định được kết quả đăng nhập sau 45 giây». Ảnh lỗi (web giữ, `tool_jobs.images`): trang my.konami.net
