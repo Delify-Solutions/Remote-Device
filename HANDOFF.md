@@ -32,6 +32,25 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **OTP hết hạn → tool đăng nhập LẠI lấy mã mới, số lần theo web nạp (2026-12-20 chiều, chủ dự án: «chờ đúng như web, hết hạn thì login lại
+  lấy mã, tối đa 3 lần, đồng bộ web và tool»).**
+  - `jobflow`: đoạn đăng nhập tách thành `_login()` (y nguyên mọi chốt: điểm chặn trước khi gõ tài khoản, bước chốt «Login», phiên còn sót) —
+    dùng cho lần đầu VÀ lần đăng nhập lại (`_otp_renew`). Hai đường hết hạn: (1) web báo `expired` (khách không nhập trong hạn của web),
+    (2) kết quả mới `otp_expired` sau khi gõ mã (hoặc trang đã báo trước khi gõ — `_otp_gone`): trang «session has expired». Cả hai → báo web
+    giai đoạn `otp_relogin` → chạy lại các bước đăng nhập → tới lại trang nhập mã thì xin mã lý do `expired` (gửi ảnh trang MỚI); game không
+    đòi mã nữa thì đi tiếp; hỏng thì dừng (bước chốt hỏng lúc đăng nhập lại là lỗi thường — không còn là «chưa gõ gì của khách, bấm Setup»;
+    gặp game đã đăng nhập sẵn → dừng máy chờ người kiểm, lời báo riêng).
+  - Giới hạn KHÔNG ghi cứng trong tool: web trả `otp.max` (số lần xin tối đa của đơn, cấu hình game — đang 3, tính cả lần đầu và lần mã sai);
+    đủ số lần thì dừng «Hết số lần xin OTP…» (`_otp_exhausted`: do khách → không tính lỗi máy; từng có mã tool gõ mà trang không nhận → lỗi
+    máy) mà không đăng nhập lại cho uổng. Web bản cũ (không trả `max`): tool đăng nhập lại thêm một lần rồi web chặn `otp_limit`.
+  - Loại luật mới `otp_expired`; pool chưa khai thì tool dùng mặc định «session has expired» (`with_default_rules`).
+  - Web (`shopgame_v7`, nhánh `feat/farm-otp-relogin-order-steps`, CHƯA push / deploy): `otpRequest` trả `max`; `progress()` ghi `otp_relogin`
+    khi lần xin đã quá hạn; `customerView` thêm `stage_key`, `otp_max`; `RULE_WHEN` thêm `otp_expired`. Trang đơn kiểu từng bước + ảnh chụp
+    trang nhập mã vào thẻ bill: đang làm trên cùng nhánh.
+  - Chưa thử trên máy thật (không lặp đăng nhập thật để thử — tốn lượt Data Transfer). Chưa biết sau trang «session has expired» thì các bước
+    đăng nhập (đóng game, mở lại, Data Transfer) có gặp gì lạ không. Hạn chờ mã của web (300 s) vẫn dài hơn hạn phiên KONAMI (< 4 phút):
+    khách nhập ở phút 4–5 sẽ mất một lượt — chủ dự án quyết có hạ hạn chờ trên web không.
+
 - **Job 9 (2026-12-20 14:40, máy 04): đăng nhập QUA, tới trang «Two-Step Verification», nhập mã xong KONAMI báo «Your session has expired due
   to inactivity» — khách đưa mã quá chậm so với hạn phiên của KONAMI.**
   - Mốc giờ: 14:43:09 bấm «Login» sau mật khẩu (lần này iOS KHÔNG hỏi lưu mật khẩu) → trang nhập mã hiện ~14:43:20 → tool báo web, chờ khách →

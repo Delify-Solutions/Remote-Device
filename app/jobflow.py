@@ -182,6 +182,20 @@ def match_rule(text_norm: str, rules: list, when: str):
     return None
 
 
+# Chữ trên trang «phiên nhập mã đã HẾT HẠN» khi pool chưa khai luật «otp_expired» (web nạp bản cũ không có loại luật này): trang đăng nhập hay
+# nói đúng câu này (KONAMI ID, đo thật 2026-12-20: «Your session has expired due to inactivity… start over from the beginning»). Pool khai
+# luật riêng thì dùng luật của pool.
+OTP_EXPIRED_DEFAULT = "session has expired"
+
+
+def with_default_rules(rules: list) -> list:
+    """Luật của pool + luật mặc định của tool cho loại pool chưa khai («otp_expired»). Không sửa danh sách gốc."""
+    rules = list(rules or [])
+    if not any(isinstance(r, dict) and r.get("when") == "otp_expired" and str(r.get("value") or "").strip() for r in rules):
+        rules.append({"when": "otp_expired", "value": OTP_EXPIRED_DEFAULT, "note": "mặc định của tool"})
+    return rules
+
+
 def login_guard(rules: list):
     """Rào chắn cho «luật luôn bật» trong đoạn an toàn của đơn (stepexec.rules_on): chỉ cho bấm khi màn hình KHÔNG khớp luật «đăng nhập
     thành công» của pool. Pool không có luật đó → không phân biệt được đang ở tài khoản nào → không cho bấm."""
@@ -393,7 +407,7 @@ class JobFlow:
         self.status_cb, self.log_cb, self.abort = status, log, abort
         self.on_purchase_start = on_purchase_start
         self.jid = job["id"]
-        self.rules = pool.get("rules") or []
+        self.rules = with_default_rules(pool.get("rules") or [])
         self.risky = False            # True = đã chạm luồng mua, CHƯA xác nhận kết quả → không được báo failed
         self.session = "none"         # none | in | unknown (xem Outcome.session)
         self.bought = 0
@@ -404,6 +418,7 @@ class JobFlow:
         self.clear_wait = float(opts.get("clear_wait", 8))      # chờ hộp thoại «nạp thành công» cũ biến mất
         # số lần đã xin OTP cho đơn này (đơn nhận lại sau khi tool khởi động lại thì đếm tiếp, không đếm lại)
         self.otp_n = int((job.get("otp") or {}).get("seq") or 0)
+        self.otp_max = 0                  # số lần xin OTP tối đa của đơn theo WEB NẠP (0 = web bản cũ không cho biết → cứ xin, web tự chặn «otp_limit»)
 
     # ---------- tiện ích ----------
     def _say(self, text, kind=""):
@@ -551,79 +566,9 @@ class JobFlow:
                     ", ".join("«%s»" % (it.get("name") or it.get("code")) for it in v2[:3]), why))
 
         # 1) đăng nhập
-        self._progress("login", "Đang đăng nhập")
-        login = self.steps.get("login") or []
-        # Điểm chặn: ngay trước bước gõ {{tài khoản}} đầu tiên (không gõ tài khoản thì ngay sau đoạn mở game).
-        # Kịch bản KIỂU ĐỔI TÀI KHOẢN bằng «Data Transfer» (eFootball — game không có nút đăng xuất): bước Data Transfer + form KONAMI
-        # đưa về đăng nhập tài khoản khách; điểm chặn lùi về ngay trước bước gõ tài khoản. Lúc ĐÓ thấy màn «đăng nhập thành công»
-        # vẫn là phiên khách khác → dừng (StaleSession), không gõ.
-        gate = credential_gate(login)
-
-        def before_step(i, st):
-            # CHỈ được gõ tài khoản của khách khi THẤY màn hình chưa đăng nhập. Thấy «đăng nhập thành công»
-            # = phiên của khách TRƯỚC còn sót (đăng xuất hỏng) → làm tiếp là nạp nhầm tài khoản người khác.
-            if i != gate:
-                return
-            stepexec.park(self.nav)
-            w, _ = wait_rules(self.nav, self.rules, ["login_success", "logged_out"], min(12.0, self.login_wait), self.abort)
-            if w == "login_success":
-                raise StaleSession()
-            if w != "logged_out":
-                raise NotAtLogin()
-            # Từ ĐÂY tool bắt đầu gõ tài khoản của khách. Nếu bị dừng ngang giữa các bước đăng nhập (Dừng ngay, lỗi…) thì không còn chắc
-            # «chưa ai đăng nhập» nữa — game có thể đã vào tài khoản của khách. Đánh dấu ngay bây giờ, không đợi các bước đăng nhập chạy xong.
-            self.session = "unknown"
-            self.nav.rules = None                 # «luật luôn bật» tắt từ đây: tool không tự bấm gì trên tài khoản của khách
-
-        stepexec.check_typable(login, vars)        # tài khoản / mật khẩu không gõ được → từ chối ngay, khi phiên còn chắc chắn «chưa đăng nhập»
-        stepexec.watch_phase(self.nav, PHASE_LABEL["login"], len(login))
-        try:
-            # đoạn mở game: «luật luôn bật» được làm — trừ khi màn hình đang ở tài khoản đã đăng nhập; tắt ở before_step, trước khi gõ tài khoản
-            with stepexec.rules_on(self.nav, guard=login_guard(self.rules)):
-                ok, why, idx, _ = stepexec.run_steps(self.nav, login, vars, self.abort, on_step=before_step)
-        except StaleSession:
-            self.session = "in"
-            raise
-        except NotAtLogin:
-            self.session = "unknown"
-            return self._finalize("Không nhận ra màn hình đăng nhập trước khi gõ tài khoản "
-                                  "(xem luật «Màn hình CHƯA đăng nhập» của pool)", fault=True)
-        self.session = "unknown"      # đã thao tác trên màn đăng nhập: chưa biết vào được hay không
-        if not ok:
-            self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL["login"], idx + 1, why), "bad")
-            if idx < gate:            # hỏng TRƯỚC cả lúc gõ tài khoản: có phải vì game đang đăng nhập sẵn người khác?
-                try:
-                    lines = stepexec._screen_text(self.nav)
-                except Exception:
-                    lines = None
-                try:
-                    stale = match_rule(lines, self.rules, "login_success") if lines is not None else None
-                except Exception:
-                    stale = None
-                if stale:
-                    self.session = "in"
-                    raise StaleSession()
-                # BƯỚC CHỐT (bước chờ / kiểm chữ cuối cùng trước điểm chặn — guard_step; vd «Login» = trang đăng nhập KONAMI tiếng Anh) hỏng trong khi màn hình ĐÚNG LÀ trang đăng
-                # nhập (luật «Màn hình CHƯA đăng nhập» khớp): trang đã hiện nhưng khác kịch bản — vd tiếng Nhật «ログイン» do dữ liệu web lưu
-                # sẵn. Lỗi này nằm ở iPhone, đơn sau sẽ hỏng y như vậy → máy dừng NGAY ở đơn đầu (không đợi MAX_FAULTS). Trang chưa tải xong /
-                # bị popup che thì luật «chưa đăng nhập» không khớp → vẫn là lỗi thường, tính vào MAX_FAULTS.
-                try:
-                    at_login = (idx == guard_step(login, gate) and lines is not None
-                                and bool(match_rule(lines, self.rules, "logged_out")))
-                except Exception:
-                    at_login = False
-                if at_login:
-                    out = self._finalize("Lỗi bước đăng nhập: %s — trang đăng nhập đã hiện nhưng khác kịch bản (vd không phải tiếng Anh), "
-                                         "chưa gõ gì của khách" % why, fault=True)
-                    out.setup = True
-                    return out
-            return self._finalize("Lỗi bước đăng nhập: " + why, fault=True)
-        state, rule = wait_rules(self.nav, self.rules, ["login_fail", "need_otp", "login_success"], self.login_wait, self.abort)
-        if state is None:
-            return self._finalize("Không xác định được kết quả đăng nhập sau %d giây" % self.login_wait, fault=True)
-        if state == "login_fail":
-            self.session = "none"       # game từ chối → chắc chắn chưa có ai đăng nhập
-            return self._finalize("Đăng nhập thất bại" + self._note(rule))
+        state, rule, out = self._login(vars)
+        if out is not None:
+            return out
 
         # 2) OTP
         if state == "need_otp":
@@ -931,6 +876,87 @@ class JobFlow:
                 return (neg, neg_rule) if stable else (None, None)
             stepexec._sleep(1.0, self.abort)
 
+    def _login(self, vars: dict, stage: str = "login", message: str = "Đang đăng nhập", again: bool = False):
+        """Chạy các bước «Đăng nhập» với ĐỦ mọi chốt (điểm chặn trước khi gõ tài khoản, bước chốt «Login», phiên khách trước còn sót) rồi chờ
+        kết quả. Dùng cho lần đăng nhập đầu VÀ lần đăng nhập LẠI để lấy mã OTP mới (_otp_renew, `again`) — cùng một đường, không có bản sao
+        nào lỏng hơn. Trả (kết_quả, luật, None) với kết_quả «need_otp» | «login_success», hoặc (None, None, Outcome) khi đơn phải dừng.
+        `again`: tài khoản của khách ĐÃ được gõ ở lần đăng nhập đầu → bước chốt hỏng không còn là «chưa gõ gì của khách, bấm Setup» mà là
+        lỗi bước đăng nhập thường."""
+        self._progress(stage, message)
+        login = self.steps.get("login") or []
+        # Điểm chặn: ngay trước bước gõ {{tài khoản}} đầu tiên (không gõ tài khoản thì ngay sau đoạn mở game).
+        # Kịch bản KIỂU ĐỔI TÀI KHOẢN bằng «Data Transfer» (eFootball — game không có nút đăng xuất): bước Data Transfer + form KONAMI
+        # đưa về đăng nhập tài khoản khách; điểm chặn lùi về ngay trước bước gõ tài khoản. Lúc ĐÓ thấy màn «đăng nhập thành công»
+        # vẫn là phiên khách khác → dừng (StaleSession), không gõ.
+        gate = credential_gate(login)
+
+        def before_step(i, st):
+            # CHỈ được gõ tài khoản của khách khi THẤY màn hình chưa đăng nhập. Thấy «đăng nhập thành công»
+            # = phiên của khách TRƯỚC còn sót (đăng xuất hỏng) → làm tiếp là nạp nhầm tài khoản người khác.
+            if i != gate:
+                return
+            stepexec.park(self.nav)
+            w, _ = wait_rules(self.nav, self.rules, ["login_success", "logged_out"], min(12.0, self.login_wait), self.abort)
+            if w == "login_success":
+                raise StaleSession()
+            if w != "logged_out":
+                raise NotAtLogin()
+            # Từ ĐÂY tool bắt đầu gõ tài khoản của khách. Nếu bị dừng ngang giữa các bước đăng nhập (Dừng ngay, lỗi…) thì không còn chắc
+            # «chưa ai đăng nhập» nữa — game có thể đã vào tài khoản của khách. Đánh dấu ngay bây giờ, không đợi các bước đăng nhập chạy xong.
+            self.session = "unknown"
+            self.nav.rules = None                 # «luật luôn bật» tắt từ đây: tool không tự bấm gì trên tài khoản của khách
+
+        stepexec.check_typable(login, vars)        # tài khoản / mật khẩu không gõ được → từ chối ngay, khi phiên còn chắc chắn «chưa đăng nhập»
+        stepexec.watch_phase(self.nav, PHASE_LABEL["login"], len(login))
+        try:
+            # đoạn mở game: «luật luôn bật» được làm — trừ khi màn hình đang ở tài khoản đã đăng nhập; tắt ở before_step, trước khi gõ tài khoản
+            with stepexec.rules_on(self.nav, guard=login_guard(self.rules)):
+                ok, why, idx, _ = stepexec.run_steps(self.nav, login, vars, self.abort, on_step=before_step)
+        except StaleSession:
+            self.session = "in"
+            raise
+        except NotAtLogin:
+            self.session = "unknown"
+            return None, None, self._finalize("Không nhận ra màn hình đăng nhập trước khi gõ tài khoản "
+                                              "(xem luật «Màn hình CHƯA đăng nhập» của pool)", fault=True)
+        self.session = "unknown"      # đã thao tác trên màn đăng nhập: chưa biết vào được hay không
+        if not ok:
+            self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL["login"], idx + 1, why), "bad")
+            if idx < gate:            # hỏng TRƯỚC cả lúc gõ tài khoản: có phải vì game đang đăng nhập sẵn người khác?
+                try:
+                    lines = stepexec._screen_text(self.nav)
+                except Exception:
+                    lines = None
+                try:
+                    stale = match_rule(lines, self.rules, "login_success") if lines is not None else None
+                except Exception:
+                    stale = None
+                if stale:
+                    self.session = "in"
+                    raise StaleSession()
+                # BƯỚC CHỐT (bước chờ / kiểm chữ cuối cùng trước điểm chặn — guard_step; vd «Login» = trang đăng nhập KONAMI tiếng Anh) hỏng trong khi màn hình ĐÚNG LÀ trang đăng
+                # nhập (luật «Màn hình CHƯA đăng nhập» khớp): trang đã hiện nhưng khác kịch bản — vd tiếng Nhật «ログイン» do dữ liệu web lưu
+                # sẵn. Lỗi này nằm ở iPhone, đơn sau sẽ hỏng y như vậy → máy dừng NGAY ở đơn đầu (không đợi MAX_FAULTS). Trang chưa tải xong /
+                # bị popup che thì luật «chưa đăng nhập» không khớp → vẫn là lỗi thường, tính vào MAX_FAULTS.
+                try:
+                    at_login = (idx == guard_step(login, gate) and lines is not None
+                                and bool(match_rule(lines, self.rules, "logged_out")))
+                except Exception:
+                    at_login = False
+                if at_login and not again:
+                    out = self._finalize("Lỗi bước đăng nhập: %s — trang đăng nhập đã hiện nhưng khác kịch bản (vd không phải tiếng Anh), "
+                                         "chưa gõ gì của khách" % why, fault=True)
+                    out.setup = True
+                    return None, None, out
+            return None, None, self._finalize("Lỗi bước đăng nhập: " + why, fault=True)
+        state, rule = wait_rules(self.nav, self.rules, ["login_fail", "need_otp", "login_success"], self.login_wait, self.abort)
+        if state is None:
+            return None, None, self._finalize("Không xác định được kết quả đăng nhập sau %d giây" % self.login_wait, fault=True)
+        if state == "login_fail":
+            self.session = "none"       # game từ chối → chắc chắn chưa có ai đăng nhập
+            return None, None, self._finalize("Đăng nhập thất bại" + self._note(rule))
+        return state, rule, None
+
     # ---------- OTP ----------
     def _otp(self, vars: dict):
         """Xin OTP → chờ khách → nhập. Trả None nếu qua được, hoặc Outcome nếu thất bại."""
@@ -939,20 +965,23 @@ class JobFlow:
         typed = False                 # đã gõ một mã nào vào trang chưa (ô mã có thể còn số cũ)
         unaccepted = 0                # số MÃ đã gõ (kể cả gõ lại) mà trang không nhận, game cũng không báo «mã sai» — lỗi phía tool / trang
         while True:
+            if self.otp_max and self.otp_n >= self.otp_max:     # web nạp đã cho biết đơn hết lượt xin: khỏi chụp ảnh + xin để nhận «otp_limit»
+                return self._otp_exhausted(unaccepted)
             self.otp_n += 1                     # gửi lại vì mất phản hồi dùng CÙNG số này → không tốn thêm lượt
             attempt = self.otp_n
-            if reason != "expired":
-                # Ảnh màn hình trang nhập mã → web nạp, TRƯỚC khi báo «chờ OTP»: khách mở trang đơn thấy máy đang dừng đúng ở bước nhập mã của
-                # tài khoản mình (lần xin lại vì mã sai: thấy cả lời báo sai của game). Gửi MỘT lần, hạn ngắn; không được thì thôi — không
-                # dừng / không làm chậm đơn vì một tấm ảnh.
-                self._upload("screenshot", tries=1, timeout=15)
+            # Ảnh màn hình trang nhập mã → web nạp, TRƯỚC khi báo «chờ OTP»: khách mở trang đơn thấy máy đang dừng đúng ở bước nhập mã của
+            # tài khoản mình (lần xin lại vì mã sai: thấy cả lời báo sai của game; lần xin lại vì hết hạn: trang nhập mã MỚI sau khi đăng
+            # nhập lại). Gửi MỘT lần, hạn ngắn; không được thì thôi — không dừng / không làm chậm đơn vì một tấm ảnh.
+            self._upload("screenshot", tries=1, timeout=15)
             try:
-                call_retry(lambda: self.gw.otp_request(self.jid, reason, attempt=attempt), tries=3)
+                asked = call_retry(lambda: self.gw.otp_request(self.jid, reason, attempt=attempt), tries=3)
+                try:
+                    self.otp_max = int(((asked or {}).get("otp") or {}).get("max") or 0)
+                except (TypeError, ValueError):
+                    self.otp_max = 0
             except GatewayError as e:
                 if e.error == "otp_limit":
-                    if unaccepted:                # hết lượt vì trang không nhận mã tool gõ — KHÔNG phải do khách: lỗi máy / tool
-                        return self._finalize("Hết số lần xin OTP — trang nhập mã không nhận mã tool gõ vào (không phải do khách nhập sai)", fault=True)
-                    return self._finalize("Hết số lần xin OTP (khách nhập sai hoặc không kịp nhập)")
+                    return self._otp_exhausted(unaccepted)
                 if e.error == "otp_disabled":
                     return self._finalize("Game đòi OTP nhưng pool chưa bật OTP", fault=True)
                 if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
@@ -985,8 +1014,14 @@ class JobFlow:
                 elif st == "none":
                     raise JobGone(r.get("status") or "không còn chờ OTP")
             if otp is None:
-                reason = "expired"
-                self._say("Khách chưa nhập OTP kịp → xin lại")
+                # Hết hạn chờ của web mà khách chưa đưa mã. Trang nhập mã của game lúc này cũng đã (hoặc sắp) hết phiên, và game KHÔNG gửi thư
+                # mới nếu chỉ ngồi chờ tiếp → đăng nhập lại từ đầu để game gửi mã MỚI rồi mới xin khách lần nữa.
+                state, out = self._otp_renew(vars, "Khách chưa nhập OTP kịp", unaccepted)
+                if out is not None:
+                    return out
+                if state == "login_success":
+                    return None                    # lần này game không đòi mã nữa: đã vào
+                reason, typed = "expired", False
                 continue
             vars["otp"] = otp
             self._status("Đang nhập OTP")
@@ -1004,6 +1039,16 @@ class JobFlow:
                 reason = "wrong"
                 self._say("Mã chưa được trang nhập mã nhận → xin khách mã mới", "warn")
                 continue
+            if w == "otp_expired":
+                # Khách đưa mã trong hạn của web nhưng phiên nhập mã của GAME đã hết trước đó (trang báo «session has expired»): mã đó bỏ,
+                # đăng nhập lại để game gửi mã mới.
+                state, out = self._otp_renew(vars, "Trang nhập mã báo phiên đã hết hạn", unaccepted)
+                if out is not None:
+                    return out
+                if state == "login_success":
+                    return None
+                reason, typed = "expired", False
+                continue
             if w == "otp_wrong":
                 reason = "wrong"
                 self._say("OTP sai → xin khách nhập lại")
@@ -1015,9 +1060,45 @@ class JobFlow:
                 return self._finalize("Không xác định được kết quả sau khi nhập OTP (%d giây)" % self.login_wait, fault=True)
             return None
 
+    def _otp_exhausted(self, unaccepted: int):
+        """Kết quả «hết số lần xin OTP» — MỘT chỗ quyết định cho mọi đường tới đây (web từ chối «otp_limit», hoặc tool biết trước nhờ số lần
+        tối đa web cho): từng có mã tool gõ mà trang không nhận thì là lỗi máy / tool; còn lại là do khách (nhập sai / không kịp)."""
+        if unaccepted:                # hết lượt vì trang không nhận mã tool gõ — KHÔNG phải do khách
+            return self._finalize("Hết số lần xin OTP — trang nhập mã không nhận mã tool gõ vào (không phải do khách nhập sai)", fault=True)
+        return self._finalize("Hết số lần xin OTP (khách nhập sai hoặc không kịp nhập)")
+
+    def _otp_renew(self, vars: dict, why: str, unaccepted: int = 0):
+        """Mã / phiên nhập mã đã HẾT HẠN → đăng nhập lại từ đầu (đúng các bước + mọi chốt của lần đầu — _login) để game gửi mã mới.
+        Trả («need_otp», None): đã tới lại trang nhập mã — xin khách mã mới; («login_success», None): lần này game không đòi mã;
+        (None, Outcome): đơn dừng. Web nạp đã cho biết số lần xin tối đa mà đơn dùng hết rồi → dừng luôn, khỏi đăng nhập lại cho uổng."""
+        if self.otp_max and self.otp_n >= self.otp_max:
+            self._say("%s — đã xin đủ %d lần, không đăng nhập lại nữa" % (why, self.otp_max), "warn")
+            return None, self._otp_exhausted(unaccepted)
+        self._say("%s → đăng nhập lại để lấy mã mới" % why, "warn")
+        try:
+            state, _, out = self._login(vars, "otp_relogin", "Mã xác minh hết hạn — đăng nhập lại để lấy mã mới", again=True)
+        except StaleSession:
+            # Tới điểm chặn mà game ĐÃ ở trong một tài khoản. Gần như chắc là tài khoản của CHÍNH đơn này (vd mã tới muộn vẫn được nhận sau khi
+            # tool đã bỏ đi) — nhưng tool không phân biệt được với tài khoản của người khác → không nạp gì, dừng máy chờ người kiểm (như mọi lần
+            # gặp phiên còn sót), chỉ khác lời báo.
+            out = self._finalize("Đăng nhập lại để lấy mã OTP mới thì thấy game ĐÃ đăng nhập sẵn một tài khoản — chưa nạp gì cho đơn này, "
+                                 "cần người kiểm tra máy", fault=True)
+            out.halt = True
+            return None, out
+        return (None, out) if out is not None else (state, None)
+
     OTP_RETYPE = 1          # mã gõ HỤT (thiếu số / trang không nhận) được gõ lại CHÍNH mã đó chừng này lần rồi mới xin khách mã mới
     OTP_UNACCEPTED = 1      # số mã được phép «trang không nhận, game không báo sai» trước khi coi là lỗi MÁY (không xin khách mã nữa)
     OTP_CLEAR_KEYS = 8      # số lần nhấn xoá lùi để dọn ô mã trước khi gõ lại (ô «mỗi số một ô» của KONAMI: 6 ô)
+
+    def _otp_gone(self):
+        """Luật «otp_expired» đang khớp màn hình (trang báo phiên nhập mã đã hết hạn), hoặc None. Không đọc được màn hình → None."""
+        try:
+            return match_rule(stepexec._screen_text(self.nav), self.rules, "otp_expired")
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return None
 
     def _at_otp(self) -> bool:
         """Màn hình còn ở trang nhập OTP (luật «need_otp» của pool còn khớp)? Không đọc được màn hình → coi là không."""
@@ -1054,7 +1135,7 @@ class JobFlow:
             except Exception:
                 txt = None                               # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
             if txt is not None:
-                for w in ("otp_wrong", "login_fail", "login_success"):
+                for w in ("otp_expired", "otp_wrong", "login_fail", "login_success"):
                     r = match_rule(txt, self.rules, w)
                     if r:
                         return w, r, True
@@ -1078,7 +1159,8 @@ class JobFlow:
         """Gõ mã OTP (các bước «Nhập OTP») rồi chờ kết quả. Mã gõ HỤT — gõ xong mà trang vẫn đứng ở màn nhập mã, không hiện thêm lời nào
         (thiếu một số: trang không nhận), hoặc bước gõ báo lỗi giữa chừng mà game không trả lời gì — thì dọn ô và gõ lại CHÍNH mã đó
         (OTP_RETYPE lần) thay vì bỏ đơn: gõ lại cùng một mã không tốn lượt nào của khách. `dirty`: ô mã có thể còn số của lần trước.
-        Trả (kết_quả, luật, None) — kết_quả: «otp_wrong» | «login_fail» | «login_success» | «retry» (trang không nhận mã, hoặc game trả
+        Trả (kết_quả, luật, None) — kết_quả: «otp_expired» (trang báo phiên nhập mã đã hết hạn → bên gọi đăng nhập lại lấy mã mới) |
+        «otp_wrong» | «login_fail» | «login_success» | «retry» (trang không nhận mã, hoặc game trả
         lời bằng câu tool không nhận ra → xin khách mã mới) | None (không còn ở màn nhập mã mà cũng không nhận ra màn hình) — hoặc
         (None, None, Outcome) khi phải dừng đơn."""
         why = ""
@@ -1087,6 +1169,9 @@ class JobFlow:
                 self._say("Mã OTP chưa được nhận (%s) — dọn ô, gõ lại mã đó" % why, "warn")
             ok, why, before = self._otp_phase(vars, clear=bool(n) or dirty)
             if not ok and before is None:                # hỏng TRƯỚC khi gõ được mã (không tới được ô mã): chưa có gì được gửi đi
+                gone = self._otp_gone()
+                if gone:                                  # …vì trang nhập mã đã hết phiên từ trước → đăng nhập lại lấy mã mới (không phải lỗi máy)
+                    return "otp_expired", gone, None
                 return None, None, self._finalize("Lỗi bước nhập OTP: " + why, fault=True)
             # Bước gõ báo lỗi nhưng mã CÓ THỂ đã được gửi đi (vd board không trả lời đúng lúc nhấn Enter) → vẫn chờ game trả lời như thường
             # TRƯỚC khi nghĩ tới gõ lại: mã game đã báo sai / đã nhận thì không gõ lại (mỗi lần gửi mã sai là một lần thử của tài khoản khách).

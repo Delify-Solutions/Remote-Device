@@ -80,6 +80,9 @@ SCREENS = {
     # (thêm ở CUỐI: ảnh giả của mỗi màn tính theo thứ tự trong bảng này)
     "otp_busy": "Xác minh 2 bước. Nhập mã xác minh đã gửi tới email của bạn. Hệ thống đang bận, vui lòng thử lại",   # behavior otp_odd
     "title": "eFootball Nhấn để bắt đầu Data Transfer",       # behavior transfer: màn tiêu đề của game KHÔNG có đăng xuất (kiểu eFootball)
+    # behavior otp_ttl: trang nhập mã hết phiên (KONAMI ID, đo thật 2026-12-20) — phải đăng nhập lại từ đầu, game gửi mã MỚI
+    "otp_gone": "Your session has expired due to inactivity. Please use the link below to return to the service and start over from the beginning. Top",
+    "launch_broken": "Đang tải dữ liệu cập nhật…",            # behavior launch_break_after_otp: đã từng tới trang nhập mã thì lần mở game sau kẹt ở màn tải
 }
 
 
@@ -112,6 +115,14 @@ class FakeGame:
         self.ble = True
         self.can_shot = True
         self.lock = threading.Lock()
+        self.launches = 0               # số lần game được mở (qua Spotlight)
+        self.otp_shown = 0              # số lần trang nhập mã hiện ra (mỗi lần đăng nhập đúng mật khẩu của tài khoản có OTP)
+        self.otp_at = 0.0               # lúc trang nhập mã hiện ra lần gần nhất
+
+    def _otp_dead(self):
+        """behavior otp_ttl=<giây>: phiên trang nhập mã đã hết (quá chừng đó giây từ lúc trang hiện ra)."""
+        ttl = self.behavior.get("otp_ttl")
+        return bool(ttl) and time.time() - self.otp_at > float(ttl)
 
     def text(self):
         self.reads = getattr(self, "reads", 0) + 1
@@ -119,6 +130,8 @@ class FakeGame:
             self._slow -= 1
             if self._slow == 0:
                 self.screen = "result_ok"
+        if self.screen in ("otp", "otp_error", "otp_busy") and self.behavior.get("otp_ttl_auto") and self._otp_dead():
+            self.screen, self.focus = "otp_gone", None       # trang tự báo hết phiên, chưa cần gửi mã (khác KONAMI: chỉ báo sau khi gửi)
         t = SCREENS[self.screen]
         if self.screen == "result_ok" and self.behavior.get("sticky_result"):
             # hộp thoại kẹt nằm ĐÈ lên cửa hàng: chữ của cửa hàng và nút mua phía sau vẫn đọc được, vẫn «bấm» được
@@ -176,6 +189,9 @@ class FakeGame:
             if self.typed["spot"].strip().lower() == "efootball":
                 # game mở lại đúng trạng thái cũ: còn phiên → vào thẳng trang chủ
                 self.screen, self.focus = ("main", None) if self.user else ("login", None)
+                self.launches += 1
+                if self.behavior.get("launch_break_after_otp") and self.otp_shown >= 1:
+                    self.screen, self.focus = "launch_broken", None
                 if self.behavior.get("transfer"):
                     # game kiểu eFootball: mở lên LUÔN ở màn tiêu đề, dữ liệu vẫn là của tài khoản đăng nhập gần nhất (không có đăng xuất);
                     # bấm «Data Transfer» ở đó thì ra form đăng nhập, đăng nhập xong tài khoản mới THAY tài khoản cũ
@@ -187,15 +203,23 @@ class FakeGame:
             self.typed.update(user="", **{"pass": ""})
             if not acc or acc["password"] != p:
                 self.screen, self.focus = "login_error", None
-            elif acc.get("otp"):
+            elif acc.get("otp") and not (self.behavior.get("otp_once") and self.otp_shown >= 1):
                 self.pending_user = u
                 self.screen, self.focus = "otp", "otp"
                 self.typed["otp"] = ""
+                self.otp_shown += 1
+                self.otp_at = time.time()
+                codes = acc.get("otp_codes")             # game gửi mã MỚI mỗi lần đăng nhập: mã của lần trước hết dùng được
+                if codes:
+                    acc["otp"] = codes[min(self.otp_shown, len(codes)) - 1]
             else:
                 self.user, self.screen, self.focus = u, "main", None
         elif self.screen in ("otp", "otp_error", "otp_busy"):
             if self.behavior.get("otp_need6") and len(self.typed["otp"]) < 6:
                 return                                   # mã chưa đủ 6 số: trang KHÔNG nhận, cũng không báo gì (như ô «mỗi số một ô»)
+            if self._otp_dead():                         # gửi mã khi phiên đã hết: trang báo hết phiên, mã đó bỏ
+                self.screen, self.focus, self.typed["otp"] = "otp_gone", None, ""
+                return
             if self.behavior.get("otp_odd", 0) > 0:      # game NHẬN mã rồi trả lời bằng một câu lạ (không phải câu «mã sai» đã khai), vẫn ở trang nhập mã
                 self.behavior["otp_odd"] -= 1
                 self.screen, self.focus, self.typed["otp"] = "otp_busy", "otp", ""
@@ -3430,9 +3454,217 @@ def run_all(shop, rigs):
     ok(jobflow.Outcome.from_dict(o39.to_dict()).setup is True and jobflow.Outcome.from_dict({"result": "failed"}).setup is False,
        "cờ «cần Setup» đi qua sổ đơn (to_dict / from_dict); sổ đời cũ không có cờ → False")
 
+    print("\n== 40. OTP hết hạn → đăng nhập LẠI lấy mã mới; số lần xin tối đa theo web nạp (máy phụ 2026-12-20: «session has expired») ==")
+    OTP3 = {"enabled": True, "timeout": 30, "max_requests": 3, "hint": ""}
+    shop.add_game("game-otp3", "Game OTP ba lần", RULES, OTP3, packages=[COIN])
+    shop.add_game("game-otp3r", "Game OTP ba lần (khai luật hết phiên)", RULES + [{"when": "otp_expired", "value": "start over from the beginning"}],
+                  OTP3, packages=[COIN])
+    one40 = [{"code": "coin_1050", "qty": 1}]
+    CODES40 = ("111222", "333444", "555666")
+
+    def acc40():
+        a = accounts()
+        a["otp@test.vn"].update(otp=CODES40[0], otp_codes=list(CODES40))     # game gửi mã MỚI mỗi lần đăng nhập
+        return a
+
+    def customer40(h, plan, late=0.0):
+        """Khách theo kịch bản: plan[lần xin] = mã sẽ nhập, hoặc None = không nhập → dời đồng hồ web nạp qua hạn 30 giây của lần xin đó."""
+        def run():
+            done, end = 0, time.time() + 120
+            while time.time() < end:
+                j = shop.job(h)
+                if j["status"] in ("done", "failed", "review", "manual"):
+                    return
+                seq = j["otp"]["seq"]
+                if j["status"] == "need_otp" and j["otp"]["state"] == "waiting" and seq > done:
+                    if late:
+                        time.sleep(late)
+                    if plan.get(seq) is None:
+                        shop.shift += 31
+                    else:
+                        shop.submit_otp(h, plan[seq])
+                    done = seq
+                time.sleep(0.1)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    def logins(g):
+        return g.keylog.count("otp@test.vn")
+
+    def fault_of(r, ref):
+        """Cờ «lỗi máy» của kết quả đơn `ref` trong sổ đơn của máy (None = chưa ghi)."""
+        try:
+            rows = [json.loads(x) for x in open(os.path.join(r.jdir, "api_journal.jsonl"), encoding="utf-8") if x.strip()]
+        except OSError:
+            return None
+        hit = [x for x in rows if x.get("ref") == ref and "fault" in x]
+        return hit[-1]["fault"] if hit else None
+
+    # (a) khách KHÔNG kịp nhập trong hạn của web → tool đăng nhập lại (game gửi mã mới) → xin lần 2 → khách nhập mã MỚI → hoàn tất
+    g40a = FakeGame(acc40())
+    r40a = rig(g40a, pool="game-otp3")
+    j40a = shop.create_order("T-040a", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+    customer40(j40a, {1: None, 2: CODES40[1]})
+    r40a.start()
+    job = shop.wait_job(j40a, ("done", "failed", "review"), 90)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and logins(g40a) == 2 and g40a.purchases == [("otp@test.vn", "coin_1050")]
+       and "đăng nhập lại để lấy mã mới" in r40a.text(),
+       "khách không kịp nhập mã trong hạn của web → tool đăng nhập LẠI (2 lần đăng nhập), xin mã lần 2, khách nhập mã mới → hoàn tất, mua đúng 1 gói",
+       (job["status"], job["message"], job["otp"]["seq"], logins(g40a), g40a.purchases))
+    k40a = [i["kind"] for i in job["images"]]
+    ok(k40a == ["screenshot", "screenshot", "bill"] and CODES40[0] not in g40a.keylog,
+       "mỗi lần xin mã có một ảnh trang nhập mã (trang mới sau khi đăng nhập lại); mã của lần hết hạn không hề được gõ", (k40a, g40a.keylog[-6:]))
+    log40a = " ".join(m for _, m in shop.order_log(j40a))
+    ok("otp_relogin" in log40a,
+       "web nạp ghi nhận giai đoạn «otp_relogin» trong lúc tool đăng nhập lại (đang chờ mã quá hạn vẫn nhận được tiến độ này)", log40a[-300:])
+    r40a.stop()
+
+    # (b) khách nhập mã TRONG hạn của web nhưng phiên trang nhập mã của GAME đã hết → trang báo «session has expired» → KHÔNG tính lỗi máy:
+    #     đăng nhập lại, xin mã mới (luật mặc định của tool — pool không khai «otp_expired»)
+    g40b = FakeGame(acc40(), otp_ttl=0.5)
+    r40b = rig(g40b, pool="game-otp3")
+    r40b.runner.MAX_FAULTS = 1                       # nếu tool coi đây là lỗi máy thì máy dừng ngay
+    j40b = shop.create_order("T-040b", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+
+    def fast_second():                               # lần đăng nhập thứ hai: phiên không hết nữa (khách nhập kịp)
+        wait_until(lambda: g40b.otp_shown >= 2, 60)
+        g40b.behavior["otp_ttl"] = 0
+    threading.Thread(target=fast_second, daemon=True).start()
+    customer40(j40b, {1: CODES40[0], 2: CODES40[1]}, late=1.2)
+    r40b.start()
+    job = shop.wait_job(j40b, ("done", "failed", "review"), 90)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and logins(g40b) == 2 and g40b.purchases == [("otp@test.vn", "coin_1050")]
+       and g40b.keylog.count(CODES40[0]) == 1 and "phiên đã hết hạn" in r40b.text() and r40b.running(),
+       "mã tới khi phiên nhập mã của game đã hết → trang «session has expired» → đăng nhập lại + xin mã mới → hoàn tất (trước đây: «không xác định "
+       "được kết quả sau khi nhập OTP», tính lỗi máy)", (job["status"], job["message"], job["otp"]["seq"], logins(g40b), r40b.running()))
+    r40b.stop()
+
+    # (b2) pool KHAI luật «otp_expired» riêng → dùng luật của pool
+    g40r = FakeGame(acc40(), otp_ttl=0.5)
+    r40r = rig(g40r, pool="game-otp3r")
+    j40r = shop.create_order("T-040r", "otp@test.vn", "PassB#2", one40, pool="game-otp3r")
+
+    def fast_second_r():
+        wait_until(lambda: g40r.otp_shown >= 2, 60)
+        g40r.behavior["otp_ttl"] = 0
+    threading.Thread(target=fast_second_r, daemon=True).start()
+    customer40(j40r, {1: CODES40[0], 2: CODES40[1]}, late=1.2)
+    r40r.start()
+    job = shop.wait_job(j40r, ("done", "failed", "review"), 90)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2, "pool khai luật «otp_expired» riêng → vẫn nhận ra trang hết phiên", (job["status"], job["message"]))
+    r40r.stop()
+    ok(jobflow.with_default_rules([{"when": "otp_expired", "value": "x"}]) == [{"when": "otp_expired", "value": "x"}]
+       and jobflow.with_default_rules([])[-1]["value"] == jobflow.OTP_EXPIRED_DEFAULT and jobflow.with_default_rules(None)[0]["when"] == "otp_expired",
+       "luật «otp_expired»: pool đã khai thì giữ nguyên, chưa khai thì tool thêm luật mặc định")
+
+    # (c) ba lần xin đều hết hạn → dừng với «hết số lần xin OTP», KHÔNG phải lỗi máy; không đăng nhập lại lần thứ ba cho uổng (web đã cho biết tối đa 3)
+    g40c = FakeGame(acc40())
+    r40c = rig(g40c, pool="game-otp3")
+    r40c.runner.MAX_FAULTS = 1
+    j40c = shop.create_order("T-040c", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+    customer40(j40c, {})
+    r40c.start()
+    job = shop.wait_job(j40c, ("done", "failed", "review"), 120)
+    time.sleep(1.0)
+    ok(job["status"] == "failed" and "Hết số lần xin OTP" in (job["message"] or "") and job["otp"]["seq"] == 3 and logins(g40c) == 3
+       and g40c.purchases == [] and fault_of(r40c, "T-040c") is False,
+       "3 lần xin đều hết hạn → đơn thất bại «Hết số lần xin OTP» (không mua gì), đăng nhập đúng 3 lần (không đăng nhập lại lần thứ tư), "
+       "KHÔNG tính lỗi máy", (job["status"], job["message"], job["otp"]["seq"], logins(g40c), fault_of(r40c, "T-040c")))
+    r40c.stop()
+
+    # (c2) web nạp bản CŨ (không cho biết số lần tối đa, không ghi «otp_relogin»): vẫn đúng — web tự chặn bằng «otp_limit»
+    shop.legacy_otp = True
+    try:
+        g40o = FakeGame(acc40())
+        r40o = rig(g40o, pool="game-otp3")
+        r40o.runner.MAX_FAULTS = 1
+        j40o = shop.create_order("T-040o", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+        customer40(j40o, {1: None, 2: None, 3: None})
+        r40o.start()
+        job = shop.wait_job(j40o, ("done", "failed", "review"), 150)
+        time.sleep(0.6)
+        ok(job["status"] == "failed" and "Hết số lần xin OTP" in (job["message"] or "") and job["otp"]["seq"] == 3 and g40o.purchases == []
+           and fault_of(r40o, "T-040o") is False and logins(g40o) == 4,
+           "web nạp bản cũ (không cho biết số lần tối đa): tool đăng nhập lại thêm một lần rồi web chặn «otp_limit» → «Hết số lần xin OTP», "
+           "không lỗi máy, không mua gì", (job["status"], job["message"], job["otp"]["seq"], logins(g40o), fault_of(r40o, "T-040o")))
+        r40o.stop()
+    finally:
+        shop.legacy_otp = False
+
+    # (d) đăng nhập lại mà lần này game KHÔNG đòi mã nữa → vào thẳng, nạp bình thường
+    g40d = FakeGame(acc40(), otp_once=True)
+    r40d = rig(g40d, pool="game-otp3")
+    j40d = shop.create_order("T-040d", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+    customer40(j40d, {1: None})
+    r40d.start()
+    job = shop.wait_job(j40d, ("done", "failed", "review"), 90)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 1 and logins(g40d) == 2 and g40d.purchases == [("otp@test.vn", "coin_1050")],
+       "đăng nhập lại mà game không đòi mã nữa → vào thẳng và nạp (chỉ 1 lần xin mã)", (job["status"], job["message"], job["otp"]["seq"], logins(g40d)))
+    r40d.stop()
+
+    # (e) đăng nhập lại HỎNG ở bước mở game (đúng các chốt của lần đầu) → đơn dừng với lỗi bước đăng nhập (lỗi máy), không mua gì
+    g40e = FakeGame(acc40(), launch_break_after_otp=True)
+    r40e = rig(g40e, pool="game-otp3")
+    j40e = shop.create_order("T-040e", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+    customer40(j40e, {1: None})
+    r40e.start()
+    job = shop.wait_job(j40e, ("done", "failed", "review"), 90)
+    time.sleep(0.6)
+    ok(job["status"] == "failed" and "Lỗi bước đăng nhập" in (job["message"] or "") and logins(g40e) == 1 and g40e.purchases == []
+       and fault_of(r40e, "T-040e") is True,
+       "đăng nhập lại hỏng trước khi gõ tài khoản → «Lỗi bước đăng nhập» (lỗi máy), tài khoản khách chỉ được gõ 1 lần, không mua gì",
+       (job["status"], job["message"], logins(g40e), fault_of(r40e, "T-040e")))
+    r40e.stop()
+
+    # (f) trang nhập mã đã báo hết phiên TRƯỚC khi mã tới (bước «Nhập OTP» đầu tiên chờ trang nhập mã → hỏng) → vẫn là «hết hạn», không phải lỗi máy
+    otp_steps = [{"type": "wait_text", "text": "mã xác minh", "timeout": 1}, {"type": "type", "text": "{{otp}}"}, {"type": "key", "name": "enter"}]
+    g40f = FakeGame(acc40(), otp_ttl=0.5, otp_ttl_auto=True)
+    r40f = rig(g40f, pool="game-otp3", local_steps={"otp": otp_steps})
+    r40f.runner.MAX_FAULTS = 1
+    j40f = shop.create_order("T-040f", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+
+    def fast_second_f():
+        wait_until(lambda: g40f.otp_shown >= 2, 60)
+        g40f.behavior["otp_ttl"] = 0
+    threading.Thread(target=fast_second_f, daemon=True).start()
+    customer40(j40f, {1: CODES40[0], 2: CODES40[1]}, late=1.5)
+    r40f.start()
+    job = shop.wait_job(j40f, ("done", "failed", "review"), 90)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and CODES40[0] not in g40f.keylog and r40f.running(),
+       "trang đã báo hết phiên trước khi mã tới → không gõ mã cũ, đăng nhập lại + xin mã mới → hoàn tất (không tính lỗi máy)",
+       (job["status"], job["message"], job["otp"]["seq"], r40f.running()))
+    r40f.stop()
+
+    # (g) mã tới MUỘN đúng ở lần xin cuối (lần 3/3): trang báo hết phiên → hết lượt → «Hết số lần xin OTP», không đăng nhập lại lần thứ tư, không lỗi máy
+    g40g = FakeGame(acc40(), otp_ttl=0.5)
+    r40g = rig(g40g, pool="game-otp3")
+    j40g = shop.create_order("T-040g", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+    customer40(j40g, {1: None, 2: None, 3: CODES40[2]}, late=1.2)
+    r40g.start()
+    job = shop.wait_job(j40g, ("done", "failed", "review"), 150)
+    time.sleep(1.0)
+    ok(job["status"] == "failed" and "Hết số lần xin OTP" in (job["message"] or "") and job["otp"]["seq"] == 3 and logins(g40g) == 3
+       and g40g.purchases == [] and fault_of(r40g, "T-040g") is False,
+       "mã tới muộn ở lần xin cuối (trang báo hết phiên) → «Hết số lần xin OTP», không đăng nhập lại nữa, không tính lỗi máy",
+       (job["status"], job["message"], job["otp"]["seq"], logins(g40g), fault_of(r40g, "T-040g")))
+    r40g.stop()
+
+    # (h) mã SAI (lần 1) → xin lại; lần 2 khách không kịp → đăng nhập lại; lần 3 khách nhập mã MỚI → hoàn tất
+    g40h = FakeGame(acc40())
+    r40h = rig(g40h, pool="game-otp3")
+    j40h = shop.create_order("T-040h", "otp@test.vn", "PassB#2", one40, pool="game-otp3")
+    customer40(j40h, {1: "000999", 2: None, 3: CODES40[1]})
+    r40h.start()
+    job = shop.wait_job(j40h, ("done", "failed", "review"), 120)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 3 and logins(g40h) == 2 and g40h.purchases == [("otp@test.vn", "coin_1050")],
+       "mã sai → xin lại → hết hạn → đăng nhập lại → mã mới đúng → hoàn tất (3 lần xin, 2 lần đăng nhập)",
+       (job["status"], job["message"], job["otp"]["seq"], logins(g40h)))
+    r40h.stop()
+
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)
-    leaked = [s for s in ("PassA#1", "PassB#2", "PassC#3", "SaiMatKhau", "654321", "111111") if s in everything]
+    leaked = [s for s in ("PassA#1", "PassB#2", "PassC#3", "SaiMatKhau", "654321", "111111", "111222", "333444", "555666", "000999") if s in everything]
     ok(not leaked, "mật khẩu / OTP không xuất hiện trong nhật ký tool", leaked)
     shown = stepexec.describe({"type": "type", "text": "{{password}}"}, {"password": "PassA#1"})
     ok(shown == "Gõ «{{password}}»" and stepexec.describe({"type": "tap_text", "text": "{{package.ocr_text}}"}, {"package.ocr_text": "1050"}) == "Tap chữ «1050»",

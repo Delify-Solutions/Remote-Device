@@ -39,7 +39,7 @@ IMAGE_MAX_SEQ = 30
 MONEY_MAX = 10 ** 12            # trần số tiền ×100 (FarmMoney::MAX — chỉ cần đủ lớn)
 RATE_MAX = 20                   # sai khoá chừng này lần (một IP) → 429
 LIMIT_TYPES = ("multi", "once", "daily", "weekly", "monthly")
-RULE_WHEN = ("logged_out", "login_success", "login_fail", "need_otp", "otp_wrong", "purchase_success", "purchase_fail",
+RULE_WHEN = ("logged_out", "login_success", "login_fail", "need_otp", "otp_wrong", "otp_expired", "purchase_success", "purchase_fail",
              "package_unavailable", "once_left")
 STATUS = ("idle", "running", "orders", "paused", "hold", "manual", "offline")
 PHASES = ("login", "otp", "nav", "purchase", "after", "finish")
@@ -132,6 +132,8 @@ class FakeShop:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+
+    legacy_otp = False              # True = web nạp bản CŨ: không trả `max`, không ghi «otp_relogin» khi đang chờ mã quá hạn
 
     def now(self) -> float:
         return time.time() + self.shift
@@ -617,7 +619,10 @@ class FakeShop:
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", stage):
             raise ApiError(422, "invalid_stage", "stage gồm chữ thường/số/_ (vd login, logged_in, purchasing).")
         msg = clean(body.get("message"), 300)
-        if j["status"] == "sent" and j["otp_state"] in (None, "read"):
+        # đang chờ mã mà ĐÃ QUÁ HẠN (khách không kịp nhập): tool báo «otp_relogin» (đăng nhập lại lấy mã mới) thì ghi nhận được — web bản cũ
+        # (self.legacy_otp) bỏ qua, chỉ ghi nhận còn sống
+        late = (not self.legacy_otp and j["otp_state"] == "waiting" and j["otp_deadline"] is not None and self.now() > j["otp_deadline"])
+        if j["status"] == "sent" and (j["otp_state"] in (None, "read") or late):
             if stage != j["stage"]:
                 self._log(j["order_id"], "tool_progress", "Máy «%s»: %s%s" % (j["device"], stage, (" — " + msg) if msg else ""))
             j.update(stage=stage, message=msg or None, seen_at=self.now())
@@ -638,8 +643,7 @@ class FakeShop:
         attempt = int(a) if is_int(a) or (isinstance(a, str) and a.isdigit()) else 0
         if 1 <= attempt <= j["otp_seq"] and j["otp_state"] in ("waiting", "submitted"):
             j["seen_at"] = self.now()                      # tool gửi lại lần xin đã được ghi nhận → không tính thêm lượt
-            return 200, {"ok": True, "replayed": True, "otp": {"state": j["otp_state"], "seq": j["otp_seq"], "deadline": iso(j["otp_deadline"]),
-                                                               "timeout": otp["timeout"]}}
+            return 200, {"ok": True, "replayed": True, "otp": self._otp_view(j["otp_state"], j["otp_seq"], j["otp_deadline"], otp)}
         if j["otp_seq"] >= otp["max_requests"]:
             raise ApiError(409, "otp_limit", "Đã xin OTP đủ %d lần cho đơn này." % otp["max_requests"], max=otp["max_requests"])
         msg = clean(body.get("message"), 300)
@@ -648,7 +652,15 @@ class FakeShop:
                  seen_at=self.now())
         self._log(j["order_id"], "tool_otp", "Tool xin mã xác minh (OTP) lần %d." % j["otp_seq"])
         self.changed.notify_all()
-        return 200, {"ok": True, "otp": {"state": "waiting", "seq": j["otp_seq"], "deadline": iso(deadline), "timeout": otp["timeout"]}}
+        return 200, {"ok": True, "otp": self._otp_view("waiting", j["otp_seq"], deadline, otp)}
+
+    def _otp_view(self, state, seq, deadline, otp) -> dict:
+        """Trạng thái lần xin OTP trả cho tool. `max` (số lần xin tối đa của đơn) có từ bản web biết «đăng nhập lại lấy mã mới»; web bản cũ
+        (self.legacy_otp) không trả."""
+        v = {"state": state, "seq": seq, "deadline": iso(deadline), "timeout": otp["timeout"]}
+        if not self.legacy_otp:
+            v["max"] = otp["max_requests"]
+        return v
 
     def api_otp_read(self, jid, wait):
         """Lấy OTP khách vừa nhập, chờ tối đa `wait` giây (≤ 25). Lần đọc đầu đổi trạng thái sang «đã đọc»; đọc lại trả đúng mã cũ."""
