@@ -54,6 +54,9 @@
     SAU mới dùng; `.mcp.json` trong repo giữ nguyên (dùng chung với Mac). Gõ `farm …` trong shell của Claude Code trên Windows cũng ra bản
     cài cũ → gọi `<repo>\farm.bat` bằng đường dẫn đầy đủ. App laptop (chạy từ repo qua `run.bat`) đã đóng / mở lại lấy mã mới nhất; không
     cho máy 06 nhận đơn.
+    Sau lần mở lại đó app báo board 06 «KHÔNG thấy»: cổng COM của board còn, mở được, nhưng board im hẳn (không trả lời `status`, xung
+    EN qua RTS không ra chữ khởi động nào) — trước khi mở lại app cũ vẫn báo «Bluetooth đã nối». Chưa rõ vì sao; cần RÚT CÁP board
+    ra cắm lại rồi «Quét board».
   - **iPhone 8 thứ hai ở máy phụ: CHƯA gán.** «Dò máy» (`probe_match`) từ chối khi còn máy đang chạy và đóng mọi phiên → phải dừng máy 04
     (đơn chờ trên web tối đa 30 phút — `ToolConnector::MAX_WAIT_MINUTES`). Lúc 14:21: board 05 «Bluetooth đã nối» nhưng UDID đang gán không
     cắm USB; board 01 / 02 / 03 Bluetooth CHƯA nối → nhiều khả năng iPhone chưa gán đang nối board 05 (bảng gán của 05 cũ) — dò board 05.
