@@ -559,6 +559,25 @@ def main():
             finally:
                 gui.os.execve, gui.threading.Timer = real_execve, real_timer
 
+            # --- «Tải lại GD»: phải nạp URL KHÁC URL đang mở (WebView2 gán Source trùng thì không điều hướng → cờ «đã nạp xong» không bật lại,
+            #     mọi lời gọi giao diện lỗi «Main window failed to start» — máy phụ 2026-12-20) ---
+            loads = []
+            cur = "http://127.0.0.1:43207/index.html?x=1&_r=5#dev"
+            real_win, real_timer = gui.WINDOW, gui.threading.Timer
+            gui.WINDOW = types.SimpleNamespace(get_current_url=lambda: cur, load_url=loads.append)
+            gui.threading.Timer = lambda delay, fn: types.SimpleNamespace(start=fn)
+            try:
+                r_rl = gui.Api().reload_ui(); gui.Api().reload_ui()
+            finally:
+                gui.WINDOW, gui.threading.Timer = real_win, real_timer
+            from urllib.parse import urlsplit, parse_qsl
+            parts = [urlsplit(u) for u in loads]
+            qs = [dict(parse_qsl(p.query)) for p in parts]
+            ok(r_rl.get("ok") is True and len(loads) == 2 and all(u != cur for u in loads) and loads[0] != loads[1]
+               and all(p.path == "/index.html" and p.fragment == "dev" and q.get("x") == "1" and q.get("_r") not in (None, "5")
+                       and p.query.count("_r=") == 1 for p, q in zip(parts, qs)),
+               "«Tải lại GD» nạp URL KHÁC URL đang mở (thêm / thay _r), giữ đường dẫn, tham số khác, phần #; hai lần bấm liền cũng khác nhau", loads)
+
             # --- đổi bảng gán: không gán iPhone của khách cho tên khác, không đổi / xoá máy của khách (cả khi cổng chặn không có mặt) ---
             ups, dels, closed = [], [], []
             real_up, real_delete = gui.store.upsert_device, gui.store.delete_device

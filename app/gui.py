@@ -599,6 +599,20 @@ class _Using:
         return False
 
 
+_RELOAD_N = iter(range(1, 1 << 62))                 # bộ đếm cho _reload_url — đồng hồ Windows thô, hai lần bấm liền có thể cùng giờ
+
+
+def _reload_url(url: str) -> str:
+    """URL để nạp lại giao diện: thêm / thay tham số `_r=<giờ>` cho KHÁC URL đang mở. WebView2 (Windows, pywebview 6.2) nạp URL bằng cách gán
+    `Source`; gán đúng URL đang mở thì KHÔNG điều hướng, mà pywebview đã xoá cờ «đã nạp xong» → mọi lời gọi trả kết quả về giao diện chờ 20 giây
+    rồi lỗi «Main window failed to start», nút cứ xoay mãi (máy phụ 2026-12-20, sau khi bấm «Tải lại GD»). Giữ các tham số khác + phần #."""
+    from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+    p = urlsplit(url)
+    q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k != "_r"]
+    q.append(("_r", "%d-%d" % (time.time_ns(), next(_RELOAD_N))))
+    return urlunsplit((p.scheme, p.netloc, p.path, urlencode(q), p.fragment))
+
+
 class Api:
     """Các hàm giao diện web gọi: window.pywebview.api.<tên>()"""
 
@@ -682,7 +696,7 @@ class Api:
         def _do():
             try:
                 url = WINDOW.get_current_url() or pathlib.Path(os.path.join(WEB_DIR, "index.html")).as_uri()
-                WINDOW.load_url(url)
+                WINDOW.load_url(_reload_url(url))
             except Exception:
                 pass
         threading.Timer(0.2, _do).start()

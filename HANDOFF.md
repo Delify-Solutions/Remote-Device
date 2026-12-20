@@ -56,6 +56,11 @@
     quá 4 toast); xong thì đổi thành «Xong / Xong (có lỗi) / Lỗi: … sau <thời gian>». Nút nhỏ góc dưới-TRÁI (`#toast-dock`, `toastDock`) thu gọn /
     mở cả chồng toast; thu gọn thì hiện «N đang chạy · M thông báo»; nhớ qua `localStorage`. Bỏ 4 toast «Đang …» cũ trong devices.js. Hàm đọc
     lại định kỳ / gọi khi mở trang (gateway_sync, esp_scan, cleanup_scan, orders_adopt…) KHÔNG đưa vào `LONG_OPS` (toast sẽ nháy).
+  - **«Tải lại GD» làm hỏng mọi nút (2026-12-20 chiều, gặp thật ở máy phụ):** `reload_ui` nạp lại ĐÚNG URL đang mở; pywebview 6.2.1 xoá cờ
+    «đã nạp xong» rồi trên Windows gán `webview.Source` — WebView2 không điều hướng khi Source không đổi → cờ không bật lại, mọi lời gọi
+    giao diện (kết quả trả về qua `evaluate_js`) chờ 20 s rồi lỗi «Main window failed to start», nút xoay mãi. Đã tái hiện bằng script
+    pywebview riêng trên laptop. Sửa: `gui._reload_url` thêm / thay `_r=<giờ>-<đếm>` cho URL luôn khác. Lỡ bấm «Tải lại GD» ở bản cũ thì
+    phải đóng app mở lại.
   - **Nút đang chạy mất vòng xoay khi bảng vẽ lại (2026-12-20 chiều):** bảng thiết bị / iPhone vẽ lại theo chu kỳ → nút Setup mới không
     còn vòng xoay, bấm lại được (backend `_Using` vẫn từ chối chạy chồng). Sửa ở `busy()` (core.js): nút khai `data-busykey="<việc>:<máy>"`
     được nhớ khi đang chạy, nút cùng khoá vừa vẽ lại tự xoay (MutationObserver), xong mới trả lại; nút KHÔNG khai khoá giữ cách cũ (lần
