@@ -47,6 +47,8 @@
   - Web (`shopgame_v7`, nhánh `feat/farm-otp-relogin-order-steps`, CHƯA push / deploy): `otpRequest` trả `max`; `progress()` ghi `otp_relogin`
     khi lần xin đã quá hạn; `customerView` thêm `stage_key`, `otp_max`; `RULE_WHEN` thêm `otp_expired`. Trang đơn kiểu từng bước + ảnh chụp
     trang nhập mã vào thẻ bill: đang làm trên cùng nhánh.
+  - Tool `b2e562d` ĐÃ LÊN máy phụ (`VERSION` `v2026.12.19.1-20-gb2e562d`), máy 04 «Chờ đơn» — đang chạy với web bản CŨ (đường «web cũ»: đăng
+    nhập lại thêm một lần rồi web chặn `otp_limit`).
   - Chưa thử trên máy thật (không lặp đăng nhập thật để thử — tốn lượt Data Transfer). Chưa biết sau trang «session has expired» thì các bước
     đăng nhập (đóng game, mở lại, Data Transfer) có gặp gì lạ không. Hạn chờ mã của web (300 s) vẫn dài hơn hạn phiên KONAMI (< 4 phút):
     khách nhập ở phút 4–5 sẽ mất một lượt — chủ dự án quyết có hạ hạn chờ trên web không.
