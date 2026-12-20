@@ -47,8 +47,10 @@
     **Thử trên iPhone 8 thật (máy phụ, 2026-12-20 trưa):** Setup bản `6241940` KHÔNG thấy ô — RapidOCR đọc ô thành «Q Search» (kính lúp
     thành chữ «Q»), code cũ đòi dòng ĐÚNG BẰNG «Search» → lui về cách cũ. Sửa: `_search_field` / `_SEARCH_FIELD` cho phép một ký tự (kèm một
     dấu) đứng trước, «Tìmkiếm» dính liền; `_typed` nhận «Qkonami». Đo tay bằng `farm tap/combo/type/key`: con trỏ bấm trúng ô (110,159), gõ
-    «konami» → ô trượt lên y≈85 («Q konami» + «Cancel»), danh sách chỉ còn «konami.com»; Esc → ô về «Q Search», danh sách đầy đủ. Chưa thấy
-    cú vuốt xoá trong danh sách ĐÃ LỌC (konami.net đã xoá từ đêm trước, không còn dòng để thử).
+    «konami» → ô trượt lên y≈85 («Q konami» + «Cancel»), danh sách chỉ còn «konami.com»; Esc → ô về «Q Search», danh sách đầy đủ.
+    Chạy THẬT trọn luồng với `de59e49`: mở my.konami.net trong Safari máy 04 (không đăng nhập) để có dữ liệu konami.net → bấm Setup →
+    log không còn «không thấy ô Search», không có «không có (không cần xoá)», không lỗi → lọc lại tay: chỉ còn «konami.com» (dòng
+    konami.com KHÔNG bị nhận nhầm — `_is` khớp chuỗi con, có test). Setup không in dòng «đã xoá» ra log (chỉ trả về danh sách việc).
   - Giao diện: `API()` (core.js) bọc `window.pywebview.api` bằng Proxy — hàm trong `LONG_OPS` (Setup, Con trỏ, proxy, danh mục gói, firmware,
     dò máy, chạy thử…) tự có toast «Đang chạy: <việc> · <máy>» (vòng xoay + đồng hồ, hiện sau 0,7 s, mỗi việc một toast, không bị đẩy ra khi
     quá 4 toast); xong thì đổi thành «Xong / Xong (có lỗi) / Lỗi: … sau <thời gian>». Nút nhỏ góc dưới-TRÁI (`#toast-dock`, `toastDock`) thu gọn /
