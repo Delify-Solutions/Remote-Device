@@ -58,7 +58,8 @@ function init() {
 
   // nạp lại + tự động đọc lại (toàn app)
   const reloadBtn = $("#btn-reload-all");
-  if (reloadBtn) reloadBtn.onclick = (e) => { busy(e.currentTarget, true); refreshCurrentView(true); setTimeout(() => busy(e.currentTarget, false), 800); };
+  // (dùng reloadBtn, không dùng e.currentTarget trong setTimeout: lúc đó nó đã là null → nút kẹt vòng xoay mãi)
+  if (reloadBtn) reloadBtn.onclick = () => { busy(reloadBtn, true); refreshCurrentView(true); setTimeout(() => busy(reloadBtn, false), 800); };
   const reloadUiBtn = $("#btn-reload-ui");
   if (reloadUiBtn) reloadUiBtn.onclick = async () => {
     // Ưu tiên nhờ backend điều hướng lại (giữ cầu nối pywebview API).

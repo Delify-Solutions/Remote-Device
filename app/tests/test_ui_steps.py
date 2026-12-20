@@ -1175,6 +1175,56 @@ process.stdout.write(JSON.stringify(out));
         ok(g8.get("empty") is True and (g8.get("open") or [None])[0] is False and (g8.get("open") or [0, 1])[1] is False
            and mn[0] is True and mn[1] is True and "1 đang chạy · 2 thông báo" in mn[2] and mn[3] == "1" and mn[4] is True and g8.get("back") == [False, "0"],
            "nút góc trái: không có toast thì ẩn; bấm → THU GỌN (toast ẩn, nút hiện «1 đang chạy · 2 thông báo» + vòng xoay, có toast lỗi thì nút đỏ, nhớ lựa chọn); bấm lại → mở", why8)
+        # nút đang chạy (busy): bảng vẽ lại theo chu kỳ → nút MỚI cùng khoá (data-busykey) vẫn xoay + khoá bấm; xong thì nút đang hiện trả lại
+        # như cũ. Nút KHÔNG khai data-busykey giữ cách cũ (không nhớ, không lan sang nút khác cùng data-*).
+        src9 = "\n".join(["const BUSY_KEYS = new Map();", "let _BUSY_WATCH = null;"] + [function_source(js, f) for f in ("busyKey", "_busyLook", "busyReapply", "busy")])
+        h9 = """
+let shown = [];
+const document = { body: {}, querySelectorAll: (sel) => sel.includes("busykey") ? shown.filter(b => b.dataset.busykey) : shown };
+let watch = null;
+class MutationObserver { constructor(fn) { watch = fn; } observe() {} }
+const mk = (ds, label, dis) => ({ dataset: Object.assign({}, ds), innerHTML: label, disabled: !!dis, id: "" });
+const busy = new Function("document", "MutationObserver", %s + "; return busy;")(document, MutationObserver);
+const look = (b) => [b.disabled, b.innerHTML.includes("spinner") ? "xoay" : b.innerHTML];
+const out = {};
+const SETUP = { iosact: "setup", u: "U1", b: "iPhoneFarm-04", busykey: "setup:U1" };
+const a = mk(SETUP, "Setup"), other = mk({ iosact: "setup", u: "U2", busykey: "setup:U2" }, "Setup"), ptr = mk({ pointer: "F4", busykey: "pointer:F4" }, "Con trỏ");
+shown = [a, other, ptr];
+busy(a, true); busy(ptr, true);
+out.on = [look(a), look(other)];
+const a2 = mk(SETUP, "Setup"), other2 = mk(other.dataset, "Setup"), ptr2 = mk({ pointer: "F4", busykey: "pointer:F4" }, "Con trỏ");
+shown = [a2, other2, ptr2];                          // bảng vẽ lại: nút cũ bị thay
+watch(); watch();                                    // MutationObserver báo (có thể nhiều lần)
+out.redrawn = [look(a2), look(other2), look(ptr2), a2.dataset._html];
+busy(a, false);                                      // việc xong — gọi với nút CŨ (đã bị thay)
+out.done = [look(a2), look(ptr2)];
+busy(ptr, false);
+out.done2 = look(ptr2);
+const a3 = mk(SETUP, "Setup"); shown = [a3]; watch();
+out.after = look(a3);
+// nút không khai data-busykey: bật xoay rồi để vẽ lại tự xoá (vd «Đổi khoá» trang AI) → nút mới KHÔNG xoay; các nút «Thử» cùng data-op không lan
+const t1 = mk({ op: "test" }, "Thử"), t2 = mk({ op: "test" }, "Thử");
+shown = [t1, t2]; busy(t1, true); watch();
+out.plain = [look(t1), look(t2)];
+const t3 = mk({ op: "test" }, "Thử"); shown = [t3]; watch();
+out.plainRedrawn = look(t3);
+// nút vốn bị khoá lúc vẽ (vd chưa cấu hình) → bật/tắt xoay xong vẫn khoá
+const d1 = mk({ busykey: "pointer:F5" }, "Con trỏ", true); shown = [d1];
+busy(d1, true); busy(d1, false);
+out.keepDisabled = look(d1);
+process.stdout.write(JSON.stringify(out));
+""" % json.dumps(src9)
+        r9 = nodejs.run([node, "-e", h9], capture_output=True, text=True, timeout=30)
+        g9 = json.loads(r9.stdout) if r9.returncode == 0 and r9.stdout else {}
+        why9 = g9 or r9.stderr[-600:]
+        X, S_ = [True, "xoay"], [False, "Setup"]
+        ok(g9.get("on") == [X, S_] and g9.get("redrawn") == [X, S_, X, "Setup"] and g9.get("done") == [S_, X]
+           and g9.get("done2") == [False, "Con trỏ"] and g9.get("after") == S_,
+           "nút đang chạy: bảng vẽ lại giữa chừng → nút Setup MỚI của đúng máy đó vẫn xoay + khoá bấm (máy khác không); xong thì nút đang hiện "
+           "trả lại «Setup»; việc khác (Con trỏ) vẫn xoay tới khi xong", why9)
+        ok(g9.get("plain") == [X, [False, "Thử"]] and g9.get("plainRedrawn") == [False, "Thử"] and g9.get("keepDisabled") == [True, "Con trỏ"],
+           "nút không khai data-busykey giữ cách cũ: không lan sang nút khác cùng data-*, vẽ lại thì hết xoay (không kẹt); nút vốn bị khoá thì "
+           "tắt xoay xong vẫn khoá", why9)
     else:
         print("  (máy không có node: bỏ qua phép thử chạy hàm toast thật)")
 

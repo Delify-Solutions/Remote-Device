@@ -187,16 +187,16 @@ function renderDevices() {
         <div class="row-actions-h">
           ${(d.board_online && d.ble === true) ? `<button class="btn btn-sm btn-primary" data-probe="${esc(d.name)}" title="Rung chuột để nhận diện iPhone đang nối board này">Dò máy</button>` : ""}
           ${d.udid ? `<button class="btn btn-sm btn-label-secondary" data-ready="${esc(d.udid)}" data-rname="${esc(d.label || d.name)}">Kiểm tra</button>` : ""}
-          ${(d.board_online && d.ble === true && d.udid && !d.running) ? `<button class="btn btn-sm btn-label-secondary" data-pointer="${esc(d.name)}" title="Tự vào Cài đặt iPhone: bật Tăng độ tương phản, tắt Tự động ẩn con trỏ, viền con trỏ màu xanh lá — con trỏ nổi trên nền game tối (2–4 phút)">Con trỏ</button>` : ""}
-          ${(d.board_online && d.ble === true && d.udid && !d.running && !d.hold) ? `<button class="btn btn-sm btn-label-secondary" data-catalog="${esc(d.name)}" title="Quét CẢ danh sách gói đang mở trên iPhone (chỉ lướt, không bấm ô nào): mỗi gói của web nạp khớp mấy ô — gói trùng / khai sai chữ hiện ra trước khi bán">Danh mục</button>` : ""}
+          ${(d.board_online && d.ble === true && d.udid && !d.running) ? `<button class="btn btn-sm btn-label-secondary" data-pointer="${esc(d.name)}" data-busykey="pointer:${esc(d.name)}" title="Tự vào Cài đặt iPhone: bật Tăng độ tương phản, tắt Tự động ẩn con trỏ, viền con trỏ màu xanh lá — con trỏ nổi trên nền game tối (2–4 phút)">Con trỏ</button>` : ""}
+          ${(d.board_online && d.ble === true && d.udid && !d.running && !d.hold) ? `<button class="btn btn-sm btn-label-secondary" data-catalog="${esc(d.name)}" data-busykey="catalog:${esc(d.name)}" title="Quét CẢ danh sách gói đang mở trên iPhone (chỉ lướt, không bấm ô nào): mỗi gói của web nạp khớp mấy ô — gói trùng / khai sai chữ hiện ra trước khi bán">Danh mục</button>` : ""}
           ${d.board_online ? `<button class="btn btn-sm btn-label-secondary" data-boardmenu="${esc(d.name)}" title="Nạp lại / xoá firmware của board, cài lại driver">Board ▾</button>` : ""}
           <button class="btn btn-sm btn-label-secondary" data-edit="${esc(d.name)}">Sửa</button>
           ${d.configured ? `<button class="btn btn-sm btn-label-danger" data-del="${esc(d.name)}">Xoá</button>` : ""}
         </div>
         ${d.board_online ? `<div class="row-actions-h board-menu" data-boardbox="${esc(d.name)}" hidden style="margin-top:6px">
-          <button class="btn btn-sm btn-label-warning" data-board="reflash" data-bname="${esc(d.name)}" title="Nạp đè firmware mới nhất, giữ tên — iPhone tự nối lại Bluetooth">Nạp lại firmware</button>
-          ${d.win ? `<button class="btn btn-sm btn-label-warning" data-board="driver" data-bname="${esc(d.name)}" title="Cài lại driver USB của board (Windows) — dùng khi board không nhận / sau khi cập nhật Windows">Cài lại driver</button>` : ""}
-          <button class="btn btn-sm btn-label-danger" data-board="erase" data-bname="${esc(d.name)}" title="Xoá sạch firmware — mất ghép nối Bluetooth">Xoá firmware</button>
+          <button class="btn btn-sm btn-label-warning" data-board="reflash" data-bname="${esc(d.name)}" data-busykey="board-reflash:${esc(d.name)}" title="Nạp đè firmware mới nhất, giữ tên — iPhone tự nối lại Bluetooth">Nạp lại firmware</button>
+          ${d.win ? `<button class="btn btn-sm btn-label-warning" data-board="driver" data-bname="${esc(d.name)}" data-busykey="board-driver:${esc(d.name)}" title="Cài lại driver USB của board (Windows) — dùng khi board không nhận / sau khi cập nhật Windows">Cài lại driver</button>` : ""}
+          <button class="btn btn-sm btn-label-danger" data-board="erase" data-bname="${esc(d.name)}" data-busykey="board-erase:${esc(d.name)}" title="Xoá sạch firmware — mất ghép nối Bluetooth">Xoá firmware</button>
         </div>` : ""}</td>`;
     tb.appendChild(tr);
   });
@@ -409,11 +409,11 @@ function renderIOS() {
       <td class="ta-r">
         <div class="row-actions-h">
           <button class="btn btn-sm btn-primary"          data-iosact="check"   data-u="${u}" data-nm="${nm}">Kiểm tra</button>
-          <button class="btn btn-sm btn-label-secondary"  data-iosact="pair"    data-u="${u}">Ghép nối</button>
-          <button class="btn btn-sm btn-label-secondary"  data-iosact="devmode" data-u="${u}" title="Hiện mục Developer Mode trong Cài đặt của iPhone — rồi tự bật trên máy">Bật Dev</button>
-          <button class="btn btn-sm btn-label-secondary"  data-iosact="mount"   data-u="${u}">Mount</button>
-          ${dv ? `<button class="btn btn-sm btn-label-secondary" data-iosact="setup" data-u="${u}" data-b="${esc(dv.name)}" title="Con trỏ rõ + xoá bàn phím Tiếng Việt + đổi máy sang tiếng Anh">Setup</button>
-          <button class="btn btn-sm btn-label-secondary" data-iosact="proxy" data-u="${u}" data-b="${esc(dv.name)}" title="Đặt proxy HTTP cho mạng Wi-Fi đang nối của iPhone">Proxy</button>` : ""}
+          <button class="btn btn-sm btn-label-secondary"  data-iosact="pair"    data-u="${u}" data-busykey="ios-pair:${u}">Ghép nối</button>
+          <button class="btn btn-sm btn-label-secondary"  data-iosact="devmode" data-u="${u}" data-busykey="ios-devmode:${u}" title="Hiện mục Developer Mode trong Cài đặt của iPhone — rồi tự bật trên máy">Bật Dev</button>
+          <button class="btn btn-sm btn-label-secondary"  data-iosact="mount"   data-u="${u}" data-busykey="ios-mount:${u}">Mount</button>
+          ${dv ? `<button class="btn btn-sm btn-label-secondary" data-iosact="setup" data-u="${u}" data-b="${esc(dv.name)}" data-busykey="setup:${u}" title="Con trỏ rõ + xoá bàn phím Tiếng Việt + đổi máy sang tiếng Anh">Setup</button>
+          <button class="btn btn-sm btn-label-secondary" data-iosact="proxy" data-u="${u}" data-b="${esc(dv.name)}" data-busykey="proxy:${u}" title="Đặt proxy HTTP cho mạng Wi-Fi đang nối của iPhone">Proxy</button>` : ""}
           ${isMapped ? "" : `<button class="btn btn-sm btn-label-secondary" data-iosact="assign" data-u="${u}" data-nm="${nm}">Gán board</button>`}
         </div></td>`;
     tb.appendChild(tr);
@@ -611,11 +611,11 @@ function renderReady(r) {
     <div class="mb-3 d-flex flex-wrap gap-2">${shotBadge}${bleBadge}</div>
     <div class="ready-sec">Chụp màn hình — qua cáp USB</div>
     ${readyRow(r.trusted, "Tin cậy máy tính (Trust)", "Cắm USB → bấm “Tin cậy” + nhập passcode trên iPhone",
-      `<button class="btn btn-sm btn-primary" data-act="pair">Ghép nối</button>`)}
+      `<button class="btn btn-sm btn-primary" data-act="pair" data-busykey="ios-pair:${esc(READY_UDID)}">Ghép nối</button>`)}
     ${readyRow(r.dev_mode, "Developer Mode", "iOS 16+ cần bật: bấm «Hiện mục» rồi tự bật trên iPhone — Cài đặt → Quyền riêng tư &amp; Bảo mật → Developer Mode, cuối trang (máy sẽ khởi động lại). Chưa thấy mục đó: tắt hẳn app Cài đặt rồi mở lại",
-      `<button class="btn btn-sm btn-primary" data-act="reveal">Hiện mục</button>`)}
+      `<button class="btn btn-sm btn-primary" data-act="reveal" data-busykey="ios-devmode:${esc(READY_UDID)}">Hiện mục</button>`)}
     ${readyRow(r.ddi, "Developer Disk Image", "Mount để chụp màn (lần đầu cần mạng)",
-      `<button class="btn btn-sm btn-primary" data-act="mount">Tải &amp; Mount</button>`)}
+      `<button class="btn btn-sm btn-primary" data-act="mount" data-busykey="ios-mount:${esc(READY_UDID)}">Tải &amp; Mount</button>`)}
     <div class="ready-sec">Điều khiển chuột/phím — qua Bluetooth</div>
     ${readyRow(bleOk, "Bluetooth (board ESP32 ↔ iPhone)", bleDesc, noBoard
       ? `<button class="btn btn-sm btn-primary" data-act="assign">Gán board</button>`

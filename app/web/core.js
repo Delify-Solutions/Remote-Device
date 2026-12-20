@@ -269,15 +269,57 @@ function setConn(ok, text) {
   $("#conn-text").textContent = text;
 }
 
-function busy(btn, on) {
-  if (!btn) return;
+// Nút đang chạy việc dài (vòng xoay + khoá bấm). Bảng thiết bị / iPhone VẼ LẠI theo chu kỳ (nạp lại danh sách) → nút cũ bị thay bằng nút mới
+// không còn vòng xoay, bấm lại được giữa lúc Setup đang chạy (đo thật máy phụ 2026-12-20). Nút nằm trong bảng tự vẽ lại thì khai
+// `data-busykey="<việc>:<máy>"` (chỉ nút khai mới được nhớ — nút khác giữ cách cũ: có chỗ cố ý bật xoay rồi để vẽ lại tự xoá): busy() nhớ khoá
+// đang chạy, nút cùng khoá vừa được vẽ lại tự có vòng xoay; xong thì nút đang hiện (dù là nút mới) mới trả lại như cũ.
+const BUSY_KEYS = new Map();          // khoá → số việc đang chạy
+let _BUSY_WATCH = null;
+
+function busyKey(btn) {
+  return (btn && btn.dataset && btn.dataset.busykey) || "";
+}
+
+function _busyLook(btn, on) {
   if (on) {
+    if (btn.dataset._busy) return;    // đã xoay — không ghi đè chữ / trạng thái gốc bằng vòng xoay
+    btn.dataset._busy = "1";
     btn.dataset._html = btn.innerHTML;
+    btn.dataset._dis = btn.disabled ? "1" : "";
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner" style="width:14px;height:14px;border-width:2px"></span>`;
   } else {
-    btn.disabled = false;
+    btn.disabled = btn.dataset._busy ? btn.dataset._dis === "1" : false;   // nút vốn bị khoá lúc vẽ thì vẫn khoá
+    delete btn.dataset._busy;
+    delete btn.dataset._dis;
     if (btn.dataset._html) btn.innerHTML = btn.dataset._html;
+  }
+}
+
+// Gắn lại vòng xoay cho các nút vừa vẽ lại mà khoá còn đang chạy (gọi từ MutationObserver).
+function busyReapply(root) {
+  if (!BUSY_KEYS.size) return;
+  for (const b of (root || document).querySelectorAll("button[data-busykey]")) {
+    if (!b.dataset._busy && BUSY_KEYS.has(busyKey(b))) _busyLook(b, true);
+  }
+}
+
+function busy(btn, on) {
+  if (!btn) return;
+  const key = busyKey(btn);
+  if (key) {
+    const n = (BUSY_KEYS.get(key) || 0) + (on ? 1 : -1);
+    if (n > 0) BUSY_KEYS.set(key, n); else BUSY_KEYS.delete(key);
+  }
+  _busyLook(btn, on);
+  if (!on && key && !BUSY_KEYS.has(key)) {
+    for (const b of document.querySelectorAll("button[data-busykey]")) {
+      if (b !== btn && b.dataset._busy && busyKey(b) === key) _busyLook(b, false);
+    }
+  }
+  if (on && key && !_BUSY_WATCH && typeof MutationObserver !== "undefined" && document.body) {
+    _BUSY_WATCH = new MutationObserver(() => busyReapply());
+    _BUSY_WATCH.observe(document.body, { childList: true, subtree: true });
   }
 }
 
