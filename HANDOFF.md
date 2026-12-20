@@ -56,7 +56,7 @@
     lại định kỳ / gọi khi mở trang (gateway_sync, esp_scan, cleanup_scan, orders_adopt…) KHÔNG đưa vào `LONG_OPS` (toast sẽ nháy).
   - **Máy phụ trưa 2026-12-20:** cập nhật tại chỗ lên `6241940` (`VERSION` `v2026.12.19.1-8-g6241940`, 12 tệp, giữ `app\data`), bấm Setup máy
     04 thật (~10 phút; mọi bước «sẵn», konami.net «không có»), toast «Đang chạy» hiện đúng; bật lại tường lửa Windows (Domain/Private/Public —
-    qua UAC trên Remio); máy 04 «Chờ đơn» lại. Máy phụ đang cắm thêm một iPhone 8 thứ hai (iOS 16.7.10) chưa gán board.
+    qua UAC trên Remio). Sau đó lên tiếp `de59e49` (sửa «Q Search», `VERSION` `v2026.12.19.1-9-gde59e49`); máy 04 «Chờ đơn» lại. Bật «chờ đơn» ngay sau khi mở app thì báo «Không thấy board» — đợi app quét board xong (~1 phút) rồi `farm start`. Máy phụ đang cắm thêm một iPhone 8 thứ hai (iOS 16.7.10) chưa gán board.
   - Máy phụ sáng 2026-12-20: app báo «Không có iPhone nào đang cắm» / shop thấy máy 04 «iPhone chưa cắm USB» — lại là dịch vụ USB của Apple
     (3uTools cũng «Hết thời gian kết nối»); người bên đó đã mở iTunes, dùng 3uTools «Sửa chữa nâng cao» (đã TẮT tường lửa Windows — nhắc bật
     lại). Khoảng 09:00 app đã chụp lại được màn hình iPhone 04. Bản cài cũ trên LAPTOP (`%LOCALAPPDATA%\iPhoneFarm`, v2026.12.02 — chính là cầu
