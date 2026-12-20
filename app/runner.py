@@ -1041,6 +1041,10 @@ class Runner:
                                "đơn sau tự đổi tài khoản ở bước Đăng nhập" if relog() else "máy sẽ tự đăng xuất trước khi nhận đơn mới"), hold=True)
             if outcome.halt:
                 return halt("%s — kiểm tra máy rồi bấm Chạy lại" % outcome.message, hold=True)
+            if outcome.setup:
+                # iPhone chưa sẵn sàng (trang đăng nhập khác kịch bản) — đơn sau sẽ hỏng y như vậy → dừng NGAY ở đơn đầu. Chưa gõ gì của khách
+                # nên KHÔNG giữ máy chờ đối soát: giữ thì nút «Setup» bị khoá (gui._customer_hold), người vận hành không sửa được.
+                return halt("đơn %s: %s — bấm «Setup» ở máy này rồi bấm Chạy lại" % (job.get("ref") or job["id"], outcome.message))
             if abort.is_set():
                 if outcome.session != "none":
                     # «Dừng ngay» giữa đơn: không chạy bước đăng xuất, nên game có thể CÒN ĐĂNG NHẬP tài khoản của khách → giữ máy cho người kiểm tra

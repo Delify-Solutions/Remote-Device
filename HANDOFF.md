@@ -32,6 +32,29 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **Chốt «Login» hỏng → dừng máy ngay đơn đầu + Setup tìm konami.net bằng ô Search + toast «đang chạy» (2026-12-20 sáng, chủ dự án giao).**
+  - `jobflow`: bước đăng nhập hỏng TRƯỚC điểm chặn (chưa gõ gì của khách), sau phép kiểm «phiên khách trước còn sót», nếu bước hỏng là
+    BƯỚC CHỐT (`guard_step`: bước `wait_text` / `assert_text` CUỐI CÙNG trước bước gõ tài khoản — «Login» của kịch bản eFootball; các bước
+    chờ chữ sớm hơn như «E-mail address» hỏng vì tải chậm vẫn là lỗi thường) VÀ màn hình khớp luật `logged_out` (đúng là trang đăng nhập, chỉ khác kịch bản — vd tiếng Nhật) → `Outcome.setup`
+    = True. `runner`: dừng máy NGAY ở đơn đó, lời dừng «… — bấm «Setup» ở máy này rồi bấm Chạy lại», KHÔNG giữ máy chờ đối soát (giữ thì
+    `gui._customer_hold` khoá luôn nút Setup). Hỏng khi màn hình KHÔNG phải trang đăng nhập (trang chưa tải, popup che) → lỗi thường, tính vào
+    `MAX_FAULTS` như cũ. Mục (a) «Còn mở» của mục dưới: XONG.
+  - `iphonesetup.clear_site_data`: bấm ô **Search** đầu trang Website Data (chữ ĐÚNG BẰNG «Search», nằm ở 35 % trên của màn hình), ⌘A, gõ
+    «konami», đọc lại ô phải thấy chữ đó → danh sách chỉ còn dòng khớp (danh sách dài cả trăm trang không còn làm khuất dòng konami.net);
+    xong / hỏng đều nhấn Esc thoát ô; đã lọc mà không thấy dòng = không có (khỏi lướt tìm «Show All Sites»). Ô Search không dùng được
+    (không thấy ô; gõ rồi đọc lại không thấy chữ — đọc ở cả phần trên màn hình, ô có thể trượt lên) → ⌘A + xoá + Esc, rồi lui về cách cũ
+    (lướt + «Show All Sites»). CHƯA thử trên iPhone thật
+    (máy phụ đang có người thao tác; cần thử: ô Search có bấm được bằng con trỏ không, Esc có thoát ô không, vuốt xoá trong danh sách đã lọc).
+  - Giao diện: `API()` (core.js) bọc `window.pywebview.api` bằng Proxy — hàm trong `LONG_OPS` (Setup, Con trỏ, proxy, danh mục gói, firmware,
+    dò máy, chạy thử…) tự có toast «Đang chạy: <việc> · <máy>» (vòng xoay + đồng hồ, hiện sau 0,7 s, mỗi việc một toast, không bị đẩy ra khi
+    quá 4 toast); xong thì đổi thành «Xong / Xong (có lỗi) / Lỗi: … sau <thời gian>». Nút nhỏ góc dưới-TRÁI (`#toast-dock`, `toastDock`) thu gọn /
+    mở cả chồng toast; thu gọn thì hiện «N đang chạy · M thông báo»; nhớ qua `localStorage`. Bỏ 4 toast «Đang …» cũ trong devices.js. Hàm đọc
+    lại định kỳ / gọi khi mở trang (gateway_sync, esp_scan, cleanup_scan, orders_adopt…) KHÔNG đưa vào `LONG_OPS` (toast sẽ nháy).
+  - Máy phụ sáng 2026-12-20: app báo «Không có iPhone nào đang cắm» / shop thấy máy 04 «iPhone chưa cắm USB» — lại là dịch vụ USB của Apple
+    (3uTools cũng «Hết thời gian kết nối»); người bên đó đã mở iTunes, dùng 3uTools «Sửa chữa nâng cao» (đã TẮT tường lửa Windows — nhắc bật
+    lại). Khoảng 09:00 app đã chụp lại được màn hình iPhone 04. Bản cài cũ trên LAPTOP (`%LOCALAPPDATA%\iPhoneFarm`, v2026.12.02 — chính là cầu
+    nối MCP) có dữ liệu riêng, gán iPhoneFarm-06 vào iPhone KHÁC → `list_devices` của MCP báo iPhone 06 không cắm dù app ở repo thấy bình thường.
+
 - **GỐC THẬT của trang đăng nhập KONAMI tiếng Nhật («ログイン») — dữ liệu web lưu sẵn, KHÔNG phải ngôn ngữ iPhone (2026-12-20 đêm, chủ dự án
   giao «tự suy luận và test, cắm máy khác cũng được»).**
   - Đơn thử thứ hai (máy 04 đã English, bản `3c8b95e`) VẪN hỏng y như đơn đầu, sau khi đã gõ email khách (chưa mật khẩu, chưa mua) → bác bỏ

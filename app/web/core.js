@@ -4,7 +4,21 @@
 
 const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const API = () => window.pywebview.api;
+// API() bọc thêm một lớp: hàm nằm trong LONG_OPS (việc chạy lâu trên máy thật) được theo dõi bằng toast «đang chạy» (trackRun, bên dưới).
+const _API_WRAP = new WeakMap();
+const API = () => {
+  const raw = window.pywebview.api;
+  if (!raw || typeof Proxy === "undefined") return raw;
+  let w = _API_WRAP.get(raw);
+  if (!w) {
+    w = new Proxy(raw, { get(t, k) {
+      const f = t[k];
+      return typeof f === "function" && Object.prototype.hasOwnProperty.call(LONG_OPS, k) ? (...a) => trackRun(LONG_OPS[k], a, () => f.apply(t, a)) : f;
+    } });
+    _API_WRAP.set(raw, w);
+  }
+  return w;
+};
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 let DEVICES = [];
@@ -65,9 +79,105 @@ function toast(msg, kind = "", ms) {
   t.onmouseenter = () => { clearTimeout(t._timer); t._timer = null; };
   t.onmouseleave = () => { if (!t.classList.contains("out")) arm(t); };
   box.appendChild(t);
-  shown().slice(0, -TOAST_MAX).forEach(close);
+  shown().filter(x => !x.classList.contains("run")).slice(0, -TOAST_MAX).forEach(close);     // toast «đang chạy» không bị đẩy ra
   arm(t);
+  toastDock();
   return t;
+}
+
+// Nút nhỏ góc DƯỚI-TRÁI: thu gọn cả chồng toast (không che nội dung) / mở lại. Thu gọn thì nút hiện số việc đang chạy (vòng xoay) + số
+// thông báo đang có; nhớ lựa chọn qua lần mở app sau. Không có toast nào thì nút ẩn. Chồng toast đổi gì (thêm / đóng) thì nút tự cập nhật.
+let TOASTS_MIN = false;
+try { TOASTS_MIN = localStorage.getItem("toastsMin") === "1"; } catch (e) {}
+let _DOCK_WATCH = null;
+function toastDock() {
+  const box = $("#toasts"), dock = $("#toast-dock");
+  if (!box || !dock) return;
+  if (!_DOCK_WATCH && typeof MutationObserver !== "undefined") {
+    _DOCK_WATCH = new MutationObserver(() => toastDock());
+    _DOCK_WATCH.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    dock.onclick = () => {
+      TOASTS_MIN = !TOASTS_MIN;
+      try { localStorage.setItem("toastsMin", TOASTS_MIN ? "1" : "0"); } catch (e) {}
+      toastDock();
+    };
+  }
+  const live = [...box.children].filter(t => !t.classList.contains("out"));
+  const running = live.filter(t => t.classList.contains("run")).length;
+  box.classList.toggle("min", TOASTS_MIN);
+  dock.hidden = !live.length;
+  dock.classList.toggle("min", TOASTS_MIN);
+  dock.classList.toggle("busy", TOASTS_MIN && running > 0);
+  // đang thu gọn mà có toast LỖI → nút đổi màu đỏ (lỗi không bị chìm hẳn trong con số)
+  dock.classList.toggle("alert", TOASTS_MIN && live.some(t => t.classList.contains("bad")));
+  const label = TOASTS_MIN ? (running ? `${running} đang chạy` : "") + (live.length - running ? `${running ? " · " : ""}${live.length - running} thông báo` : "") : "";
+  const html = TOASTS_MIN ? `<span class="dock-ico" aria-hidden="true">${running ? "" : "▴"}</span><span>${esc(label)}</span>` : `<span aria-hidden="true">▾</span>`;
+  if (dock.innerHTML !== html) dock.innerHTML = html;      // đồng hồ của toast «đang chạy» đổi mỗi giây: không vẽ lại nút (vòng xoay khỏi giật)
+  dock.title = TOASTS_MIN ? "Mở thông báo (" + label + ")" : "Thu gọn thông báo (không che nội dung)";
+  dock.setAttribute("aria-label", dock.title);
+}
+
+// Việc CHẠY LÂU trên máy thật: [tên việc, thời gian thường mất, vị trí tham số là tên máy / board (-1 = không ghi)]. Gọi qua API() là tự có
+// toast «đang chạy» (trackRun). Không đưa các hàm đọc lại định kỳ / gọi khi mở trang (danh sách máy, trạng thái, gateway_sync, esp_scan,
+// cleanup_scan…) vào đây: toast sẽ nháy liên tục.
+const LONG_OPS = {
+  iphone_setup: ["Setup iPhone", "thường 5–10 phút", 0],
+  pointer_fix: ["Chỉnh con trỏ", "thường 2–6 phút", 0],
+  iphone_proxy: ["Đặt proxy trên iPhone", "thường 2–4 phút", 0],
+  catalog_check: ["Kiểm tra danh mục gói", "thường 1–2 phút", 0],
+  board_reflash: ["Nạp lại firmware", "khoảng 30 giây", 0],
+  board_erase: ["Xoá firmware", "", 0],
+  board_restart: ["Khởi động lại board", "", 0],
+  board_disconnect_bt: ["Ngắt Bluetooth", "", 0],
+  esp_flash: ["Nạp firmware", "khoảng 30 giây", 1],
+  esp_erase: ["Xoá firmware", "", 0],
+  sys_install_tool: ["Cài công cụ", "", 0],
+  probe_match: ["Dò iPhone của board", "", 0],
+  ios_check: ["Kiểm tra iPhone", "", -1],
+  rescan: ["Quét lại board", "", -1],
+  test_flow: ["Chạy thử kịch bản", "", 0],
+  test_api_steps: ["Chạy thử bước nhận đơn", "", 0],
+  cleanup_run: ["Dọn dữ liệu cũ", "", -1],
+  telegram_test: ["Gửi tin thử Telegram", "", -1],
+  ai_screen_test: ["Thử hỏi AI", "", -1],
+};
+// việc xong nhanh hơn chừng này (ms) thì không hiện toast «đang chạy» (khỏi nháy)
+const RUN_TOAST_AFTER = 700;
+const fmtSecs = (s) => s < 60 ? s + " giây" : Math.floor(s / 60) + " phút" + (s % 60 ? " " + (s % 60) + " giây" : "");
+
+// Toast «ĐANG CHẠY» của một việc: vòng xoay + đồng hồ đếm giây, không tự tắt, mỗi việc một toast (nhiều việc chạy cùng lúc thì hiện đủ cả).
+// Việc xong → toast đó được thay bằng «Xong: …» / «Lỗi: …» kèm thời gian đã chạy (lời kết quả chi tiết vẫn do chỗ gọi báo như cũ).
+function trackRun(op, args, call) {
+  const [label, hint, at] = op;
+  const who = at >= 0 && typeof args[at] === "string" && args[at] ? " · " + args[at] : "";
+  const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000);
+  let el = null, tick = null;
+  const sub = () => "đã chạy " + fmtSecs(secs()) + (hint ? " · " + hint : "");
+  const timer = setTimeout(() => {
+    const box = $("#toasts");
+    if (!box) return;
+    el = document.createElement("div");
+    el.className = "app-toast run";
+    el.setAttribute("role", "status");
+    el.innerHTML = `<span class="ti" aria-hidden="true"></span><span class="toast-msg">Đang chạy: ${esc(label + who)}<span class="toast-sub">${esc(sub())}</span></span>`;
+    box.appendChild(el);
+    toastDock();                       // toast đầu tiên của phiên có thể là toast «đang chạy»: bật nút thu gọn (+ áp lựa chọn «thu gọn» đã nhớ)
+    tick = setInterval(() => { const s = el.querySelector(".toast-sub"); if (s) s.textContent = sub(); }, 1000);
+  }, RUN_TOAST_AFTER);
+  const end = (kind, head) => {
+    clearTimeout(timer); clearInterval(tick);
+    if (!el) return;                   // xong nhanh: chưa hiện gì, khỏi báo thêm
+    el.remove();
+    toast(head + label + who + "\nsau " + fmtSecs(secs()), kind, kind === "ok" ? 5000 : 10000);
+  };
+  let p;
+  try { p = Promise.resolve(call()); } catch (e) { end("bad", "Lỗi: "); throw e; }
+  return p.then(r => {
+    // «Xong» màu TRUNG TÍNH: chạy xong chưa chắc là thành công (vd chạy thử có bước hỏng vẫn trả ok) — kết quả chi tiết do chỗ gọi báo
+    const bad = r && typeof r === "object" && (r.ok === false || (r.error && r.ok !== true));
+    end(bad ? "warn" : "", bad ? "Xong (có lỗi): " : "Xong: ");
+    return r;
+  }, e => { end("bad", "Lỗi: "); throw e; });
 }
 
 // Modal prompt — fields: [{key,label,value,placeholder}]. Trả về object {key:value} hoặc null nếu huỷ.

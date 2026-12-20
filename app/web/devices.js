@@ -230,7 +230,6 @@ async function catalogCheck(name, btn, currency) {
 
 Mở sẵn DANH SÁCH GÓI trong game trước. Tool chỉ lướt danh sách (không bấm ô nào), khoảng 1–2 phút.`)) return;
   busy(btn, true);
-  toast("Đang quét danh sách gói… (1–2 phút)", "", 8000);
   let r;
   try { r = await API().catalog_check(name, null, currency || null); } catch (e) { r = { ok: false, msg: String(e) }; }
   busy(btn, false);
@@ -279,7 +278,6 @@ function showCatalog(name, r, btn) {
 async function pointerFix(name, btn) {
   if (!confirmBox(`Làm rõ con trỏ trên iPhone của «${name}»?\n\nTool sẽ tự mở Cài đặt → Trợ năng → Điều khiển con trỏ: bật «Tăng độ tương phản», tắt «Tự động ẩn con trỏ», chọn viền màu xanh lá. iPhone để ngôn ngữ khác English / Tiếng Việt thì tool đổi sang English qua cáp USB trước (tự khởi động lại iPhone). Bước nào không thấy thì nhờ AI (nếu đã cấu hình). Mất 2–6 phút — đừng động vào máy.`)) return;
   busy(btn, true);
-  toast("Đang chỉnh con trỏ trên iPhone… (2–6 phút)", "", 8000);
   try {
     const r = await API().pointer_fix(name, "green");
     toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", r && r.restart ? 30000 : 10000);
@@ -461,7 +459,6 @@ async function iphoneSetup(board, btn) {
   if (!board) return;
   if (!confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• đổi ngôn ngữ máy sang English qua cáp USB (iPhone để tiếng gì cũng được — tool tự khởi động lại iPhone, tự mount lại, tự mở lại máy; riêng iPhone có MẬT MÃ thì bạn phải tự khởi động lại + mở khoá)\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• tắt tự viết hoa / tự sửa của bàn phím ngoài\n• xoá dữ liệu web konami.net (trang đăng nhập KONAMI về tiếng Anh, không nhớ tài khoản khách trước)\n\nBước nào không thấy thì nhờ AI (nếu đã cấu hình); một bước hỏng vẫn làm tiếp các bước sau. Mất 5–10 phút — đừng động vào máy.`)) return;
   busy(btn, true);
-  toast("Đang setup iPhone… (5–10 phút)", "", 8000);
   try {
     const r = await API().iphone_setup(board);
     toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", r && !r.ok ? 30000 : 12000);
@@ -485,7 +482,6 @@ async function iphoneProxy(board, btn) {
   const host = (r.host || "").trim();
   const text = host ? [host, (r.port || "").trim()].concat((r.user || "").trim() ? [(r.user || "").trim(), r.pass || ""] : []).join(":") : "";
   busy(btn, true);
-  toast("Đang đặt proxy trên iPhone… (2–4 phút)", "", 8000);
   try {
     const res = await API().iphone_proxy(board, text);
     toast((res && res.msg) || "Không rõ kết quả", res && res.ok ? "ok" : "bad", 12000);

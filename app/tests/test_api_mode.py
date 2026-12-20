@@ -3375,7 +3375,60 @@ def run_all(shop, rigs):
     ok(job["status"] == "failed" and "Login" in (job["message"] or "") and not any("a@test.vn" in k for k in g39.keylog) and g39.purchases == [],
        "màn đăng nhập không có chữ «Login» (trang tiếng khác) → đơn dừng ở bước chốt, CHƯA gõ email / mật khẩu của khách, không mua",
        (job["status"], job["message"], g39.keylog))
+    # máy DỪNG NGAY ở đơn đầu (không đợi MAX_FAULTS = 2), không giữ chờ đối soát (giữ thì nút «Setup» bị khoá), lời dừng nhắc «Setup»
+    j39b = shop.create_order("T-039b", "b@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
+    st39 = r39.status().get("status", "") if wait_until(lambda: not r39.running(), 15) else ""
+    time.sleep(1.0)
+    ok(not r39.running() and "Setup" in st39 and "DỪNG" in st39 and not r39.runner.hold_reason(r39.name)
+       and shop.job(j39b)["status"] == "queued" and not any("b@test.vn" in k for k in g39.keylog),
+       "bước chốt hỏng khi ĐÚNG là trang đăng nhập → máy dừng ngay ở đơn đầu, nhắc «bấm Setup», KHÔNG giữ máy, đơn sau không bị nhận",
+       (r39.running(), st39, r39.runner.hold_reason(r39.name), shop.job(j39b)["status"]))
     r39.stop()
+    shop.move_to_manual(j39b)
+    # đối chứng: bước chờ chữ hỏng khi màn hình KHÔNG phải trang đăng nhập (trang chưa tải / popup che) → lỗi thường, máy chạy tiếp tới MAX_FAULTS
+    off_login = [{"type": "home"}, {"type": "wait_text", "text": "Chưa-hiện", "timeout": 1}, {"type": "launch", "app": "efootball"},
+                 {"type": "wait_text", "text": "Konami ID", "timeout": 3}, {"type": "tap_text", "text": "Đăng nhập"},
+                 {"type": "type", "text": "{{username}}"}, {"type": "key", "name": "tab"}, {"type": "type", "text": "{{password}}"},
+                 {"type": "key", "name": "enter"}]
+    g39c = FakeGame(accounts())
+    r39c = rig(g39c, local_steps={"login": off_login})
+    j39c = shop.create_order("T-039c", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    j39d = shop.create_order("T-039d", "b@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
+    r39c.start()
+    shop.wait_job(j39c, ("done", "failed", "review"), 60)
+    wait_until(lambda: not r39c.running(), 15)
+    st39c = r39c.status().get("status", "")
+    m39c = shop.job(j39c)["message"] or ""
+    ok(shop.job(j39c)["status"] == "failed" and "Chưa-hiện" in m39c and "khác kịch bản" not in m39c and "Setup" not in st39c,
+       "bước chờ chữ hỏng NGOÀI trang đăng nhập → lỗi thường (đơn failed, máy KHÔNG dừng kiểu «bấm Setup»; tính vào MAX_FAULTS như cũ)",
+       (shop.job(j39c)["status"], m39c, st39c))
+    r39c.stop()
+    if shop.job(j39d)["status"] == "queued":
+        shop.move_to_manual(j39d)
+    # bước chờ chữ SỚM hơn bước chốt (vd «E-mail address» khi trang tải chậm) hỏng NGAY TRÊN trang đăng nhập → lỗi thường, không dừng kiểu «Setup»
+    early = [{"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Konami ID", "timeout": 3},
+             {"type": "wait_text", "text": "Tải-chậm", "timeout": 1}, {"type": "wait_text", "text": "Konami ID", "timeout": 1},
+             {"type": "tap_text", "text": "Đăng nhập"}, {"type": "type", "text": "{{username}}"}, {"type": "key", "name": "tab"},
+             {"type": "type", "text": "{{password}}"}, {"type": "key", "name": "enter"}]
+    ok(jobflow.guard_step(early, jobflow.credential_gate(early)) == 3 and jobflow.guard_step(guard_login, jobflow.credential_gate(guard_login)) == 2
+       and jobflow.guard_step([{"type": "type", "text": "{{username}}"}], 0) is None,
+       "bước chốt = bước chờ / kiểm chữ CUỐI CÙNG trước bước gõ tài khoản (không có thì None)")
+    g39e = FakeGame(accounts())
+    r39e = rig(g39e, local_steps={"login": early})
+    j39e = shop.create_order("T-039e", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    r39e.start()
+    shop.wait_job(j39e, ("done", "failed", "review"), 60)
+    time.sleep(1.0)
+    st39e = r39e.status().get("status", "")
+    m39e = shop.job(j39e)["message"] or ""
+    ok(shop.job(j39e)["status"] == "failed" and "Tải-chậm" in m39e and "khác kịch bản" not in m39e and "Setup" not in st39e
+       and not any("a@test.vn" in k for k in g39e.keylog),
+       "bước chờ chữ SỚM (không phải bước chốt) hỏng trên trang đăng nhập → lỗi thường, KHÔNG dừng kiểu «bấm Setup», chưa gõ gì của khách",
+       (shop.job(j39e)["status"], m39e, st39e))
+    r39e.stop()
+    o39 = jobflow.Outcome("failed", "x", setup=True)
+    ok(jobflow.Outcome.from_dict(o39.to_dict()).setup is True and jobflow.Outcome.from_dict({"result": "failed"}).setup is False,
+       "cờ «cần Setup» đi qua sổ đơn (to_dict / from_dict); sổ đời cũ không có cờ → False")
 
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)

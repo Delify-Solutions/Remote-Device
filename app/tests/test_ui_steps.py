@@ -1075,7 +1075,7 @@ out.cap = live();
 toast("ở lại", "warn", 0); out.dupOther = live().length;
 out.nul = [toast(null, "warn", 0).innerHTML.includes('<span class="toast-msg"></span>'), toast(undefined).innerHTML.includes("undefined")];
 process.stdout.write(JSON.stringify(out));
-""" % json.dumps(re.search(r"const TOAST_MAX = \d+, TOAST_BAD_MS = \d+;", js).group(0) + "\n" + function_source(js, "toast"))
+""" % json.dumps(re.search(r"const TOAST_MAX = \d+, TOAST_BAD_MS = \d+;", js).group(0) + "\nfunction toastDock() {}\n" + function_source(js, "toast"))
         r6 = nodejs.run([node, "-e", h6], capture_output=True, text=True, timeout=30)
         g6 = json.loads(r6.stdout) if r6.returncode == 0 and r6.stdout else {}
         why6 = g6 or r6.stderr[-400:]
@@ -1089,6 +1089,92 @@ process.stdout.write(JSON.stringify(out));
         ok(g6.get("custom") == [15000] and g6.get("sticky0") == [15000] and g6.get("cap") == ["bad|lỗi 3", "bad|lỗi 4", "bad|lỗi 5", "bad|lỗi 6"] and g6.get("dupOther") == 4
            and g6.get("nul") == [True, False],
            "thời gian hiện tự chọn (15 giây cho hướng dẫn; 0 = ở lại tới khi đóng); nhiều hơn 4 cái thì cái cũ nhất bị đóng (thêm cái nữa vẫn chỉ 4)", why6)
+        # toast «ĐANG CHẠY» của việc lâu (trackRun qua API()): hiện sau RUN_TOAST_AFTER, mỗi việc một toast, không bị đẩy ra; xong → «Xong / Lỗi»
+        src7 = "\n".join([re.search(r"const TOAST_MAX = \d+, TOAST_BAD_MS = \d+;", js).group(0), "function toastDock() {}", function_source(js, "toast"),
+                          const_source(js, "LONG_OPS"), const_source(js, "RUN_TOAST_AFTER"), const_source(js, "fmtSecs"), function_source(js, "trackRun"),
+                          const_source(js, "_API_WRAP"), const_source(js, "API")])
+        h7 = """
+const timers = [], ivs = [];
+let now = 0;
+const fakeSet = (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; }, fakeClear = (t) => { if (t) t.on = false; };
+const fakeIv = (fn, ms) => { const t = { fn, ms, on: true }; ivs.push(t); return t; };
+const run = (pred) => timers.filter(t => t.on && pred(t)).forEach(t => { t.on = false; t.fn(); });
+const mk = () => { const cls = new Set(); const e = { dataset: {}, attrs: {}, _html: "", sub: { textContent: "" },
+  classList: { add: (c) => cls.add(c), contains: (c) => cls.has(c) }, setAttribute: (k, v) => { e.attrs[k] = v; },
+  querySelector: (s) => s === ".toast-x" ? e.x : s === ".toast-sub" ? e.sub : null,
+  remove: () => { const i = box.children.indexOf(e); if (i >= 0) box.children.splice(i, 1); } };
+  Object.defineProperty(e, "className", { set: (v) => { cls.clear(); String(v).split(" ").filter(Boolean).forEach(c => cls.add(c)); }, get: () => [...cls].join(" ") });
+  Object.defineProperty(e, "innerHTML", { set: (v) => { e._html = v; e.x = /class="toast-x"/.test(v) ? { onclick: null } : null; }, get: () => e._html });
+  return e; };
+const box = { children: [], appendChild: (e) => { box.children.push(e); } };
+const releases = {};
+const raw = { iphone_setup: (n) => new Promise(res => { releases.setup = res; }), pointer_fix: (n) => new Promise((res, rej) => { releases.ptr = rej; }),
+              list_devices: () => Promise.resolve([1]), catalog_check: () => Promise.resolve({ ok: true }) };
+const window = { pywebview: { api: raw } };
+const Date = { now: () => now };
+const [api, toastFn] = new Function("setTimeout", "clearTimeout", "setInterval", "clearInterval", "$", "document", "esc", "window", "Date", %s + "; return [API, toast];")(
+  fakeSet, fakeClear, fakeIv, fakeClear, (s) => s === "#toasts" ? box : null, { createElement: mk }, (s) => String(s).replace(/</g, "&lt;"), window, Date);
+const runs = () => box.children.filter(e => e.classList.contains("run") && !e.classList.contains("out"));
+const heads = () => box.children.filter(e => !e.classList.contains("out")).map(e => e._html.replace(/<[^>]+>/g, "|"));
+(async () => {
+  const out = {};
+  out.passthru = (await api().list_devices()).length === 1 && api().list_devices === raw.list_devices && api() === api();
+  const fast = api().catalog_check("M1"); await fast; run(t => t.ms === 700); out.fast = box.children.length;
+  const p1 = api().iphone_setup("iPhoneFarm-04"), p2 = api().pointer_fix("iPhoneFarm-05", "green");
+  out.before = runs().length;
+  run(t => t.ms === 700);
+  out.two = runs().map(e => e._html.replace(/<[^>]+>/g, "|"));
+  for (let i = 1; i <= 6; i++) toastFn("lỗi " + i, "bad");
+  out.evict = [runs().length, box.children.filter(e => !e.classList.contains("run") && !e.classList.contains("out")).length];
+  now = 75000; ivs.filter(t => t.on).forEach(t => t.fn()); out.tick = runs()[0].sub.textContent;
+  releases.setup({ ok: true, msg: "xong" }); const r1 = await p1;
+  out.r1 = r1 && r1.msg; out.afterOne = [runs().length, heads()];
+  releases.ptr(new Error("mất kết nối")); let err = null; try { await p2; } catch (e) { err = String(e); }
+  out.err = err; out.afterTwo = [runs().length, heads()];
+  process.stdout.write(JSON.stringify(out));
+})();
+""" % json.dumps(src7)
+        r7 = nodejs.run([node, "-e", h7], capture_output=True, text=True, timeout=30)
+        g7r = json.loads(r7.stdout) if r7.returncode == 0 and r7.stdout else {}
+        why7 = g7r or r7.stderr[-600:]
+        ok(g7r.get("passthru") is True and g7r.get("fast") == 0 and g7r.get("before") == 0,
+           "API(): hàm thường đi thẳng (không bọc); việc lâu xong nhanh hơn 0,7 giây thì không hiện toast «đang chạy»; chưa tới 0,7 giây thì chưa hiện", why7)
+        two = g7r.get("two") or []
+        ok(len(two) == 2 and "Đang chạy: Setup iPhone · iPhoneFarm-04" in two[0] and "thường 5–10 phút" in two[0] and "Đang chạy: Chỉnh con trỏ · iPhoneFarm-05" in two[1]
+           and g7r.get("tick", "").startswith("đã chạy 1 phút 15 giây"),
+           "hai việc chạy CÙNG LÚC → hai toast «Đang chạy: … · <máy>», có đồng hồ đếm («đã chạy 1 phút 15 giây») + thời gian thường mất", why7)
+        ok(g7r.get("evict") == [2, 4], "thêm 6 toast lỗi: toast «đang chạy» KHÔNG bị đẩy ra, các toast khác vẫn tối đa 4", why7)
+        a1, a2 = g7r.get("afterOne") or [None, []], g7r.get("afterTwo") or [None, []]
+        ok(g7r.get("r1") == "xong" and a1[0] == 1 and any("Xong: Setup iPhone · iPhoneFarm-04" in h and "sau 1 phút 15 giây" in h for h in a1[1])
+           and g7r.get("err") and "mất kết nối" in g7r["err"] and a2[0] == 0 and any("Lỗi: Chỉnh con trỏ · iPhoneFarm-05" in h for h in a2[1]),
+           "việc xong → toast «đang chạy» của nó đổi thành «Xong: … sau <thời gian>» (kết quả vẫn trả về chỗ gọi); việc lỗi → «Lỗi: …», lỗi vẫn ném về chỗ gọi", why7)
+        # nút thu gọn góc dưới-trái (toastDock)
+        src8 = "\n".join(["let TOASTS_MIN = false;", "try { TOASTS_MIN = localStorage.getItem(\"toastsMin\") === \"1\"; } catch (e) {}",
+                          "let _DOCK_WATCH = null;", function_source(js, "toastDock")])
+        h8 = """
+const el = (cls) => { const c = new Set(cls); return { classList: { contains: (x) => c.has(x), toggle: (x, on) => on ? c.add(x) : c.delete(x) }, _c: c }; };
+const box = Object.assign(el([]), { children: [] });
+const dock = Object.assign(el([]), { hidden: true, innerHTML: "", title: "", setAttribute() {}, onclick: null });
+const store = {};
+const localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+class MutationObserver { constructor(fn) { this.fn = fn; } observe() {} }
+const toastDock = new Function("$", "esc", "localStorage", "MutationObserver", %s + "; return toastDock;")(
+  (s) => s === "#toasts" ? box : s === "#toast-dock" ? dock : null, (s) => String(s), localStorage, MutationObserver);
+const out = {};
+toastDock(); out.empty = dock.hidden;
+box.children.push(el(["app-toast", "run"]), el(["app-toast", "ok"]), el(["app-toast", "bad"]), el(["app-toast", "out"]));
+toastDock(); out.open = [dock.hidden, box._c.has("min"), dock.innerHTML];
+dock.onclick(); out.min = [box._c.has("min"), dock._c.has("busy"), dock.innerHTML.replace(/<[^>]+>/g, "|"), store.toastsMin, dock._c.has("alert")];
+dock.onclick(); out.back = [box._c.has("min"), store.toastsMin];
+process.stdout.write(JSON.stringify(out));
+""" % json.dumps(src8)
+        r8 = nodejs.run([node, "-e", h8], capture_output=True, text=True, timeout=30)
+        g8 = json.loads(r8.stdout) if r8.returncode == 0 and r8.stdout else {}
+        why8 = g8 or r8.stderr[-600:]
+        mn = g8.get("min") or [None, None, "", None]
+        ok(g8.get("empty") is True and (g8.get("open") or [None])[0] is False and (g8.get("open") or [0, 1])[1] is False
+           and mn[0] is True and mn[1] is True and "1 đang chạy · 2 thông báo" in mn[2] and mn[3] == "1" and mn[4] is True and g8.get("back") == [False, "0"],
+           "nút góc trái: không có toast thì ẩn; bấm → THU GỌN (toast ẩn, nút hiện «1 đang chạy · 2 thông báo» + vòng xoay, có toast lỗi thì nút đỏ, nhớ lựa chọn); bấm lại → mở", why8)
     else:
         print("  (máy không có node: bỏ qua phép thử chạy hàm toast thật)")
 

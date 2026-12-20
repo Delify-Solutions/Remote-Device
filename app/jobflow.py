@@ -287,6 +287,17 @@ def credential_gate(login: list) -> int:
     return min(len(open_prefix(login)), max(len(login or []) - 1, 0))
 
 
+def guard_step(login: list, gate: int) -> int | None:
+    """Chỉ số BƯỚC CHỐT của đoạn đăng nhập: bước chờ / kiểm chữ (`wait_text` / `assert_text`) CUỐI CÙNG trước điểm chặn `gate` — vd
+    «Login» của eFootball (trang đăng nhập KONAMI phải là tiếng Anh). None nếu không có. Các bước chờ chữ sớm hơn (vd «E-mail address» khi
+    trang đang tải) hỏng thì là lỗi thường (tải chậm), không phải dấu hiệu iPhone chưa sẵn sàng."""
+    for i in range(min(gate, len(login or [])) - 1, -1, -1):
+        st = login[i]
+        if isinstance(st, dict) and st.get("type") in ("wait_text", "assert_text"):
+            return i
+    return None
+
+
 def switch_login(login: list) -> int | None:
     """Kịch bản dùng «Data Transfer» (eFootball đổi tài khoản): chỉ số bước bấm «Data Transfer» trong đoạn đăng nhập (trước lúc gõ
     tài khoản); None nếu không có (kịch bản kiểu cũ: đăng xuất → màn hình đăng nhập hiện sẵn)."""
@@ -330,24 +341,27 @@ def session_probe(nav, steps: dict, rules: list, timeout: float, abort=None, all
 # ====================== kết quả 1 đơn ======================
 class Outcome:
     def __init__(self, result, message: str = "", items: list | None = None, fault: bool = False, halt: bool = False,
-                 session: str = "unknown"):
+                 session: str = "unknown", setup: bool = False):
         self.result = result          # "done" | "failed" | "review" | None (gateway đã đóng đơn → không báo)
         self.message = message
         self.items = items or []
         self.fault = fault            # True = lỗi phía tool/máy (không phải do tài khoản của khách)
         self.halt = halt              # True = máy phải DỪNG chờ người kiểm tra (không nhận đơn tiếp)
+        # True = máy phải DỪNG ngay vì iPhone chưa sẵn sàng (trang đăng nhập khác kịch bản, vd tiếng Nhật do dữ liệu web lưu sẵn) —
+        # CHƯA gõ gì của khách nên KHÔNG giữ màn hình chờ đối soát (giữ thì khoá luôn nút «Setup»): người vận hành bấm «Setup» rồi Chạy lại
+        self.setup = setup
         # phiên đăng nhập trong game SAU đơn này: "none" chắc chắn chưa đăng nhập (vd sai mật khẩu)
         # · "in" đang đăng nhập · "unknown" không chắc → bước đăng xuất phải chạy được, không thì dừng máy
         self.session = session
 
     def to_dict(self) -> dict:
         return {"result": self.result, "message": self.message, "items": self.items, "fault": self.fault,
-                "halt": self.halt, "session": self.session}
+                "halt": self.halt, "session": self.session, "setup": self.setup}
 
     @staticmethod
     def from_dict(d: dict) -> "Outcome":
         return Outcome(d.get("result"), d.get("message") or "", d.get("items") or [], bool(d.get("fault")),
-                       bool(d.get("halt")), d.get("session") or "unknown")
+                       bool(d.get("halt")), d.get("session") or "unknown", bool(d.get("setup")))
 
 
 def ident_problem(pool: dict, steps: dict, scan_all: bool = False) -> str:
@@ -579,12 +593,30 @@ class JobFlow:
             self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL["login"], idx + 1, why), "bad")
             if idx < gate:            # hỏng TRƯỚC cả lúc gõ tài khoản: có phải vì game đang đăng nhập sẵn người khác?
                 try:
-                    stale = match_rule(stepexec._screen_text(self.nav), self.rules, "login_success")
+                    lines = stepexec._screen_text(self.nav)
+                except Exception:
+                    lines = None
+                try:
+                    stale = match_rule(lines, self.rules, "login_success") if lines is not None else None
                 except Exception:
                     stale = None
                 if stale:
                     self.session = "in"
                     raise StaleSession()
+                # BƯỚC CHỐT (bước chờ / kiểm chữ cuối cùng trước điểm chặn — guard_step; vd «Login» = trang đăng nhập KONAMI tiếng Anh) hỏng trong khi màn hình ĐÚNG LÀ trang đăng
+                # nhập (luật «Màn hình CHƯA đăng nhập» khớp): trang đã hiện nhưng khác kịch bản — vd tiếng Nhật «ログイン» do dữ liệu web lưu
+                # sẵn. Lỗi này nằm ở iPhone, đơn sau sẽ hỏng y như vậy → máy dừng NGAY ở đơn đầu (không đợi MAX_FAULTS). Trang chưa tải xong /
+                # bị popup che thì luật «chưa đăng nhập» không khớp → vẫn là lỗi thường, tính vào MAX_FAULTS.
+                try:
+                    at_login = (idx == guard_step(login, gate) and lines is not None
+                                and bool(match_rule(lines, self.rules, "logged_out")))
+                except Exception:
+                    at_login = False
+                if at_login:
+                    out = self._finalize("Lỗi bước đăng nhập: %s — trang đăng nhập đã hiện nhưng khác kịch bản (vd không phải tiếng Anh), "
+                                         "chưa gõ gì của khách" % why, fault=True)
+                    out.setup = True
+                    return out
             return self._finalize("Lỗi bước đăng nhập: " + why, fault=True)
         state, rule = wait_rules(self.nav, self.rules, ["login_fail", "need_otp", "login_success"], self.login_wait, self.abort)
         if state is None:

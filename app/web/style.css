@@ -305,6 +305,24 @@
 .app-toast.ok   .ti { background: var(--bs-success-bg-subtle); color: var(--bs-success); }
 .app-toast.bad  .ti { background: var(--bs-danger-bg-subtle);  color: var(--bs-danger); }
 .app-toast.warn .ti { background: var(--bs-warning-bg-subtle); color: var(--bs-warning); }
+/* toast «ĐANG CHẠY» (core.js trackRun): viền màu chính, vòng xoay thay biểu tượng, ở lại tới khi việc xong */
+.app-toast.run { border-left-color: var(--bs-primary); }
+.app-toast.run .ti { background: transparent; border: 2.5px solid var(--bs-primary); border-right-color: transparent; animation: toastspin .9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .app-toast.run .ti { animation-duration: 3s; } }
+@keyframes toastspin { to { transform: rotate(360deg); } }
+/* thu gọn chồng toast (core.js toastDock): toast ẩn hết, chỉ còn nút nhỏ góc dưới-TRÁI — bấm để mở lại */
+#toasts.min { display: none; }
+#toast-dock { position: fixed; left: 1rem; bottom: 1rem; z-index: 2900;     /* DƯỚI hộp thoại (3000 / 3100): không đè nút của hộp ở góc trái */ display: inline-flex; align-items: center; gap: .4rem;
+  height: 30px; min-width: 30px; padding: 0 .55rem; border-radius: 15px; border: 1px solid rgba(0, 0, 0, .12);
+  background: #ffffff; color: #1e1e2d; font-size: .78rem; font-weight: 600; line-height: 1; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .25); opacity: .85; }
+#toast-dock[hidden] { display: none; }
+#toast-dock:hover, #toast-dock:focus-visible { opacity: 1; }
+:root[data-bs-theme="dark"] #toast-dock { background: #2f3349; color: #e9eaf2; border-color: rgba(255, 255, 255, .14); }
+#toast-dock.busy, :root[data-bs-theme="dark"] #toast-dock.busy { border-color: var(--bs-primary); }
+#toast-dock.alert, :root[data-bs-theme="dark"] #toast-dock.alert { border-color: var(--bs-danger); color: var(--bs-danger); opacity: 1; }
+#toast-dock.busy .dock-ico { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--bs-primary); border-right-color: transparent;
+  animation: toastspin .9s linear infinite; }
 @keyframes toastin { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 
 /* ---- prompt modal ---- */

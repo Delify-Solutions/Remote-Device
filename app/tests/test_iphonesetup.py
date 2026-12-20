@@ -405,6 +405,13 @@ def main():
             return None
 
         def fake_step(nav, st, abort, what, vars=None):
+            if st["type"] != "swipe":                              # ô Search: chọn hết / gõ / Esc
+                keys.append((st["type"], (vars or {}).get("v") or st.get("keys") or st.get("name")))
+                if st["type"] == "type" and search[0] == "ok":    # gõ ăn: ô hiện chữ, danh sách chỉ còn dòng khớp (dòng khuất cũng hiện ra)
+                    extra[:] = [(t, x, y) for t, x, y in extra if t != "Search"] + [(vars["v"], 110, 159)]
+                    rows.clear()
+                    rows.update({k: v for k, v in hidden.items() if vars["v"] in k})
+                return
             swipes.append((st["type"], st["x1"], st["y1"], st["x2"], st["y2"]))
             if eff[0] == "half":                                   # vuốt dở: dòng chỉ trượt sang trái, lộ nút «Delete» (lướt trang thì dòng thu về)
                 eff[0] = 0
@@ -425,9 +432,9 @@ def main():
         S.seek, S._step = fake_seek, fake_step
         S._line = lambda nav, img, alts, top=S.TOP, exact_first=True: fake_seek(nav, alts)
         S._look = lambda nav, abort=None, settle=0.6: np.zeros((1334, 750, 3), np.uint8)
-        S._tap = lambda nav, x, y, what: (opened.append("tap " + what), rows.update({"konami.net": 700}))
+        S._tap = lambda nav, x, y, what: (opened.append("tap " + what), rows.update({"konami.net": 700}) if "Show All" in what else None)
         stepexec._sleep = lambda sec, abort=None: None
-        eff = [0]
+        eff, keys, search, hidden = [0], [], [None], {}
         rows.update({"konami.net": 875, "apple.com": 436})
         got = S.clear_site_data(CNav(), log=lambda *a: None)
         ok(opened == ["root", "Safari", "Advanced", "Website Data", "root"] and swipes == [("swipe", 637, 875, 30, 875)] and "konami.net" not in rows
@@ -457,6 +464,43 @@ def main():
         except S.Failed as e:
             err = str(e)
         ok(err and "vẫn còn" in err and len(swipes) == 2, "vuốt 2 lần mà dòng vẫn còn → báo hỏng (không nói «xong»)", err)
+        ok(keys == [], "không thấy ô Search → không gõ gì, tìm theo cách cũ (các ca trên)", keys)
+
+        # ô Search: danh sách dài, dòng konami.net khuất (lướt không tới, không có «Show All Sites») → gõ «konami» thì dòng hiện ra, vuốt xoá
+        eff[0] = 0
+        opened.clear(); swipes.clear(); keys.clear(); rows.clear(); extra[:] = [("Search", 110, 159)]
+        rows.update({"apple.com": 436}); hidden.update({"konami.net": 300, "apple.com": 436}); search[0] = "ok"
+        got = S.clear_site_data(CNav(), log=lambda *a: None)
+        ok(keys == [("combo", "gui a"), ("type", "konami"), ("key", "esc")] and swipes == [("swipe", 637, 300, 30, 300)] and got
+           and "konami.net" not in rows and "tap «Show All Sites»" not in opened and "tap ô «Search»" in opened,
+           "bấm ô Search → chọn hết chữ cũ → gõ «konami» → dòng khuất hiện ra → vuốt xoá → Esc thoát ô Search", (keys, swipes, opened))
+        # ô Search lọc được mà không có dòng konami.net → «không có», không vuốt; vẫn thoát ô Search
+        opened.clear(); swipes.clear(); keys.clear(); rows.clear(); extra[:] = [("Search", 110, 159)]
+        rows.update({"apple.com": 436}); hidden.clear(); hidden.update({"apple.com": 436})
+        ok(S.clear_site_data(CNav(), log=lambda *a: None) == [] and swipes == [] and keys[-1] == ("key", "esc"),
+           "lọc bằng ô Search mà không có dòng konami.net → không vuốt gì, thoát ô Search", (keys, swipes))
+        # gõ không vào ô (ô vẫn hiện «Search») → tìm theo cách cũ: lướt thấy dòng thì vẫn xoá được; không Esc (chưa vào ô)
+        opened.clear(); swipes.clear(); keys.clear(); rows.clear(); extra[:] = [("Search", 110, 159)]
+        rows.update({"konami.net": 875}); search[0] = "dead"
+        got = S.clear_site_data(CNav(), log=lambda *a: None)
+        ok(swipes == [("swipe", 637, 875, 30, 875)] and got
+           and keys == [("combo", "gui a"), ("type", "konami"), ("combo", "gui a"), ("key", "back"), ("key", "esc")],
+           "gõ vào ô Search không ăn → XOÁ chữ đã gõ + Esc rồi lui về cách cũ (lướt tìm), vẫn xoá được dòng konami.net", (keys, swipes))
+        # đọc lại ô Search: ô trượt lên khi gõ (khác toạ độ cũ) vẫn nhận; dòng «konami.net» của danh sách ở phần trên KHÔNG tính là ô đã có chữ
+        img0 = np.zeros((1334, 750, 3), np.uint8)
+        extra[:] = [("Q konami", 110, 70)]
+        up_ok = S._typed(CNav(), img0, "konami", 1334)
+        extra[:] = [("Search", 110, 159), ("konami.net", 99, 300)]
+        row_only = S._typed(CNav(), img0, "konami", 1334)
+        extra.clear()
+        ok(up_ok and not row_only, "đọc lại ô Search: chữ gõ ở ô đã trượt lên vẫn nhận; dòng «konami.net» không bị tưởng là chữ trong ô", (up_ok, row_only))
+        # chữ «Search» nằm giữa danh sách (dòng search.… / không phải ô ở đầu trang) → không bấm vào đó
+        opened.clear(); swipes.clear(); keys.clear(); rows.clear(); extra[:] = [("Search", 110, 900)]
+        rows.update({"konami.net": 875})
+        S.clear_site_data(CNav(), log=lambda *a: None)
+        ok(keys == [] and "tap ô «Search»" not in opened, "chữ «Search» không nằm ở đầu trang → không coi là ô Search", (keys, opened))
+        extra.clear()
+        ok(S._search_term("konami.net") == "konami", "chữ gõ vào ô Search = phần tên trước dấu chấm", S._search_term("konami.net"))
     finally:
         S.open_root, S.open_row, S._open_website_data, S.seek, S._look, S._line, S._step, S._tap, stepexec._sleep = saved_cs
 

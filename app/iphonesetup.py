@@ -299,6 +299,8 @@ WEBSITE_DATA = "Website Data|Dữ liệu trang web"
 # sách dài thì khuất dưới màn hình.
 M_WEBSITE_DATA = "Search|Tìm kiếm|Remove All Website Data|Xóa tất cả dữ liệu trang web|Show All Sites|Hiển thị tất cả trang web"
 SHOW_ALL = "Show All Sites|Hiển thị tất cả trang web"
+SEARCH = "Search|Tìm kiếm"                  # ô tìm ở đầu trang Website Data — gõ tên trang vào đây thì danh sách dài mấy cũng chỉ còn dòng cần xoá
+SEARCH_TOP = 0.35                           # ô Search nằm ở phần trên trang (theo chiều cao) — dòng «search.…» của danh sách thì không tính
 DELETE_BTN = "Delete|Xóa|Xoá"
 SITE_DATA = ("konami.net",)
 SWIPE_FROM, SWIPE_TO = 0.85, 0.04          # cú vuốt xoá dòng: từ phần phải của dòng (tránh nút AssistiveTouch sát mép) tới gần mép trái
@@ -343,45 +345,123 @@ def _gone(nav, site, y, abort=None) -> bool:
     return not seek(nav, site, abort)
 
 
+def _search_term(site: str) -> str:
+    """Chữ gõ vào ô Search cho trang `site`: phần tên trước dấu chấm («konami.net» → «konami») — chỉ chữ thường a-z, bộ gõ Telex / VNI
+    còn sót trên máy cũng không biến đổi được (không có s f r x j w, không có hai nguyên âm liền nhau, không có số)."""
+    return site.split(".")[0]
+
+
+def _search_site(nav, term, abort=None, log=print) -> bool:
+    """Lọc danh sách Website Data bằng ô Search: bấm ô Search, chọn hết chữ cũ (lần Setup trước có thể còn để lại), gõ `term`, rồi ĐỌC LẠI
+    phần trên màn hình phải thấy đúng chữ vừa gõ. True = danh sách đang được lọc theo `term` (không thấy dòng của trang = trang thật sự không
+    có dữ liệu, không còn chuyện dòng nằm khuất cuối danh sách dài). False = không dùng được ô Search (không thấy ô, gõ không vào) → bên gọi
+    tìm theo cách cũ (lướt + «Show All Sites»). Đã bấm vào ô mà không dùng được thì XOÁ chữ đã gõ + Esc trước khi trả False: cách cũ không
+    được lướt trên một danh sách đang bị lọc dở (báo nhầm «không có»), và ô gõ đang chọn có thể nuốt phím ⌘[ của bước về trang gốc."""
+    touched = False
+    try:
+        img = _look(nav, abort)
+        H = img.shape[0]
+        pos = _exact_line(nav, img, SEARCH)          # ĐÚNG BẰNG «Search» — không nhận dòng «search.…» của danh sách
+        if not pos or pos[1] > SEARCH_TOP * H:
+            log("dữ liệu web: không thấy ô «Search» ở đầu trang Website Data → tìm bằng cách lướt danh sách")
+            return False
+        touched = True
+        _tap(nav, pos[0], pos[1], "ô «Search»")
+        stepexec._sleep(0.8, abort)
+        _step(nav, {"type": "combo", "keys": "gui a"}, abort, "chọn hết chữ cũ trong ô Search")
+        _type(nav, term, abort, "«%s» vào ô Search" % term)
+        stepexec._sleep(1.5, abort)                  # danh sách lọc lại
+        img = _look(nav, abort)
+        H = img.shape[0]
+        if _typed(nav, img, term, H):
+            return True
+        log("dữ liệu web: gõ «%s» mà ô Search không hiện chữ đó → tìm bằng cách lướt danh sách" % term)
+    except Failed as e:
+        log("dữ liệu web: không dùng được ô Search (%s) → tìm bằng cách lướt danh sách" % e)
+    if touched:
+        _clear_search(nav, abort, log)
+    return False
+
+
+def _typed(nav, img, term, H) -> bool:
+    """Ô Search đang chứa `term`: một dòng chữ ở phần trên màn hình (ô Search có thể trượt lên khi đang gõ — không so theo toạ độ cũ của ô)
+    có `term` là một TỪ riêng (OCR có thể đọc cả kính lúp thành «Q konami») và KHÔNG có dấu chấm — dòng «konami.net» của danh sách không tính."""
+    want = stepexec.norm_text(term)
+    for ln in nav.e.text_lines(img) or []:
+        t = stepexec.norm_text(str(ln.get("text") or ""))
+        if ln["y"] <= SEARCH_TOP * H and "." not in t and want in re.split(r"[^0-9a-z]+", t):
+            return True
+    return False
+
+
+def _clear_search(nav, abort=None, log=print):
+    """Bỏ chữ đã gõ trong ô Search (⌘A + xoá lùi) rồi thoát ô (Esc). Không được thì chỉ ghi lại."""
+    for st, what in (({"type": "combo", "keys": "gui a"}, "chọn hết chữ trong ô Search"), ({"type": "key", "name": "back"}, "xoá chữ trong ô Search")):
+        try:
+            _step(nav, st, abort, what)
+        except Failed as e:
+            log("dữ liệu web: %s không được (%s)" % (what, e))
+    _leave_search(nav, abort, log)
+
+
+def _leave_search(nav, abort=None, log=print):
+    """Thoát ô Search (phím Esc) để lần mở Cài đặt sau không kẹt trong ô đang gõ. Không được cũng không sao: bước về trang gốc sau đó tự báo."""
+    try:
+        _step(nav, {"type": "key", "name": "esc"}, abort, "thoát ô Search")
+        stepexec._sleep(0.8, abort)
+    except Failed as e:
+        log("dữ liệu web: chưa thoát được ô Search (%s)" % e)
+
+
 def clear_site_data(nav, abort=None, log=print, sites=SITE_DATA) -> list:
-    """Xoá dữ liệu web đã lưu của `sites` (Cài đặt → Safari → Advanced → Website Data → vuốt hết sang trái trên dòng). Không có dòng nào
-    → không làm gì. Xong thì về trang GỐC Cài đặt (iOS mở lại Cài đặt ở trang dở dang — lần Setup / «Con trỏ» sau bắt đầu từ trang gốc).
+    """Xoá dữ liệu web đã lưu của `sites` (Cài đặt → Safari → Advanced → Website Data → gõ tên trang vào ô Search → vuốt hết sang trái
+    trên dòng). Ô Search không dùng được thì lướt danh sách + «Show All Sites». Không có dòng nào → không làm gì. Xong thì về trang GỐC Cài đặt (iOS mở lại Cài đặt ở trang dở dang — lần Setup / «Con trỏ» sau bắt đầu từ trang gốc).
     Trả danh sách việc đã làm; vuốt mà dòng không mất → ném Failed."""
     done = []
     open_root(nav, abort, log)
     open_row(nav, SAFARI, M_SAFARI, abort, "Safari", log=log)
     open_row(nav, ADVANCED, M_ADVANCED, abort, "Advanced", log=log)
     _open_website_data(nav, abort, log)
-    expanded = False
-    for site in sites:
-        pos = seek(nav, site, abort)
-        if not pos and not expanded:
-            more = seek(nav, SHOW_ALL, abort)          # danh sách chỉ hiện các trang nặng nhất — trang cần xoá có thể nằm sau «Show All Sites»
-            if more:
-                _tap(nav, more[0], more[1], "«Show All Sites»")
-                stepexec._sleep(2.0, abort)
-                expanded = True
-                pos = seek(nav, site, abort)
-        if not pos:
-            log("dữ liệu web %s: không có (không cần xoá)" % site)
-            continue
-        for attempt in range(2):
-            W = _look(nav, abort).shape[1]
-            y = int(pos[1])
-            x1 = SWIPE_FROM if attempt == 0 else SWIPE_AGAIN
-            _step(nav, {"type": "swipe", "x1": int(x1 * W), "y1": y, "x2": int(SWIPE_TO * W), "y2": y}, abort, "vuốt xoá dòng %s" % site)
-            stepexec._sleep(1.5, abort)
-            if _gone(nav, site, y, abort):
-                break
+    expanded = searched = False
+    try:
+        for site in sites:
+            # Ô Search trước: danh sách dữ liệu web có thể dài cả trăm trang, dòng cần xoá nằm khuất sau «Show All Sites» / quá tầm lướt —
+            # lọc bằng ô Search thì «không thấy» mới thật là «không có». Ô Search không dùng được thì tìm theo cách cũ ngay dưới.
+            if searched:
+                _leave_search(nav, abort, log)          # ô Search còn chữ của trang trước → thoát để thấy lại ô «Search»
+            filtered = _search_site(nav, _search_term(site), abort, log)
+            searched = searched or filtered
             pos = seek(nav, site, abort)
+            if not pos and not expanded and not filtered:     # đã lọc bằng ô Search mà không thấy = không có (khỏi lướt tìm «Show All Sites»)
+                more = seek(nav, SHOW_ALL, abort)          # danh sách chỉ hiện các trang nặng nhất — trang cần xoá có thể nằm sau «Show All Sites»
+                if more:
+                    _tap(nav, more[0], more[1], "«Show All Sites»")
+                    stepexec._sleep(2.0, abort)
+                    expanded = True
+                    pos = seek(nav, site, abort)
             if not pos:
-                # chưa chắc dòng đã mất (vừa thấy nút «Delete»), mà tìm lại không ra dòng → KHÔNG vuốt lại ở toạ độ cũ: danh sách đã cuộn, chỗ
-                # đó giờ có thể là dòng của trang khác
-                raise Failed("vuốt xoá dòng %s rồi mà không chắc đã xoá (tìm lại không thấy dòng) — kiểm tay Cài đặt → Safari → Advanced → "
-                             "Website Data" % site)
-        else:
-            raise Failed("vuốt xoá dòng %s 2 lần mà dòng vẫn còn" % site)
-        done.append("xoá dữ liệu web %s (trang đăng nhập KONAMI về tiếng Anh, không nhớ tài khoản khách trước)" % site)
+                log("dữ liệu web %s: không có (không cần xoá)" % site)
+                continue
+            for attempt in range(2):
+                W = _look(nav, abort).shape[1]
+                y = int(pos[1])
+                x1 = SWIPE_FROM if attempt == 0 else SWIPE_AGAIN
+                _step(nav, {"type": "swipe", "x1": int(x1 * W), "y1": y, "x2": int(SWIPE_TO * W), "y2": y}, abort, "vuốt xoá dòng %s" % site)
+                stepexec._sleep(1.5, abort)
+                if _gone(nav, site, y, abort):
+                    break
+                pos = seek(nav, site, abort)
+                if not pos:
+                    # chưa chắc dòng đã mất (vừa thấy nút «Delete»), mà tìm lại không ra dòng → KHÔNG vuốt lại ở toạ độ cũ: danh sách đã cuộn, chỗ
+                    # đó giờ có thể là dòng của trang khác
+                    raise Failed("vuốt xoá dòng %s rồi mà không chắc đã xoá (tìm lại không thấy dòng) — kiểm tay Cài đặt → Safari → Advanced → "
+                                 "Website Data" % site)
+            else:
+                raise Failed("vuốt xoá dòng %s 2 lần mà dòng vẫn còn" % site)
+            done.append("xoá dữ liệu web %s (trang đăng nhập KONAMI về tiếng Anh, không nhớ tài khoản khách trước)" % site)
+    finally:
+        if searched:                                # kể cả khi bước vuốt xoá hỏng giữa chừng
+            _leave_search(nav, abort, log)
     try:
         open_root(nav, abort, log)
     except Failed as e:
