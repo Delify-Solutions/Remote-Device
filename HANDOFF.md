@@ -61,6 +61,9 @@
     giao diện (kết quả trả về qua `evaluate_js`) chờ 20 s rồi lỗi «Main window failed to start», nút xoay mãi. Đã tái hiện bằng script
     pywebview riêng trên laptop. Sửa: `gui._reload_url` thêm / thay `_r=<giờ>-<đếm>` cho URL luôn khác. Lỡ bấm «Tải lại GD» ở bản cũ thì
     phải đóng app mở lại.
+    Thử THẬT trên máy phụ (`5b71700`, `VERSION` `v2026.12.19.1-15-g5b71700`): bấm «Tải lại GD» → «Làm mới» chạy xong bình thường, log
+    không còn lỗi. Cũng thử thật nút Setup giữ vòng xoay: «Nạp lại» + đổi thẻ «Tất cả» ↔ «iPhone» (dựng lại hàng) + qua nhiều lượt tự
+    làm mới 60 s, nút vẫn xoay; Setup xong (~7 phút) nút về «Setup». Máy 04 «Chờ đơn» lại.
   - **Nút đang chạy mất vòng xoay khi bảng vẽ lại (2026-12-20 chiều):** bảng thiết bị / iPhone vẽ lại theo chu kỳ → nút Setup mới không
     còn vòng xoay, bấm lại được (backend `_Using` vẫn từ chối chạy chồng). Sửa ở `busy()` (core.js): nút khai `data-busykey="<việc>:<máy>"`
     được nhớ khi đang chạy, nút cùng khoá vừa vẽ lại tự xoay (MutationObserver), xong mới trả lại; nút KHÔNG khai khoá giữ cách cũ (lần
@@ -68,7 +71,7 @@
     iPhone (pair/devmode/mount/setup/proxy theo UDID — hộp «Kiểm tra iPhone» dùng chung khoá), hàng board (Con trỏ / Danh mục / Board ▾).
     Tắt xoay trả lại đúng trạng thái khoá bấm gốc. Kèm sửa nút nạp lại (#btn-reload-all) kẹt xoay (e.currentTarget null trong setTimeout).
     Đã thử trên Edge thật (headless) + test node. Lên máy phụ `755b7b8` (`VERSION` `v2026.12.19.1-13-g755b7b8`): chỉ tệp web + test →
-    chép đè khi app đang chạy rồi bấm «Tải lại GD», KHÔNG dừng máy 04. Chưa bấm thử Setup trên máy phụ với bản này (máy đang chờ đơn).
+    chép đè khi app đang chạy rồi bấm «Tải lại GD» (chính lần bấm này lộ ra lỗi «Tải lại GD» ở mục trên).
   - **Máy phụ trưa 2026-12-20:** cập nhật tại chỗ lên `6241940` (`VERSION` `v2026.12.19.1-8-g6241940`, 12 tệp, giữ `app\data`), bấm Setup máy
     04 thật (~10 phút; mọi bước «sẵn», konami.net «không có»), toast «Đang chạy» hiện đúng; bật lại tường lửa Windows (Domain/Private/Public —
     qua UAC trên Remio). Sau đó lên tiếp `de59e49` (sửa «Q Search», `VERSION` `v2026.12.19.1-9-gde59e49`); máy 04 «Chờ đơn» lại. Bật «chờ đơn» ngay sau khi mở app thì báo «Không thấy board» — đợi app quét board xong (~1 phút) rồi `farm start`. Máy phụ đang cắm thêm một iPhone 8 thứ hai (iOS 16.7.10) chưa gán board.
