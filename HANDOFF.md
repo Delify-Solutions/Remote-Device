@@ -45,8 +45,14 @@
     máy) mà không đăng nhập lại cho uổng. Web bản cũ (không trả `max`): tool đăng nhập lại thêm một lần rồi web chặn `otp_limit`.
   - Loại luật mới `otp_expired`; pool chưa khai thì tool dùng mặc định «session has expired» (`with_default_rules`).
   - Web (`shopgame_v7`, nhánh `feat/farm-otp-relogin-order-steps`, CHƯA push / deploy): `otpRequest` trả `max`; `progress()` ghi `otp_relogin`
-    khi lần xin đã quá hạn; `customerView` thêm `stage_key`, `otp_max`; `RULE_WHEN` thêm `otp_expired`. Trang đơn kiểu từng bước + ảnh chụp
-    trang nhập mã vào thẻ bill: đang làm trên cùng nhánh.
+    khi lần xin đã quá hạn; `customerView` thêm `stage_key`, `otp_max`; `RULE_WHEN` thêm `otp_expired` (commit `6c10b37`).
+  - Web, cùng nhánh (`0def0ba`, `c235998`, CHƯA push / deploy, chờ chủ dự án duyệt ảnh giao diện): trang đơn của khách — khối «Máy nạp tự
+    động» thành thanh tiến trình 6 bước (Xếp hàng → Máy nhận đơn → Đăng nhập → Mã xác minh → Vào cửa hàng & mua gói → Hoàn tất), bước mã có
+    «Lần xin mã n/max», đếm ngược, «đây là mã mới», trạng thái «mã hết hạn — máy đang đăng nhập lại»; thẻ ảnh của đơn: ảnh máy chụp bước
+    nhập mã (mọi trạng thái đơn) + hoá đơn (chỉ khi đơn hoàn thành — chờ chủ dự án xác nhận), xem + tải được, ảnh lỗi không bao giờ tới
+    khách. Không có migration. Agent làm báo: test PHP 2916/2917 (1 lỗi `idv-role` do tệp compose cũ trong image dev), phpstan + schema đạt,
+    flow farm 25/25, flow-topup-tool 81/81, flow-order-page 22/24 (2 phép so clipboard nhiều dòng trên Windows — chưa đối chứng với gốc).
+    Đang có một lượt kiểm độc lập (bảo mật đường tải ảnh + logic trạng thái).
   - Tool `b2e562d` ĐÃ LÊN máy phụ (`VERSION` `v2026.12.19.1-20-gb2e562d`), máy 04 «Chờ đơn» — đang chạy với web bản CŨ (đường «web cũ»: đăng
     nhập lại thêm một lần rồi web chặn `otp_limit`).
   - Chưa thử trên máy thật (không lặp đăng nhập thật để thử — tốn lượt Data Transfer). Chưa biết sau trang «session has expired» thì các bước
