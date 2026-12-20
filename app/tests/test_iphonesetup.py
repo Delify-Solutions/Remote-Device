@@ -408,7 +408,7 @@ def main():
             if st["type"] != "swipe":                              # ô Search: chọn hết / gõ / Esc
                 keys.append((st["type"], (vars or {}).get("v") or st.get("keys") or st.get("name")))
                 if st["type"] == "type" and search[0] == "ok":    # gõ ăn: ô hiện chữ, danh sách chỉ còn dòng khớp (dòng khuất cũng hiện ra)
-                    extra[:] = [(t, x, y) for t, x, y in extra if t != "Search"] + [(vars["v"], 110, 159)]
+                    extra[:] = [(t, x, y) for t, x, y in extra if not t.endswith("Search")] + [(vars["v"], 110, 159)]
                     rows.clear()
                     rows.update({k: v for k, v in hidden.items() if vars["v"] in k})
                 return
@@ -500,6 +500,29 @@ def main():
         S.clear_site_data(CNav(), log=lambda *a: None)
         ok(keys == [] and "tap ô «Search»" not in opened, "chữ «Search» không nằm ở đầu trang → không coi là ô Search", (keys, opened))
         extra.clear()
+        # máy thật (iPhone 8, 2026-12-20): OCR đọc ô Search kèm kính lúp thành «Q Search» → vẫn là ô Search, cả luồng gõ + vuốt chạy như trên
+        opened.clear(); swipes.clear(); keys.clear(); rows.clear(); extra[:] = [("Q Search", 110, 159)]
+        rows.update({"apple.com": 436}); hidden.clear(); hidden.update({"konami.net": 300, "apple.com": 436}); search[0] = "ok"
+        got = S.clear_site_data(CNav(), log=lambda *a: None)
+        ok(keys == [("combo", "gui a"), ("type", "konami"), ("key", "esc")] and swipes == [("swipe", 637, 300, 30, 300)] and got
+           and "tap ô «Search»" in opened, "ô Search đọc thành «Q Search» (kính lúp) → vẫn bấm ô, gõ «konami», vuốt xoá", (keys, swipes, opened))
+        extra.clear()
+        img0 = np.zeros((1334, 750, 3), np.uint8)
+        def field(t, y=159):
+            extra[:] = [(t, 110, y)]
+            return S._search_field(CNav(), img0)
+        found = [t for t in ("Search", "Q Search", "QSearch", "Q. Search", "Tìm kiếm", "Q Tìm kiếm", "Tìmkiếm") if field(t)]
+        missed = [t for t in ("research", "search.com", "Q Search engine", "Searching") if field(t)]
+        out = [y for y in (100, 900) if field("Q Search", y)]
+        edge = field("Q Search", int(S.SEARCH_TOP * 1334))
+        extra.clear()
+        ok(len(found) == 7 and not missed and not out and edge,
+           "ô Search: nhận «Search» / «Q Search» / «QSearch» / «Q. Search» / «Tìm kiếm» / «Tìmkiếm»; không nhận «research», «search.com»…, "
+           "không nhận ngoài phần đầu trang", (found, missed, out, edge))
+        typed = [t for t in ("Q konami", "Qkonami", "konami") if (extra.__setitem__(slice(None), [(t, 110, 85)]), S._typed(CNav(), img0, "konami", 1334))[1]]
+        not_typed = [t for t in ("Qxkonami", "konamix", "konami.net") if (extra.__setitem__(slice(None), [(t, 110, 85)]), S._typed(CNav(), img0, "konami", 1334))[1]]
+        extra.clear()
+        ok(len(typed) == 3 and not not_typed, "đọc lại ô Search: nhận «Q konami» / «Qkonami» (kính lúp dính liền); không nhận từ khác", (typed, not_typed))
         ok(S._search_term("konami.net") == "konami", "chữ gõ vào ô Search = phần tên trước dấu chấm", S._search_term("konami.net"))
     finally:
         S.open_root, S.open_row, S._open_website_data, S.seek, S._look, S._line, S._step, S._tap, stepexec._sleep = saved_cs

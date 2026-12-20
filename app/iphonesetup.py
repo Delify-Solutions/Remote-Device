@@ -299,7 +299,7 @@ WEBSITE_DATA = "Website Data|Dữ liệu trang web"
 # sách dài thì khuất dưới màn hình.
 M_WEBSITE_DATA = "Search|Tìm kiếm|Remove All Website Data|Xóa tất cả dữ liệu trang web|Show All Sites|Hiển thị tất cả trang web"
 SHOW_ALL = "Show All Sites|Hiển thị tất cả trang web"
-SEARCH = "Search|Tìm kiếm"                  # ô tìm ở đầu trang Website Data — gõ tên trang vào đây thì danh sách dài mấy cũng chỉ còn dòng cần xoá
+# Ô Search ở đầu trang Website Data (xem _search_field) — gõ tên trang vào đây thì danh sách dài mấy cũng chỉ còn dòng cần xoá.
 SEARCH_TOP = 0.35                           # ô Search nằm ở phần trên trang (theo chiều cao) — dòng «search.…» của danh sách thì không tính
 DELETE_BTN = "Delete|Xóa|Xoá"
 SITE_DATA = ("konami.net",)
@@ -313,6 +313,21 @@ def _exact_line(nav, img, alts, top=TOP):
     want = [stepexec.norm_text(a) for a in stepexec.alternatives(alts) if stepexec.norm_text(a)]
     for ln in nav.e.text_lines(img) or []:
         if ln["y"] > top * H and stepexec.norm_text(str(ln.get("text") or "")) in want:
+            return int(ln["x"]), int(ln["y"])
+    return None
+
+
+# Ô Search: chữ «Search» / «Tìm kiếm», cho phép MỘT ký tự đứng trước — OCR đọc cả biểu tượng kính lúp thành chữ (iPhone 8 thật, 2026-12-20:
+# «Q Search»; cũng có thể «QSearch», «Q. Search», «Tìmkiếm»). Không nhận «research…» (2 CHỮ trước) hay dòng «search.…» của danh sách (không
+# khớp hết dòng).
+_SEARCH_FIELD = re.compile(r"^(?:\S[^\w\s]? ?)?(?:search|tim ?kiem)$")
+
+
+def _search_field(nav, img):
+    """Toạ độ ô Search ở ĐẦU trang Website Data (dưới thanh tiêu đề, trên SEARCH_TOP của chiều cao), hoặc None."""
+    H = img.shape[0]
+    for ln in nav.e.text_lines(img) or []:
+        if TOP * H < ln["y"] <= SEARCH_TOP * H and _SEARCH_FIELD.match(stepexec.norm_text(str(ln.get("text") or ""))):
             return int(ln["x"]), int(ln["y"])
     return None
 
@@ -360,9 +375,8 @@ def _search_site(nav, term, abort=None, log=print) -> bool:
     touched = False
     try:
         img = _look(nav, abort)
-        H = img.shape[0]
-        pos = _exact_line(nav, img, SEARCH)          # ĐÚNG BẰNG «Search» — không nhận dòng «search.…» của danh sách
-        if not pos or pos[1] > SEARCH_TOP * H:
+        pos = _search_field(nav, img)
+        if not pos:
             log("dữ liệu web: không thấy ô «Search» ở đầu trang Website Data → tìm bằng cách lướt danh sách")
             return False
         touched = True
@@ -385,11 +399,13 @@ def _search_site(nav, term, abort=None, log=print) -> bool:
 
 def _typed(nav, img, term, H) -> bool:
     """Ô Search đang chứa `term`: một dòng chữ ở phần trên màn hình (ô Search có thể trượt lên khi đang gõ — không so theo toạ độ cũ của ô)
-    có `term` là một TỪ riêng (OCR có thể đọc cả kính lúp thành «Q konami») và KHÔNG có dấu chấm — dòng «konami.net» của danh sách không tính."""
+    có `term` là một TỪ riêng (OCR có thể đọc cả kính lúp thành «Q konami», hoặc dính liền «Qkonami» — từ dài hơn đúng MỘT ký tự đứng trước)
+    và KHÔNG có dấu chấm — dòng «konami.net» của danh sách không tính."""
     want = stepexec.norm_text(term)
     for ln in nav.e.text_lines(img) or []:
         t = stepexec.norm_text(str(ln.get("text") or ""))
-        if ln["y"] <= SEARCH_TOP * H and "." not in t and want in re.split(r"[^0-9a-z]+", t):
+        if ln["y"] <= SEARCH_TOP * H and "." not in t and any(
+                w == want or (len(w) == len(want) + 1 and w.endswith(want)) for w in re.split(r"[^0-9a-z]+", t)):
             return True
     return False
 
