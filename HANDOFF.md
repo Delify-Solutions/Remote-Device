@@ -62,6 +62,8 @@
     đầu làm tự động theo mọi data-*/id thì osf-verify bắt: «Đổi khoá» trang AI kẹt vĩnh viễn, mọi nút «Thử» cùng xoay). Khoá đã gắn: hàng
     iPhone (pair/devmode/mount/setup/proxy theo UDID — hộp «Kiểm tra iPhone» dùng chung khoá), hàng board (Con trỏ / Danh mục / Board ▾).
     Tắt xoay trả lại đúng trạng thái khoá bấm gốc. Kèm sửa nút nạp lại (#btn-reload-all) kẹt xoay (e.currentTarget null trong setTimeout).
+    Đã thử trên Edge thật (headless) + test node. Lên máy phụ `755b7b8` (`VERSION` `v2026.12.19.1-13-g755b7b8`): chỉ tệp web + test →
+    chép đè khi app đang chạy rồi bấm «Tải lại GD», KHÔNG dừng máy 04. Chưa bấm thử Setup trên máy phụ với bản này (máy đang chờ đơn).
   - **Máy phụ trưa 2026-12-20:** cập nhật tại chỗ lên `6241940` (`VERSION` `v2026.12.19.1-8-g6241940`, 12 tệp, giữ `app\data`), bấm Setup máy
     04 thật (~10 phút; mọi bước «sẵn», konami.net «không có»), toast «Đang chạy» hiện đúng; bật lại tường lửa Windows (Domain/Private/Public —
     qua UAC trên Remio). Sau đó lên tiếp `de59e49` (sửa «Q Search», `VERSION` `v2026.12.19.1-9-gde59e49`); máy 04 «Chờ đơn» lại. Bật «chờ đơn» ngay sau khi mở app thì báo «Không thấy board» — đợi app quét board xong (~1 phút) rồi `farm start`. Máy phụ đang cắm thêm một iPhone 8 thứ hai (iOS 16.7.10) chưa gán board.
