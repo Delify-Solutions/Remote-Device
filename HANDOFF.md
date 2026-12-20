@@ -50,8 +50,11 @@
   - Tool `b2e562d` ĐÃ LÊN máy phụ (`VERSION` `v2026.12.19.1-20-gb2e562d`), máy 04 «Chờ đơn» — đang chạy với web bản CŨ (đường «web cũ»: đăng
     nhập lại thêm một lần rồi web chặn `otp_limit`).
   - Chưa thử trên máy thật (không lặp đăng nhập thật để thử — tốn lượt Data Transfer). Chưa biết sau trang «session has expired» thì các bước
-    đăng nhập (đóng game, mở lại, Data Transfer) có gặp gì lạ không. Hạn chờ mã của web (300 s) vẫn dài hơn hạn phiên KONAMI (< 4 phút):
-    khách nhập ở phút 4–5 sẽ mất một lượt — chủ dự án quyết có hạ hạn chờ trên web không.
+    đăng nhập (đóng game, mở lại, Data Transfer) có gặp gì lạ không.
+  - **Hạn chờ mã của game eFootball trên web THẬT đã hạ 300 → 180 giây** (2026-12-20 ~16:00, chủ dự án bảo; sửa thẳng `games.tool_config`
+    `$.otp.timeout` của game nối tool farm bằng `JSON_SET`, đã so cấu hình trước / sau: chỉ khác đúng giá trị này). Mặc định trong mã
+    (`FarmTool::defaults`) vẫn 300 cho game mới. Hạn phiên KONAMI chỉ biết là < ~4 phút: nếu vẫn gặp «session has expired» với mã nhập sát
+    hạn thì hạ tiếp (đồng hồ của web bắt đầu sau lúc trang nhập mã hiện vài giây, tool gõ mã mất thêm ~10 giây).
 
 - **Job 9 (2026-12-20 14:40, máy 04): đăng nhập QUA, tới trang «Two-Step Verification», nhập mã xong KONAMI báo «Your session has expired due
   to inactivity» — khách đưa mã quá chậm so với hạn phiên của KONAMI.**
