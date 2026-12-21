@@ -860,6 +860,12 @@
   Gốc hơn (chưa làm): đặt sẵn Cài đặt → Apple ID → Phương tiện & Mục mua → Cài đặt mật khẩu = «Luôn yêu cầu» ở bước Setup mỗi máy để hộp
   không bao giờ hiện.
 
+- **Đơn đầu tiên máy tự nạp TRỌN (2026-12-21):** NG261221A45D6 (đơn 71, job 17), máy 04, bản `5f7ff33`: đăng nhập → vào trang coin
+  → mua «100 Coin» $0.89 → «Nạp đủ 1 gói», web hoàn tất đơn (sau khi giá USD sửa thành «$0.89» và hộp «Require password» đã được chọn
+  «Always Require» bằng tay). Sau đó máy phụ lên `68ccb81` (code + `ipf_patch_data.py` bước 10 «Terms of Use»), máy 04 «Chờ đơn» lại.
+  Đơn nhiều gói: tool đăng nhập MỘT lần rồi mua lần lượt từng gói × số lượng (chưa chạy thật với >1 lượt mua); nhiều ĐƠN riêng cùng tài
+  khoản = mỗi đơn đăng nhập lại (tốn lượt Data Transfer — tool chưa dùng lại phiên). Gói 500 / 10.000 coin chưa khai giá USD.
+
 - **Giá gói so bằng CHỮ — cần sửa tool (chủ dự án xếp lịch, 2026-12-21):** đơn thử NG2612218A790 (đơn 69, job 15) đăng nhập + vào trang coin
   được nhưng không tìm ra gói «100 Coin»: web khai giá USD «0.89US$», game ghi «$0.89» → `cards.line_has` tách từ «0 89us» ≠ «0 89» → lướt
   hết 10 lần không thấy, dừng trước bước mua (không mua). Đã tạm sửa DỮ LIỆU web (giá USD của gói 241 = «$0.89»). Hướng sửa gốc ở tool: so
