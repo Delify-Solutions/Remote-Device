@@ -32,6 +32,43 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-21: fix OTP — trang mã KONAMI CUỘN sau khi gõ làm hỏng 2 đơn thật (CHƯA commit, CHƯA thử máy thật).** Bằng chứng: gõ mã xong bàn
+  phím iOS còn mở, Safari cuộn trang → tiêu đề «Two-Step Verification» (luật `need_otp`) khuất, toạ độ ô mã (366,690) rơi vào thanh phụ bàn
+  phím. Đơn A (job 12): mã 1 sai → mã 2 tới → `_at_otp()` sai → không dọn ô, bước chờ tiêu đề hết giờ → hỏng, mã 2 không được gõ. Đơn B
+  (job 13): mã 5 số → bong bóng «Fill out this field» (mã chưa tới KONAMI) → «Không xác định được kết quả» → hỏng.
+  Sửa ở `jobflow.py` (không ở dữ liệu kịch bản — máy phụ giữ kịch bản riêng):
+  - `_otp_here`: còn ở trang mã = luật `need_otp` khớp HOẶC màn hình còn ≥ 80% các từ của mốc `_otp_mark` (trang mã chụp NGAY SAU khi gõ,
+    trước Enter, sau khi màn hình đứng yên — đúng trạng thái cuộn của bằng chứng); thấy luật kết quả khác (đăng nhập được / sai / từ chối /
+    hết phiên) thì không. Thay `_at_otp`. Mốc «game trả lời» (`before`) vẫn chụp trước khi gõ, nay chờ màn hình đứng yên trước khi chụp.
+  - `_otp_restore` (mỗi lần gõ LẠI, kịch bản có bước trước bước gõ): chắc là trang mã → bấm «Done» của bàn phím iOS (`KB_DONE` = `Done|Xong`,
+    chữ của iOS) → vuốt trang về đầu (≤ 3 lần) tới khi `need_otp` khớp, bàn phím đóng → mới chạy lại các bước «Nhập OTP» như lần đầu. Không
+    đưa về được → không chạy bước, không xoá / gõ gì (lỗi máy).
+  - `_clear_otp(walk)`: sau bước bấm ô, xoá lùi đủ lần tại chỗ → (chỉ khi bước gõ `{{otp}}` gõ từng ký tự, `gap` > 0 = trang «mỗi số một
+    ô») Tab tới ô cuối có thể còn số → xoá lùi đủ lần: sạch 6 ô dù trang đặt con trỏ ở ô đầu hay ô trống đầu tiên. Số ô cần dọn do thứ ĐÃ
+    gõ quyết định (mã dài nhất đã gõ trên trang; pool khai `digits` thì không quá số đó), KHÔNG theo mã sắp gõ — kiểm độc lập bắt được: mã
+    sai «999999» rồi mã «12345» mà chỉ dọn 5 ô thì KONAMI nhận «123459». Kịch bản chỉ có bước gõ: xoá lùi tại chỗ như cũ.
+  - `_otp_clean`: dọn xong NHÌN LẠI. Mốc «ô trống» (`_otp_blank`, lần gõ đầu trên trang: GIAO của HAI lần đọc — chỉ chữ số có ở cả hai
+    lần; kiểm lần 4 bắt được bản lấy HỢP: giờ đọc lệch «9 41» / số ma «9» lúc lấy mốc che số «9» còn trong ô → «654329») và lần kiểm dùng
+    CÙNG MỘT hàm đọc `_box_digits`: mọi TỪ chỉ gồm chữ số sau khi gọt ký tự VIỀN ô dính ở hai đầu («9.», «|9», «[9]» → «9»; «6-digit»,
+    giờ «10:05», pin «85%» không tính; mốc chỉ được che số trên dòng CÓ CHỮ CÁI — số trên dòng chỉ có số, như dãy ô hay giờ đọc lệch
+    «9 41», không bao giờ được che; không có vị trí dòng thì số một chữ số không bao giờ được che — kiểm lần 4 bắt được: đọc sai GIỐNG
+    NHAU ở mọi lần lúc lấy mốc thì lấy GIAO cũng không lọc được); có vị trí dòng thì bỏ các dòng cùng HÀNG với
+    dòng GIỜ của thanh trạng thái (dòng «hh:mm» ở 8% trên cùng ảnh) — không thấy dòng giờ thì không bỏ gì; không có vị trí dòng thì xét
+    mọi cụm chữ số cả màn hình (an toàn). Chỉ coi là SẠCH khi HAI lần đọc LIỀN NHAU đều không thừa số nào so với mốc cùng cách đọc (đọc tối
+    đa 4 lần) — số ma một lần vẫn qua, số trong ô lúc thấy lúc hụt thì bị chặn. Không đạt → KHÔNG gõ, dừng đơn (lỗi máy). Quyết định của
+    người điều phối: ưu tiên không gửi mã lạ hơn là tránh đơn dừng. (Kiểm độc lập lần 3 bắt được bản trước gộp mốc với bản đọc cả màn
+    hình: pin «9» che số «9» còn trong ô → KONAMI nhận «654329».)
+  - `_otp_here` coi luật `otp_wrong` khớp cũng là đang ở trang mã (bố cục sau khi báo sai có thể lệch xa mốc).
+  - `pool.otp.digits` (web mới; 0/thiếu = không ràng buộc; lần xin mã trả `otp.digits` thì theo đó): mã khách đưa (bỏ khoảng trắng) không
+    đúng số chữ số → KHÔNG gõ, nhật ký ghi rõ, xin mã mới lý do `wrong` + lời nhắn cho khách, không tính `unaccepted` (không phải lỗi máy).
+  - Test: `test_api_mode` phần 42 (22 kiểm tra) — máy giả trang KONAMI (6 ô, bàn phím, cuộn khi bấm ô / khi gõ số đầu, hai kiểu chuyển ô,
+    trang không lùi ô, bố cục lệch sau khi báo sai, thanh trạng thái giờ / pin đổi số, bộ đọc chập chờn) tái hiện đúng 2 đơn (jobflow ở
+    `HEAD` trước bản sửa: 21/22 ✗, lời lỗi đúng như đơn thật), mã sai 6 số rồi mã ngắn hơn, dọn không sạch thì không gõ (kể cả khi có giờ /
+    pin / chập chờn), giờ / pin / chập chờn không chặn nhầm, mã sai độ dài khi pool khai 6 số (+ lời nhắn cho khách), mã có khoảng
+    trắng, hết lượt do khách, màn lạ thì không đụng gì. Máy giả ô mã thường: Tab làm mất con trỏ (bắt lỗi Tab ra khỏi ô một ô nhập).
+  - `app/defaults/groups.json` KHÔNG đổi: khối `rules` ở đó là luật luôn bật (bấm), luật `need_otp` nằm ở pool trên web; thêm chữ của trang
+    đang cuộn vào bước chờ tiêu đề lại làm cú bấm toạ độ chạy trên trang cuộn.
+
 - **2026-12-21: đợt «trang đơn + chờ khách + thông báo hệ thống» ĐÃ LÊN THẬT (tool `9aeb701` trên máy phụ; shop `b42309e` = PR #134).**
   Shop: sao lưu DB + `.env` vào `/root/backups/shopgame-20261221-044654-*`; 3 migration `2026_12_20_*` áp ngay sau khi đổi code; PHP-FPM 84
   nạp lại; khối nginx `location = /push-sw.js` thêm vào tệp rewrite của site (bản cũ cũng sao lưu ở `/root/backups/`); khoá VAPID tạo bằng
@@ -769,6 +806,29 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
+- **Fix OTP trang cuộn (§3, 2026-12-21) — chưa thử trên trang KONAMI thật:** (1) OCR có đọc được «Done» trên thanh phụ bàn phím không, bấm
+  vào có đóng bàn phím không; (2) cú vuốt `flick down` bắt đầu ở 0,32 chiều cao — có rơi vào ô mã / công tắc «Skip…» không (kéo thì thường
+  là cuộn, chưa đo); (3) ô của KONAMI: con trỏ vào ô được bấm hay ô trống đầu tiên, xoá lùi ở ô trống có lùi về ô trước không, Tab có đi
+  qua từng ô không — cách dọn dựa trên giả định đó (máy giả mô phỏng cả hai kiểu chuyển ô); (4) ngưỡng 80% từ của mốc chưa đo trên ảnh thật:
+  mốc chụp sau khi gõ + chờ đứng yên; nếu trang còn trượt / cuộn tiếp SAU lúc đó (vd sau Enter trang báo sai rồi cuộn chỗ khác) thì trang mã
+  có thể không được nhận ra → đơn hỏng như trước (không bấm / gõ bừa); (5) web shop cần gửi `otp.digits` trong pool (và chặn ở ô nhập của
+  khách) — tool đã đọc, web chưa có thì như cũ; (6) **web cũ (chưa gửi `digits` — production lúc sửa)**: bong bóng «Fill out this field»
+  bị tính là «game trả lời» → xin khách mã mới + tính `unaccepted` (không gõ lại cùng mã) → khách đưa mã thiếu số HAI lần thì đơn kết thúc
+  là LỖI MÁY (sai về bản chất — do khách). Hết khi web gửi `digits` (web đang làm); (7) `_otp_clean`: số đứng riêng trên TRANG (không phải
+  thanh trạng thái) đổi theo thời gian (vd đếm ngược «gửi lại mã» dạng «59») → bị coi là «ô chưa sạch» → không gõ (hỏng về phía an toàn);
+  ô còn số trùng đúng một số đứng riêng in sẵn mà số in sẵn đó lúc này khuất thì lọt; ngưỡng 5% thanh trạng thái chưa đo trên ảnh thật;
+  (8) **web cũ + mã khách đưa DÀI hơn số ô thật** (vd 7 số cho 6 ô): (a) lần gõ đó số thừa rơi mất → KONAMI nhận mã BỊ CẮT (6 số đầu — mã
+  khách không hề đưa, mất một lượt thử của tài khoản); (b) lần gõ sau: Tab theo «mã dài nhất đã gõ» đi ra khỏi dãy ô, dọn không sạch →
+  `_otp_clean` chặn, đơn dừng là lỗi máy (không gửi mã lẫn). Hết khi web gửi `digits`; (9) mốc «game trả lời» vẫn chụp TRƯỚC khi gõ (cố
+  ý — xem docstring `_otp_phase`); (9b) mốc «ô trống» chỉ được CHE số nằm trên dòng CÓ CHỮ CÁI (không có vị trí dòng: chỉ cụm nhiều
+  số) — số trên dòng chỉ có số (đúng dạng dãy ô) hay số một chữ số khi không có vị trí dòng mà xuất hiện lúc kiểm thì LUÔN là «ô chưa
+  sạch». Hệ quả: trang có dòng chỉ gồm số in sẵn / đổi theo thời gian (vd đếm ngược «59» đứng riêng) → không bao giờ gõ lại được, đơn
+  dừng (an toàn); ngược lại số trong ô mà bộ đọc gộp chung một dòng với chữ cái của trang thì vẫn có thể bị che bởi đúng số đó in sẵn trên
+  dòng chữ — cần đo bộ đọc thật tách dãy ô thành dòng riêng không (mục 10); ngược lại chữ in sẵn lúc đọc được lúc không → đơn dừng (an
+  toàn). **Cần đo trên máy thật:** (10) OCR có đọc được chữ số trong TỪNG ô mã không (đọc tách hay gộp «999999»,
+  có sót ô nào không) — `_otp_clean` dựa vào đó; (11) giờ / % pin có hiện trên trang KONAMI khi máy ở chiều NGANG không (game ngang, trang
+  web có thể dọc / ngang), và dòng thanh trạng thái có nằm trong 5% trên cùng ảnh không.
+
 - **Sau đợt 2026-12-21 (đã lên thật):** (1) đơn thật ĐẦU TIÊN tới trang mã OTP: xem ảnh máy chụp có ô «Skip two-factor … 180 days» đã tích
   chưa (chưa có bước tích); (2) xem dòng số đo `hover_park` trong trace của cú bấm «Login» ở đơn thật (lần thử 2026-12-21 qua được, chưa
   biết qua đường thường hay `hover_park`); (3) khai giá USD cho các gói eFootball khác ngoài «100 Coin» (form gói của game trên web) —
@@ -916,6 +976,8 @@
 - File có thể là CRLF: script sửa file phải giữ nguyên kiểu xuống dòng.
 - `node -e` dài quá → WinError 206 (dùng `app/tests/nodejs.py`).
 - Tạo symlink cần quyền → test tự bỏ qua.
+- **Test phải chạy với `PYTHONUTF8=1`** (như các lệnh ở §6): thiếu thì Python dùng bảng mã cp1252 của Windows, in / đọc chữ tiếng Việt
+  (✓ ✗, «…») hỏng — test báo lỗi oan hoặc chết vì UnicodeEncodeError. `test_api_mode.py --old-shop` cũng vậy.
 
 ## 6. Chạy
 

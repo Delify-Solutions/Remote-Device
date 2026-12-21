@@ -130,6 +130,14 @@ class FakeGame:
         self.launches = 0               # số lần game được mở (qua Spotlight)
         self.otp_shown = 0              # số lần trang nhập mã hiện ra (mỗi lần đăng nhập đúng mật khẩu của tài khoản có OTP)
         self.otp_at = 0.0               # lúc trang nhập mã hiện ra lần gần nhất
+        # behavior konami="tapped" | "first_empty": trang «Two-Step Verification» kiểu KONAMI ID thật (2 đơn hỏng 2026-12-21): 6 ô mỗi ô MỘT số;
+        # bấm vào ô (toạ độ KBOX) → bàn phím mở, Safari CUỘN trang (tiêu đề khuất, toạ độ đó lúc này rơi vào thanh phụ bàn phím có «Done»).
+        # "tapped": con trỏ vào đúng ô được bấm (ô đầu); "first_empty": trang tự chuyển con trỏ tới ô TRỐNG đầu tiên.
+        self.k_boxes = [""] * 6         # chữ số trong từng ô
+        self.k_idx = None               # ô đang có con trỏ (None = không ô nào)
+        self.k_scrolled = False         # trang đang cuộn xuống (tiêu đề khuất)
+        self.k_bubble = False           # bong bóng «Fill out this field» (Enter khi còn ô trống — mã chưa được gửi)
+        self.k_submits = []             # các mã trang ĐÃ gửi tới KONAMI (mỗi lần = một lượt thử của tài khoản)
 
     def _otp_dead(self):
         """behavior otp_ttl=<giây>: phiên trang nhập mã đã hết (quá chừng đó giây từ lúc trang hiện ra)."""
@@ -144,6 +152,8 @@ class FakeGame:
                 self.screen = "result_ok"
         if self.screen in ("otp", "otp_error", "otp_busy") and self.behavior.get("otp_ttl_auto") and self._otp_dead():
             self.screen, self.focus = "otp_gone", None       # trang tự báo hết phiên, chưa cần gửi mã (khác KONAMI: chỉ báo sau khi gửi)
+        if self.behavior.get("konami") and self.screen in ("otp", "otp_error"):
+            return (self._status_bar() + " " + self._konami_text()).strip()
         t = SCREENS[self.screen]
         if self.screen == "result_ok" and self.behavior.get("sticky_result"):
             # hộp thoại kẹt nằm ĐÈ lên cửa hàng: chữ của cửa hàng và nút mua phía sau vẫn đọc được, vẫn «bấm» được
@@ -174,7 +184,127 @@ class FakeGame:
         hd = self.behavior.get("hover_drop")
         return hd if hd and self.pointer is not None and hd[0] == self.screen else None
 
+    # ---- trang nhập mã kiểu KONAMI (behavior konami) ----
+    def _status_bar(self):
+        """behavior status_bar: thanh trạng thái iOS — giờ + % pin (bộ đọc chữ đọc THIẾU dấu %) đổi theo mỗi lần đọc."""
+        if not self.behavior.get("status_bar"):
+            return ""
+        if self.behavior.get("battery") is not None:      # pin CỐ ĐỊNH (vd «9» — trùng đúng chữ số còn trong ô)
+            return "10:05 %s" % self.behavior["battery"]
+        if self.behavior.get("clock_misread"):
+            # giờ «9:41» bị đọc LỆCH thành «9 41» đúng MỘT lần: lần đọc thứ 2 sau khi bấm vào ô mã ở lần gõ đầu = lần đọc mốc «ô trống» thứ nhất
+            # (lần 1 = mốc lời trước khi gõ, lần 2–3 = hai lần đọc mốc «ô trống»)
+            pre = not self.k_submits and self.screen == "otp" and self.otp_bar
+            self._cm = getattr(self, "_cm", 0) + (1 if pre else 0)
+            if self.behavior["clock_misread"] == "all":      # đọc lệch ở MỌI lần trước khi gửi mã nào (lấy mốc trọn trong lúc đó)
+                return "9 41" if not self.k_submits else "9:41"
+            return "9 41" if pre and self._cm == 2 else "9:41"
+        self._sb = getattr(self, "_sb", 0) + 1
+        return "10:%02d %d" % (self._sb % 60, 90 - self._sb % 30)
+
+    def _konami_text(self):
+        """Chữ đọc được trên trang nhập mã: tiêu đề chỉ thấy khi trang ở ĐẦU; lời báo sai mã nằm sát các ô (thấy cả khi cuộn); thanh phụ
+        bàn phím («Done») khi bàn phím mở."""
+        parts = [] if self.k_scrolled else ["My KONAMI Account Settings Security Help", "Two-Step Verification"]   # đầu trang: khuất khi cuộn
+        if self.screen == "otp_error":
+            parts.append("Your verification code is incorrect.")
+            if self.behavior.get("konami_shift") and self.k_scrolled:
+                # trang báo sai rồi bố cục LỆCH hẳn (phần lớn lời của mốc khuất / đổi) — chỉ còn lời báo sai, các ô, thanh phụ bàn phím
+                box = "" if getattr(self, "_lines_split", False) else self._box_text()
+                return " ".join(p for p in parts + [box, "Passwords Done" if self.otp_bar else ""] if p)
+        parts.append("Please enter the 6-digit verification code contained in the email.")
+        if not getattr(self, "_lines_split", False):   # đọc theo dòng: số trong ô là dòng riêng (FakeEyes.text_lines)
+            parts.append(self._box_text())
+        if self.k_bubble:
+            parts.append("Fill out this field")
+        parts.append("Skip two-factor authentication on this device for 180 days Submit")
+        if self.otp_bar:
+            parts.append("Passwords Done")
+        if self.behavior.get("baseline_ghost") and not self.k_submits and self.screen == "otp" and self.otp_bar and not any(self.k_boxes):
+            # số ma «9» (trùng số sẽ còn sót trong ô) hiện đúng MỘT lần — lần đọc thứ 2 sau khi bấm vào ô mã ở lần gõ đầu = lần đọc mốc «ô trống»
+            # thứ nhất (lần 1 = mốc lời trước khi gõ)
+            self._bg = getattr(self, "_bg", 0) + 1
+            if self._bg == 2 or self.behavior["baseline_ghost"] == "all":
+                parts.append("9")
+        if self.behavior.get("ocr_ghost") and self.screen == "otp_error" and not any(self.k_boxes):
+            # bộ đọc chữ chập chờn: trên trang báo sai, các ô TRỐNG, lần đọc ĐẦU «thấy» thêm một chữ số không có thật (một lần)
+            self._gh = getattr(self, "_gh", 0) + 1
+            if self._gh == 1:
+                parts.append("7")
+        return " ".join(p for p in parts if p)
+
+    def _box_text(self):
+        """Chữ số trong các ô như bộ đọc chữ thấy: tách từng ô («9 9»), gộp (behavior ocr_merge: «99»), hoặc HỤT (behavior ocr_drop_box:
+        "alt" = cứ một lần đọc thì hụt, "once" = hụt đúng lần đọc đầu có số)."""
+        ds = [d for d in self.k_boxes if d]
+        if not ds:
+            return ""
+        drop = self.behavior.get("ocr_drop_box")
+        if drop and getattr(self, "_tabbed", False):     # chỉ tính từ lúc tool dọn ô (đã nhấn Tab) — tức đúng các lần kiểm «ô sạch»
+            self._db = getattr(self, "_db", 0) + 1
+            if (drop == "alt" and self._db % 2 == 1) or (drop == "once" and self._db == 1):
+                return ""
+        if self.behavior.get("ocr_box_fmt"):              # bộ đọc dính viền ô vào số: «9.», «|9», «[9]»
+            return " ".join(self.behavior["ocr_box_fmt"] % d for d in ds)
+        return "".join(ds) if self.behavior.get("ocr_merge") else " ".join(ds)
+
+    def _konami_box(self):
+        """Bấm vào toạ độ ô mã: bàn phím đang mở thì toạ độ đó là thanh phụ bàn phím (cú bấm không vào ô nào); không thì con trỏ vào ô
+        (ô đầu — hoặc ô trống đầu tiên với konami="first_empty"), bàn phím mở, trang cuộn xuống."""
+        if self.otp_bar:
+            return
+        if self.behavior.get("konami") == "first_empty":
+            self.k_idx = next((i for i, d in enumerate(self.k_boxes) if not d), 0)      # không ô nào trống → ô được bấm (ô đầu)
+        else:
+            self.k_idx = 0
+        # konami_late: Safari chỉ cuộn khi số ĐẦU được gõ (mốc chụp ngay sau cú bấm vẫn thấy tiêu đề)
+        self.focus, self.otp_bar, self.k_scrolled = "otp", True, self.k_scrolled or not self.behavior.get("konami_late")
+
+    def _konami_type(self, s):
+        for ch in s:
+            if self.k_idx is None:
+                return
+            self.k_bubble, self.k_scrolled = False, True
+            if self.k_boxes[self.k_idx]:
+                continue                                 # ô đã có số (mỗi ô MỘT ký tự): phím rơi mất
+            self.k_boxes[self.k_idx] = ch
+            self.k_idx = min(self.k_idx + 1, len(self.k_boxes) - 1)     # trang tự chuyển sang ô kế
+
+    def _konami_key(self, name):
+        if self.k_idx is None:
+            return
+        if name == "back":                               # ô có số → xoá số đó; ô trống → lùi về ô trước và xoá nó
+            sticky = self.behavior.get("konami_sticky")
+            if sticky is not None and self.k_idx >= sticky and self.k_boxes[self.k_idx]:
+                self.k_idx -= 1                          # konami_sticky=k: ô từ thứ k trở đi có số thì xoá lùi chỉ LÙI con trỏ, KHÔNG xoá số
+                return
+            if self.k_boxes[self.k_idx]:
+                self.k_boxes[self.k_idx] = ""
+            elif self.k_idx > 0 and not self.behavior.get("konami_noback"):     # konami_noback: ô trống thì xoá lùi không làm gì
+                self.k_idx -= 1
+                self.k_boxes[self.k_idx] = ""
+        elif name == "tab":                              # sang ô kế; quá ô cuối thì ra khỏi dãy ô (tới công tắc «Skip …»)
+            self._tabbed = True
+            if self.k_idx < len(self.k_boxes) - 1:
+                self.k_idx += 1
+            else:
+                self.k_idx, self.focus = None, "skip"
+        elif name in ("enter", "return"):
+            if not all(self.k_boxes):
+                self.k_bubble = True                     # trình duyệt chặn: mã CHƯA được gửi tới KONAMI
+                return
+            code = "".join(self.k_boxes)
+            self.k_submits.append(code)
+            acc = self.accounts[self.pending_user]
+            if code == acc["otp"]:
+                self.user, self.screen, self.focus, self.k_idx, self.otp_bar = self.pending_user, "main", None, None, False
+            else:
+                self.screen = "otp_error"                # trang báo sai, vẫn cuộn, bàn phím vẫn mở, các ô giữ nguyên số cũ (trường hợp khó nhất)
+
     def swipe(self, direction):
+        if self.behavior.get("konami") and self.screen in ("otp", "otp_error") and direction == "down":
+            self.k_scrolled = False                      # vuốt ngón tay xuống = cuộn trang lên đầu
+            return
         if self.screen == "shop" and direction == "left":
             self.screen = "shop2"
         elif self.screen == "shop2" and direction == "right":
@@ -183,6 +313,9 @@ class FakeGame:
     # ---- bàn phím ----
     def type(self, s):
         self.keylog.append(s)
+        if self.behavior.get("konami") and self.screen in ("otp", "otp_error"):
+            self._konami_type(s)
+            return
         if self.focus:
             if self.focus == "otp" and s and self.behavior.get("otp_drop", 0) > 0:
                 self.behavior["otp_drop"] -= 1           # bàn phím rớt một phím: ô mã thiếu một số
@@ -190,12 +323,18 @@ class FakeGame:
             self.typed[self.focus] += s
 
     def key(self, name):
+        self.keys = getattr(self, "keys", []) + [name]   # mọi phím đã nhấn (theo thứ tự)
+        if self.behavior.get("konami") and self.screen in ("otp", "otp_error"):
+            self._konami_key(name)
+            return
         if name == "back":
             if self.focus:
                 self.typed[self.focus] = ""
         elif name == "tab":
             if self.screen in ("login", "login_error") and self.focus == "user":
                 self.focus = "pass"
+            elif self.screen in ("otp", "otp_error", "otp_busy") and self.focus == "otp":
+                self.focus = None                        # ô mã MỘT ô nhập: Tab đưa con trỏ ra khỏi ô (gõ sau đó không vào đâu)
         elif name in ("enter", "return"):
             self._enter()
 
@@ -231,6 +370,9 @@ class FakeGame:
                 self.pending_user = u
                 self.screen, self.focus = "otp", "otp"
                 self.typed["otp"] = ""
+                if self.behavior.get("konami"):          # trang mới: ô trống, chưa ô nào có con trỏ, bàn phím đóng, trang ở đầu
+                    self.focus, self.otp_bar = None, False
+                    self.k_boxes, self.k_idx, self.k_scrolled, self.k_bubble = [""] * 6, None, False, False
                 self.otp_shown += 1
                 self.otp_at = time.time()
                 codes = acc.get("otp_codes")             # game gửi mã MỚI mỗi lần đăng nhập: mã của lần trước hết dùng được
@@ -272,6 +414,10 @@ class FakeGame:
             self.screen, self.focus = "login", "user"
         elif s == "title" and "datatransfer" in label:
             self.screen, self.focus = "login", None
+        elif self.behavior.get("konami") and s in ("otp", "otp_error") and label == "obox":
+            self._konami_box()
+        elif s in ("otp", "otp_error", "otp_busy") and label in ("done", "xong") and getattr(self, "otp_bar", False):
+            self.focus, self.otp_bar, self.k_idx = None, False, None      # nút «Done» của thanh phụ bàn phím: đóng bàn phím (trang giữ chỗ cuộn)
         elif s in ("otp", "otp_error", "otp_busy") and "nhapma" in label:
             self.focus, self.otp_bar = "otp", True           # bấm vào ô mã: ô có con trỏ, thanh của bàn phím hiện ra
         elif s == "main" and "cuahang" in label:
@@ -392,6 +538,18 @@ class FakeEyes:
             if not (g.user and "starter" in (g.accounts.get(g.user) or {}).get("owned", set())):
                 out += [box("Khởi đầu", 12, 20), box("25.000", 12, 40), box("Remaining: 1", 12, 12)]
             return out
+        if g.behavior.get("ocr_no_lines") and g.screen in ("otp", "otp_error"):
+            raise RuntimeError("bộ đọc chữ không cho vị trí dòng (máy giả)")
+        if g.behavior.get("konami") and g.screen in ("otp", "otp_error"):     # trang mã KONAMI: thanh trạng thái (nếu có) là dòng RIÊNG ở mép trên
+            # dãy ô mã là DÒNG riêng (chỉ có số), các chữ khác của trang là một dòng
+            sb = g._status_bar()
+            g._lines_split = True
+            try:
+                main, boxes = g._konami_text(), g._box_text()
+            finally:
+                g._lines_split = False
+            return ([{"text": sb, "x": 22, "y": 1, "w": 10, "h": 2}] if sb else []) + [{"text": main, "x": 22, "y": 40, "w": 10, "h": 4}] + \
+                ([{"text": boxes, "x": 22, "y": 50, "w": 10, "h": 4}] if boxes else [])
         return [{"text": g.text(), "x": 22, "y": 40, "w": 10, "h": 4}]
 
     def find_text(self, needle, img=None, **kw):
@@ -4761,6 +4919,8 @@ def run_all(shop, rigs):
     r40h.stop()
     shop.features = BASE_FEATURES
 
+    otp_page_tests(shop, rig)
+
     if OLD_SHOP:
         print("\n== 41. «Chờ khách» — BỎ QUA (chạy với web nạp chưa có «chờ khách», --old-shop) ==")
     else:
@@ -4776,6 +4936,167 @@ def run_all(shop, rigs):
        "mô tả bước chỉ ghi TÊN biến bí mật, riêng thông tin gói thì hiện giá trị", shown)
     jl = open(os.path.join(rigs[0].jdir, "api_journal.jsonl"), encoding="utf-8").read()
     ok("T-001" in jl and "PassA#1" not in jl, "sổ lịch sử đơn có ghi đơn, không chứa mật khẩu")
+
+
+# Luật pool eFootball trên web thật: «cần mã» chỉ khớp TIÊU ĐỀ trang (khuất khi trang cuộn), «mã sai» khớp lời báo sát các ô.
+KONAMI_RULES = [r for r in RULES if r["when"] not in ("need_otp", "otp_wrong")] + [
+    {"when": "need_otp", "value": "Two-Step Verification"}, {"when": "otp_wrong", "value": "verification code is incorrect"}]
+# Bước «Nhập OTP» của kịch bản eFootball (máy phụ giữ đúng các bước này): chờ tiêu đề → bấm ô mã theo toạ độ → gõ từng số → Enter
+KONAMI_OTP_STEPS = [{"type": "wait_text", "text": "Two-Step Verification", "timeout": 2}, {"type": "tap", "x": 366, "y": 690},
+                    {"type": "type", "text": "{{otp}}", "gap": 0.4}, {"type": "key", "name": "enter"}]
+KBOX = (366, 690)
+
+
+def otp_page_tests(shop, rig):
+    print("\n== 42. Trang nhập mã kiểu KONAMI (6 ô, bàn phím mở làm trang CUỘN — tiêu đề khuất): mã sai / mã thiếu số / số chữ số của pool ==")
+    otp_cfg = {"enabled": True, "timeout": 60, "max_requests": 3, "hint": ""}
+    shop.add_game("game-konami", "Game KONAMI (web chưa gửi số chữ số)", KONAMI_RULES, otp_cfg, packages=[COIN])
+    shop.add_game("game-konami6", "Game KONAMI (pool khai mã 6 số)", KONAMI_RULES, dict(otp_cfg, digits=6), packages=[COIN])
+    one = [{"code": "coin_1050", "qty": 1}]
+
+    def fault_of(r, ref):
+        try:
+            rows = [json.loads(x) for x in open(os.path.join(r.jdir, "api_journal.jsonl"), encoding="utf-8") if x.strip()]
+        except OSError:
+            return None
+        hit = [x for x in rows if x.get("ref") == ref and "fault" in x]
+        return hit[-1]["fault"] if hit else None
+
+    asked = []                                           # (mã đơn, lần xin, lý do, lời nhắn) của mọi lần tool xin mã
+
+    def run(ref, widget, codes, pool="game-konami", on_ask=None, late=False, **beh):
+        g = FakeGame(accounts(), konami=widget, konami_late=late, **beh)
+        g.targets[KBOX] = "obox"                         # toạ độ của bước «bấm ô mã» = ô đầu (lúc trang ở đầu, bàn phím đóng)
+
+        class RecGW(Gateway):
+            def otp_request(self, job_id, reason="first", message=None, attempt=None, run=None):
+                asked.append((ref, attempt, reason, message))
+                if on_ask:
+                    on_ask(g, attempt)
+                return super().otp_request(job_id, reason, message=message, attempt=attempt, run=run)
+        r = rig(g, local_steps={"otp": KONAMI_OTP_STEPS}, pool=pool, gateway_cls=RecGW)
+        h = shop.create_order(ref, "otp@test.vn", "PassB#2", one, pool=pool)
+        customer(shop, h, codes)
+        r.start()
+        job = shop.wait_job(h, ("done", "failed", "review", "paused"), 60)
+        r.stop()
+        return g, r, job
+
+    # (a) ĐƠN A (job 12 thật): mã lần 1 sai → game báo sai, trang vẫn cuộn (tiêu đề khuất), bàn phím mở, 6 ô còn số cũ → khách đưa mã lần 2:
+    #     trước bản sửa: «không ở trang mã» → không dọn ô, bước chờ tiêu đề hết giờ → đơn hỏng, mã lần 2 không hề được gõ
+    # ("tapped+late": Safari chỉ cuộn khi số đầu được gõ — mốc lấy ngay sau cú bấm còn thấy tiêu đề; trang mã vẫn phải nhận ra được khi cuộn)
+    WIDGETS = (("tapped", False), ("first_empty", False), ("tapped", True))
+    for widget, late in WIDGETS:
+        widget_name = widget + ("+late" if late else "")
+        g, r, job = run("T-042a-" + widget_name, widget, ["111111", "654321"], late=late)
+        widget = widget_name
+        ok(job["status"] == "done" and job["otp"]["seq"] == 2 and g.k_submits == ["111111", "654321"] and g.purchases == [("otp@test.vn", "coin_1050")],
+           "[%s] mã lần 1 sai (trang cuộn, tiêu đề khuất, ô còn số cũ) → đóng bàn phím, cuộn lên đầu, dọn SẠCH 6 ô rồi gõ mã lần 2 → hoàn tất; "
+           "KONAMI nhận đúng 2 mã, mã sau không lẫn số cũ" % widget, (job["status"], job["message"], job["otp"]["seq"], g.k_submits))
+        ok(("flick", "down") in g.gestures, "[%s] …trang được vuốt về đầu (tiêu đề hiện lại) trước khi chạy lại các bước «Nhập OTP»" % widget, g.gestures)
+    # (b) ĐƠN B (job 13 thật): khách gửi mã 5 số, web chưa gửi số chữ số → tool gõ 5 số + Enter → bong bóng «Fill out this field» (mã CHƯA
+    #     tới KONAMI). Trước bản sửa: «Không xác định được kết quả sau khi nhập OTP» → lỗi máy. Giờ: trang vẫn là trang mã → xin khách mã mới
+    for widget, late in WIDGETS:
+        widget_name = widget + ("+late" if late else "")
+        g, r, job = run("T-042b-" + widget_name, widget, ["65432", "654321"], late=late)
+        widget = widget_name
+        ok(job["status"] == "done" and job["otp"]["seq"] == 2 and g.k_submits == ["654321"] and g.purchases == [("otp@test.vn", "coin_1050")],
+           "[%s] mã 5 số (trang không gửi đi, trang cuộn) → nhận ra vẫn ở trang mã, xin khách mã mới, dọn ô, gõ mã mới → hoàn tất" % widget,
+           (job["status"], job["message"], job["otp"]["seq"], g.k_submits))
+    # (b2) web chưa gửi số chữ số (production lúc sửa): mã 1 «999999» sai → mã 2 NGẮN hơn «12345». Số ô phải dọn do mã ĐÃ gõ quyết định
+    #      (6 ô), không theo mã sắp gõ — trước bản sửa (dọn 5 ô) ô 6 còn «9» → KONAMI nhận «123459»: mã khách không hề đưa, mất một lượt thử
+    for widget in ("tapped", "first_empty"):
+        g, r, job = run("T-042b2-" + widget, widget, ["999999", "12345", "654321"])
+        ok(job["status"] == "done" and job["otp"]["seq"] == 3 and g.k_submits == ["999999", "654321"] and g.purchases == [("otp@test.vn", "coin_1050")],
+           "[%s] mã 6 số sai rồi mã 5 số: dọn SẠCH cả 6 ô (mã 5 số không lẫn số cũ, trang không gửi đi) → xin mã mới → hoàn tất; KONAMI chỉ "
+           "nhận đúng các mã khách đưa" % widget, (job["status"], job["message"], job["otp"]["seq"], g.k_submits))
+    # (b3) dọn mà các ô KHÔNG sạch (trang không lùi ô khi xoá lùi ở ô trống — kiểu ô mã lạ): nhìn lại thấy còn số cũ → KHÔNG gõ mã mới đè lên
+    g, r, job = run("T-042b3", "tapped", ["999999", "654321"], konami_noback=True)
+    ok(job["status"] == "failed" and "vẫn còn số" in (job["message"] or "") and g.k_submits == ["999999"]
+       and "".join(k for k in g.keylog if k.isdigit()) == "999999",
+       "dọn xong nhìn lại vẫn còn số cũ → không gõ mã mới (không gửi mã lẫn số), đơn dừng là lỗi máy",
+       (job["status"], job["message"], g.k_submits))
+    # (b4) sau khi KONAMI báo sai, bố cục trang LỆCH hẳn (hụt ngưỡng từ của mốc) — lời «mã sai» (luật otp_wrong) vẫn là bằng chứng đang ở trang mã
+    g, r, job = run("T-042b4", "tapped", ["111111", "654321"], konami_shift=True)
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and g.k_submits == ["111111", "654321"],
+       "trang báo sai rồi bố cục lệch xa mốc → vẫn nhận ra trang mã nhờ luật «mã sai» → đóng bàn phím, cuộn, dọn, gõ mã 2 → hoàn tất",
+       (job["status"], job["message"], job["otp"]["seq"], g.k_submits))
+    # (b5) kiểm «ô đã sạch» không bị chặn nhầm bởi chữ số KHÔNG nằm trong ô: giờ / % pin trên thanh trạng thái đổi theo mỗi lần đọc (pin đọc
+    #      thiếu dấu %), bộ đọc chữ chập chờn «thấy» một chữ số có MỘT lần — vẫn dọn, gõ mã 2, hoàn tất; ô còn số thật thì vẫn chặn (b3)
+    for i, (name, beh) in enumerate((("giờ + pin đổi số", {"status_bar": True}), ("đọc chập chờn", {"ocr_ghost": True}),
+                                     ("cả hai", {"status_bar": True, "ocr_ghost": True}))):
+        g, r, job = run("T-042b5-%d" % i, "tapped", ["111111", "654321"], **beh)
+        ok(job["status"] == "done" and job["otp"]["seq"] == 2 and g.k_submits == ["111111", "654321"],
+           "[%s] chữ số ngoài ô mã đổi / hiện thoáng qua → KHÔNG bị tưởng là ô còn số: dọn, gõ mã 2 → hoàn tất" % name,
+           (job["status"], job["message"], job["otp"]["seq"], g.k_submits))
+    g, r, job = run("T-042b6", "tapped", ["999999", "654321"], konami_noback=True, status_bar=True, ocr_ghost=True)
+    ok(job["status"] == "failed" and "vẫn còn số" in (job["message"] or "") and g.k_submits == ["999999"]
+       and "".join(k for k in g.keylog if k.isdigit()) == "999999",
+       "có giờ / pin đổi số + đọc chập chờn mà ô còn số cũ THẬT → vẫn chặn, không gõ mã mới", (job["status"], job["message"], g.k_submits))
+    # (b7…) ô DÍNH (xoá lùi không xoá được số ở ô cuối / hai ô cuối) kèm các kiểu đọc chữ dễ che số còn sót — tất cả phải KHÔNG gõ mã mới:
+    #       pin «9» trên thanh trạng thái lúc lấy mốc (từng che đúng số «9» trong ô → KONAMI nhận «654329»), bộ đọc hụt số trong ô một lần /
+    #       lúc thấy lúc hụt, bộ đọc GỘP các ô («99») có / không có vị trí dòng chữ
+    for name, beh in (("pin «9» lúc lấy mốc", dict(konami_sticky=5, status_bar=True, battery="9")),
+                      ("đọc hụt số trong ô một lần", dict(konami_sticky=5, ocr_drop_box="once")),
+                      ("lúc thấy lúc hụt số trong ô", dict(konami_sticky=5, ocr_drop_box="alt")),
+                      ("gộp các ô, có vị trí dòng", dict(konami_sticky=4, ocr_merge=True)),
+                      ("gộp các ô, KHÔNG có vị trí dòng", dict(konami_sticky=4, ocr_merge=True, ocr_no_lines=True)),
+                      ("một ô dính, KHÔNG có vị trí dòng", dict(konami_sticky=5, ocr_no_lines=True)),
+                      # mốc «ô trống» lấy GIAO hai lần đọc: thứ thoáng qua lúc lấy mốc không được che số còn trong ô (kiểm độc lập lần 4: «654329»)
+                      ("giờ «9:41» đọc lệch «9 41» một lần lúc lấy mốc", dict(konami_sticky=5, status_bar=True, clock_misread=True)),
+                      ("số ma «9» một lần lúc lấy mốc", dict(konami_sticky=5, baseline_ghost=True)),
+                      ("số ma «9» một lần lúc lấy mốc, KHÔNG có vị trí dòng", dict(konami_sticky=5, baseline_ghost=True, ocr_no_lines=True)),
+                      # …và đọc sai GIỐNG NHAU ở MỌI lần lúc lấy mốc (GIAO hai lần đọc không lọc được)
+                      ("giờ đọc lệch «9 41» MỌI lần lúc lấy mốc", dict(konami_sticky=5, status_bar=True, clock_misread="all")),
+                      ("số ma «9» MỌI lần lúc lấy mốc", dict(konami_sticky=5, baseline_ghost="all")),
+                      ("số ma «9» MỌI lần lúc lấy mốc, KHÔNG có vị trí dòng", dict(konami_sticky=5, baseline_ghost="all", ocr_no_lines=True)),
+                      # số dính viền ô («9.», «|9») vẫn là số trong ô
+                      ("số dính viền ô «9.»", dict(konami_sticky=5, ocr_box_fmt="%s.")),
+                      ("số dính viền ô «|9», KHÔNG có vị trí dòng", dict(konami_sticky=5, ocr_box_fmt="|%s", ocr_no_lines=True))):
+        g, r, job = run("T-042b7-%d" % len(asked), "tapped", ["999999", "654321"], **beh)
+        ok(job["status"] == "failed" and "vẫn còn số" in (job["message"] or "") and g.k_submits == ["999999"]
+           and "".join(k for k in g.keylog if k.isdigit()) == "999999",
+           "[ô dính + %s] còn số cũ trong ô → KHÔNG gõ mã mới (không gửi mã lẫn số), đơn dừng" % name,
+           (job["status"], job["message"], g.k_submits, g.k_boxes))
+    g, r, job = run("T-042b8", "tapped", ["111111", "654321"], ocr_no_lines=True)
+    ok(job["status"] == "done" and g.k_submits == ["111111", "654321"],
+       "bộ đọc không cho vị trí dòng mà các ô đã sạch thật → vẫn gõ mã 2, hoàn tất (mốc và lần kiểm cùng cách đọc)",
+       (job["status"], job["message"], g.k_submits))
+    g, r, job = run("T-042b9", "tapped", ["111111", "654321"], ocr_box_fmt="[%s]")
+    ok(job["status"] == "done" and g.k_submits == ["111111", "654321"],
+       "bộ đọc dính viền ô vào số («[1]») mà các ô đã sạch thật → vẫn gõ mã 2, hoàn tất", (job["status"], job["message"], g.k_submits))
+    # (c) pool khai mã 6 số (`otp.digits`): mã 5 số KHÔNG được gõ vào trang (không tốn lượt thử của tài khoản), xin khách mã mới, không tính lỗi máy
+    g, r, job = run("T-042c", "tapped", ["65432", "654321"], pool="game-konami6")
+    typed = "".join(k for k in g.keylog if k.isdigit())
+    ok(job["status"] == "done" and job["otp"]["seq"] == 2 and typed == "654321" and g.k_submits == ["654321"] and fault_of(r, "T-042c") is False
+       and "6 chữ số" in r.text() and "không gõ" in r.text(),
+       "pool khai 6 số: mã 5 số không gõ vào trang (chỉ gõ mã đúng 6 số), nhật ký nói rõ, xin khách mã mới, đơn hoàn tất, không phải lỗi máy",
+       (job["status"], job["message"], job["otp"]["seq"], typed, g.k_submits, fault_of(r, "T-042c")))
+    c42 = [a for a in asked if a[0] == "T-042c"]
+    ok(len(c42) == 2 and c42[0][2:] == ("first", None) and c42[1][2] == "wrong" and "6 chữ số" in (c42[1][3] or ""),
+       "lần xin mã thứ 2 có lý do «wrong» + lời nhắn cho khách «… 6 chữ số» (lần đầu không có lời nhắn)", c42)
+    # (f) chốt an toàn: lúc chạy lại các bước «Nhập OTP», màn hình KHÔNG còn là trang nhập mã (ở đây: màn lạ «Đang xử lý») → không bấm «Done»,
+    #     không vuốt, không xoá / gõ gì; lỗi bước nhập OTP (lỗi máy)
+    def lost(g, attempt):
+        if attempt == 2:
+            g.screen = "frozen"
+            g.at_lost = (len(g.keys), len(g.keylog), g.clicks, len(g.gestures))
+    g, r, job = run("T-042f", "tapped", ["111111", "654321"], on_ask=lost)
+    after = (len(g.keys), len(g.keylog), g.clicks, len(g.gestures))
+    ok(job["status"] == "failed" and "không đưa được trang nhập mã" in (job["message"] or "") and g.k_submits == ["111111"]
+       and getattr(g, "at_lost", None) == after and fault_of(r, "T-042f") is True,
+       "màn hình không còn là trang nhập mã khi phải gõ lại → không nhấn phím / gõ / bấm / vuốt gì thêm, đơn hỏng là lỗi máy (không gõ mã lên màn lạ)",
+       (job["status"], job["message"], g.k_submits, getattr(g, "at_lost", None), after, fault_of(r, "T-042f")))
+    # (d) pool khai 6 số mà khách đưa mã có khoảng trắng («654 321») → bỏ khoảng trắng, gõ đúng 6 số
+    g, r, job = run("T-042d", "tapped", ["654 321"], pool="game-konami6")
+    ok(job["status"] == "done" and job["otp"]["seq"] == 1 and g.k_submits == ["654321"],
+       "mã có khoảng trắng → bỏ khoảng trắng rồi mới kiểm số chữ số / gõ", (job["status"], job["message"], g.k_submits))
+    # (e) khách đưa mã sai độ dài mãi → hết lượt xin của pool: do KHÁCH (không phải lỗi máy), không mã nào tới KONAMI
+    g, r, job = run("T-042e", "tapped", ["12345", "1234567", "12 34"], pool="game-konami6")
+    ok(job["status"] in ("failed", "paused") and job["otp"]["seq"] == 3 and g.k_submits == [] and not [k for k in g.keylog if k.isdigit()]
+       and fault_of(r, "T-042e") is not True and g.purchases == [],
+       "mã sai độ dài cả 3 lần → không gõ gì vào trang, hết lượt xin mã (web mới: tạm dừng chờ khách; web cũ: thất bại) — do khách, không phải lỗi máy",
+       (job["status"], job["message"], job["otp"]["seq"], g.k_submits, fault_of(r, "T-042e")))
 
 
 if __name__ == "__main__":

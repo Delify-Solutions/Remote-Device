@@ -277,7 +277,10 @@ class FakeShop:
     def add_game(self, slug, name, rules=(), otp=None, require_image=True, currencies=(), packages=(), active=True,
                  fields=None):
         """Game nối tool farm = một pool (mã pool = slug). `packages`: [{code, name, ocr_text, price_text, limit_type, max_qty, active,
-        prices: {CUR: {amount, display}}}]. `fields`: ô đăng nhập của form đặt đơn (mặc định username + password)."""
+        prices: {CUR: {amount, display}}}]. `fields`: ô đăng nhập của form đặt đơn (mặc định username + password).
+        `otp`: {enabled, timeout, max_requests, hint} + `digits` (số chữ số của mã — web bản mới; không đưa = web cũ, không có trường này)
+        — đi nguyên vào `pool.otp` tool đọc. Ô nhập mã của khách (submit_otp) ở đây KHÔNG chặn theo `digits` (vẫn 3–12 ký tự như web cũ) để
+        bài thử kiểm được chốt thứ hai của tool."""
         o = {"enabled": True, "timeout": 300, "max_requests": 3, "hint": "Mã xác thực gửi về email / số điện thoại của tài khoản game."}
         o.update(otp or {})
         o["timeout"] = max(30, min(1800, int(o["timeout"])))
