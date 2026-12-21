@@ -32,33 +32,52 @@ SCORE_MIN = 0.80                # điểm khớp mẫu tối thiểu (thật: 0,
 CONTRAST_MIN = 60.0             # chênh sáng nét X ↔ nền trong ô (0–255) tối thiểu (thật: 87–94)
 RING_STD_MAX = 8.0              # vòng quanh X: lệch chuẩn độ sáng tối đa (thật: 1–4; biểu tượng / chữ: ≥ 29; ảnh nền có hoa văn: ~12)
 RING_BG_MAX = 30.0              # vòng quanh X phải cùng màu nền trong ô (chênh tối đa)
-RING_COVER_MIN = 0.9            # vòng bị mép ảnh cắt quá nhiều → không đủ để chắc → bỏ
+RING_COVER_MIN = 0.7            # vòng bị mép ảnh cắt quá nhiều → không đủ để chắc → bỏ (nút sát mép vẫn còn ≥ 70% vòng)
+BG_STD_MAX = 20.0               # phần NỀN trong ô mẫu (ngoài hai nét): lệch chuẩn tối đa — đầu mũi tên / hình vẽ khác chen vào ô → loại
+ARM_DIFF_MAX = 0.35             # hai nét chéo lệch sáng nhau tối đa chừng này × độ tương phản (logo «X» nét dày nét mảnh → loại)
 SAME_SPOT = 8                   # px: hai lần tìm trên hai ảnh liền nhau coi là CÙNG một nút khi lệch không quá chừng này
 
 
-def _template(s: int, t: float) -> np.ndarray:
-    """Ô s×s: nền 0, hai nét chéo 1 dày t px."""
+def _template(s: int, t: float, which: int = 3) -> np.ndarray:
+    """Ô s×s: nền 0, nét chéo 1 dày t px — which: 1 = chỉ nét «\\», 2 = chỉ nét «/», 3 = cả hai (chữ X)."""
     T = np.zeros((s, s), np.float32)
     m = max(1, int(round(t / 2)))
     w = max(1, int(round(t)))
-    cv2.line(T, (m, m), (s - 1 - m, s - 1 - m), 1.0, w, cv2.LINE_AA)
-    cv2.line(T, (s - 1 - m, m), (m, s - 1 - m), 1.0, w, cv2.LINE_AA)
+    if which & 1:
+        cv2.line(T, (m, m), (s - 1 - m, s - 1 - m), 1.0, w, cv2.LINE_AA)
+    if which & 2:
+        cv2.line(T, (s - 1 - m, m), (m, s - 1 - m), 1.0, w, cv2.LINE_AA)
     return T
 
 
-def _ring(gray: np.ndarray, cx: float, cy: float, r0: float, r1: float):
-    """Độ sáng trên vòng r0..r1 quanh (cx, cy), CHỈ theo 4 hướng ngang/dọc (±25°) — đầu nhánh chéo của X không lọt vào.
-    Trả (trung bình, lệch chuẩn, tỉ lệ phần vòng nằm trong ảnh) hoặc None khi quá ít điểm."""
+def _arms_even(win: np.ndarray, T: np.ndarray, s: int, t: float, bg_mean: float, contrast: float) -> bool:
+    """Hai nét chéo của X ĐỀU nhau: độ sáng trung bình trên từng nét (bỏ phần giao nhau ở giữa) cùng phía so với nền và lệch nhau không quá
+    ARM_DIFF_MAX × độ tương phản. Logo «X» một nét dày một nét mảnh / một nét đứt → loại."""
+    d1, d2 = _template(s, t, 1) > 0.5, _template(s, t, 2) > 0.5
+    only1, only2 = d1 & ~d2, d2 & ~d1
+    if only1.sum() < 3 or only2.sum() < 3:
+        return False
+    m1, m2 = float(win[only1].mean()), float(win[only2].mean())
+    if (m1 - bg_mean) * (m2 - bg_mean) <= 0:
+        return False
+    return abs(m1 - m2) <= ARM_DIFF_MAX * contrast
+
+
+def _ring(gray: np.ndarray, cx: float, cy: float, r0: float, r1: float, diag: bool = False):
+    """Độ sáng trên vòng r0..r1 quanh (cx, cy), CHỈ theo 4 hướng ngang/dọc (±25° — đầu nhánh chéo của X không lọt vào), hoặc với
+    diag=True CHỈ theo 4 hướng chéo (±20°, nối dài các nhánh X ra ngoài đầu nét). Trả (trung bình, lệch chuẩn, tỉ lệ phần vòng nằm trong
+    ảnh) hoặc None khi quá ít điểm."""
     h, w = gray.shape
     yy, xx = np.ogrid[:h, :w]
     d = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
     ang = np.degrees(np.arctan2(yy - cy, xx - cx)) % 90
-    m = (d >= r0) & (d <= r1) & ((ang <= 25) | (ang >= 65))
+    sector = (np.abs(ang - 45) <= 20) if diag else ((ang <= 25) | (ang >= 65))
+    m = (d >= r0) & (d <= r1) & sector
     n = int(m.sum())
     if n < 20:
         return None
     v = gray[m]
-    full = math.pi * (r1 * r1 - r0 * r0) * 50.0 / 90.0       # diện tích vòng (4 cung ±25°) nếu không bị mép ảnh cắt
+    full = math.pi * (r1 * r1 - r0 * r0) * (40.0 if diag else 50.0) / 90.0     # diện tích vòng (4 cung) nếu không bị mép ảnh cắt
     return float(v.mean()), float(v.std()), n / full
 
 
@@ -90,11 +109,22 @@ def find_all(img) -> list:
                 if stroke.size < 5 or bg.size < 5:
                     continue
                 bg_mean = float(bg.mean())
-                if abs(float(stroke.mean()) - bg_mean) < CONTRAST_MIN:
+                contrast = abs(float(stroke.mean()) - bg_mean)
+                # nền «xa nét» (cách nét mẫu ≥ ~0,12 cạnh ô — nét thật dày hơn nét mẫu không bị tính là nền lổn nhổn) phải trơn
+                k = max(3, int(round(0.12 * s)) | 1)
+                far = cv2.dilate((T > 0.05).astype(np.uint8), np.ones((k, k), np.uint8)) == 0
+                far_bg = win[far] if int(far.sum()) >= 5 else bg
+                if contrast < CONTRAST_MIN or float(far_bg.std()) > BG_STD_MAX:
+                    continue
+                if not _arms_even(win, T, s, max(2.0, tr * s), bg_mean, contrast):
                     continue
                 cx, cy = px + s / 2.0, py + s / 2.0
                 rs = _ring(gray, cx, cy, 0.55 * s, 0.80 * s)
                 if rs is None or rs[2] < RING_COVER_MIN or rs[1] > RING_STD_MAX or abs(rs[0] - bg_mean) > RING_BG_MAX:
+                    continue
+                # ngoài ĐẦU các nét chéo (nét X dừng ở góc ô) cũng phải là nền trơn: đầu mũi tên «⤧» / hình vẽ nối dài → loại
+                tip = _ring(gray, cx, cy, 0.80 * s, 0.95 * s, diag=True)
+                if tip is None or tip[2] < RING_COVER_MIN or tip[1] > RING_STD_MAX or abs(tip[0] - bg_mean) > RING_BG_MAX:
                     continue
                 found.append((int(round(cx + x0)), int(round(cy + y0)), round(float(mv), 3)))
     found.sort(key=lambda f: -f[2])
@@ -114,3 +144,51 @@ def find(img):
 def still_at(img, pos, tol: int = SAME_SPOT) -> bool:
     """Ảnh `img` vẫn có một nút X đạt chuẩn ngay tại `pos` (lệch ≤ tol px)?"""
     return any(abs(x - pos[0]) <= tol and abs(y - pos[1]) <= tol for x, y, _ in find_all(img))
+
+
+
+AROUND_DIFF = 40        # một điểm ảnh «đã đổi» khi mức xám lệch quá chừng này
+AROUND_SAME = 0.02      # màn hình còn «y như cũ» khi tỉ lệ điểm đã đổi (ngoài chỗ con trỏ) dưới mức này — banner đóng / màn đổi thì ≫ 20%
+
+
+def same_except(a, b, pos, r_excl: float) -> bool:
+    """Ảnh `b` còn y như ảnh `a` trên CẢ màn hình, trừ hình tròn bán kính r_excl quanh `pos` (chỗ con trỏ đang đè) — dùng khi con trỏ ĐÈ
+    lên chính nút X (ảnh lúc con trỏ tới nơi không vá được chỗ con trỏ) nên không nhận lại được nút: màn hình không đổi gì ngoài chỗ con
+    trỏ = banner vẫn nằm yên đó. Banner đã đóng / màn hình đổi → khác nhiều → False. Ảnh khác cỡ / lỗi → False (không chắc thì không bấm)."""
+    try:
+        if a is None or b is None or not hasattr(a, "shape") or a.shape != b.shape or a.ndim != 3:
+            return False
+        H, W = a.shape[:2]
+        ga = cv2.cvtColor(np.ascontiguousarray(a[:, :, :3]), cv2.COLOR_BGR2GRAY)
+        gb = cv2.cvtColor(np.ascontiguousarray(b[:, :, :3]), cv2.COLOR_BGR2GRAY)
+        diff = cv2.absdiff(ga, gb) > AROUND_DIFF
+        cv2.circle(diff.view(np.uint8), (int(pos[0]), int(pos[1])), int(math.ceil(r_excl)), 0, -1)
+        return float(diff.mean()) < AROUND_SAME
+    except Exception:
+        return False
+
+
+RING_SAME = 0.01        # vành SÁT quanh nút (ngay ngoài chỗ con trỏ có thể phủ) còn «y như cũ» khi tỉ lệ điểm đã đổi dưới mức này
+
+
+def same_ring(a, b, pos, r_in: float, r_out: float) -> bool:
+    """Vành r_in..r_out quanh `pos` của ảnh `b` còn y như ảnh `a` (chặt hơn same_except: ≤ RING_SAME) — phần banner sát quanh nút X, ngay
+    ngoài chỗ con trỏ có thể phủ. Vành bị mép ảnh cắt quá nửa / ảnh lỗi → False."""
+    try:
+        if a is None or b is None or not hasattr(a, "shape") or a.shape != b.shape or a.ndim != 3:
+            return False
+        H, W = a.shape[:2]
+        x, y = float(pos[0]), float(pos[1])
+        x0, y0, x1, y1 = max(0, int(x - r_out)), max(0, int(y - r_out)), min(W, int(x + r_out) + 1), min(H, int(y + r_out) + 1)
+        if x1 <= x0 or y1 <= y0:
+            return False
+        ga = cv2.cvtColor(np.ascontiguousarray(a[y0:y1, x0:x1, :3]), cv2.COLOR_BGR2GRAY)
+        gb = cv2.cvtColor(np.ascontiguousarray(b[y0:y1, x0:x1, :3]), cv2.COLOR_BGR2GRAY)
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        d = np.sqrt((xx - x) ** 2 + (yy - y) ** 2)
+        m = (d > r_in) & (d <= r_out)
+        if m.sum() < 0.5 * math.pi * (r_out * r_out - r_in * r_in):
+            return False
+        return float((cv2.absdiff(ga, gb) > AROUND_DIFF)[m].mean()) < RING_SAME
+    except Exception:
+        return False

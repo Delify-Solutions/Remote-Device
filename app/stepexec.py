@@ -1910,9 +1910,10 @@ def close_banner(nav, abort=None):
         pos = closebtn.find(img)
         if pos is not None:
             _sleep(BANNER_RECHECK, abort)
-            if not closebtn.still_at(nav.e.screenshot(), pos):
+            seen = nav.e.screenshot()
+            if not closebtn.still_at(seen, pos):
                 return False, "thấy nút X ở (%d, %d) nhưng chưa đứng yên — chưa bấm" % pos
-            label, verify = "nút X (%d, %d)" % pos, (lambda im, pos=pos: closebtn.still_at(im, pos))
+            label, verify = "nút X (%d, %d)" % pos, _x_still_there(nav, seen, pos)
         else:
             pos = _button_at(nav.e.text_lines(img) or [], BANNER_TEXTS)
             if pos is None:
@@ -1928,9 +1929,60 @@ def close_banner(nav, abort=None):
         return False, ""                                # một lần nhìn hỏng: không bấm gì, bước báo hỏng như thường
     nav.banners_used = used + 1
     ok, why, acted = _tap(nav, pos[0], pos[1], verify=verify, abort=abort)
+    if acted:                                           # cú bấm (có thể) đã tới máy — run_steps tính vào «đã đụng máy»
+        nav.banner_taps = (getattr(nav, "banner_taps", 0) or 0) + 1
+    if ok:                                              # đã BẤM ĐÓNG thật (không chỉ định bấm) — run_steps dùng để bấm lại bước trước
+        nav.banners_closed = (getattr(nav, "banners_closed", 0) or 0) + 1
     if not ok:
+        if not acted and _banner_gone(nav, label):
+            # chưa bấm gì (con trỏ tới nơi thì nút đã không còn) mà banner đã TỰ đóng → làm lại bước được (bước chưa đụng máy)
+            return True, "đóng banner: %s đã tự biến mất trước khi bấm" % label
         return acted, "đóng banner: chưa bấm được %s — %s" % (label, why)
     return True, "đóng banner: đã bấm %s" % label
+
+
+def _rewind_ok(st: dict, vars: dict) -> bool:
+    """Bước trước có được BẤM LẠI sau khi đóng banner không (run_steps): chỉ «bấm vào chữ» thường — không phải ô gói (bấm nhầm ô là nhầm
+    gói), không có {{biến}} (tài khoản / mã…), không phải bước «bỏ qua nếu lỗi». Bấm lại tìm lại chữ trên màn hình hiện tại: chữ không còn
+    (màn đã đi tiếp) thì không bấm gì."""
+    try:
+        return (st.get("type") == "tap_text" and not st.get("optional") and not PLACEHOLDER.search(str(st.get("text") or ""))
+                and not card_opts(st, vars))
+    except Exception:
+        return False
+
+
+def _x_still_there(nav, seen, pos):
+    """Hàm kiểm lúc con trỏ tới nút X: nhận lại được nút X đúng chỗ → còn. Không nhận được vì CON TRỎ ĐÈ lên chính nút (Nav không vá được
+    chỗ con trỏ trên ảnh — nền chuyển động) → so CẢ màn hình (trừ chỗ con trỏ) với ảnh lúc thấy nút đứng yên: không đổi gì = banner vẫn nằm
+    yên đó → còn. Banner đã đi / màn hình đã đổi → khác → không bấm."""
+    import closebtn
+    try:
+        D = float(nav.e.pointer_size(seen))
+    except Exception:
+        D = 38.0
+    r_excl = 0.875 * D + 17                              # bán kính con trỏ có viền (tới 1,75 × D/2) + tâm đo lệch (tol 12 px mỗi trục)
+
+    def check(im) -> bool:
+        # (đầy đủ: cả màn hình gần như không đổi VÀ vành sát quanh nút — ngay ngoài chỗ con trỏ — y như cũ: banner quanh nút X còn nguyên)
+        return closebtn.still_at(im, pos) or (closebtn.same_except(seen, im, pos, r_excl)
+                                              and closebtn.same_ring(seen, im, pos, r_excl, r_excl + 0.8 * D))
+    return check
+
+
+def _banner_gone(nav, label) -> bool:
+    """Sau lần bấm KHÔNG thành (chưa có cú bấm nào): màn hình không còn nút X / «Continue» nào nữa = banner đã tự đóng."""
+    import closebtn
+    try:
+        park(nav)                                       # con trỏ vừa đưa tới nút — cất đi kẻo nó che nút X, nhận nhầm là «đã biến mất»
+        img = nav.e.screenshot()
+        if label.startswith("nút X"):
+            return closebtn.find(img) is None
+        return _button_at(nav.e.text_lines(img) or [], BANNER_TEXTS) is None
+    except Aborted:
+        raise
+    except Exception:
+        return False
 
 
 class banners_on:
@@ -2177,6 +2229,22 @@ def capture_screen(nav):
     return screencheck.capture(img, lines, nav.e.text_lines(nav.e.screenshot()))
 
 
+def _screen_matches(nav, step: dict) -> bool:
+    """Nhìn MỘT lần: màn hình đang khớp ảnh mẫu của bước (bước không có ảnh mẫu → True)? Không luật, không AI, không tạm dừng máy — dùng khi
+    làm lại bước sau khi đóng banner (run_steps): không khớp thì thôi làm lại. Lỗi chụp / đọc → False."""
+    import screencheck
+    if not screencheck.wants_check(step):
+        return True
+    try:
+        park(nav)
+        shot = nav.e.screenshot()
+        return bool(screencheck.score(step["screen"], shot, nav.e.text_lines(shot)).get("ok"))
+    except Aborted:
+        raise
+    except Exception:
+        return False
+
+
 def screen_gate(nav, step: dict, abort=None, rules_left=RULE_MAX):
     """KIỂM MÀN HÌNH trước khi làm bước (chỉ bước thao tác có ảnh mẫu — xem screencheck.wants_check). Trả (ok, lý do).
     • Khớp ảnh mẫu (ngay, hoặc trong SCREEN_WAIT giây) → (True, "").
@@ -2230,9 +2298,11 @@ def run_steps(nav, steps: list, vars: dict, abort=None, on_step=None):
         if on_step:
             on_step(i, st)
         nav.rules_used = 0                              # ngân sách «luật luôn bật» của bước này
-        nav.banners_used = 0                            # … và «tự đóng banner» (close_banner)
+        nav.banners_used = 0                            # … và «tự đóng banner» (close_banner): số lần định bấm / đã bấm tới máy / đã đóng thật
+        nav.banner_taps = nav.banners_closed = 0
         nav._ai_watch = None                            # … và sổ «hỏi AI sớm» của bước (xem AiWatch)
         seen, why = screen_gate(nav, st, abort)
+        touched = touched or bool(getattr(nav, "banner_taps", 0))      # screen_gate có thể đã bấm đóng banner (close_banner)
         if not seen:                                    # màn hình không phải màn hình của bước này → KHÔNG làm bước (bấm nhầm còn tệ hơn)
             if st.get("optional"):
                 continue
@@ -2242,6 +2312,22 @@ def run_steps(nav, steps: list, vars: dict, abort=None, on_step=None):
         if not ok:                                      # bước không làm được: luật luôn bật của kịch bản «cứu» rồi làm lại bước
             ok, why, acted, used = retry_with_rules(nav, st, vars, abort, ok, why, acted)
             touched = touched or used or acted or (ok and st.get("type") in INPUT_TYPES)
+        touched = touched or bool(getattr(nav, "banner_taps", 0))
+        if (not ok and not acted and i > 0 and getattr(nav, "banners_closed", 0) and _rewind_ok(steps[i - 1], vars)
+                and not money(nav)):
+            # Đã BẤM ĐÓNG banner ở bước này mà bước vẫn hỏng (và bước này chưa đụng gì vào máy): banner có thể đã trượt vào ĐÚNG lúc bước trước
+            # bấm (vd «Shop») — cú bấm rơi vào banner, bước trước vẫn «xong» mà màn hình không đi tiếp. Banner giờ đã đóng → bấm lại bước
+            # trước MỘT lần rồi làm lại bước này — mỗi lần đều qua kiểm màn hình (ảnh mẫu) như thường.
+            rule_note(nav, "đã đóng banner mà bước %d vẫn hỏng — làm lại bước %d (cú bấm trước có thể đã rơi vào banner)" % (i + 1, i))
+            pok, pacted = False, False
+            if _screen_matches(nav, steps[i - 1]):     # màn hình không còn là màn của bước trước → thôi (không hỏi AI / không tạm dừng)
+                pok, _, pacted = exec_step(nav, steps[i - 1], vars, abort)
+            touched = touched or pacted or pok
+            if pok:
+                _sleep(STEP_GAP, abort)
+                if _screen_matches(nav, st):
+                    ok, why, acted = exec_step(nav, st, vars, abort)
+                    touched = touched or acted or (ok and st.get("type") in INPUT_TYPES)
         if not ok and not st.get("optional"):
             return False, "%s — %s" % (said(st, vars), observed_why(st, why)), i, touched
         _sleep(STEP_GAP, abort)

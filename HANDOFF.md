@@ -823,25 +823,39 @@
     Đo: ảnh thật — banner «Limited Draw» chụp lại trên iPhone 04 (máy phụ, chạy bộ nhận tại chỗ: (1278,55)), hộp khảo sát trong tài liệu
     luồng nạp → thấy đúng; 26 màn không có X (tài liệu + trang KONAMI + màn chính / Shop / tiêu đề / hộp lỗi trên iPhone 04) → không thấy gì.
     Nút X giả lập (nhiều cỡ / màu): ~93–97% nhận được. Tests: `test_api_mode` banner_tests + phần 1 (chỉ bật ở chặng vào danh sách gói).
-  - Còn hở (kiểm độc lập 2026-12-21, PASS WITH NOTES): (1) cú bấm X qua con trỏ THẬT chưa thử — hàm kiểm lúc con trỏ tới nơi nhận lại X
-    trên ảnh Nav đã vá chỗ con trỏ; khi Nav không vá được (nền chuyển động) thì ảnh còn con trỏ đè lên X → không nhận ra → KHÔNG bấm (an
-    toàn, đơn hỏng như cũ) — cần thử trên máy không có đơn khi banner hiện lại (đầu ngày). (2) Chặng «nav» gồm cả màn tiêu đề (bước 1–5) và
-    trong Shop (bước 8–10): bước nào trong chặng hỏng mà có X góc trên-phải / dòng «Continue» đứng yên đều có thể được bấm (không chạm tiền).
-    (3) Banner trượt vào ĐÚNG lúc bấm «Shop» (bước 7): cú bấm rơi vào banner mà bước vẫn «xong» → bước 8 hỏng → đóng banner → làm lại bước 8
-    nhưng không ai bấm lại «Shop» → đơn hỏng. (4) Bước 10 `wait_text «Product Details»` có thể qua nhờ chữ «Product Details» của chính banner
-    «Limited Draw» nếu banner hiện trong Shop (chưa thấy xảy ra) → giai đoạn mua gặp banner → đơn hỏng (an toàn tiền: mua không tự bấm).
-    Hai biểu tượng có thể bị nhận nhầm là nút X: hai mũi tên chéo nhau trong vòng tròn, logo «X» trong vòng tròn. Ngoài ra:
-    X trần không có nền trơn bao quanh (trên ảnh có hoa văn) bị bỏ qua; banner trượt vào SAU khi bước cuối của chặng đã xong (lúc
-    đang ở giai đoạn mua) không được đóng (cố ý — giai đoạn mua không tự bấm gì); chưa chạy trên một đơn thật (cần đơn thật mới có banner sau
-    đăng nhập lần đầu trong ngày). Bước `tap_if` «Limited Draw» 12 s trong dữ liệu có thể bỏ sau khi cách chung chạy ổn trên đơn thật.
+  - Đã vá tiếp các chỗ hở mà lần kiểm độc lập (2026-12-21, PASS WITH NOTES) nêu: (1) con trỏ ĐÈ lên nút X ở ảnh của hàm kiểm (Nav không
+    vá được chỗ con trỏ — thử trên ảnh thật: nhận lại nút X hỏng) → so CẢ màn hình trừ chỗ con trỏ với ảnh lúc thấy X đứng yên
+    (`closebtn.same_except`) VÀ vành sát quanh nút ngay ngoài chỗ con trỏ có thể phủ (`same_ring`, ≤ 1%): không đổi = banner còn → bấm;
+    đổi = không bấm. Chỉ chắc khi banner ĐỨNG YÊN — banner có hiệu ứng chuyển động thì không qua → không bấm (an toàn, đơn hỏng như cũ);
+    hướng gốc nếu còn gặp: đưa con trỏ ra khỏi nút, nhận lại X trên ảnh sạch rồi quay lại (như hover_park của Nav). (2) Banner tự đóng lúc con trỏ đang tới (chưa bấm gì) → làm
+    lại bước. (3) Banner trượt vào ĐÚNG lúc bấm «Shop» → bước sau hỏng → đã BẤM ĐÓNG banner → bấm LẠI bước «bấm chữ» ngay trước MỘT lần
+    (`stepexec._rewind_ok`: không biến, không ô gói, không bước bỏ qua; chỉ khi bước hiện tại CHƯA đụng máy; mỗi bước làm lại phải khớp
+    ảnh mẫu — `_screen_matches`, không AI / không tạm dừng) → làm lại bước. Cú bấm rơi vào thân banner mà game sang trang khác (không có
+    nút X để đóng) thì vẫn hỏng như cũ. (4) Bước cuối chặng (bước 10) đổi `wait_text`
+    «Product Details» → «Terms of Use» (banner «Limited Draw» cũng có «Product Details»; «Terms of Use» chỉ ở đầu trang coin — có trong ảnh
+    shop thật `tests/fixtures/efootball-shop-jpy`); máy phụ vá `app\data\groups.json` bằng `ops/may-phu/ipf_terms.py` (CHỈ khi app đã
+    đóng; ghi qua tệp tạm; sao lưu `groups.json.bak-terms-*`; chạy lại không sao). (5) Bộ nhận chặt thêm: nền trong ô xa nét phải trơn, hai nét đều nhau (logo «X» nét dày nét mảnh → loại),
+    nối dài ngoài đầu nét phải là nền (mũi tên chéo có đầu → loại); nút sát mép (còn ≥ 70% vòng) vẫn nhận. (6) «Continue» cũng phải đứng
+    yên hai lần nhìn. (7) Cú bấm đóng banner ở bước kiểm màn hình tính vào «đã đụng máy».
+  - Còn lại (không vá được bằng code / cố ý): chưa chạy trên đơn thật có banner (banner chỉ hiện lần vào đầu tiên trong ngày — thử khi có);
+    mũi tên chéo đầu cực nhỏ (≈10% độ dài) và X trần trên mảng màu trơn được coi là nút đóng; X trần trên ảnh có hoa văn bị bỏ qua; banner
+    hiện trong giai đoạn mua không được đóng (cố ý — mua không tự bấm). Chặng «nav» gồm cả màn tiêu đề (bước 1–5) và trong Shop (8–10) — đều
+    sau khi đăng nhập, chưa mua (đúng yêu cầu «sau khi đăng nhập»). Nút X giả lập ~90% nhận được (chặt hơn để không bấm nhầm).
   - Lúc lấy dữ liệu trên iPhone 04 (2026-12-21, tài khoản thử của admin): game báo «Unable to Purchase — Error code: 3-26-1-27» khi mở danh
     sách Coins, rồi «eFootball server timed out (C_YPRH_0027)» / «Currently Not Logged In» → bấm «Log in» (đăng nhập lại máy chủ game, KHÔNG
     phải Data Transfer) là vào lại được. Lỗi 3-26-1-27 cần chủ dự án xem (mạng / ví Apple của máy 04?) trước khi máy 04 nhận đơn thật lại.
 
+- **Giá gói so bằng CHỮ — cần sửa tool (chủ dự án xếp lịch, 2026-12-21):** đơn thử NG2612218A790 (đơn 69, job 15) đăng nhập + vào trang coin
+  được nhưng không tìm ra gói «100 Coin»: web khai giá USD «0.89US$», game ghi «$0.89» → `cards.line_has` tách từ «0 89us» ≠ «0 89» → lướt
+  hết 10 lần không thấy, dừng trước bước mua (không mua). Đã tạm sửa DỮ LIỆU web (giá USD của gói 241 = «$0.89»). Hướng sửa gốc ở tool: so
+  giá theo SỐ TIỀN + loại tiền (đọc «$0.89» / «0.89US$» / «US$0.89» → 0,89 USD, so với `prices[cur].amount`) thay vì so nguyên chữ.
+  Cùng lần đó: tài khoản thử có ô KHUYẾN MÃI «190» coin (Paid 97 + Free 93, «Remaining: 1») cùng giá $0.89 — chủ dự án chốt: đó là gói
+  KHÁC, chỉ mua đúng ô «100» coin $0.89 (ô này có ở chỗ khác trong danh sách). Đừng nới chữ nhận diện gói thành «100|190».
+
 - **Đơn thử còn trên shop thật (2026-12-21):** NG261221B1AE3 (đơn 68) là tài khoản thử của admin, KHÔNG phải khách thật — chủ dự án sẽ tự
   đăng nhập lại trên iPhone 04 để lấy dữ liệu banner; đơn còn `pending` (chưa mua). Máy 04 để «nghỉ» cho tới khi chủ dự án báo xong, rồi mới
   `farm start` lại. Đơn 66 (NG261221509F1) + 67 (NG261221F4984): admin đã huỷ + hoàn (mỗi đơn đúng MỘT bút toán `refund` +40.000đ).
-  Đơn 63 để nguyên theo ý chủ dự án.
+  Đơn 63 để nguyên theo ý chủ dự án. Đơn 69 (NG2612218A790, đơn thử của chủ dự án): `pending`, chưa mua — chủ dự án quyết.
 
 - **Fix OTP trang cuộn (§3, 2026-12-21) — chưa thử trên trang KONAMI thật:** (1) OCR có đọc được «Done» trên thanh phụ bàn phím không, bấm
   vào có đóng bàn phím không; (2) cú vuốt `flick down` bắt đầu ở 0,32 chiều cao — có rơi vào ô mã / công tắc «Skip…» không (kéo thì thường

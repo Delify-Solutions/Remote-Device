@@ -266,8 +266,9 @@
        },
        {
         "type": "wait_text",
-        "text": "Product Details",
-        "timeout": 15
+        "text": "Terms of Use",
+        "timeout": 15,
+        "note": "chữ ở đầu trang danh sách coin — KHÔNG dùng «Product Details»: banner gói («Limited Draw») cũng có nút «Product Details»"
        }
       ],
       "purchase": [

@@ -2320,6 +2320,9 @@ class BannerGame:
     def __init__(self, kind="x"):
         self.kind, self.screen, self.taps, self.shots = kind, "banner", [], 0
         self.pointer, self.ble = None, True
+        if kind == "swallow":           # banner trượt vào ĐÚNG lúc bấm «Shop»: cú bấm rơi vào banner, màn chính vẫn ở dưới
+            self.screen = "menu"
+            self.swallowed = False
 
     def _x_at(self):
         if self.kind == "moving":
@@ -2329,8 +2332,11 @@ class BannerGame:
     def image(self):
         self.shots += 1
         img = np.full((self.H, self.W, 3), 60, np.uint8)
-        cv2.rectangle(img, (100, 200), (600, 500), (200, 120, 40), -1)            # «hình banner»
-        if self.screen == "banner" and self.kind in ("x", "sticky", "moving", "dark_x"):
+        if self.screen == "banner":
+            cv2.rectangle(img, (40, 40), (1180, 720), (200, 120, 40), -1)         # «hình banner» phủ gần hết màn hình (như banner thật)
+        else:
+            cv2.rectangle(img, (100, 160), (600, 500), (90, 160, 90), -1)          # màn chính / cửa hàng: nội dung khác hẳn
+        if self.screen == "banner" and self.kind in ("x", "sticky", "moving", "dark_x", "swallow", "selfclose"):
             cx, cy = self._x_at()
             fill, ink = ((235, 235, 235), (200, 90, 30)) if self.kind == "dark_x" else ((70, 70, 70), (250, 250, 250))
             cv2.circle(img, (cx, cy), self.R, fill, -1, cv2.LINE_AA)
@@ -2340,6 +2346,8 @@ class BannerGame:
         return img
 
     def lines(self):
+        if self.screen == "shop":
+            return [{"text": "Terms of Use", "x": 434, "y": 30, "w": 188, "h": 28}, {"text": "You can purchase", "x": 220, "y": 600, "w": 120, "h": 14}]
         if self.screen == "menu":
             return [{"text": "Home", "x": 206, "y": 106, "w": 40, "h": 14}, {"text": "Shop", "x": 513, "y": 106, "w": 40, "h": 14}]
         out = [{"text": "Limited Draw: 150/150", "x": 1092, "y": 55, "w": 200, "h": 16}, {"text": "See All", "x": 897, "y": 390, "w": 60, "h": 14}]
@@ -2350,9 +2358,15 @@ class BannerGame:
     def click(self):
         p = self.pointer
         self.taps.append(p)
+        if self.kind == "swallow" and self.screen == "menu" and p == (513, 106):
+            if not self.swallowed:                  # lần bấm «Shop» đầu: banner trượt vào, cú bấm rơi vào banner
+                self.swallowed, self.screen = True, "banner"
+            else:
+                self.screen = "shop"
+            return
         if self.screen != "banner" or not p:
             return
-        if self.kind in ("x", "dark_x") and abs(p[0] - self.XY[0]) <= 10 and abs(p[1] - self.XY[1]) <= 10:
+        if self.kind in ("x", "dark_x", "swallow") and abs(p[0] - self.XY[0]) <= 10 and abs(p[1] - self.XY[1]) <= 10:
             self.screen = "menu"
         elif self.kind == "continue" and (p[0], p[1]) == (240, 700):
             self.screen = "menu"
@@ -2392,9 +2406,16 @@ class BannerNav:
     def tap_at(self, x, y, click=True, verify=None, **kw):
         self.miss = None
         self.g.pointer = (x, y)
-        if verify is not None and not verify(self.e.screenshot()):
-            self.miss = VANISHED + " (màn hình đã đổi)"
-            return False
+        if self.g.kind == "selfclose" and self.g.screen == "banner":      # banner tự đóng trong lúc con trỏ đang được đưa tới
+            self.g.screen = "menu"
+        if verify is not None:
+            im = self.e.screenshot()
+            if getattr(self, "pointer_over", False):  # Nav không vá được chỗ con trỏ: ảnh đưa cho hàm kiểm còn con trỏ đè lên đích
+                cv2.circle(im, (int(x), int(y)), 19, (160, 160, 160), -1, cv2.LINE_AA)
+                cv2.circle(im, (int(x), int(y)), 19, (40, 200, 40), 3, cv2.LINE_AA)
+            if not verify(im):
+                self.miss = VANISHED + " (màn hình đã đổi)"
+                return False
         if click:
             self.h.send("click")
         return True
@@ -2402,7 +2423,7 @@ class BannerNav:
 
 def banner_tests():
     print("== Tự đóng banner (nút X góc trên-phải / «Continue») trong chặng vào danh sách gói ==")
-    import closebtn
+    import closebtn, screencheck
     real_settle, real_recheck = stepexec.LOOK_SETTLE, stepexec.BANNER_RECHECK
     stepexec.LOOK_SETTLE, stepexec.BANNER_RECHECK = 0, 0.01
     SHOP = [{"type": "tap_text", "text": "Shop", "timeout": 0.3}]
@@ -2508,6 +2529,136 @@ def banner_tests():
         except RuntimeError:
             pass
         ok(getattr(nav7e, "close_banners", None) is False, "lỗi giữa đoạn banners_on → cờ trả về tắt", getattr(nav7e, "close_banners", None))
+        # (7f) con trỏ ĐÈ lên chính nút X ở ảnh của hàm kiểm (Nav không vá được) → nhận lại bằng vành quanh nút → vẫn bấm
+        g7f = BannerGame("x")
+        nav7f = BannerNav(g7f)
+        nav7f.pointer_over = True
+        with stepexec.banners_on(nav7f):
+            okk7f, _, _, _ = stepexec.run_steps(nav7f, SHOP, {})
+        ok(okk7f is True and BannerGame.near(g7f.taps, [BannerGame.XY, (513, 106)]),
+           "con trỏ đè lên nút X lúc kiểm (không nhận lại được nút) → so vành quanh nút: banner vẫn y như cũ → bấm", g7f.taps)
+        # … nhưng màn hình đã đổi (banner đi rồi) mà con trỏ đè → vành khác → KHÔNG bấm
+        g7g = BannerGame("x")
+        nav7g = BannerNav(g7g)
+        nav7g.pointer_over = True
+        real_tap_at = nav7g.tap_at
+        def gone_then_tap(x, y, click=True, verify=None, **kw):
+            g7g.screen = "menu"                          # banner đóng trong lúc con trỏ đang tới, màn chính hiện ra
+            return real_tap_at(x, y, click=click, verify=verify, **kw)
+        nav7g.tap_at = gone_then_tap
+        with stepexec.banners_on(nav7g):
+            r7g = stepexec.close_banner(nav7g)
+        ok(g7g.taps == [] and r7g[0] is True and "tự biến mất" in r7g[1],
+           "con trỏ đè + màn hình đã đổi (banner tự đóng) → không bấm; banner không còn → báo «tự biến mất» để làm lại bước", (r7g, g7g.taps))
+        # (7h) banner trượt vào ĐÚNG lúc bấm «Shop» (cú bấm rơi vào banner) → bước sau hỏng → đóng banner → bấm LẠI «Shop» → bước sau qua
+        g7h = BannerGame("swallow")
+        nav7h = BannerNav(g7h)
+        STEPS7H = [{"type": "tap_text", "text": "Shop", "timeout": 0.3}, {"type": "tap_text", "text": "You can purchase", "timeout": 0.3}]
+        with stepexec.banners_on(nav7h):
+            okk7h, why7h, _, _ = stepexec.run_steps(nav7h, STEPS7H, {})
+        ok(okk7h is True and BannerGame.near(g7h.taps, [(513, 106), BannerGame.XY, (513, 106), (220, 600)])
+           and any("làm lại bước 1" in n for n in nav7h.notes),
+           "cú bấm «Shop» rơi vào banner → bước 2 hỏng → đóng banner → bấm lại «Shop» (MỘT lần) → bước 2 qua", (okk7h, why7h, g7h.taps, nav7h.notes))
+        # … không bật «tự đóng banner» thì không bấm lại gì (như cũ)
+        g7i = BannerGame("swallow")
+        okk7i, _, _, _ = stepexec.run_steps(BannerNav(g7i), STEPS7H, {})
+        ok(okk7i is False and g7i.taps == [(513, 106)], "chưa bật → không đóng banner, không bấm lại bước trước", g7i.taps)
+        # … bước trước có {{biến}} / ô gói → không bao giờ bấm lại
+        ok(stepexec._rewind_ok({"type": "tap_text", "text": "Shop"}, {}) is True
+           and stepexec._rewind_ok({"type": "tap_text", "text": "{{username}}"}, {}) is False
+           and stepexec._rewind_ok({"type": "tap_text", "text": "1,050", "near": "249.000"}, {}) is False
+           and stepexec._rewind_ok({"type": "type", "text": "abc"}, {}) is False
+           and stepexec._rewind_ok({"type": "tap_text", "text": "Shop", "optional": True}, {}) is False,
+           "chỉ bước «bấm vào chữ» thường mới được bấm lại (không biến, không ô gói, không gõ, không bước bỏ qua)")
+        # … bước hiện tại ĐÃ đụng máy (acted) → không bấm lại bước trước (có thể gõ đôi / bấm đôi)
+        g7k = BannerGame("swallow")
+        nav7k = BannerNav(g7k)
+        real_exec = stepexec.exec_step
+        def exec7k(nav, st, vars, abort=None):
+            if st.get("text") == "You can purchase":
+                return False, "gõ dở", True               # giả: bước 2 đã đụng máy rồi mới hỏng
+            return real_exec(nav, st, vars, abort)
+        stepexec.exec_step = exec7k
+        try:
+            with stepexec.banners_on(nav7k):
+                okk7k, _, _, _ = stepexec.run_steps(nav7k, STEPS7H, {})
+        finally:
+            stepexec.exec_step = real_exec
+        ok(okk7k is False and g7k.taps == [(513, 106)] and not any("làm lại bước 1" in n for n in nav7k.notes),
+           "bước hiện tại đã đụng máy rồi mới hỏng → không đóng banner, không bấm lại bước trước", (g7k.taps, nav7k.notes))
+        # … màn hình không còn khớp ảnh mẫu của bước trước → không bấm lại (không hỏi AI, không tạm dừng)
+        g7l = BannerGame("swallow")
+        nav7l = BannerNav(g7l)
+        helped7l = []
+        nav7l.screen_helper = lambda st, why, img: (helped7l.append(why), (False, why))[1]
+        real_sc2 = (screencheck.wants_check, screencheck.score)
+        S7L = [{"type": "tap_text", "text": "Shop", "timeout": 0.3, "screen": {"x": 1}}, {"type": "tap_text", "text": "You can purchase", "timeout": 0.3}]
+        try:
+            screencheck.wants_check = lambda st: bool(st.get("screen"))
+            screencheck.score = lambda ref, img, lines: {"ok": g7l.screen == "menu" and len(g7l.taps) == 0}   # chỉ khớp lúc đầu
+            with stepexec.banners_on(nav7l):
+                okk7l, _, _, _ = stepexec.run_steps(nav7l, S7L, {})
+        finally:
+            screencheck.wants_check, screencheck.score = real_sc2
+        ok(okk7l is False and BannerGame.near(g7l.taps, [(513, 106), BannerGame.XY]) and helped7l == [],
+           "bấm lại bước trước phải qua kiểm màn hình (ảnh mẫu) — không khớp thì thôi, không hỏi AI / không tạm dừng", (g7l.taps, helped7l))
+        # … hàm kiểm từ chối (chưa bấm gì, banner còn) → không tính là «đã đóng» → không bấm lại bước trước
+        g7m = BannerGame("swallow")
+        nav7m = BannerNav(g7m)
+        real_tap7m = nav7m.tap_at
+        def tap7m(x, y, click=True, verify=None, **kw):
+            if abs(x - BannerGame.XY[0]) <= 10 and abs(y - BannerGame.XY[1]) <= 10:   # đưa tới nút X: hàm kiểm từ chối, không bấm
+                nav7m.miss = VANISHED
+                return False
+            return real_tap7m(x, y, click=click, verify=verify, **kw)
+        nav7m.tap_at = tap7m
+        with stepexec.banners_on(nav7m):
+            okk7m, _, _, t7m = stepexec.run_steps(nav7m, STEPS7H, {})
+        ok(okk7m is False and g7m.taps == [(513, 106)] and not any("làm lại bước 1" in n for n in nav7m.notes),
+           "chưa bấm đóng được banner (hàm kiểm từ chối) → không bấm lại bước trước", (g7m.taps, nav7m.notes))
+        # (7n) «Continue» đổi chỗ giữa hai lần nhìn → chưa bấm
+        g7n = BannerGame("continue")
+        flip = [0]
+        base_lines = g7n.lines
+        def moving_lines():
+            flip[0] += 1
+            return [dict(l, y=700 - 40 * (flip[0] % 2)) if l["text"] == "Continue" else l for l in base_lines()]
+        g7n.lines = moving_lines
+        nav7n = BannerNav(g7n)
+        with stepexec.banners_on(nav7n):
+            r7n = stepexec.close_banner(nav7n)
+        ok(r7n[0] is False and g7n.taps == [] and "chưa đứng yên" in r7n[1], "nút «Continue» đổi chỗ giữa hai lần nhìn → chưa bấm", (r7n, g7n.taps))
+        # (7o) con trỏ đè nút X + có thứ đổi SÁT cạnh nút (vành quanh nút khác) → không bấm dù cả màn hình gần như y nguyên
+        g7o = BannerGame("x")
+        nav7o = BannerNav(g7o)
+        nav7o.pointer_over = True
+        real_img = g7o.image
+        def img7o():
+            im = real_img()
+            if g7o.pointer is not None:                  # sau khi con trỏ bắt đầu đi: một mảng sát nút X đổi màu
+                cv2.rectangle(im, (1200, 100), (1334, 160), (0, 0, 0), -1)
+            return im
+        g7o.image = img7o
+        with stepexec.banners_on(nav7o):
+            r7o = stepexec.close_banner(nav7o)
+        ok(g7o.taps == [] and r7o[0] is False, "con trỏ đè nút X mà vành sát quanh nút đã đổi → không bấm", (r7o, g7o.taps))
+        # (7j) bộ nhận: mũi tên chéo có đầu / logo «X» nét dày nét mảnh → không phải nút đóng; nút X sát mép phải vẫn nhận
+        arrows = np.full((750, 1334, 3), 40, np.uint8)
+        cv2.circle(arrows, (1250, 60), 32, (70, 70, 70), -1, cv2.LINE_AA)
+        cv2.arrowedLine(arrows, (1235, 75), (1265, 45), (250, 250, 250), 3, tipLength=0.3)
+        cv2.arrowedLine(arrows, (1235, 45), (1265, 75), (250, 250, 250), 3, tipLength=0.3)
+        logo = np.full((750, 1334, 3), 40, np.uint8)
+        cv2.circle(logo, (1250, 60), 32, (230, 230, 230), -1, cv2.LINE_AA)
+        cv2.line(logo, (1236, 46), (1264, 74), (20, 20, 20), 7, cv2.LINE_AA)
+        cv2.line(logo, (1264, 46), (1236, 74), (20, 20, 20), 2, cv2.LINE_AA)
+        edge = np.full((750, 1334, 3), 40, np.uint8)
+        cv2.circle(edge, (1316, 40), 30, (70, 70, 70), -1, cv2.LINE_AA)
+        cv2.line(edge, (1302, 26), (1330, 54), (250, 250, 250), 4, cv2.LINE_AA)
+        cv2.line(edge, (1330, 26), (1302, 54), (250, 250, 250), 4, cv2.LINE_AA)
+        fe = closebtn.find(edge)
+        ok(closebtn.find(arrows) is None and closebtn.find(logo) is None and fe is not None and abs(fe[0] - 1316) <= 4,
+           "closebtn: mũi tên chéo có đầu / logo «X» nét dày nét mảnh → không nhận; nút X sát mép phải → vẫn nhận",
+           (closebtn.find_all(arrows), closebtn.find_all(logo), closebtn.find_all(edge)))
         # (8) màn hình khác ảnh mẫu của bước (screen_gate) → đóng banner rồi nhìn lại
         import screencheck
         real_sc = (screencheck.wants_check, screencheck.score, screencheck.describe)
