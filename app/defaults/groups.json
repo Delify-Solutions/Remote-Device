@@ -221,9 +221,32 @@
          {
           "text": "Purpose of Data Processing for Digital Advertising",
           "tap": "Refusal"
+         },
+         {
+          "text": "Limited Draw",
+          "at": [
+           1278,
+           55
+          ],
+          "note": "banner gói («Limited Draw») hiện sau màn chính — bấm ✕ góc trên phải (đo thật 2026-12-21)"
          }
         ],
         "until": "Shop"
+       },
+       {
+        "type": "tap_if",
+        "timeout": 12,
+        "cases": [
+         {
+          "text": "Limited Draw",
+          "at": [
+           1278,
+           55
+          ],
+          "note": "banner gói («Limited Draw») hiện sau màn chính — bấm ✕ góc trên phải (đo thật 2026-12-21)"
+         }
+        ],
+        "note": "banner gói có thể trượt vào SAU khi đã thấy «Shop»: canh thêm 12 giây, thấy thì bấm ✕ rồi mới bấm Shop"
        },
        {
         "type": "tap_text",

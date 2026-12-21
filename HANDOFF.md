@@ -806,6 +806,17 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
+- **Banner gói sau khi đăng nhập thành công (chủ dự án yêu cầu 2026-12-21) — ĐÃ vá bằng DỮ LIỆU cho banner «Limited Draw», chưa chung:**
+  đơn thật NG261221B1AE3 (job 14): khách nhập đúng mã OTP lần đầu, đăng nhập xong; bước 5 «chờ tới Shop» đã xong (thấy «Shop» ổn định 4 s)
+  RỒI banner gói «Epic Japan — Limited Draw 150/150» (nút X tròn góc trên phải, «See All», «Product Details», ×1 100 / ×10 900) mới trượt
+  vào → bước 6 «Tap chữ Shop» 10 s không thấy → đơn thất bại (chưa mua; đơn về xử lý tay, web chỉ giao tool 1 lần/đơn). Sau khi gõ tài khoản
+  khách thì luật luôn bật + AI cứu bước đều tắt (cố ý) nên banner lạ không ai đóng.
+  - Đã làm (kịch bản trên máy phụ + `app/defaults/groups.json`, script vá ở scratchpad `ipf_banner.py`, sao lưu `groups.json.bak-banner-*`):
+    thêm trường hợp `{"text":"Limited Draw","at":[1278,55]}` vào bước 5, và CHÈN trước «Tap chữ Shop» một bước `tap_if` một trường hợp đó,
+    `timeout` 12 (không `until`: canh đủ 12 s vì banner trượt vào SAU khi «Shop» đã hiện) — mỗi đơn chậm thêm ~12 s.
+  - Còn hở: banner KHÁC (chữ khác «Limited Draw») vẫn làm đơn hỏng; banner hiện muộn hơn 12 s vẫn hỏng. Hướng chung (code): bước «Tap chữ
+    Shop» không thấy chữ mà màn hình có nút X tròn góc trên phải → nhận dạng nút X bằng ảnh rồi bấm, chỉ trong chặng trước khi vào shop.
+
 - **Fix OTP trang cuộn (§3, 2026-12-21) — chưa thử trên trang KONAMI thật:** (1) OCR có đọc được «Done» trên thanh phụ bàn phím không, bấm
   vào có đóng bàn phím không; (2) cú vuốt `flick down` bắt đầu ở 0,32 chiều cao — có rơi vào ô mã / công tắc «Skip…» không (kéo thì thường
   là cuộn, chưa đo); (3) ô của KONAMI: con trỏ vào ô được bấm hay ô trống đầu tiên, xoá lùi ở ô trống có lùi về ô trước không, Tab có đi
