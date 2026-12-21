@@ -47,6 +47,12 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
 4. Kiểm: trang chủ / `push-sw.js` / `manifest.webmanifest` trả 200; `sh ops/vps/jobs.sh` thấy máy nạp vẫn hỏi đơn.
 5. Lỗi → LÙI CODE TRƯỚC: `git reset --hard <commit đã ghi ở bước 2>` (hoặc `ORIG_HEAD` ngay sau merge), chown, reload PHP. Chỉ khôi phục DB từ
    bản sao lưu khi migration làm hỏng dữ liệu, và phải hỏi chủ dự án: khôi phục DB làm MẤT mọi đơn / nạp tiền thật phát sinh từ lúc sao lưu.
+   **Trước khi lùi code về bản CHƯA có «hoàn một phần»** (cột `orders.refunded_amount`): chạy `sh ops/vps/q.sh "SELECT id, code, refunded_amount
+   FROM orders WHERE refunded_amount > 0"`. Có dòng nào → KHÔNG lùi (bản cũ «Huỷ & hoàn tiền» hoàn nguyên `total` → hoàn ĐÔI phần đã hoàn);
+   sửa tiến bằng commit mới, hoặc hỏi chủ dự án.
+6. Ảnh máy nạp nằm ở `storage/private/tool-farm` (ngoài `public/`, KHÔNG có trong bản sao lưu DB): sao lưu kèm khi deploy —
+   `ssh ipf-vps 'umask 077; tar -C /www/wwwroot/shopgame -czf /root/backups/shopgame-anh-rieng-tu-$(date +%Y%m%d-%H%M%S).tar.gz storage/private'`.
+   Lệnh `bin/farm-images-private.php` (chuyển ảnh cũ) chạy bằng `sudo -u www …/php -d opcache.enable_cli=0` — chạy bằng root làm hỏng quyền kho.
 
 ### 4. Máy phụ (Windows chạy 5 board, mạng khác — KHÔNG SSH được) qua Remio
 1. Chủ dự án mở Remio trên máy đang dùng và nối máy phụ (cửa sổ «<TÊN MÁY> - Remio»).
