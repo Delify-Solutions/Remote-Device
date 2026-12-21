@@ -833,8 +833,8 @@
     ảnh mẫu — `_screen_matches`, không AI / không tạm dừng) → làm lại bước. Cú bấm rơi vào thân banner mà game sang trang khác (không có
     nút X để đóng) thì vẫn hỏng như cũ. (4) Bước cuối chặng (bước 10) đổi `wait_text`
     «Product Details» → «Terms of Use» (banner «Limited Draw» cũng có «Product Details»; «Terms of Use» chỉ ở đầu trang coin — có trong ảnh
-    shop thật `tests/fixtures/efootball-shop-jpy`); máy phụ vá `app\data\groups.json` bằng `ops/may-phu/ipf_terms.py` (CHỈ khi app đã
-    đóng; ghi qua tệp tạm; sao lưu `groups.json.bak-terms-*`; chạy lại không sao). (5) Bộ nhận chặt thêm: nền trong ô xa nét phải trơn, hai nét đều nhau (logo «X» nét dày nét mảnh → loại),
+    shop thật `tests/fixtures/efootball-shop-jpy`); máy phụ vá `app\data\groups.json` bằng `ops/may-phu/ipf_patch_data.py` (CHỈ khi app đã
+    đóng; ghi qua tệp tạm; sao lưu `groups.json.bak-data-*`; chạy lại không sao). (5) Bộ nhận chặt thêm: nền trong ô xa nét phải trơn, hai nét đều nhau (logo «X» nét dày nét mảnh → loại),
     nối dài ngoài đầu nét phải là nền (mũi tên chéo có đầu → loại); nút sát mép (còn ≥ 70% vòng) vẫn nhận. (6) «Continue» cũng phải đứng
     yên hai lần nhìn. (7) Cú bấm đóng banner ở bước kiểm màn hình tính vào «đã đụng máy».
   - Còn lại (không vá được bằng code / cố ý): chưa chạy trên đơn thật có banner (banner chỉ hiện lần vào đầu tiên trong ngày — thử khi có);
@@ -844,6 +844,21 @@
   - Lúc lấy dữ liệu trên iPhone 04 (2026-12-21, tài khoản thử của admin): game báo «Unable to Purchase — Error code: 3-26-1-27» khi mở danh
     sách Coins, rồi «eFootball server timed out (C_YPRH_0027)» / «Currently Not Logged In» → bấm «Log in» (đăng nhập lại máy chủ game, KHÔNG
     phải Data Transfer) là vào lại được. Lỗi 3-26-1-27 cần chủ dự án xem (mạng / ví Apple của máy 04?) trước khi máy 04 nhận đơn thật lại.
+
+- **Hộp iOS «Require password for additional purchases» không nhận cú bấm (đơn thử NG26122173FDC, đơn 70, job 16, 2026-12-21):** sau
+  «Sign In» (Apple đã nhận mật khẩu — rất có thể ĐÃ trừ 0,89 USD) iOS hỏi «Require password…»; tool bấm «Always Require» 2 lần — nhật ký
+  con trỏ (`app\data\debug\tap` trên máy phụ): đích (376,771), con trỏ đứng (376,768), qua phép thử đi-về, board báo đã bấm — hộp KHÔNG
+  đóng → không thấy «Purchase Successful» 60 s → đơn «chờ đối soát», máy 04 ON HOLD. Cùng họ với hộp «lưu mật khẩu» (chỉ đóng bằng phím).
+  ĐO LẠI sau khi gỡ giữ (chủ dự án nhờ, ~17 phút sau): phím Enter qua board KHÔNG đóng hộp; bấm «Always Require» một lần (farm tap) thì
+  ĐÓNG ngay → game hiện «Unable to Purchase — An unexpected error has occurred. Error code: …» (cùng lỗi 3-26-1-27 lúc chiều), coin vẫn 8
+  (game KHÔNG cộng coin). Nhiều khả năng: hộp không nhận thao tác trong lúc giao dịch còn treo chờ máy chủ (máy 04 lúc đó còn «server
+  timed out» / 3-26-1-27); giao dịch hỏng xong hộp mới bấm được. Apple có trừ tiền không: CHƯA biết — xem lịch sử mua của Apple ID máy 04.
+  Code giữ trường `then_key` (bước «nếu thấy … thì bấm»: lần làm lại nhấn phím, nhìn lại ngay trước khi nhấn; cú pháp trình sửa «=> bấm |
+  phím X») nhưng KHÔNG dùng cho hộp này (Enter đã đo là không ăn). Việc của tool ở ca này: đưa đơn sang «chờ đối soát» là ĐÚNG (không biết
+  Apple đã trừ chưa). Gốc phải xử lý: lỗi 3-26-1-27 / mạng của máy 04 trước khi cho nhận đơn thật.
+  Hộp mua của App Store hiện DỌC trên iPhone 8 (iOS vẽ màn mua theo chiều dọc ở máy không phải Plus) — không đổi được, tool đã xử lý dọc.
+  Gốc hơn (chưa làm): đặt sẵn Cài đặt → Apple ID → Phương tiện & Mục mua → Cài đặt mật khẩu = «Luôn yêu cầu» ở bước Setup mỗi máy để hộp
+  không bao giờ hiện.
 
 - **Giá gói so bằng CHỮ — cần sửa tool (chủ dự án xếp lịch, 2026-12-21):** đơn thử NG2612218A790 (đơn 69, job 15) đăng nhập + vào trang coin
   được nhưng không tìm ra gói «100 Coin»: web khai giá USD «0.89US$», game ghi «$0.89» → `cards.line_has` tách từ «0 89us» ≠ «0 89» → lướt
@@ -855,7 +870,9 @@
 - **Đơn thử còn trên shop thật (2026-12-21):** NG261221B1AE3 (đơn 68) là tài khoản thử của admin, KHÔNG phải khách thật — chủ dự án sẽ tự
   đăng nhập lại trên iPhone 04 để lấy dữ liệu banner; đơn còn `pending` (chưa mua). Máy 04 để «nghỉ» cho tới khi chủ dự án báo xong, rồi mới
   `farm start` lại. Đơn 66 (NG261221509F1) + 67 (NG261221F4984): admin đã huỷ + hoàn (mỗi đơn đúng MỘT bút toán `refund` +40.000đ).
-  Đơn 63 để nguyên theo ý chủ dự án. Đơn 69 (NG2612218A790, đơn thử của chủ dự án): `pending`, chưa mua — chủ dự án quyết.
+  Đơn 63 để nguyên theo ý chủ dự án. Đơn 69 (NG2612218A790) + 70 (NG26122173FDC) — đơn thử của chủ dự án: job 16 chốt đối soát «chưa nạp» (`ToolJobRepository::resolve
+  manual` — nhả tiền tạm giữ ví máy 04), rồi huỷ + hoàn cả hai (mỗi đơn đúng MỘT bút toán `refund` +40.000đ). Nếu lịch sử mua Apple ID máy
+  04 có giao dịch 0,89 USD lúc ~19:27 ngày 21/12 thì ví máy 04 trên web lệch 0,89 USD (đã nhả giữ) — chủ dự án kiểm.
 
 - **Fix OTP trang cuộn (§3, 2026-12-21) — chưa thử trên trang KONAMI thật:** (1) OCR có đọc được «Done» trên thanh phụ bàn phím không, bấm
   vào có đóng bàn phím không; (2) cú vuốt `flick down` bắt đầu ở 0,32 chiều cao — có rơi vào ô mã / công tắc «Skip…» không (kéo thì thường

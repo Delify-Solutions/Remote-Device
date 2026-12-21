@@ -181,6 +181,11 @@ out.legacyDir = [cs4, f4.options.some(o => o.value === "above"), stepSentence(cs
 // ---- 8. trang «Theo dõi» ----
 out.atParse = parseIfCases("Sign Players => @667,571\nA => @ 12 ; 34\nB => @-1,5\nC => @x,y");
 out.atLines = out.atParse.map(ifCaseLine);
+out.thenParse = parseIfCases("Require password for => Always Require | phím enter\nA => B | key ESC\nC | phím enter\nD => phím esc | phím enter\nE => F | phím xyz\nG => @5,6 | phím enter");
+out.thenLines = out.thenParse.map(ifCaseLine);
+out.thenSentence = [stepSentence({ type: "tap_if", text: "Require password for", tap: "Always Require", then_key: "enter", timeout: 40 }),
+                    stepSentence({ type: "tap_if", text: "A", key: "esc", then_key: "enter" })];
+out.thenSingle = ifCases({ type: "tap_if", text: "A", tap: "B", then_key: "enter" }).map(ifCaseLine);
 out.atSentence = [stepSentence({ type: "tap_if", text: "Sign Players", at: [667, 571], timeout: 9 }), stepSentence({ type: "tap_if", text: "A", at: [X, 1] }),
                   stepText({ type: "tap_if", text: "A", at: [1, 2], timeout: 3 }), stepSentence({ type: "tap_if", text: "A", at: [-5, 3] })];
 out.ifAt = [ifAt({ at: [1, 2] }), ifAt({ at: [-1, 5] }), ifAt({ at: [1, 2, 3] }), ifAt({ at: [1.5, 2] }), ifAt({ at: [10000, 1] }), ifAt(null)];
@@ -269,7 +274,7 @@ def main():
     parts += [function_source(src, n) for n in ("monDur", "monClock", "monResult", "monItems", "monLiveLine", "monGroup", "monEventHtml", "monBlocksHtml")]
     parts += [function_source(src, n) for n in ("ifCases", "parseIfCases", "stepText", "stepKind", "isOn", "stepVal", "stepSentence", "normApi", "scriptStepCount", "setScriptMode", "addPicked",
                                                 "orderVars", "varChips", "insertAtCursor", "textWaitField", "setTextWait", "imageSrc", "dragRegion",
-                                                "ifKey", "ifAt", "ifCaseLine", "canRerunHeld", "parseImageMin", "flatPixels",
+                                                "ifKey", "ifThenKey", "ifAt", "ifCaseLine", "canRerunHeld", "parseImageMin", "flatPixels",
                                                 "cardText", "setCard", "cardFields", "flowLists", "ordersMissing", "adoptedText")]
     stubs = ("let FLOW = { steps: [] }; let PICK_TO = null; let ORDERS = null; let RENDERS = 0; const TOASTS = []; let CFG = null; let GW_POOL = null; let GW = { url: \"\", has_key: false };\n"
              "function scriptOrders() { return ORDERS; }\nfunction ordersCfg() { return CFG; }\nfunction renderSteps() { RENDERS++; }\nfunction toast(m) { TOASTS.push(m); }\n")
@@ -388,6 +393,15 @@ def main():
     ok(lg[0].get("near_dir") == "above" and lg[1] is True and "không còn dùng" in lg[2] and "ngay dưới" not in lg[2],
        "bước còn hướng CŨ («above»): mở ra lưu lại KHÔNG bị đổi lặng lẽ thành «ngay dưới» (đảo nghĩa) — giữ nguyên, câu của bước báo phải chọn lại", lg)
 
+    ok(o["thenParse"][:2] == [{"text": "Require password for", "tap": "Always Require", "then_key": "enter"}, {"text": "A", "tap": "B", "then_key": "esc"}]
+       and o["thenParse"][2] == {"text": "C | phím enter"} and o["thenParse"][3] == {"text": "D", "key": "esc"}
+       and o["thenParse"][4] == {"text": "E", "tap": "F | phím xyz"} and o["thenParse"][5] == {"text": "G", "at": [5, 6], "then_key": "enter"}
+       and o["thenLines"][0] == "Require password for => Always Require | phím enter" and o["thenLines"][5] == "G => @5,6 | phím enter"
+       and o["thenSingle"] == ["A => B | phím enter"],
+       "gõ «=> bấm chữ | phím enter»: bấm như thường, bấm không ăn thì nhấn phím (then_key); phím lạ / trường hợp «nhấn phím» thì không có; "
+       "mở ra sửa hiện lại đúng dòng (cả bước một trường hợp)", (o["thenParse"], o["thenLines"], o["thenSingle"]))
+    ok("bấm không ăn thì nhấn phím" in o["thenSentence"][0] and "enter" in o["thenSentence"][0] and "bấm không ăn" not in o["thenSentence"][1],
+       "câu mô tả bước ghi rõ «bấm không ăn thì nhấn phím enter»; trường hợp «nhấn phím» thì không", o["thenSentence"])
     ok(o["atParse"] == [{"text": "Sign Players", "at": [667, 571]}, {"text": "A", "at": [12, 34]}, {"text": "B", "tap": "@-1,5"}, {"text": "C", "tap": "@x,y"}]
        and o["atLines"][:2] == ["Sign Players => @667,571", "A => @12,34"],
        "gõ «=> @x,y»: trường hợp BẤM TẠI TOẠ ĐỘ; toạ độ sai dạng thì vẫn là bấm vào chữ như đã gõ; mở ra sửa hiện lại đúng dòng", o["atParse"])

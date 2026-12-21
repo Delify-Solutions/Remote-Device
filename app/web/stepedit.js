@@ -159,7 +159,7 @@ async function stepPrompt(type, cur, list) {
     const lines = (cur ? ifCases(c).filter(k => k.text) : []).map(ifCaseLine).join("\n");
     const r = await askForm(T + "Nếu thấy chữ … thì bấm",
       "Cho hộp thoại lúc có lúc không (thông báo, quảng cáo, hỏi lưu mật khẩu). Thấy trường hợp nào thì xử lý trường hợp đó rồi kiểm lại là nó đã đóng; không thấy gì thì bước coi như xong. Mỗi hộp thoại ghi một dòng, dùng chữ chỉ nó có.", [
-      { key: "cases", type: "textarea", label: "Mỗi dòng một trường hợp:  thấy chữ gì  =>  bấm chữ gì   (hoặc  =>  phím esc   /   =>  @x,y  bấm tại toạ độ)", value: lines, placeholder: "Tính năng mới => Tiếp tục\nChào mừng đến => Hủy\nlưu mật khẩu này => phím esc" },
+      { key: "cases", type: "textarea", label: "Mỗi dòng một trường hợp:  thấy chữ gì  =>  bấm chữ gì   (hoặc  =>  phím esc   /   =>  @x,y  bấm tại toạ độ   /   =>  bấm chữ | phím enter  = bấm không ăn thì nhấn phím)", value: lines, placeholder: "Tính năng mới => Tiếp tục\nChào mừng đến => Hủy\nlưu mật khẩu này => phím esc\nRequire password for => Always Require | phím enter" },
       // bước cũ không ghi thời gian thì đang chạy «xem một lần» (0) → hiện đúng 0, không tự đổi hành vi khi người dùng chỉ mở ra xem
       { key: "timeout", label: "Chờ xem có hiện không, tối đa (giây) — 0 = chỉ xem một lần", value: String(c.timeout ?? (cur ? 0 : 8)) },
       { key: "until", label: "Xong ngay khi thấy chữ (để trống = chờ hết thời gian) — chữ chỉ có khi không còn hộp thoại nào, vd «Shop»", value: c.until ?? "", placeholder: "VD: Shop" },
@@ -170,7 +170,7 @@ async function stepPrompt(type, cur, list) {
     if (String(r.until || "").trim()) s.until = String(r.until).trim(); else delete s.until;
     setAiAfter(s, s.until ? r.ai_after : 0);                     // chỉ có nghĩa khi bước có «xong ngay khi thấy chữ»
     if (!cases.length) { toast("Ghi ít nhất một dòng: thấy chữ gì => bấm chữ gì", "warn"); return null; }
-    delete s.text; delete s.tap; delete s.key; delete s.at; delete s.cases;
+    delete s.text; delete s.tap; delete s.key; delete s.at; delete s.then_key; delete s.cases;
     if (cases.length === 1) Object.assign(s, cases[0]);        // một trường hợp: ghi gọn `text` / `tap`
     else s.cases = cases;
     s.timeout = Math.min(120, Math.max(0, parseFloat(r.timeout) || 0));

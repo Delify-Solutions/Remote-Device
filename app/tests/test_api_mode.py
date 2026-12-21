@@ -2680,11 +2680,130 @@ def banner_tests():
         stepexec.LOOK_SETTLE, stepexec.BANNER_RECHECK = real_settle, real_recheck
 
 
+class AlertGame:
+    """Hộp iOS «Require password for additional purchases» KHÔNG nhận cú bấm của con trỏ (đo thật 2026-12-21), chỉ đóng bằng phím Enter.
+    `enter_ok` False: phím cũng không ăn. `close_before_key`: hộp tự đóng ngay trước lần nhấn phím."""
+    LINES = {"alert": ["Require password for additional purchases on this device?", "Always Require", "Require After 15 Minutes"],
+             "done": ["Purchase Successful", "OK"]}
+
+    def __init__(self, enter_ok=True, close_before_key=False, close_on_shot=None):
+        self.screen, self.taps, self.keys, self.enter_ok, self.close_before_key = "alert", [], [], enter_ok, close_before_key
+        self.close_on_shot, self.shots_after_tap = close_on_shot, 0     # hộp tự đóng ĐÚNG ở lần chụp thứ N sau cú bấm đầu
+        self.pointer, self.ble, self.lock = None, True, threading.Lock()
+
+
+class AlertNav:
+    def __init__(self, g):
+        self.g = g
+        self.notes = []
+        self.rule_log = self.notes.append
+
+        class H:
+            def send(_s, cmd, wait=0.5):
+                if cmd == "click":
+                    g.taps.append(g.pointer)               # cú bấm tới máy nhưng hộp thoại không nhận
+                elif cmd.startswith("key "):
+                    g.keys.append(cmd[4:])
+                    if g.enter_ok and cmd == "key enter" and g.screen == "alert":
+                        g.screen = "done"
+                return "OK " + cmd.split()[0]
+
+            def wait_connected(_s, timeout=15.0):
+                return True
+
+        class E:
+            def screenshot(_s):
+                if g.taps and g.close_on_shot:
+                    g.shots_after_tap += 1
+                    if g.shots_after_tap == g.close_on_shot and g.screen == "alert":
+                        g.screen = "done"
+                if g.close_before_key and g.taps and g.screen == "alert" and len(g.taps) >= 1:
+                    g.screen = "done"                      # hộp tự đóng sau lần bấm đầu (trước khi kịp nhấn phím)
+                return np.zeros((80, 45, 3), dtype=np.uint8)
+
+            def text_lines(_s, img=None):
+                return [{"text": t, "x": 20, "y": 10 + 10 * i, "w": 20, "h": 6} for i, t in enumerate(AlertGame.LINES[g.screen])]
+
+            def read_text(_s, img=None, **kw):
+                return " ".join(AlertGame.LINES[g.screen])
+
+            def find_text(_s, needle, img=None, **kw):
+                n = norm_text(needle).replace(" ", "")
+                for l in _s.text_lines():
+                    if norm_text(l["text"]).replace(" ", "") == n:
+                        return (l["x"], l["y"])
+                return None
+        self.h, self.e = H(), E()
+
+    def tap_at(self, x, y, click=True, verify=None, **kw):
+        self.miss = None
+        self.g.pointer = (x, y)
+        if verify is not None and not verify(self.e.screenshot()):
+            self.miss = VANISHED
+            return False
+        if click:
+            self.h.send("click")
+        return True
+
+
+def then_key_tests():
+    print("== «Bấm không ăn thì nhấn phím» (then_key) — hộp iOS «Require password for…» không nhận cú bấm ==")
+    real = (stepexec.LOOK_SETTLE, stepexec.IF_RECHECK, stepexec.IF_AFTER_TAP)
+    stepexec.LOOK_SETTLE, stepexec.IF_RECHECK, stepexec.IF_AFTER_TAP = 0, 0.01, 0.01
+    STEP = {"type": "tap_if", "timeout": 2, "until": "Purchase Successful",
+            "cases": [{"text": "Require password for", "tap": "Always Require", "then_key": "enter"}]}
+    try:
+        g1 = AlertGame()
+        nav1 = AlertNav(g1)
+        nav1.buying = True                                 # giai đoạn mua: bấm lặp tối đa IF_REPEAT lần (lần 2 = phím)
+        ok1, why1, acted1 = stepexec.exec_step(nav1, STEP, {})
+        ok(ok1 is True and len(g1.taps) == 1 and g1.keys == ["enter"] and g1.screen == "done" and acted1 is True and "nhấn phím enter (bấm không ăn)" in why1,
+           "hộp không nhận cú bấm: bấm «Always Require» một lần, vẫn còn → nhấn Enter (không bấm lần hai) → hộp đóng, bước xong", (ok1, why1, g1.taps, g1.keys))
+        g2 = AlertGame()
+        ok2, why2, _ = stepexec.exec_step(AlertNav(g2), dict(STEP, cases=[{"text": "Require password for", "tap": "Always Require"}]), {})
+        ok(ok2 is False and g2.keys == [] and len(g2.taps) == 2 and "không đóng" in why2,
+           "không khai then_key → như cũ: bấm 2 lần, báo «hộp thoại không đóng», không nhấn phím nào", (ok2, why2, g2.taps, g2.keys))
+        g3 = AlertGame(enter_ok=False)
+        nav3 = AlertNav(g3)
+        nav3.buying = True
+        ok3, why3, _ = stepexec.exec_step(nav3, STEP, {})
+        ok(ok3 is False and g3.keys == ["enter"] and len(g3.taps) == 1 and "không đóng" in why3 and "1 lần rồi nhấn phím enter 1 lần" in why3,
+           "phím cũng không ăn → báo hỏng (không nhấn / bấm thêm) — giai đoạn mua: tối đa 2 lần", (ok3, why3, g3.taps, g3.keys))
+        g4 = AlertGame(close_before_key=True)
+        ok4, why4, _ = stepexec.exec_step(AlertNav(g4), STEP, {})
+        ok(ok4 is True and g4.keys == [], "hộp tự đóng trước lần làm lại → KHÔNG nhấn phím (phím rơi vào màn hình khác là thao tác lạ)", (ok4, why4, g4.keys))
+        # hộp tự đóng ĐÚNG lúc lần «nhìn lại ngay trước khi nhấn phím» (sau mọi lần kiểm cũ) → không nhấn phím. Tìm lần chụp đó: chạy với N
+        # tăng dần, lần đầu tiên mà hộp đóng sau lần kiểm cũ (bước vẫn tới nhánh phím) thì đúng là lần nhìn mới chặn lại.
+        probe = []
+        for n in range(1, 9):
+            gn = AlertGame(close_on_shot=n)
+            navn = AlertNav(gn)
+            navn.buying = True
+            okn, whyn, _ = stepexec.exec_step(navn, STEP, {})
+            probe.append((n, okn, list(gn.keys)))
+        fresh = [p for p in probe if p[1] is True and p[2] == []]
+        late = [p for p in probe if p[2] == ["enter"]]
+        ok(fresh and late and max(p[0] for p in fresh) + 1 == min(p[0] for p in late),
+           "hộp đóng ở bất kỳ lần nhìn nào TRƯỚC khi nhấn (kể cả lần nhìn lại ngay trước phím) → không nhấn; đóng sau đó mới nhấn", probe)
+        for bad in ({"text": "A", "key": "esc", "then_key": "enter"}, {"text": "A", "tap": "B", "then_key": "f5"}):
+            try:
+                stepexec.if_cases({"type": "tap_if", "cases": [bad]}, {})
+                ok(False, "then_key sai phải bị từ chối", bad)
+            except stepexec.ConfigError:
+                ok(True, "then_key sai (đi với «nhấn phím» / phím lạ) → lỗi cấu hình: %s" % bad)
+        ok(stepexec.if_cases({"type": "tap_if", "text": "A", "tap": "B", "then_key": "enter"}, {})[0]["then_key"] == "enter"
+           and "bấm không ăn thì nhấn phím enter" in stepexec.describe({"type": "tap_if", "text": "A", "tap": "B", "then_key": "enter"}),
+           "bước một trường hợp cũng nhận then_key; câu mô tả ghi rõ")
+    finally:
+        stepexec.LOOK_SETTLE, stepexec.IF_RECHECK, stepexec.IF_AFTER_TAP = real
+
+
 def main():
     find_wait_tests()
     rules_tests()
     gamecenter_tests()
     banner_tests()
+    then_key_tests()
     import store
     store.DATA_DIR = tempfile.mkdtemp(prefix="api-data-")        # bộ chạy đọc ví / nhóm của tool: dùng thư mục tạm, không đụng dữ liệu thật
     shop = make_shop()

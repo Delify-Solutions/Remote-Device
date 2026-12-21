@@ -76,7 +76,8 @@ function stepSentence(s) {
     }
     case "tap_if":                                                     // mỗi trường hợp một dòng: «Nếu thấy chữ A thì bấm B»
       return ifCases(s).map(k => `Nếu thấy chữ ${stepVal(`«${k.text}»`)} thì ` + (ifKey(k) ? `nhấn phím ${stepVal(ifKey(k))}`
-        : ifAt(k) ? `bấm tại ${stepVal(`(${ifAt(k)[0]}, ${ifAt(k)[1]})`)}` : `bấm ${stepVal(`«${k.tap || k.text}»`)}`)).join("<br>")
+        : ifAt(k) ? `bấm tại ${stepVal(`(${ifAt(k)[0]}, ${ifAt(k)[1]})`)}` : `bấm ${stepVal(`«${k.tap || k.text}»`)}`)
+        + (ifThenKey(k) ? ` (bấm không ăn thì nhấn phím ${stepVal(ifThenKey(k))})` : "")).join("<br>")
         + dim((ifCases(s).length > 1 ? "không thấy gì thì bỏ qua · " : "") + (Number(s.timeout) > 0 ? `chờ tối đa ${s.timeout} giây` : "xem một lần")
               + (s.until ? ` · xong khi thấy «${s.until}»` : "") + (s.until && Number(s.ai_after) > 0 ? ` · chờ quá ${Number(s.ai_after)} giây thì hỏi AI` : ""));
     case "type": return (isOn(s.clear) ? "Xoá ô rồi gõ " : "Gõ ") + stepVal(`«${s.text}»`) + (Number(s.gap) > 0 ? dim(`từng ký tự, cách nhau ${Number(s.gap)} giây`) : "");   // có ngoặc: thấy được cả chữ rỗng / khoảng trắng ở đầu, cuối
@@ -97,7 +98,7 @@ function stepSentence(s) {
 // Bước «nếu thấy chữ … thì bấm …»: danh sách trường hợp [{text, tap}] — bước ghi `cases` (nhiều) hoặc `text` / `tap` (một).
 function ifCases(s) {
   const cs = Array.isArray(s.cases) ? s.cases.filter(k => k && typeof k === "object") : [];
-  return cs.length ? cs : [{ text: s.text, tap: s.tap, key: s.key, at: s.at }];
+  return cs.length ? cs : [{ text: s.text, tap: s.tap, key: s.key, at: s.at, then_key: s.then_key }];
 }
 // phím dùng được ở trường hợp «thì nhấn phím» (hộp thoại không nhận cú bấm của con trỏ)
 const IF_KEYS = ["esc", "enter", "tab", "back", "space"];
@@ -105,13 +106,21 @@ function ifKey(k) {                      // phím hợp lệ của một trườ
   const v = String((k && k.key) || "").trim().toLowerCase();
   return IF_KEYS.includes(v) ? v : "";
 }
+function ifThenKey(k) {                  // «bấm không ăn thì nhấn phím …» của trường hợp bấm (then_key), hoặc ""
+  const v = String((k && k.then_key) || "").trim().toLowerCase();
+  return !ifKey(k) && IF_KEYS.includes(v) ? v : "";
+}
 // Người dùng gõ mỗi dòng một trường hợp: «thấy chữ gì => bấm chữ gì» (bỏ «=> …» thì bấm chính chữ đó; cũng nhận «->» và «→»).
 // «=> phím esc» (hoặc «=> key esc»): NHẤN PHÍM thay cho bấm — cho hộp thoại không nhận cú bấm của con trỏ (vd iOS hỏi «lưu mật khẩu»).
+// «=> Always Require | phím enter»: bấm như thường, bấm rồi mà hộp thoại VẪN còn thì lần sau nhấn phím đó (then_key).
 function parseIfCases(text) {
   const out = [];
   String(text || "").split(/\r?\n/).forEach(line => {
     const m = /^(.*?)(?:=>|->|→)(.*)$/.exec(line);
-    const seen = (m ? m[1] : line).trim(), tap = m ? m[2].trim() : "";
+    const seen = (m ? m[1] : line).trim();
+    let tap = m ? m[2].trim() : "", thenKey = "";
+    const tk = /^(.*?)\s*\|\s*(?:phím|phim|key)\s+([a-z]+)$/i.exec(tap);
+    if (tk && IF_KEYS.includes(tk[2].toLowerCase())) { tap = tk[1].trim(); thenKey = tk[2].toLowerCase(); }
     if (!seen) return;
     const one = { text: seen };
     const k = /^(?:phím|phim|key)\s+([a-z]+)$/i.exec(tap);
@@ -119,6 +128,7 @@ function parseIfCases(text) {
     if (k && IF_KEYS.includes(k[1].toLowerCase())) one.key = k[1].toLowerCase();
     else if (xy) one.at = [Number(xy[1]), Number(xy[2])];
     else if (tap && tap !== seen) one.tap = tap;
+    if (thenKey && !one.key) one.then_key = thenKey;
     out.push(one);
   });
   return out.slice(0, 12);
@@ -128,8 +138,9 @@ function ifAt(k) {                       // toạ độ hợp lệ của trườ
   return Array.isArray(a) && a.length === 2 && a.every(v => Number.isInteger(v) && v >= 0 && v < 10000) ? a : null;
 }
 function ifCaseLine(k) {                 // một trường hợp viết lại thành một dòng của ô nhập (ngược với parseIfCases)
-  return ifKey(k) ? `${k.text} => phím ${ifKey(k)}` : ifAt(k) ? `${k.text} => @${ifAt(k)[0]},${ifAt(k)[1]}`
-    : (k.tap && k.tap !== k.text) ? `${k.text} => ${k.tap}` : `${k.text}`;
+  const then = ifThenKey(k) ? ` | phím ${ifThenKey(k)}` : "";
+  return ifKey(k) ? `${k.text} => phím ${ifKey(k)}` : ifAt(k) ? `${k.text} => @${ifAt(k)[0]},${ifAt(k)[1]}${then}`
+    : (k.tap && k.tap !== k.text) ? `${k.text} => ${k.tap}${then}` : then ? `${k.text} => ${k.text}${then}` : `${k.text}`;
 }
 
 let STEP_RES = new WeakMap();        // bước (đối tượng) → {ok, msg} của lần thử gần nhất. Sửa bước tạo đối tượng mới nên kết quả cũ tự mất.

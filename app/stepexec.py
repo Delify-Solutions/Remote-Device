@@ -144,9 +144,11 @@ def _describe(step: dict, vars: dict) -> str:
             seen = show(str(c.get("text") or ""), vars)
             if c.get("key"):
                 return "Nếu thấy chữ «%s» thì nhấn phím %s" % (seen, str(c.get("key")).strip().lower())
+            then = str(c.get("then_key") or "").strip().lower()
+            tail = (" (bấm không ăn thì nhấn phím %s)" % then) if then else ""
             if isinstance(c.get("at"), (list, tuple)) and len(c["at"]) == 2:
-                return "Nếu thấy chữ «%s» thì bấm tại (%s, %s)" % (seen, c["at"][0], c["at"][1])
-            return "Nếu thấy chữ «%s» thì bấm «%s»" % (seen, show(str(c.get("tap") or "") or str(c.get("text") or ""), vars))
+                return "Nếu thấy chữ «%s» thì bấm tại (%s, %s)%s" % (seen, c["at"][0], c["at"][1], tail)
+            return "Nếu thấy chữ «%s» thì bấm «%s»%s" % (seen, show(str(c.get("tap") or "") or str(c.get("text") or ""), vars), tail)
         out = "; ".join(one(c) for c in cases if isinstance(c, dict))
         if str(step.get("until") or "").strip():
             out += " (xong khi thấy «%s»)" % show(str(step.get("until")), vars) + _ai_after_note(step)
@@ -1439,7 +1441,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     if not done:
                         return True, ("thấy «%s» — không có gì phải xử lý" % show(str(tmpl.get("until")), vars)) if clear else \
                             "không thấy %s — bỏ qua" % " / ".join("«%s»" % c["label"] for c in cases), acted_any
-                    if len(cases) == 1:
+                    if len(cases) == 1 and not any("bấm không ăn" in d for d in done):
                         c = cases[0]
                         return True, "thấy «%s» → đã %s%s" % (c["label"], c["act"], (" (%d lần)" % hits[0]) if hits[0] > 1 else ""), acted_any
                     return True, "đã " + ", ".join(done), acted_any
@@ -1500,14 +1502,25 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             gone[k] = regrace[k] = False
             hits[k] += 1
             if hits[k] > repeat:
-                return False, "đã %s %d lần mà vẫn còn thấy «%s» (hộp thoại không đóng)" % (c["act"], repeat, c["label"]), acted_any
+                what = ("%s 1 lần rồi nhấn phím %s %d lần" % (c["act"], c["then_key"], repeat - 1)) if c["then_key"] and not c["key"] and repeat > 1 \
+                    else "%s %d lần" % (c["act"], repeat)
+                return False, "đã %s mà vẫn còn thấy «%s» (hộp thoại không đóng)" % (what, c["label"]), acted_any
             if len(done) >= max(IF_MAX_TAPS, repeat):
                 return False, "đã xử lý %d hộp thoại liên tiếp mà vẫn còn thấy «%s» — dừng lại (một bước xử lý tối đa %d lần)" % (len(done), c["label"], max(IF_MAX_TAPS, repeat)), acted_any
             until_since = None
             if watch is not None:
                 watch.restart()
-            if c["key"]:
-                ok, why, acted = _keyed(hid(nav, "key " + c["key"]), abort)
+            use_key = c["key"] or (c["then_key"] if hits[k] > 1 else "")
+            if use_key and not c["key"]:
+                # «bấm không ăn thì nhấn phím»: nhìn lại NGAY trước khi nhấn — hộp thoại phải còn đó (phím rơi vào màn hình khác, nhất là ở
+                # giai đoạn mua, là thao tác lạ); đã đóng thì thôi
+                im = nav.e.screenshot()
+                if not any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"]):
+                    hits[k] -= 1
+                    flips += 1
+                    continue
+            if use_key:
+                ok, why, acted = _keyed(hid(nav, "key " + use_key), abort)
             elif c["at"]:
                 # nút không đọc được chữ (vd «OK» xanh nhạt của hộp «Sign Players»): bấm theo toạ độ — nhưng CHỈ khi chữ của hộp thoại còn
                 # đang hiện ngay trước cú bấm (không bấm mù vào chỗ đó khi hộp thoại đã đóng)
@@ -1532,15 +1545,15 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 return False, why, acted_any
             # chỉ cú bấm ĐÃ chạy của chính trường hợp này — chụp lại nhật ký / ảnh của NÓ (lần bấm sau, kể cả hỏng, ghi đè nav.trace)
             last_at = None
-            if acted and not c["key"]:
+            if acted and not use_key:
                 last_at = (k, c["at"] or pos, list(getattr(nav, "trace", None) or []), dict(getattr(nav, "_seen", None) or {}))
             moving = 0                                # đếm «chưa đứng yên» cho từng hộp thoại, không cộng dồn qua các hộp thoại
-            if acted and not c["key"]:
+            if acted and not use_key:
                 # Bấm xong con trỏ đứng NGAY TRÊN chữ nút. Cú bấm không ăn (hộp thoại còn) thì lần nhìn sau đọc chữ nút hụt vì bị con trỏ che
                 # → cho cất con trỏ lại (đo thật: hộp «konami.net», bấm «Continue» không ăn, con trỏ che «ti» → «thấy hộp mà không thấy
                 # Continue» tới hết giờ, 2/2 vòng).
                 cleared_pointer = False
-            done.append("%s (thấy «%s»)" % (c["act"], c["label"]))
+            done.append("%s (thấy «%s»)" % (("nhấn phím %s (bấm không ăn)" % use_key) if use_key and not c["key"] else c["act"], c["label"]))
             _sleep(IF_AFTER_TAP, abort)               # cho hộp thoại vừa xử lý kịp đóng / hộp thoại kế kịp hiện
             end = time.time() + (timeout if len(cases) > 1 else 0)      # một trường hợp: chỉ nhìn lại xem hộp thoại đã đóng chưa
 
@@ -1706,8 +1719,11 @@ def _keep_unclosed(nav, c, img, last):
 def if_cases(tmpl: dict, vars: dict) -> list:
     """Các trường hợp của bước «nếu thấy chữ … thì bấm …»: [{alts, tap_alts, label, tap_label, key, act}].
     Bước ghi `cases: [{text, tap | key}, …]` (nhiều trường hợp) hoặc `text` + `tap` / `key` (một trường hợp). `tap` để trống = bấm chính chữ
-    vừa thấy. `key` = nhấn PHÍM đó thay cho bấm (hộp «lưu mật khẩu» của iOS không nhận cú bấm của con trỏ, chỉ đóng được bằng phím esc)."""
-    raw_cases = tmpl.get("cases") if isinstance(tmpl.get("cases"), list) and tmpl.get("cases") else [{"text": tmpl.get("text"), "tap": tmpl.get("tap"), "key": tmpl.get("key"), "at": tmpl.get("at")}]
+    vừa thấy. `key` = nhấn PHÍM đó thay cho bấm (hộp «lưu mật khẩu» của iOS không nhận cú bấm của con trỏ, chỉ đóng được bằng phím esc).
+    `then_key` = bấm như thường, nhưng bấm rồi mà hộp thoại VẪN còn thì lần làm lại nhấn PHÍM đó thay vì bấm nữa (enter = nút chính của hộp
+    thoại iOS) — đo thật 2026-12-21: hộp «Require password for additional purchases» của App Store, con trỏ ở đúng «Always Require», board
+    báo đã bấm, 2 lần, hộp không đóng."""
+    raw_cases = tmpl.get("cases") if isinstance(tmpl.get("cases"), list) and tmpl.get("cases") else [{"text": tmpl.get("text"), "tap": tmpl.get("tap"), "key": tmpl.get("key"), "at": tmpl.get("at"), "then_key": tmpl.get("then_key")}]
     out = []
     for c in raw_cases[:12]:
         if not isinstance(c, dict):
@@ -1719,6 +1735,10 @@ def if_cases(tmpl: dict, vars: dict) -> list:
         key = str(c.get("key") or "").strip().lower()
         if key and key not in KEYS:
             raise ConfigError("bước «Nếu thấy chữ … thì nhấn phím»: phím «%s» không hỗ trợ (chỉ: %s)" % (key, ", ".join(KEYS)))
+        then_key = str(c.get("then_key") or "").strip().lower()
+        if then_key and (key or then_key not in KEYS):
+            raise ConfigError("bước «Nếu thấy chữ … thì bấm»: «bấm không ăn thì nhấn phím» chỉ dùng với trường hợp bấm, phím «%s» phải là một trong: %s"
+                              % (then_key, ", ".join(KEYS)))
         at = None
         if c.get("at") is not None and not key:
             try:
@@ -1731,7 +1751,7 @@ def if_cases(tmpl: dict, vars: dict) -> list:
         tap_label = show(tap_raw, vars)
         act = ("nhấn phím %s" % key) if key else ("bấm tại (%d, %d)" % at) if at else "bấm «%s»" % tap_label
         out.append({"alts": alts, "tap_alts": alternatives(subst(tap_raw, vars)) or alts, "label": show(raw, vars), "tap_label": tap_label,
-                    "key": key, "at": at, "act": act})
+                    "key": key, "at": at, "act": act, "then_key": then_key})
     return out
 
 
