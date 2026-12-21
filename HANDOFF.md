@@ -817,6 +817,11 @@
   - Còn hở: banner KHÁC (chữ khác «Limited Draw») vẫn làm đơn hỏng; banner hiện muộn hơn 12 s vẫn hỏng. Hướng chung (code): bước «Tap chữ
     Shop» không thấy chữ mà màn hình có nút X tròn góc trên phải → nhận dạng nút X bằng ảnh rồi bấm, chỉ trong chặng trước khi vào shop.
 
+- **Đơn thử còn trên shop thật (2026-12-21):** NG261221B1AE3 (đơn 68) là tài khoản thử của admin, KHÔNG phải khách thật — chủ dự án sẽ tự
+  đăng nhập lại trên iPhone 04 để lấy dữ liệu banner; đơn còn `pending` (chưa mua). Máy 04 để «nghỉ» cho tới khi chủ dự án báo xong, rồi mới
+  `farm start` lại. Đơn 66 (NG261221509F1) + 67 (NG261221F4984): admin đã huỷ + hoàn (mỗi đơn đúng MỘT bút toán `refund` +40.000đ).
+  Đơn 63 để nguyên theo ý chủ dự án.
+
 - **Fix OTP trang cuộn (§3, 2026-12-21) — chưa thử trên trang KONAMI thật:** (1) OCR có đọc được «Done» trên thanh phụ bàn phím không, bấm
   vào có đóng bàn phím không; (2) cú vuốt `flick down` bắt đầu ở 0,32 chiều cao — có rơi vào ô mã / công tắc «Skip…» không (kéo thì thường
   là cuộn, chưa đo); (3) ô của KONAMI: con trỏ vào ô được bấm hay ô trống đầu tiên, xoá lùi ở ô trống có lùi về ô trước không, Tab có đi
