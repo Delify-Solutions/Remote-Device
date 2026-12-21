@@ -2,3 +2,81 @@
 
 Đọc `HANDOFF.md` trước khi làm: dự án là gì, việc đang dở, quy tắc làm việc (trả lời tiếng Việt, không chạy bước MUA, quét bí mật trước khi push — repo PUBLIC).
 Nhật ký cài đặt / bài học máy thật: `SETUP.md`.
+
+## Vận hành từ máy mới (VPS shop + máy phụ) — làm theo đúng thứ tự
+
+Repo PUBLIC: KHÔNG ghi vào repo địa chỉ IP, tên miền, khoá SSH, mật khẩu, token, UDID, email khách. Những thứ đó hỏi chủ dự án / đọc tại chỗ.
+Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
+
+### 0. Chuẩn bị máy mới (Windows)
+1. Clone repo, tạo `.venv` theo `SETUP.md`. Gọi lệnh farm của repo bằng **đường dẫn đầy đủ** `<repo>\farm.bat` — gõ trần `farm` / `farm.bat`
+   sẽ chạy bản CÀI SẴN cũ ở `%LOCALAPPDATA%\iPhoneFarm` (sai board ↔ iPhone, chiếm cổng COM). Tests: `PYTHONUTF8=1 .venv/Scripts/python app/tests/<tệp>.py`
+   (thiếu `PYTHONUTF8=1` thì vài ca gọi `node` hỏng vì cp1252). Không chạy test song song khi đang đo thời gian trên máy thật.
+2. Cần thêm: Git Bash, `gh` (đã `gh auth login`), Python 3.10, `orca` CLI (điều khiển cửa sổ Remio), app Remio (chủ dự án đăng nhập).
+
+### 1. SSH vào VPS shop thật
+1. Tạo khoá riêng cho máy này: `ssh-keygen -t ed25519 -f ~/.ssh/ipf_vps -C "<tên-máy>-vps"` (không đặt khoá vào repo).
+2. Gửi **khoá công khai** (`~/.ssh/ipf_vps.pub`) cho chủ dự án — họ dán vào `/root/.ssh/authorized_keys` của VPS (qua Termius). Thu hồi = xoá dòng có nhãn đó.
+3. Thêm vào `~/.ssh/config` (IP VPS hỏi chủ dự án):
+   ```
+   Host ipf-vps
+     HostName <IP VPS>
+     User root
+     IdentityFile ~/.ssh/ipf_vps
+     IdentitiesOnly yes
+   ```
+4. Thử: `ssh ipf-vps 'echo ok'`. Đọc nhanh đơn máy nạp: `sh ops/vps/jobs.sh 5`; SQL chỉ-đọc: `sh ops/vps/q.sh "SELECT …"` (thông tin DB đọc từ `.env`
+   trên VPS, không in ra; không SELECT `otp_enc` / `account_data` / `payload` / token).
+
+### 2. Sự thật về VPS (aaPanel)
+- Shop thật: `/www/wwwroot/shopgame` (repo private của shop — hỏi chủ dự án quyền truy cập; nhánh `main`). Bản thứ hai `/www/wwwroot/shopgame1.*` có đơn thật của game khác — ĐỪNG đụng.
+- PHP dòng lệnh: `sudo -u www /www/server/php/84/bin/php -d opcache.enable_cli=0 …` (thiếu `-d opcache.enable_cli=0` → sập rc 139; php hệ thống 8.1 không có pdo).
+  Script CLI dùng app: `require "app/bootstrap.php";`. Migration: `bin/migrate.php`.
+- Nạp lại PHP: `/etc/init.d/php-fpm-84 reload`. Cấu hình rewrite nginx của site: `/www/server/panel/vhost/rewrite/<tên site>.conf` (sao lưu trước khi sửa, `nginx -t`).
+- Giờ trong DB là UTC; `NOW()` của MySQL là +07.
+- `www` không có khoá GitHub → lệnh git chạy bằng root, xong `chown` lại cho www (bỏ qua `public/.user.ini` — aaPanel khoá cứng, `chown -R` báo lỗi ở tệp đó).
+- Khoá API farm ở `/root/.farm-key` — không in ra.
+
+### 3. Đưa bản web mới lên (shop) — chỉ khi chủ dự án đồng ý
+1. Làm ở worktree + nhánh riêng, test PHP / phpstan / flow xanh, kiểm độc lập, PR → gộp vào `main`.
+2. Ghi lại commit đang chạy (`ssh ipf-vps 'cd /www/wwwroot/shopgame && git rev-parse HEAD'`) vào HANDOFF, rồi sao lưu DB (mật khẩu đọc từ `.env` ngay trong lệnh):
+   `ssh ipf-vps 'umask 077; mkdir -p /root/backups; cd /www/wwwroot/shopgame; set -a; . ./.env; set +a; F=/root/backups/shopgame-$(date +%Y%m%d-%H%M%S)-<lý-do>.sql.gz; MYSQL_PWD="$DB_PASSWORD" mysqldump -h"$DB_HOST" -P"${DB_PORT:-3306}" -u"$DB_USERNAME" --single-transaction --routines "$DB_DATABASE" | gzip > $F; chmod 600 $F; zcat $F | tail -1'`
+   (dòng cuối phải là `-- Dump completed`).
+3. Cập nhật code: `cd /www/wwwroot/shopgame && git fetch -q origin && git merge --ff-only origin/main`, rồi chown cho www, rồi migration nếu có
+   (`sudo -u www …/php -d opcache.enable_cli=0 bin/migrate.php`), rồi `/etc/init.d/php-fpm-84 reload`.
+4. Kiểm: trang chủ / `push-sw.js` / `manifest.webmanifest` trả 200; `sh ops/vps/jobs.sh` thấy máy nạp vẫn hỏi đơn.
+5. Lỗi → LÙI CODE TRƯỚC: `git reset --hard <commit đã ghi ở bước 2>` (hoặc `ORIG_HEAD` ngay sau merge), chown, reload PHP. Chỉ khôi phục DB từ
+   bản sao lưu khi migration làm hỏng dữ liệu, và phải hỏi chủ dự án: khôi phục DB làm MẤT mọi đơn / nạp tiền thật phát sinh từ lúc sao lưu.
+
+### 4. Máy phụ (Windows chạy 5 board, mạng khác — KHÔNG SSH được) qua Remio
+1. Chủ dự án mở Remio trên máy đang dùng và nối máy phụ (cửa sổ «<TÊN MÁY> - Remio»).
+2. `powershell -NoProfile -ExecutionPolicy Bypass -File ops/remio/fg.ps1` đưa cửa sổ Remio lên trước (Windows chặn đưa cửa sổ lên → phải gọi trước mỗi loạt thao tác).
+3. `sh ops/remio/rc.sh get-app-state` → xem ảnh chụp (đường dẫn in ra). `sh ops/remio/rc.sh click --x X --y Y`: toạ độ theo ĐIỂM CỬA SỔ = toạ độ trên
+   ảnh ÷ `scale` in ra (thường × 1,21). Thanh tác vụ đổi chỗ khi có app mới → luôn xem ảnh trước khi bấm.
+4. Mở PowerShell trên máy phụ: biểu tượng Terminal ở thanh tác vụ → «+». KHÔNG gõ vào tab «iPhone Farm» / cmd.exe (console của app).
+5. Chạy lệnh: `sh ops/remio/rpaste.sh '<lệnh PowerShell>' [giây chờ]` (DÁN, vì bộ gõ tiếng Việt bên đó làm sai chữ gõ). Lệnh `farm` trên máy phụ
+   có trong PATH (bản cài ở `%LOCALAPPDATA%\iPhoneFarm`). Hộp UAC hiện qua Remio, bấm «Yes» được.
+6. Bí mật (khoá API, mật khẩu) KHÔNG dán thẳng: xem HANDOFF «bộ nhớ tạm của Remio» (script bên máy phụ chờ chuỗi có dấu, rồi gỡ mục khỏi lịch sử Win+V).
+
+### 5. Đưa bản tool mới lên máy phụ (giữ nguyên `app\data`) — chỉ khi máy KHÔNG có đơn dở
+1. Commit + push `main` trước (máy phụ tải zip theo mã commit từ GitHub).
+2. Chép `ops/may-phu/ipf_update.py` sang máy phụ (vd tải raw từ GitHub về `$env:TEMP\ipf_update.py` bằng `Invoke-WebRequest`).
+3. `farm status` → không có đơn dở → `farm stop <máy>` (vd `iPhoneFarm-04`).
+4. Đóng app: `Get-Process python* | ? MainWindowTitle -eq 'iPhone Farm Manager' | % { $_.CloseMainWindow() }` (đóng êm, không Kill).
+5. `python $env:TEMP\ipf_update.py <sha> <VERSION mới> --dry` xem tệp sẽ đổi → bỏ `--dry` để chép (tự sao lưu vào `<thư mục cài>\backup-<bản cũ>-<giờ>`).
+   Script chỉ đồng bộ `app/` (trừ `app/data`); `run.bat` / `farm.bat` / `requirements*.txt` khác thì nó IN CẢNH BÁO — làm tay (đổi requirements
+   thì `pip install -r` trong venv của bản cài). Tệp đã xoá khỏi repo vẫn nằm lại ở bản cài (vô hại).
+6. Mở lại app (`run.bat` trong thư mục cài), chờ ~75 giây cho app quét board, rồi `farm start "<nhóm>" <máy> --script "<kịch bản>"`
+   (vd nhóm «Efootball ip8», kịch bản «nạp Efootball»), `farm status` thấy «Chờ đơn».
+7. Lỗi → đóng app, chép ngược thư mục backup vừa tạo đè lên bản cài, xoá các tệp liệt kê trong `<backup>\_tep_moi.txt`, mở lại app.
+
+### 6. Sự cố hay gặp trên máy phụ
+- **App báo không thấy iPhone dù đang cắm**: dịch vụ USB của Apple là app «Apple Devices» (Microsoft Store). B1: `Stop-Process -Name AppleMobileDeviceProcess`
+  rồi mở lại app. B2 (B1 không đủ): khởi động lại cổng USB của iPhone bằng quyền quản trị — `pnputil /restart-device "USB\VID_05AC&PID_12A8\<mã thiết bị>"`
+  (chạy qua `Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -EncodedCommand <base64 UTF-16LE>'`, bấm Yes ở UAC), rồi `farm rescan`.
+- Dán lệnh báo «Clipboard operation did not succeed» / không Enter → chạy lại `rpaste.sh` hoặc `rc.sh press-key --key Return`.
+
+### 7. Thử đơn thật
+- Không bao giờ chạy bước MUA thử. Đơn thử dùng tài khoản web thử (email `@example.com`) — tài khoản game giả chỉ tới được bước đăng nhập.
+- Nhập SAI mã OTP / đăng nhập lại không khoá tài khoản KONAMI và không tốn lượt; chỉ lần «Data Transferred» thành công mới tốn 1 lượt/tháng.
+- Đơn thử để lại trên web thật thì ghi vào HANDOFF (mã đơn, đã hoàn chưa).
