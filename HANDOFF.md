@@ -806,7 +806,8 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
-- **Banner gói sau khi đăng nhập thành công (chủ dự án yêu cầu 2026-12-21) — ĐÃ vá bằng DỮ LIỆU cho banner «Limited Draw», chưa chung:**
+- **Banner gói sau khi đăng nhập thành công (chủ dự án yêu cầu 2026-12-21) — ĐÃ có cách CHUNG bằng code (tự đóng banner), cộng bản vá dữ liệu
+  «Limited Draw» cũ (giữ nguyên):**
   đơn thật NG261221B1AE3 (job 14): khách nhập đúng mã OTP lần đầu, đăng nhập xong; bước 5 «chờ tới Shop» đã xong (thấy «Shop» ổn định 4 s)
   RỒI banner gói «Epic Japan — Limited Draw 150/150» (nút X tròn góc trên phải, «See All», «Product Details», ×1 100 / ×10 900) mới trượt
   vào → bước 6 «Tap chữ Shop» 10 s không thấy → đơn thất bại (chưa mua; đơn về xử lý tay, web chỉ giao tool 1 lần/đơn). Sau khi gõ tài khoản
@@ -814,8 +815,28 @@
   - Đã làm (kịch bản trên máy phụ + `app/defaults/groups.json`, script vá ở scratchpad `ipf_banner.py`, sao lưu `groups.json.bak-banner-*`):
     thêm trường hợp `{"text":"Limited Draw","at":[1278,55]}` vào bước 5, và CHÈN trước «Tap chữ Shop» một bước `tap_if` một trường hợp đó,
     `timeout` 12 (không `until`: canh đủ 12 s vì banner trượt vào SAU khi «Shop» đã hiện) — mỗi đơn chậm thêm ~12 s.
-  - Còn hở: banner KHÁC (chữ khác «Limited Draw») vẫn làm đơn hỏng; banner hiện muộn hơn 12 s vẫn hỏng. Hướng chung (code): bước «Tap chữ
-    Shop» không thấy chữ mà màn hình có nút X tròn góc trên phải → nhận dạng nút X bằng ảnh rồi bấm, chỉ trong chặng trước khi vào shop.
+  - Cách chung (code, 2026-12-21): `app/closebtn.py` nhận nút X tròn góc trên-phải BẰNG HÌNH (so mẫu X nhiều cỡ + nét tương phản + vòng
+    quanh X một màu đều — lọc chặt, thà bỏ sót còn hơn bấm nhầm); `stepexec.close_banner` — chỉ khi bộ chạy bật (`banners_on`, JobFlow bật
+    quanh `_phase("nav")` DUY NHẤT; tắt ở đăng nhập / OTP / bấm gói / MUA / sau mua / kết thúc) và không `money(nav)`: bước hỏng mà chưa
+    đụng máy (hoặc màn hình khác ảnh mẫu) → thấy X ở CÙNG chỗ trên hai ảnh cách 0,6 s → bấm (kiểm lại X lúc con trỏ tới) → làm lại bước;
+    không có X thì nút chữ trọn dòng «Continue» (cũng phải thấy đúng chỗ ở hai lần nhìn); tối đa 2 lần mỗi bước; nhật ký máy ghi «đóng banner: đã bấm …». Luật luôn bật vẫn thử trước.
+    Đo: ảnh thật — banner «Limited Draw» chụp lại trên iPhone 04 (máy phụ, chạy bộ nhận tại chỗ: (1278,55)), hộp khảo sát trong tài liệu
+    luồng nạp → thấy đúng; 26 màn không có X (tài liệu + trang KONAMI + màn chính / Shop / tiêu đề / hộp lỗi trên iPhone 04) → không thấy gì.
+    Nút X giả lập (nhiều cỡ / màu): ~93–97% nhận được. Tests: `test_api_mode` banner_tests + phần 1 (chỉ bật ở chặng vào danh sách gói).
+  - Còn hở (kiểm độc lập 2026-12-21, PASS WITH NOTES): (1) cú bấm X qua con trỏ THẬT chưa thử — hàm kiểm lúc con trỏ tới nơi nhận lại X
+    trên ảnh Nav đã vá chỗ con trỏ; khi Nav không vá được (nền chuyển động) thì ảnh còn con trỏ đè lên X → không nhận ra → KHÔNG bấm (an
+    toàn, đơn hỏng như cũ) — cần thử trên máy không có đơn khi banner hiện lại (đầu ngày). (2) Chặng «nav» gồm cả màn tiêu đề (bước 1–5) và
+    trong Shop (bước 8–10): bước nào trong chặng hỏng mà có X góc trên-phải / dòng «Continue» đứng yên đều có thể được bấm (không chạm tiền).
+    (3) Banner trượt vào ĐÚNG lúc bấm «Shop» (bước 7): cú bấm rơi vào banner mà bước vẫn «xong» → bước 8 hỏng → đóng banner → làm lại bước 8
+    nhưng không ai bấm lại «Shop» → đơn hỏng. (4) Bước 10 `wait_text «Product Details»` có thể qua nhờ chữ «Product Details» của chính banner
+    «Limited Draw» nếu banner hiện trong Shop (chưa thấy xảy ra) → giai đoạn mua gặp banner → đơn hỏng (an toàn tiền: mua không tự bấm).
+    Hai biểu tượng có thể bị nhận nhầm là nút X: hai mũi tên chéo nhau trong vòng tròn, logo «X» trong vòng tròn. Ngoài ra:
+    X trần không có nền trơn bao quanh (trên ảnh có hoa văn) bị bỏ qua; banner trượt vào SAU khi bước cuối của chặng đã xong (lúc
+    đang ở giai đoạn mua) không được đóng (cố ý — giai đoạn mua không tự bấm gì); chưa chạy trên một đơn thật (cần đơn thật mới có banner sau
+    đăng nhập lần đầu trong ngày). Bước `tap_if` «Limited Draw» 12 s trong dữ liệu có thể bỏ sau khi cách chung chạy ổn trên đơn thật.
+  - Lúc lấy dữ liệu trên iPhone 04 (2026-12-21, tài khoản thử của admin): game báo «Unable to Purchase — Error code: 3-26-1-27» khi mở danh
+    sách Coins, rồi «eFootball server timed out (C_YPRH_0027)» / «Currently Not Logged In» → bấm «Log in» (đăng nhập lại máy chủ game, KHÔNG
+    phải Data Transfer) là vào lại được. Lỗi 3-26-1-27 cần chủ dự án xem (mạng / ví Apple của máy 04?) trước khi máy 04 nhận đơn thật lại.
 
 - **Đơn thử còn trên shop thật (2026-12-21):** NG261221B1AE3 (đơn 68) là tài khoản thử của admin, KHÔNG phải khách thật — chủ dự án sẽ tự
   đăng nhập lại trên iPhone 04 để lấy dữ liệu banner; đơn còn `pending` (chưa mua). Máy 04 để «nghỉ» cho tới khi chủ dự án báo xong, rồi mới

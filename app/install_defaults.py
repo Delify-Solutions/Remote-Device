@@ -21,7 +21,7 @@ def validate(root):
             raise ValueError('Sai dạng bước')
     if (not group.get('id') or not script.get('id') or group.get('devices') or script['mode'] != 'orders'
             or order['pool'] != 'goi-in-game-ios' or set(order['steps']) != set(phases)
-            or [len(order['steps'][k]) for k in phases] != [20, 4, 9, 7, 1, 2]):
+            or [len(order['steps'][k]) for k in phases] != [20, 4, 10, 7, 1, 2]):
         raise ValueError('Sai cấu hình kịch bản mặc định')
 
 

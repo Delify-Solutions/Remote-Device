@@ -658,7 +658,11 @@ class JobFlow:
     def _phase(self, phase, vars):
         steps = self.steps.get(phase) or []
         stepexec.watch_phase(self.nav, PHASE_LABEL[phase], len(steps))
-        ok, why, idx, touched = stepexec.run_steps(self.nav, steps, vars, self.abort)   # (luật luôn bật KHÔNG bật ở đây — xem stepexec.rules_on)
+        # (luật luôn bật KHÔNG bật ở đây — xem stepexec.rules_on.) Chặng «vào danh sách gói» (đã đăng nhập, CHƯA tới giai đoạn mua): bật «tự
+        # đóng banner» — bước hỏng vì banner gói / sự kiện che (lúc có lúc không, chữ mỗi lần một khác) thì bấm nút X góc trên-phải / «Continue»
+        # rồi làm lại bước (stepexec.close_banner). Không chặng nào khác được bật — nhất là giai đoạn mua.
+        with stepexec.banners_on(self.nav) if phase == "nav" else contextlib.nullcontext():
+            ok, why, idx, touched = stepexec.run_steps(self.nav, steps, vars, self.abort)
         if not ok:
             self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL[phase], idx + 1, why), "bad")
         return ok, why, idx, touched

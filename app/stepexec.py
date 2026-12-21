@@ -1884,6 +1884,88 @@ def _guard_ok(nav, img, lines_text: str):
         return None
 
 
+BANNER_MAX = 2             # một bước được «tự đóng banner» tối đa chừng này lần (nav.banners_used — bộ chạy đặt về 0 mỗi bước)
+BANNER_TEXTS = ("Continue",)   # banner không có nút X: nút chữ (TRỌN dòng) bấm để đi tiếp — chủ dự án chốt 2026-12-21 («X góc trên phải hoặc Continue»)
+BANNER_RECHECK = 0.6       # giây: nhìn LẦN HAI sau chừng này để chắc nút X đứng yên đúng chỗ (banner đang trượt vào thì chưa bấm)
+
+
+def close_banner(nav, abort=None):
+    """TỰ ĐÓNG BANNER đang che màn hình — chỉ khi bộ chạy BẬT (nav.close_banners, xem banners_on: JobFlow bật quanh chặng «vào danh sách
+    gói» của đơn) và KHÔNG ở giai đoạn mua (money). Gọi khi bước vừa hỏng mà chưa đụng gì vào máy (retry_with_rules) hoặc màn hình khác
+    ảnh mẫu (screen_gate): banner gói / sự kiện lúc có lúc không, chữ mỗi lần một khác, hay trượt vào SAU khi bước trước đã thấy màn hình
+    đích (đơn thật NG261221B1AE3) — khai từng banner trong kịch bản không bao giờ đủ.
+    Cách làm: nhìn màn hình đứng yên → nút X ở góc trên-phải (closebtn — nhận bằng hình, lọc chặt) thấy ở CÙNG chỗ trên hai ảnh cách nhau
+    BANNER_RECHECK giây → bấm (lúc con trỏ tới nơi kiểm lại nút X vẫn ở đó). Không có X → nút chữ trọn dòng «Continue» → bấm (kiểm lại chữ).
+    Không thấy gì chắc chắn → không bấm. Tối đa BANNER_MAX lần mỗi bước. Trả (đã_làm_gì, lời_báo) như apply_rules."""
+    if not getattr(nav, "close_banners", False) or money(nav):
+        return False, ""
+    used = getattr(nav, "banners_used", 0) or 0
+    if used >= BANNER_MAX:
+        return False, ""
+    import closebtn
+    try:
+        park(nav)
+        img = settle(nav, abort)
+        img = nav.e.screenshot() if img is None else img
+        pos = closebtn.find(img)
+        if pos is not None:
+            _sleep(BANNER_RECHECK, abort)
+            if not closebtn.still_at(nav.e.screenshot(), pos):
+                return False, "thấy nút X ở (%d, %d) nhưng chưa đứng yên — chưa bấm" % pos
+            label, verify = "nút X (%d, %d)" % pos, (lambda im, pos=pos: closebtn.still_at(im, pos))
+        else:
+            pos = _button_at(nav.e.text_lines(img) or [], BANNER_TEXTS)
+            if pos is None:
+                return False, ""
+            _sleep(BANNER_RECHECK, abort)               # như nút X: nút chữ phải còn ĐÚNG chỗ ở lần nhìn thứ hai (màn chưa đứng yên thì chưa bấm)
+            again = _button_at(nav.e.text_lines(nav.e.screenshot()) or [], BANNER_TEXTS)
+            if again is None or abs(again[0] - pos[0]) > closebtn.SAME_SPOT or abs(again[1] - pos[1]) > closebtn.SAME_SPOT:
+                return False, "thấy nút «%s» nhưng chưa đứng yên — chưa bấm" % "|".join(BANNER_TEXTS)
+            label, verify = "«%s»" % "|".join(BANNER_TEXTS), _still_there(nav, list(BANNER_TEXTS), pos)
+    except Aborted:
+        raise
+    except Exception:
+        return False, ""                                # một lần nhìn hỏng: không bấm gì, bước báo hỏng như thường
+    nav.banners_used = used + 1
+    ok, why, acted = _tap(nav, pos[0], pos[1], verify=verify, abort=abort)
+    if not ok:
+        return acted, "đóng banner: chưa bấm được %s — %s" % (label, why)
+    return True, "đóng banner: đã bấm %s" % label
+
+
+class banners_on:
+    """Bật «tự đóng banner» (close_banner) trong một đoạn — JobFlow bật quanh chặng «vào danh sách gói» của đơn (sau khi đăng nhập, trước
+    giai đoạn mua). Ra khỏi đoạn — kể cả vì lỗi — thì trả như cũ."""
+
+    def __init__(self, nav):
+        self.nav = nav
+
+    def __enter__(self):
+        self.saved = getattr(self.nav, "close_banners", False)
+        try:
+            self.nav.close_banners = True
+        except Exception:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.nav.close_banners = self.saved
+        except Exception:
+            pass
+        return False
+
+
+def _rescue(nav, abort=None):
+    """Một lần «cứu» màn hình trước khi làm lại bước: luật luôn bật của kịch bản trước, không khớp luật nào thì tự đóng banner (khi bật).
+    Trả (đã_làm_gì, lời_báo)."""
+    fired, note = apply_rules(nav, abort)
+    if fired:
+        return fired, note
+    fired2, note2 = close_banner(nav, abort)
+    return fired2, "; ".join(n for n in (note, note2) if n)
+
+
 AI_STEP_TYPES = ("tap_text", "tap_if", "wait_text", "assert_text", "hold_text")   # bước hỏng loại này mới hỏi AI cứu (xem ai_rescue)
 AI_REPEAT_SAFE = ("tap_if", "wait_text", "assert_text")   # bước làm lại được dù đã bấm (bấm lại hộp thoại / chỉ nhìn) — các bước khác chỉ khi CHƯA đụng
 AI_STEP_TRIES = 2          # một bước hỏng được hỏi AI tối đa chừng này lần (mỗi lần hỏi đều tốn tiền)
@@ -2037,7 +2119,7 @@ def retry_with_rules(nav, st: dict, vars: dict, abort, ok, why, acted, say=None)
     Trả (ok, why, acted, đã_dùng_luật)."""
     used = False
     while not ok and not acted:
-        fired, note = apply_rules(nav, abort)
+        fired, note = _rescue(nav, abort)             # luật luôn bật; không khớp luật thì tự đóng banner (chỉ khi bộ chạy bật — close_banner)
         if not fired:
             if note:
                 rule_note(nav, note)
@@ -2128,7 +2210,7 @@ def screen_gate(nav, step: dict, abort=None, rules_left=RULE_MAX):
         _sleep(1.0, abort)
     why = screencheck.describe(sc) if sc is not None else "không đọc được màn hình để so với ảnh mẫu (%s)" % (err or "?")
     if rules_left > 0:                              # luật luôn bật của kịch bản thử TRƯỚC (vd hộp «Update Available»), rồi mới hỏi AI / tạm dừng
-        fired, note = apply_rules(nav, abort)       # (trong ngân sách RULE_MAX của bước — nav.rules_used)
+        fired, note = _rescue(nav, abort)           # (trong ngân sách RULE_MAX của bước — nav.rules_used; tự đóng banner: BANNER_MAX)
         if fired:
             rule_note(nav, note + " — nhìn lại màn hình")
             return screen_gate(nav, step, abort, rules_left - 1)
@@ -2148,6 +2230,7 @@ def run_steps(nav, steps: list, vars: dict, abort=None, on_step=None):
         if on_step:
             on_step(i, st)
         nav.rules_used = 0                              # ngân sách «luật luôn bật» của bước này
+        nav.banners_used = 0                            # … và «tự đóng banner» (close_banner)
         nav._ai_watch = None                            # … và sổ «hỏi AI sớm» của bước (xem AiWatch)
         seen, why = screen_gate(nav, st, abort)
         if not seen:                                    # màn hình không phải màn hình của bước này → KHÔNG làm bước (bấm nhầm còn tệ hơn)
