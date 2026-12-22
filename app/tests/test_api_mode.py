@@ -6621,8 +6621,12 @@ def login_hold_tests(shop, rig):
         # (d) người vận hành bấm «Tiếp tục từ bước…» trên app: bước lại hỏng → TREO LẠI (không hỏng đơn); quản trị «đã nạp tay» → đăng xuất,
         #     nhận đơn mới
         g.behavior["shop_locked"] = True
+        r.runner.workers[r.name]["hold_req"].put(L1)          # lời «tiếp tục» CŨ còn kẹt từ trước (bấm đúng lúc đơn trước kết thúc)
         hd = shop.create_order("T-048d", "a@test.vn", "PassA#1", one, pool=POOL)
         ok(holding(hd) and waiting(r), "đơn mới lại kẹt sau đăng nhập → treo")
+        time.sleep(0.6)
+        ok(not [c for c in shop.resume_calls if c["job"] == jid(hd)] and shop.job_row(hd).get("hold_since") and waiting(r),
+           "lời «tiếp tục» bấm TRƯỚC lần treo này bị bỏ — máy vẫn chờ lệnh (không tự chạy tiếp)", shop.resume_calls[-1:])
         ok(r.runner.hold_resume(r.name, "Bước lạ")[0] is False, "app: bước không có trong danh sách → từ chối ngay")
         ok(r.runner.hold_resume(r.name, L2)[0] is True, "app: «Tiếp tục từ bước 2» (cửa hàng vẫn chưa mở)")
         ok(wait_until(lambda: [c for c in shop.resume_calls if c["job"] == jid(hd)] and len(holds(hd)) >= 2 and shop.job_row(hd).get("hold_since"), 15),

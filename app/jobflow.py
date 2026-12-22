@@ -1424,6 +1424,8 @@ class JobFlow:
         Trả (chặng, chỉ số) để chạy tiếp, hoặc Outcome."""
         tried = set()                                    # mã lệnh web đã từ chối (không gửi lại)
         lost = 0
+        if self.hold_request is not None:
+            self.hold_request()                          # lời «tiếp tục» cũ (bấm trước lần treo này) bỏ — chỉ lời bấm khi máy ĐANG chờ lệnh mới tính
         while True:
             if self._stopping():
                 return self._hold_held(rec)
