@@ -141,7 +141,7 @@ PREMARK_KIND = {"failed": "game báo lỗi mua khi chưa tới nút mua (chưa t
                 "unavailable": "game báo không mua được gói này khi chưa tới nút mua (chưa trừ tiền)",
                 "failed_pay": "Apple ID của máy không trả được (chưa trừ tiền) — nạp tiền cho Apple ID trước khi tiếp tục"}
 # bảng mua App Store đang mở lúc treo (JobFlow._sheet_seen) — đứng ĐẦU lời treo để không bị cắt mất (web nhận ≤ HOLD_MSG_MAX ký tự)
-SHEET_NOTE = {"open": "BẢNG MUA App Store ĐANG MỞ trên máy: đóng bảng bằng tay trên iPhone (KHÔNG bấm «Purchase») rồi mới tiếp tục.",
+SHEET_NOTE = {"open": "BẢNG MUA App Store ĐANG MỞ trên máy: đóng bảng bằng tay (KHÔNG bấm «Purchase») rồi mới tiếp tục.",
               "maybe": "CÓ THỂ bảng mua App Store đang mở trên máy: xem iPhone, đóng bảng bằng tay (KHÔNG bấm «Purchase») rồi mới tiếp tục."}
 HOLD_MSG_MAX = 300
 
@@ -1548,7 +1548,18 @@ class JobFlow:
           * job còn giao cho máy mà KHÔNG treo (lời treo chưa tới / tool tắt sau khi xác nhận lệnh) → treo lại;
           * mất mạng → vẫn treo, hỏi lại; người vận hành bấm Dừng → Outcome(held): rời vòng, job VẪN treo trên web.
         Lệnh tiếp tục mà kịch bản đã đổi kể từ lúc treo → không chạy bước cũ: treo LẠI với danh sách bước mới + lời báo rõ.
+        Trong lúc chờ, người vận hành được thao tác tay lên máy từ app (cửa thao tác tay của `hold_request` — runner.HoldRequests); ra khỏi vòng
+        (chạy tiếp / kết thúc / lỗi) thì đóng cửa và chờ thao tác đang dở xong. Thao tác tay không đổi trạng thái treo, không gọi web.
         Trả (chặng, chỉ số) để chạy tiếp, hoặc Outcome."""
+        door = lambda what: getattr(self.hold_request, what, lambda: None)()
+        door("open")
+        try:
+            return self._hold_loop(rec)
+        finally:
+            door("close")
+
+    def _hold_loop(self, rec):
+        """(xem _hold_wait)"""
         tried = set()                                    # mã lệnh web đã từ chối (không gửi lại)
         lost = 0
         while True:

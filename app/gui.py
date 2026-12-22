@@ -604,6 +604,91 @@ class _Using:
         return False
 
 
+class _ManualHold:
+    """Giữ máy có đơn TREO «kẹt sau đăng nhập» cho MỘT thao tác tay của người vận hành (Api.machine_manual). Dùng như _Using. Đây là chỗ DUY NHẤT
+    nới chặn máy của khách, và chỉ cho CỬA SỔ APP: chế độ web bị từ chối ở đây; AI / MCP / dòng lệnh đi đường control.AppHost (hold_reason /
+    conflict / Claims «ai») — không qua lớp này. Máy ON HOLD đối soát / đang chạy đơn: Runner.manual_begin từ chối.
+    Trong lúc thao tác, phiên của máy tạm KHÔNG có bộ theo dõi lịch sử, ảnh bằng chứng của đơn, AI cứu bước, luật luôn bật, tự đóng banner — chỉ
+    đúng cú bấm của người vận hành, không ghi gì từ màn hình của khách."""
+    QUIET = {"observer": None, "evidence": None, "step_helper": None, "rules": None, "close_banners": False}
+
+    def __init__(self, name):
+        self.name, self.why, self.done, self.nav, self.saved = name, None, None, None, {}
+
+    def __enter__(self):
+        self.why = self._take()
+        return self.why
+
+    def _take(self):
+        name = self.name
+        if WEBDEV is not None:
+            return "Thao tác tay lên máy đang giữ đơn khách chỉ làm được ở app dạng cửa sổ (chạy `python app/gui.py` không kèm --web)."
+        if RUNNER.is_parked(name):
+            return "Máy «%s» đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó rồi mới thao tác." % name
+        if _customer_conflict(name) != name:
+            return "Máy «%s» không có đơn đang TREO «kẹt sau đăng nhập» — không thao tác tay." % name
+        why = CLAIMS.acquire(name, "ui", held_order=True)
+        if why:
+            return why
+        self.done, why = RUNNER.manual_begin(name)
+        if self.done is None:
+            CLAIMS.release(name, "ui")
+            return why
+        return None
+
+    def session(self):
+        nav = MGR.session(self.name)
+        self.saved = {k: getattr(nav, k, v) for k, v in self.QUIET.items()}
+        self.nav = nav
+        for k, v in self.QUIET.items():
+            setattr(nav, k, v)
+        return nav
+
+    def __exit__(self, *exc):
+        if self.why is None:
+            try:
+                for k, v in self.saved.items():
+                    setattr(self.nav, k, v)
+            finally:
+                self.done()
+                CLAIMS.release(self.name, "ui")
+        return False
+
+
+MANUAL_KEYS = ("enter", "back", "tab", "space", "esc")
+
+
+def _manual_step(act):
+    """Thao tác tay từ giao diện → (bước cho stepexec, lời ghi nhật ký). DANH SÁCH CHO PHÉP: bấm, bấm giữ, vuốt, phím, gõ chữ — chỉ lấy đúng các
+    trường cần (không `shot`, không {{biến}}); về màn chính / mở app / tổ hợp phím / mọi loại bước khác → ValueError. Lời nhật ký không có chữ
+    đã gõ (có thể là thông tin khách)."""
+    act = act if isinstance(act, dict) else {}
+    t = act.get("type")
+
+    def num(k):
+        v = act.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 10000:
+            raise ValueError("toạ độ không hợp lệ")
+        return int(v)
+    if t == "tap":
+        x, y = num("x"), num("y")
+        return {"type": "tap", "x": x, "y": y}, "bấm (%d, %d)" % (x, y)
+    if t == "hold":
+        x, y = num("x"), num("y")
+        return {"type": "hold", "x": x, "y": y, "seconds": 1.2}, "bấm giữ (%d, %d)" % (x, y)
+    if t == "swipe":
+        p = [num(k) for k in ("x1", "y1", "x2", "y2")]
+        return dict(zip(("type", "x1", "y1", "x2", "y2"), ["swipe"] + p)), "vuốt (%d, %d) → (%d, %d)" % tuple(p)
+    if t == "key" and act.get("name") in MANUAL_KEYS:
+        return {"type": "key", "name": act["name"]}, "phím «%s»" % act["name"]
+    if t == "type":
+        text = act.get("text")
+        if not isinstance(text, str) or not text or len(text) > 200 or "{{" in text:
+            raise ValueError("chữ cần gõ trống, quá 200 ký tự, hoặc có {{…}}")
+        return {"type": "type", "text": text}, "gõ %d ký tự" % len(text)
+    raise ValueError("thao tác tay chỉ gồm: bấm, bấm giữ, vuốt, phím (%s), gõ chữ" % ", ".join(MANUAL_KEYS))
+
+
 _RELOAD_N = iter(range(1, 1 << 62))                 # bộ đếm cho _reload_url — đồng hồ Windows thô, hai lần bấm liền có thể cùng giờ
 
 
@@ -1568,6 +1653,25 @@ class Api:
                                           "không kèm --web) — hoặc quản trị bấm trên trang đơn của web nạp / Telegram."}
         ok, msg = RUNNER.hold_resume(str(name), str(step or ""))
         return {"ok": ok, ("message" if ok else "error"): msg}
+
+    def machine_manual(self, name, action):
+        """MỘT thao tác tay của NGƯỜI VẬN HÀNH lên máy có đơn TREO «kẹt sau đăng nhập» (khung «Xử lý tay»: bấm / kéo trên ảnh, phím, gõ chữ) để tự
+        gỡ rồi bấm «Tiếp tục từ bước…». Chỉ app cửa sổ (_ManualHold). Không đổi trạng thái treo, không gọi web; mỗi thao tác một dòng nhật ký."""
+        name = str(name)
+        try:
+            step, said = _manual_step(action)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        hold = _ManualHold(name)
+        with hold as why:
+            if why:
+                return {"ok": False, "error": why}
+            try:
+                ok, msg, _ = stepexec.exec_step(hold.session(), step, {})
+            except Exception as e:
+                ok, msg = False, "lỗi %s: %s" % (e.__class__.__name__, e)
+            RUNNER._log(name, "Thao tác tay (đơn đang treo): %s%s" % (said, "" if ok else " — không được"), "" if ok else "warn")
+        return {"ok": True} if ok else {"ok": False, "error": "%s: %s" % (said, msg or "không làm được")}
 
     def run_status(self):
         return RUNNER.status()

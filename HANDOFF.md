@@ -41,11 +41,20 @@
   - `risky` chỉ bật từ mốc: bước trước mốc ném lỗi khi lệnh đã ra cổng KHÔNG còn thành đối soát (web không treo → «thất bại» thường, trước đây là
     đối soát). Đã vào mốc mà ghi sổ / bấm lỗi → như sau mốc.
   - Bảng mua App Store đang mở lúc treo: KHÔNG tắt game, KHÔNG tự đóng bảng; lời treo + trạng thái máy ghi «BẢNG MUA App Store ĐANG MỞ» / «CÓ THỂ…»
-    (`SHEET_NOTE`, câu cố định, đứng đầu để không bị cắt ở 300 ký tự). Người vận hành phải đóng bảng BẰNG TAY trên iPhone — quản trị ở xa không gỡ
-    được ca này (chỉ «đã nạp tay» / «huỷ + hoàn»).
+    (`SHEET_NOTE`, câu cố định, đứng đầu để không bị cắt ở 300 ký tự). Người vận hành phải tự đóng bảng (trên iPhone, hoặc khung
+    «Xử lý tay» của app) — quản trị chỉ có Telegram / web thì không gỡ được ca này (chỉ «đã nạp tay» / «huỷ + hoàn»).
   - Trước khi chạy tiếp từ BẤT CỨ bước nào (`_sheet_gate` — kể cả bước «Vào gói», vì bước toạ độ / đóng banner / AI có thể trúng nút «Purchase» khi
     đơn còn tính là chưa chạm tiền): bảng còn mở → treo lại, không gửi lệnh nào xuống máy. Bước «Vào gói» cần hai dấu (chữ «App Store» / nút /
     tấm sáng) để màn chính iPhone, trang nền trắng không chặn nhầm; chặng mua, hoặc lần treo trước đã thấy bảng: một dấu là đủ.
+  - «Xử lý tay» (chủ dự án chốt 2026-12-23): máy đang TREO sau đăng nhập có nút «Xử lý tay» trong app cửa sổ — khung ảnh màn hình (bấm = bấm, kéo =
+    vuốt, «bấm giữ»), phím Enter / Xoá lùi / Tab / Cách / Esc, gõ chữ — để người vận hành tự gỡ rồi bấm «Tiếp tục từ bước…».
+    `gui.Api.machine_manual` (danh sách cho phép ở `_manual_step`; không về màn chính / mở app / tổ hợp phím) → `gui._ManualHold` = chỗ DUY NHẤT nới
+    chặn, phân biệt theo NGUỒN: chỉ cửa sổ app (`WEBDEV is None`); AI / MCP / `farm` đi `control.AppHost.acquire / eyes` — không đổi, vẫn chặn cả
+    bấm lẫn xem. `Runner.manual_begin` chỉ cho máy đang đứng ở vòng chờ (`login_hold.can_resume`) hoặc đã dừng mà sổ đơn còn «holding»; ON HOLD
+    đối soát → chặn mọi nguồn như cũ. Thử bước / Chạy / Setup / Con trỏ trên máy treo vẫn bị chặn. `HoldRequests.open/close/enter/leave`: lệnh tiếp
+    tục tới lúc đang thao tác dở thì đơn chờ thao tác xong mới chạy. Mỗi thao tác một dòng nhật ký (không chữ đã gõ); lúc đó tắt AI cứu bước, lịch
+    sử bước, ảnh bằng chứng. RỦI RO: tool KHÔNG chặn người vận hành bấm «Purchase» trong khung này (chỉ có dòng nhắc đỏ) — mua tay rồi mà bấm «Tiếp
+    tục» thì máy mua lần nữa: phải chọn «Đã nạp tay» trên web. Chưa thử trên máy thật / qua Remio.
   - Apple ID của máy không trả được mà báo TRƯỚC mốc: nay treo (trước đây thất bại + máy dừng). Quản trị kết thúc đơn treo đó rồi thì máy nhận đơn
     mới ngay — nhớ nạp tiền Apple ID trước.
   - Đơn treo nhận lại sau khởi động lại: kiểm cấu hình (`_check_config`: ví Apple, luật pool, mốc tiền) trước khi vào chặng mua; thiếu → treo lại.

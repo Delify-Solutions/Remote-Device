@@ -635,6 +635,12 @@ html.ipf-menu-off.layout-navbar-fixed .layout-navbar.navbar-detached { inline-si
 .mon-live-head { font-size: .84rem; color: var(--bs-secondary-color); margin-top: .1rem; overflow-wrap: anywhere; }
 .mon-live-hold { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .3rem; }
 .mon-live-hold select { max-width: 26rem; }
+.modal-box.manual-box { box-sizing: border-box; max-width: 860px; width: 100%; max-height: calc(100vh - 2rem); overflow: auto; display: flex; flex-direction: column; gap: .5rem; }
+.manual-screen { text-align: center; min-height: 120px; }
+#manual-img { max-width: 100%; max-height: 58vh; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+#manual-img[hidden] { display: none; }
+.manual-foot { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.manual-foot input[type=text] { flex: 1 1 10rem; width: auto; }
 .mon-live-step { font-size: .9rem; margin-top: .15rem; display: flex; gap: .6rem; justify-content: space-between; overflow-wrap: anywhere; }
 .mon-live-step.done { color: var(--bs-secondary-color); }
 .mon-live-step.bad { color: var(--bs-danger); }

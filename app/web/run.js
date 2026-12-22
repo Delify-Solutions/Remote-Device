@@ -31,6 +31,7 @@ function loginHoldHtml(name, st) {
        + steps.map(s => `<option value="${esc(s)}"${s === pick ? " selected" : ""}>${esc(s)}</option>`).join("") + `</select>
          <button class="btn btn-sm btn-warning" data-holdgo="${esc(name)}" title="Báo web nạp rồi chạy tiếp từ bước đã chọn">▶ Tiếp tục từ bước này</button>`;
   }
+  h += `<button class="btn btn-sm btn-label-secondary" data-manual="${esc(name)}" title="Xem màn hình và tự bấm / vuốt / gõ trên máy này để gỡ chỗ kẹt, rồi bấm «Tiếp tục từ bước…»">Xử lý tay</button>`;
   return h;
 }
 function bindLoginHold(root) {
@@ -40,6 +41,71 @@ function bindLoginHold(root) {
     const n = b.dataset.holdgo, sel = $(`[data-holdpick="${CSS.escape(n)}"]`, root);
     holdResume(n, sel ? sel.value : "");
   });
+  $$("[data-manual]", root).forEach(b => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openManual(b.dataset.manual); });
+}
+// Khung «Xử lý tay» của máy có đơn TREO: ảnh màn hình (bấm = bấm, kéo = vuốt), phím, gõ chữ — từng thao tác một, qua machine_manual (chỉ app cửa
+// sổ; máy ON HOLD đối soát bị từ chối). Không đổi trạng thái treo: xong thì người vận hành bấm «Tiếp tục từ bước…».
+// Hai điểm trên trang (nhấn → nhả) + khung ảnh + cỡ ảnh thật → thao tác; điểm nhấn nằm ngoài ảnh → null.
+function manualAction(a, b, rect, screen, hold) {
+  if (!a || !b || !rect || !(rect.width > 0) || !(rect.height > 0) || !screen || !(screen.w > 0) || !(screen.h > 0)) return null;
+  if (a.x < rect.left || a.y < rect.top || a.x >= rect.left + rect.width || a.y >= rect.top + rect.height) return null;
+  const px = (v, lo, size, n) => Math.max(0, Math.min(n - 1, Math.round((v - lo) / size * n)));
+  const p = (q) => [px(q.x, rect.left, rect.width, screen.w), px(q.y, rect.top, rect.height, screen.h)];
+  const [x1, y1] = p(a), [x2, y2] = p(b);
+  if (Math.abs(a.x - b.x) < 8 && Math.abs(a.y - b.y) < 8) return { type: hold ? "hold" : "tap", x: x1, y: y1 };
+  return { type: "swipe", x1, y1, x2, y2 };
+}
+const MANUAL = { name: null, screen: null, busy: false, from: null };
+async function manualShot() {
+  const name = MANUAL.name, img = $("#manual-img"), info = $("#manual-info");
+  info.textContent = "đang chụp…";
+  let r = null;
+  try { r = await API().screenshot(name); } catch (e) { r = { ok: false, error: String(e) }; }
+  if (MANUAL.name !== name) return;                       // đã đóng khung / mở máy khác trong lúc chụp
+  if (r && r.ok) { img.src = r.img; img.hidden = false; MANUAL.screen = { w: r.w, h: r.h }; info.textContent = "Bấm vào ảnh = bấm · kéo = vuốt"; }
+  else { img.hidden = true; img.removeAttribute("src"); MANUAL.screen = null; info.textContent = "Lỗi chụp: " + ((r && r.error) || ""); }
+}
+async function manualDo(action) {
+  if (!action || !MANUAL.name || MANUAL.busy) return;
+  const name = MANUAL.name;
+  MANUAL.busy = true;
+  $("#manual-info").textContent = "đang làm trên máy…";
+  $$("#manual-modal button[data-mact]").forEach(b => b.disabled = true);
+  try {
+    const r = await API().machine_manual(name, action);
+    if (!(r && r.ok)) toast((r && r.error) || "Không làm được", "warn");
+    await new Promise(res => setTimeout(res, 900));       // chờ màn hình đổi rồi mới chụp lại
+    if (MANUAL.name === name) await manualShot();
+  } catch (e) { toast("Lỗi: " + e, "bad"); }
+  finally {
+    MANUAL.busy = false;
+    $$("#manual-modal button[data-mact]").forEach(b => b.disabled = false);
+  }
+}
+function closeManual() {
+  $("#manual-modal").hidden = true;
+  $("#manual-img").removeAttribute("src");                // không giữ ảnh màn hình của khách trong trang
+  $("#manual-text").value = "";
+  MANUAL.name = MANUAL.screen = MANUAL.from = null;
+}
+function openManual(name) {
+  MANUAL.name = name; MANUAL.screen = MANUAL.from = null;
+  $("#manual-title").textContent = `Xử lý tay — ${name}`;
+  $("#manual-hold").checked = false;
+  const img = $("#manual-img");
+  img.hidden = true;
+  img.onpointerdown = (e) => { if (e.button) return; e.preventDefault(); MANUAL.from = { x: e.clientX, y: e.clientY }; try { img.setPointerCapture(e.pointerId); } catch (_) { /* vẫn dùng được trong phạm vi ảnh */ } };
+  img.onpointercancel = () => { MANUAL.from = null; };
+  img.onpointerup = (e) => {
+    const a = MANUAL.from; MANUAL.from = null;
+    manualDo(manualAction(a, { x: e.clientX, y: e.clientY }, img.getBoundingClientRect(), MANUAL.screen, $("#manual-hold").checked));
+  };
+  $$("#manual-modal [data-mkey]").forEach(b => b.onclick = () => manualDo({ type: "key", name: b.dataset.mkey }));
+  $("#manual-send").onclick = () => { const t = $("#manual-text").value; if (t) { $("#manual-text").value = ""; manualDo({ type: "type", text: t }); } };
+  $("#manual-shot").onclick = () => { if (!MANUAL.busy) manualShot(); };
+  $("#manual-close").onclick = closeManual;
+  $("#manual-modal").hidden = false;
+  manualShot();
 }
 async function holdResume(name, step) {
   if (!step) return;

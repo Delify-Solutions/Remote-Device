@@ -7170,6 +7170,101 @@ def otp_page_tests(shop, rig):
        (job["status"], job["message"], job["otp"]["seq"], g.k_submits, fault_of(r, "T-042e")))
 
 
+def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
+    """Thao tác TAY của người vận hành (app cửa sổ — gui.Api.machine_manual) lên máy đang TREO sau đăng nhập; AI / MCP / dòng lệnh (control.AppHost)
+    và máy ON HOLD đối soát vẫn bị chặn. Gắn bộ chạy của bài thử vào gui thay cho bộ chạy thật."""
+    import control, gui
+    real = (gui.RUNNER, gui.CLAIMS, gui.MGR, gui.WEBDEV)
+    navs = {}
+
+    class Mgr:
+        board_map, sessions = {}, navs
+
+        def _udid(self, name): return None
+        def session(self, name): return navs[name]
+
+    def attach(rg):
+        navs.clear()
+        navs[rg.name] = rg.nav
+        gui.RUNNER, gui.MGR, gui.WEBDEV = rg.runner, Mgr(), None
+        gui.CLAIMS = control.Claims(running=rg.runner.is_running)
+        return gui.Api(), control.AppHost(gui.MGR, rg.runner, None, gui.CLAIMS)
+    tap = {"type": "tap", "x": 7, "y": 9}
+    try:
+        g = FakeGame(accounts(), shop_locked=True)
+        r = hrig(g)
+        r.start()
+        api, ai = attach(r)
+        ok(api.machine_manual(r.name, tap)["ok"] is False and gui.CLAIMS.names() == [], "máy đang nhận đơn mà KHÔNG treo → app không được thao tác tay")
+        h = shop.create_order("T-048k0", "a@test.vn", "PassA#1", one, pool=pool)
+        ok(holding(h) and waiting(r), "(đơn kẹt → treo)")
+        n0, web0, seen = g.clicks, len([c for c in calls(h) if c["what"] != "job"]), []
+        real_tap = r.nav.tap_at
+
+        def spy(x, y, *a, **kw):
+            seen.append((x, y, getattr(r.nav, "observer", None), getattr(r.nav, "step_helper", None), getattr(r.nav, "evidence", None)))
+            return real_tap(x, y, *a, **kw)
+        r.nav.tap_at = spy
+        res = api.machine_manual(r.name, tap)
+        typed = api.machine_manual(r.name, {"type": "type", "text": "khach-bi-mat"})
+        key = api.machine_manual(r.name, {"type": "key", "name": "enter"})
+        r.nav.tap_at = real_tap
+        ok(res["ok"] and typed["ok"] and key["ok"] and g.clicks == n0 + 1 and seen == [(7, 9, None, None, None)],
+           "app cửa sổ: máy TREO sau đăng nhập → bấm / gõ / phím được; lúc đó không AI, không lịch sử bước, không ảnh bằng chứng", (res, typed, key, seen))
+        txt = r.text()
+        ok("Thao tác tay (đơn đang treo): bấm (7, 9)" in txt and "gõ 12 ký tự" in txt and "khach-bi-mat" not in txt, "mỗi thao tác một dòng nhật ký máy, KHÔNG có chữ đã gõ",
+           txt[-300:])
+        ok(waiting(r) and shop.job_row(h).get("hold_since") and len([c for c in calls(h) if c["what"] != "job"]) == web0 and gui.CLAIMS.names() == [],
+           "thao tác tay không đổi trạng thái treo, không gọi web (ngoài nhịp hỏi job), làm xong thì nhả máy")
+        bad = [api.machine_manual(r.name, a) for a in ({"type": "home"}, {"type": "launch", "app": "x"}, {"type": "combo", "keys": "gui h"}, {"type": "tap_text", "text": "x"},
+                                                       {"type": "key", "name": "home"}, {"type": "type", "text": "{{password}}"}, {"type": "tap", "x": -1, "y": 2}, None)]
+        ok(not any(b["ok"] for b in bad) and g.clicks == n0 + 1, "về màn chính / mở app / tổ hợp phím / loại bước khác / {{biến}} → từ chối", bad)
+        blocked = [api.run_step(r.name, tap), api.test_flow(r.name, [tap]), api.test_api_steps(r.name, [tap]), api.iphone_setup(r.name), api.pointer_fix(r.name)]
+        ok(not any(b["ok"] for b in blocked) and g.clicks == n0 + 1, "thử bước / thử kịch bản / Setup / Con trỏ trên máy đang treo → vẫn bị chặn", blocked)
+        try:
+            ai.mgr._udid = lambda n: "U"
+            ai.eyes(r.name)
+            saw = True
+        except control.ToolError:
+            saw = False
+        ok(bool(ai.acquire(r.name)) and not saw, "AI / MCP / dòng lệnh: máy đang treo vẫn bị chặn cả điều khiển lẫn xem màn hình")
+        gui.WEBDEV = object()
+        ok(api.machine_manual(r.name, tap)["ok"] is False and gui._web_gate("machine_manual"), "chế độ web (có thể do AI điều khiển) → từ chối")
+        gui.WEBDEV = None
+        # đang thao tác dở mà có lệnh tiếp tục → đơn CHỜ thao tác xong mới chạy tiếp; trong lúc đó AI không chen được
+        g.behavior["shop_locked"] = False
+        with gui._ManualHold(r.name) as why:
+            taps0 = g.shop_taps
+            ok(why is None and bool(ai.acquire(r.name)) and api.machine_manual(r.name, tap)["ok"] is False, "một thao tác tay một lúc; AI không chen được", why)
+            ok(r.runner.hold_resume(r.name, first)[0] is True, "(bấm «Tiếp tục từ bước 1» khi thao tác tay chưa xong)")
+            ok(wait_until(lambda: calls(h, what="hold/resume"), 5), "(web đã nhận lời tiếp tục)")
+            time.sleep(0.5)
+            ok(g.shop_taps == taps0, "đơn KHÔNG chạy tiếp khi thao tác tay còn dở", g.shop_taps)
+        job = shop.wait_job(h, ("done", "failed", "review"), 30)
+        ok(job["status"] == "done", "thao tác xong → đơn chạy tiếp → HOÀN TẤT", (job["status"], job["message"]))
+        # bấm Dừng khi đơn còn treo → vẫn thao tác tay được, AI vẫn bị chặn
+        g.behavior["shop_locked"] = True
+        hs = shop.create_order("T-048k1", "a@test.vn", "PassA#1", one, pool=pool)
+        ok(holding(hs) and waiting(r), "(đơn kẹt → treo)")
+        r.stop()
+        res = api.machine_manual(r.name, tap)
+        ok(not r.running() and res["ok"] and bool(ai.acquire(r.name)) and api.run_step(r.name, tap)["ok"] is False and (r.journal.get(r.name) or {}).get("phase") == "holding",
+           "máy đã dừng mà đơn còn treo → app thao tác tay được; AI / thử bước vẫn bị chặn", res)
+        # ON HOLD vì đã chạm tiền → mọi nguồn bị chặn
+        gb = FakeGame(accounts(), freeze_on_buy=True)
+        rb = hrig(gb)
+        hb = shop.create_order("T-048k2", "a@test.vn", "PassA#1", one, pool=pool)
+        rb.start()
+        jb = shop.wait_job(hb, ("done", "failed", "review"), 40)
+        ok(jb["status"] == "review" and wait_until(lambda: not rb.running(), 10) and rb.runner.hold_reason(rb.name), "(đơn chạm tiền → đối soát, máy ON HOLD)", jb["status"])
+        api, ai = attach(rb)
+        nb = gb.clicks
+        ok(api.machine_manual(rb.name, tap)["ok"] is False and api.run_step(rb.name, tap)["ok"] is False and bool(ai.acquire(rb.name)) and gb.clicks == nb
+           and gui.CLAIMS.names() == [], "máy ON HOLD đối soát (đã chạm tiền): app lẫn AI / dòng lệnh đều bị chặn")
+    finally:
+        gui.RUNNER, gui.CLAIMS, gui.MGR, gui.WEBDEV = real
+
+
 def login_hold_tests(shop, rig):
     """48. «KẸT SAU ĐĂNG NHẬP — TREO CHỜ QUẢN TRỊ» (web nạp có «login_hold» — FARM-TOOL.md §4.3, chủ dự án chốt 2026-12-22): đã đăng nhập tài
     khoản khách, chưa chạm tiền mà lỗi → treo (không huỷ), chờ quản trị / người vận hành «tiếp tục từ bước…». `rig(game, **kw)` như run_all."""
@@ -7409,6 +7504,7 @@ def login_hold_tests(shop, rig):
            (jq["status"], users_at_claim[:2]))
         ok((r4.journal.get(r4.name) or {}).get("phase") != "holding" and not r4.runner.hold_reason(r4.name), "sổ đơn hết «holding», máy không còn bị giữ")
         r4.stop()
+        manual_hold_tests(shop, hrig, one, POOL, holding, waiting, calls, L1)
 
         # (h) KHÔNG treo: chưa đăng nhập (sai mật khẩu → như cũ) · web không có «login_hold» · web từ chối treo · đã chạm tiền (vị từ JobFlow)
         gn = FakeGame(accounts(), shop_locked=True)

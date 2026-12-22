@@ -618,6 +618,30 @@
   </div>
 </div>
 
+<!-- «Xử lý tay» máy có đơn đang treo sau đăng nhập (run.js — openManual) -->
+<div class="modal-overlay" id="manual-modal" hidden>
+  <div class="modal-box manual-box" role="dialog" aria-modal="true" aria-labelledby="manual-title">
+    <div class="catalog-head">
+      <h5 class="mb-0" id="manual-title">Xử lý tay</h5>
+      <button type="button" class="btn btn-sm btn-label-secondary" id="manual-close">Đóng</button>
+    </div>
+    <div class="small text-danger">KHÔNG bấm «Purchase» / mua ở đây. Đã tự nạp tay cho khách thì chọn «Đã nạp tay» trên web, không bấm «Tiếp tục».</div>
+    <div class="manual-screen"><img id="manual-img" alt="Màn hình iPhone" draggable="false" hidden></div>
+    <div class="small text-muted" id="manual-info" role="status"></div>
+    <div class="manual-foot">
+      <button type="button" class="btn btn-sm btn-primary" id="manual-shot" data-mact>Chụp lại</button>
+      <label class="small"><input type="checkbox" id="manual-hold"> bấm giữ</label>
+      <button type="button" class="btn btn-sm btn-label-secondary" data-mact data-mkey="enter">Enter</button>
+      <button type="button" class="btn btn-sm btn-label-secondary" data-mact data-mkey="back">Xoá lùi</button>
+      <button type="button" class="btn btn-sm btn-label-secondary" data-mact data-mkey="tab">Tab</button>
+      <button type="button" class="btn btn-sm btn-label-secondary" data-mact data-mkey="space">Cách</button>
+      <button type="button" class="btn btn-sm btn-label-secondary" data-mact data-mkey="esc">Esc</button>
+      <input type="text" id="manual-text" class="form-control form-control-sm" autocomplete="off" maxlength="200" placeholder="Chữ không dấu" aria-label="Chữ cần gõ">
+      <button type="button" class="btn btn-sm btn-label-secondary" data-mact id="manual-send">Gõ</button>
+    </div>
+  </div>
+</div>
+
 <!-- readiness modal (kiểm tra iPhone cho chụp màn hình) -->
 <div class="modal-overlay" id="ready-modal" hidden>
   <div class="modal-box" style="max-width:520px">

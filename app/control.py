@@ -95,11 +95,13 @@ class Claims:
         self.held = {}                      # tên máy -> {"ai": số lệnh, "ui": số lệnh}
         self.running = running or (lambda name: False)
 
-    def acquire(self, name: str, who: str):
-        """Xin dùng máy `name`. Trả None nếu được, hoặc câu giải thích vì sao không."""
+    def acquire(self, name: str, who: str, held_order: bool = False):
+        """Xin dùng máy `name`. Trả None nếu được, hoặc câu giải thích vì sao không.
+        `held_order`: thao tác tay của người vận hành lên máy có đơn TREO «kẹt sau đăng nhập» (chỉ gui.Api.machine_manual, chỉ «ui») — bộ chạy
+        còn sống nhưng đang ĐỨNG CHỜ lệnh; việc không chen vào nó do Runner.manual_begin (HoldRequests.enter) giữ."""
         other = "ui" if who == "ai" else "ai"
         with self.lock:
-            if self.running(name):
+            if self.running(name) and not (held_order and who == "ui"):
                 return "Máy «%s» đang chạy kịch bản / nhận đơn — dừng máy đó trước rồi mới điều khiển tay." % name
             h = self.held.setdefault(name, {"ai": 0, "ui": 0})
             if h[other] > 0:

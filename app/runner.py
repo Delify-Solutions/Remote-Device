@@ -43,11 +43,38 @@ HOLD_ENDED_LABEL = "đơn treo đã được quản trị xử lý trên web"
 
 
 class HoldRequests:
-    """Lời «Tiếp tục từ bước…» người vận hành bấm trên app cho máy đang treo (một lời mỗi lần — JobFlow lấy ra ở vòng chờ)."""
+    """Lời «Tiếp tục từ bước…» người vận hành bấm trên app cho máy đang treo (một lời mỗi lần — JobFlow lấy ra ở vòng chờ).
+    Kèm CỬA THAO TÁC TAY: chỉ mở trong lúc JobFlow đứng ở vòng chờ (open / close). close() chờ thao tác đang dở làm xong rồi mới trả → đơn không
+    bao giờ chạy tiếp (hay đăng xuất) trong lúc người vận hành còn đang bấm trên cùng máy."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._label = None
+        self._door = threading.Condition()
+        self._open = self._using = False
+
+    def open(self):
+        with self._door:
+            self._open = True
+
+    def close(self):
+        with self._door:
+            self._open = False
+            while self._using:
+                self._door.wait(0.5)
+
+    def enter(self) -> bool:
+        """Bắt đầu MỘT thao tác tay; False = máy không đang đứng chờ lệnh (hoặc thao tác khác chưa xong)."""
+        with self._door:
+            if not self._open or self._using:
+                return False
+            self._using = True
+            return True
+
+    def leave(self):
+        with self._door:
+            self._using = False
+            self._door.notify_all()
 
     def put(self, label):
         with self._lock:
@@ -603,6 +630,21 @@ class Runner:
             req.put(label)
         self._log(name, "Người vận hành bấm «Tiếp tục từ bước «%s»» — máy báo web nạp rồi chạy tiếp" % label)
         return True, "Đã gửi lời tiếp tục từ bước «%s» — xem nhật ký của máy." % label
+
+    def manual_begin(self, name):
+        """Người vận hành (app cửa sổ — gui.Api.machine_manual) sắp làm MỘT thao tác tay lên máy có đơn TREO «kẹt sau đăng nhập» (chưa chạm
+        tiền). Trả (hàm phải gọi khi làm xong, "") hoặc (None, lý do từ chối). Mọi trạng thái khác — đang chạy đơn, ON HOLD đối soát (đã chạm
+        tiền), không giữ đơn nào — đều bị từ chối."""
+        no = "Máy «%s» không có đơn đang TREO «kẹt sau đăng nhập» chờ lệnh — không thao tác tay." % name
+        with self.lock:
+            w = self.workers.get(name)
+            if w and w["thread"].is_alive():
+                req = w.get("hold_req")
+                if w.get("mode") != "api" or req is None or not (w.get("login_hold") or {}).get("can_resume"):
+                    return None, no
+                return (req.leave, "") if req.enter() else (None, "Máy «%s» vừa thôi chờ lệnh, hoặc đang làm một thao tác tay khác — thử lại." % name)
+        # máy đã dừng / app vừa mở lại: sổ đơn «holding» = đơn còn treo, chắc chưa chạm bước mua (on_hold không bao giờ ghi đè «purchasing»)
+        return ((lambda: None), "") if self._journal_hold(name) else (None, no)
 
     # ====================== điều khiển ======================
     def start_machine(self, name, group, script=None, start_at=0):

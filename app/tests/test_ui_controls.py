@@ -150,6 +150,16 @@ process.stdout.write(JSON.stringify(out));
     ok("Kẹt sau đăng nhập" in lh_wait and has(lh_wait, "holdpick") and has(lh_wait, "holdgo") and has(lh_wait, "mstop")
        and 'selected>Vào gói 2. Chờ chữ «Shop»</option>' in lh_wait and "<img" not in lh_wait,
        "máy có đơn TREO đang chờ lệnh → nhãn «Kẹt sau đăng nhập» + ô «Tiếp tục từ bước…» (bước lỗi chọn sẵn, nhãn lạ vô hiệu hoá) + nút Dừng", lh_wait[:300])
+    ok(has(lh_wait, "manual") and has(lh_stop, "manual") and not any(has(h, "manual") for h in html[:len(states)]),
+       "nút «Xử lý tay» chỉ có ở máy đang treo sau đăng nhập — máy ON HOLD đối soát / đang chạy / nghỉ thì không")
+    man = nodejs.run([node, "-e", function_source(ui_source(), "manualAction") + """
+const R = {left: 100, top: 50, width: 667, height: 375}, S = {w: 1334, h: 750}, P = (x, y) => ({x, y});
+process.stdout.write(JSON.stringify([manualAction(P(200, 100), P(203, 101), R, S, false), manualAction(P(200, 100), P(200, 100), R, S, true),
+  manualAction(P(200, 100), P(400, 100), R, S, false), manualAction(P(90, 100), P(200, 100), R, S, false), manualAction(P(200, 100), P(200, 100), R, null, false)]));"""],
+                     capture_output=True, text=True, timeout=60)
+    ok(man.returncode == 0 and json.loads(man.stdout) == [{"type": "tap", "x": 200, "y": 100}, {"type": "hold", "x": 200, "y": 100},
+                                                        {"type": "swipe", "x1": 200, "y1": 100, "x2": 600, "y2": 100}, None, None],
+       "khung «Xử lý tay»: bấm / bấm giữ / kéo trên ảnh → toạ độ ảnh thật; ngoài ảnh hoặc chưa có ảnh → không làm gì", (man.stdout, man.stderr[-300:]))
     ok("Kẹt sau đăng nhập" in lh_stop and not has(lh_stop, "holdgo") and has(lh_stop, "mack"),
        "máy đã dừng khi đơn còn treo → chỉ nhãn (không có nút tiếp tục — phải Chạy lại để máy nhận lại job)", lh_stop[:300])
 
