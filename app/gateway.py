@@ -39,6 +39,26 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
+# Mã lỗi (JSON `error`) web nạp THẬT SỰ trả cho /api/tool/farm → HTTP của nó (FarmJobRepository.php, FarmApiController.php; web bản cũ — chưa có
+# «chờ khách» / «kẹt sau đăng nhập» — chỉ dùng một phần các mã này, không có mã nào khác). Phản hồi lỗi KHÔNG khớp cặp nào ở đây (trang HTML của
+# nginx / WAF / Cloudflare, trang 404 của chính web, JSON lạ, chuyển hướng) không phải câu trả lời của API → coi như MẤT MẠNG (GatewayError.kind).
+WEB_ERRORS = {
+    "unauthorized": 401, "install_required": 426, "invalid_json": 400, "too_large": 413, "not_image": 415, "pool_not_found": 404,
+    # job không còn do máy này giữ
+    "job_not_found": 404, "job_other_install": 403, "conflict": 409,
+    "stale_run": 409, "holding": 409, "purchase_touched": 409, "touched": 409,
+    # từ chối lời gọi, job vẫn của máy
+    "already_holding": 409, "bad_token": 409, "device_owned_elsewhere": 409, "hold_unavailable": 409, "not_holder": 409, "not_holding": 409,
+    "not_logged_in": 409, "otp_disabled": 409, "otp_limit": 409, "otp_pending": 409, "reason_mismatch": 409, "stage_not_pausable": 409,
+    "command_expired": 410,
+    "invalid_reason": 422, "invalid_result": 422, "invalid_seq": 422, "invalid_stage": 422, "invalid_step": 422, "invalid_steps": 422,
+    "invalid_token": 422, "invalid_wallet": 422, "invalid_wallets": 422, "invalid_devices": 422, "invalid_scripts": 422, "missing_device": 422,
+    "missing_rev": 422, "missing_run": 422, "too_many_devices": 422, "too_many_scripts": 422,
+}
+_KINDS = {"job_not_found": "gone", "job_other_install": "gone", "conflict": "gone", "stale_run": "stale", "holding": "holding",
+          "purchase_touched": "touched", "touched": "touched"}
+
+
 class GatewayError(Exception):
     """Lỗi khi gọi gateway. status=0 là lỗi mạng (không tới được máy chủ)."""
 
@@ -50,9 +70,19 @@ class GatewayError(Exception):
         self.body = body or {}
 
     @property
+    def kind(self) -> str:
+        """PHÂN LOẠI phản hồi lỗi — chỗ DUY NHẤT diễn giải HTTP + mã lỗi của web nạp (không nơi nào khác được suy từ riêng mã HTTP):
+          "network"  mất mạng / 5xx / 429 / không phải câu trả lời của API (xem WEB_ERRORS) → KHÔNG kết luận gì, giữ trạng thái, thử lại;
+          "gone"     job không còn do máy này giữ (đã đóng / bản tool khác / không có);   "stale"  job đã sang lần chạy khác;
+          "holding"  job đang TREO chờ quản trị;   "touched"  web ghi job đã tới bước mua;   "refused"  từ chối khác (có mã rõ)."""
+        if self.status == 0 or self.status >= 500 or self.status == 429 or WEB_ERRORS.get(self.error) != self.status:
+            return "network"
+        return _KINDS.get(self.error, "refused")
+
+    @property
     def retryable(self) -> bool:
-        """Lỗi tạm thời: mạng / 5xx / 429 → gửi lại y nguyên được. 4xx khác thì KHÔNG gửi lại."""
-        return self.status == 0 or self.status >= 500 or self.status == 429
+        """Lỗi tạm thời / không phải câu trả lời của API → gửi lại y nguyên được. Web từ chối có mã rõ thì KHÔNG gửi lại."""
+        return self.kind == "network"
 
     def vi(self) -> str:
         """Câu ngắn tiếng Việt để hiện cho người vận hành."""
@@ -175,8 +205,9 @@ class Gateway:
                 raise GatewayError(e.code, "redirect", "Web nạp chuyển hướng sang địa chỉ khác — kiểm tra lại địa chỉ web nạp (http/https, có www hay không)")
             text = e.read().decode("utf-8", "replace")
             j = self._json(text)
+            # (trang lỗi HTML: không đưa nội dung trang vào nhật ký / lời báo)
             raise GatewayError(e.code, str(j.get("error") or "http_error"),
-                               str(j.get("message") or text[:200]), j)
+                               str(j.get("message") or "HTTP %d — không phải trả lời của API web nạp" % e.code), j)
         except (urllib.error.URLError, socket.timeout, ConnectionError, http.client.HTTPException, OSError) as e:
             # mọi lỗi đường truyền (kể cả phản hồi đứt giữa chừng) → lỗi mạng, gửi lại được
             raise GatewayError(0, "network", str(getattr(e, "reason", e)) or type(e).__name__)

@@ -1108,7 +1108,7 @@ class Runner:
                     pool = gw.pool(pool_code)
                     pool_at = time.time()
                 except GatewayError as e:
-                    if e.status == 404:
+                    if e.error == "pool_not_found":
                         return halt("web nạp không có pool «%s»" % pool_code)
                     if e.status == 401:
                         return halt(e.vi())
@@ -1334,14 +1334,16 @@ class Runner:
                 # Job treo vừa kết thúc trên web giữa lúc hỏi và lúc xin việc → web giao đơn MỚI trong khi game còn ở tài khoản của khách cũ:
                 # đăng xuất TRƯỚC (bước kết thúc); không được thì KHÔNG làm đơn mới — báo «thất bại» (chắc chắn chưa đụng gì của đơn đó).
                 self._held_gone(name, w, hold_rec, "web giao đơn mới — đơn treo đã kết thúc")
-                if not self._finish(nav, steps, say, status, strict=True):
-                    out = Outcome("failed", "Máy chưa đăng xuất được tài khoản của đơn treo trước — chưa làm gì cho đơn này", fault=True, session="unknown")
+                clean_exit = self._finish(nav, steps, say, status, strict=True)
+                if hold_rec.get("halt") or not clean_exit:
+                    out = Outcome("failed", "Máy phải dừng sau đơn treo trước (%s) — chưa làm gì cho đơn này" % (hold_rec.get("halt") or "chưa đăng xuất được tài khoản"),
+                                  fault=True, session="unknown")
                     if self.journal:
                         self.journal.set(name, job=job["id"], ref=job.get("ref") or job["id"], run=run_of(job.get("run")), phase="finished",
                                          outcome=out.to_dict(), delivered=False, hold=None)
                     self._deliver(gw, name, job["id"], job.get("ref") or job["id"], out, say, run=run_of(job.get("run")))
-                    return halt("đơn treo %s đã kết thúc nhưng bước kết thúc đơn (đăng xuất) lỗi — kiểm tra máy rồi bấm Chạy lại"
-                                % (hold_rec.get("ref") or hold_rec.get("job")), hold=True)
+                    return halt("đơn treo %s đã kết thúc; %s — kiểm tra máy rồi bấm Chạy lại"
+                                % (hold_rec.get("ref") or hold_rec.get("job"), hold_rec.get("halt") or "bước kết thúc đơn (đăng xuất) lỗi"), hold=True)
                 hold_rec = None
             w["wallet_short"] = None
             wl = job.get("wallet") if isinstance(job.get("wallet"), dict) else None
@@ -1411,6 +1413,9 @@ class Runner:
                 return halt("đơn %s cần đối soát%s — kiểm tra máy rồi bấm Chạy lại (%s)"
                             % (job.get("ref") or job["id"], (" (%s)" % outcome.message) if outcome.message else "",
                                "đơn sau tự đổi tài khoản ở bước Đăng nhập" if relog() else "máy sẽ tự đăng xuất trước khi nhận đơn mới"), hold=True)
+            if outcome.ended and outcome.halt and not abort.is_set():
+                # đơn TREO vì lỗi của MÁY (Apple ID không trả được…), quản trị vừa kết thúc nó: đăng xuất tài khoản khách rồi DỪNG như trước đây
+                self._finish(nav, steps, say, status, strict=True)
             if outcome.halt:
                 return halt("%s — kiểm tra máy rồi bấm Chạy lại" % outcome.message, hold=True)
             if outcome.setup:
@@ -1497,7 +1502,7 @@ class Runner:
         try:
             cur = call_retry(lambda: gw.job(jid), tries=2)
         except GatewayError as e:
-            if jobflow.job_gone(e):
+            if e.kind == "gone":
                 cur = None
             else:
                 status("%s — đơn %s; chưa hỏi được web nạp (%s), thử lại" % (jobflow.HOLD_WAITING, ref, e.vi()))
@@ -1513,6 +1518,8 @@ class Runner:
             return ("đơn %s đã được quản trị xử lý trên web nhưng bước kết thúc đơn bị lỗi — game có thể còn ở tài khoản của khách; kiểm tra "
                     "rồi bấm Chạy lại" % ref)
         self._held_gone(name, w, rec, st or "gone")
+        if rec.get("halt"):
+            return "đơn %s (đang treo) đã được quản trị xử lý trên web; máy DỪNG vì lỗi của máy: %s — sửa xong rồi bấm Chạy lại" % (ref, rec["halt"])
         return "done"
 
     def _held_gone(self, name, w, rec, st):
@@ -1854,7 +1861,7 @@ class Runner:
         try:
             cur = call_retry(lambda: gw.job(jid), tries=3)
         except GatewayError as e:
-            if e.status in (403, 404) or e.error == "job_other_install":
+            if e.kind == "gone":
                 out = Outcome(None, "Web nạp báo đơn không còn do máy này giữ (%s) — không chạy lại, không báo gì thêm" % e.vi())
             else:
                 out = Outcome(None, "Lần trước gửi tạm dừng chờ khách (%s) mà không biết web nạp đã nhận hay chưa; hỏi lại trạng thái đơn cũng lỗi "
@@ -1907,7 +1914,7 @@ class Runner:
             r = call_retry(lambda: gw.result(jid, out.result, out.message, out.items, reason=out.reason or None, run=run),
                            tries=self.RESULT_TRIES, base=self.RESULT_BASE)
         except GatewayError as e:
-            if e.error == "stale_run":
+            if e.kind == "stale":
                 why = "Đơn %s: kết quả «%s» là của lần chạy cũ (web nạp đang ở lần chạy %s) — web không nhận, không gửi lại%s" % (
                     ref, out.result, e.body.get("run") or "?", (" (" + out.message + ")") if out.message else "")
                 say(why, "bad")
@@ -1925,7 +1932,7 @@ class Runner:
                 say(why, "bad")
                 self._alert(name, "review", why)
                 return done()
-            if e.error == "holding":
+            if e.kind == "holding":
                 # job đang TREO trên web (chỉ quản trị kết thúc được) — KHÔNG phải «web đã chốt»: giữ máy, quay lại vòng treo, không báo kết quả
                 w = self.workers.get(name) or {}
                 last = w.get("hold_last") or {}
@@ -1938,7 +1945,7 @@ class Runner:
                 say("Đơn %s: web nạp báo job vẫn đang TREO — không gửi «%s», không đăng xuất; máy quay lại chờ quản trị" % (ref, out.result), "warn")
                 out.result, out.held, out.rejoin = None, str(rec.get("step") or "?"), True
                 return False
-            if e.status in (404, 409):      # gateway đã chốt trạng thái khác → không gửi lại
+            if e.kind != "network" and e.status in (404, 409):      # web nạp đã chốt trạng thái khác (mã lỗi rõ) → không gửi lại
                 say("Đơn %s: tool báo %s nhưng web nạp đã chốt «%s»" % (ref, out.result, e.body.get("status") or e.error), "bad")
                 return done()
             say("Đơn %s: CHƯA gửi được kết quả (%s) — sẽ tự gửi lại" % (ref, e.vi()), "bad")

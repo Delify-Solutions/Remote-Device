@@ -2123,12 +2123,17 @@ def wait_tests(shop, rig):
     u_p, g_p, _ = resume_unsure({"status": "paused", "run": 1})
     u_s, g_s, _ = resume_unsure({"status": "need_otp", "run": 2})
     u_d, g_d, _ = resume_unsure({"status": "failed", "run": 1})
-    u_g, g_g, _ = resume_unsure(GatewayError(404, "not_found", "không có (giả)"))
+    u_g, g_g, _ = resume_unsure(GatewayError(404, "job_not_found", "không có (giả)"))
     ok(u_p.paused == "otp_timeout" and u_p.result is None and not u_p.halt and u_s.stale and u_s.result is None
        and u_d.result is None and not u_d.halt and u_g.result is None and not u_g.halt
        and g_p.results == g_s.results == g_d.results == g_g.results == [],
        "…web nói job đã tạm dừng → nhả đơn; job sang lần chạy khác → bỏ lần chạy; job đã kết thúc / không còn của máy → thôi; không gửi kết quả nào",
        [o.to_dict() for o in (u_p, u_s, u_d, u_g)])
+    for bad in (GatewayError(404, "http_error", "HTTP 404"), GatewayError(403, "http_error", "HTTP 403"), GatewayError(409, "http_error", "HTTP 409"),
+                GatewayError(404, "not_found", "JSON lạ")):
+        u_h, g_h, s_h = resume_unsure(bad)
+        ok(u_h.unsure == "otp_timeout" and u_h.halt and g_h.results == [] and (s_h.get("outcome") or {}).get("pause_unsure") == "otp_timeout",
+           "…hỏi job ra %d «%s» (không phải trả lời của API) → vẫn KHÔNG BIẾT, máy giữ; không coi là «đơn không còn»" % (bad.status, bad.error), u_h.to_dict())
     u_t, g_t, _ = resume_unsure({"status": "need_otp", "run": 1}, touched=True)
     ok(u_t.result == "review" and g_t.asked == 0 and g_t.results == ["review"],
        "…sổ đơn ghi job ĐÃ tới bước mua → đối soát như cũ (không hỏi, không chạy lại)", (u_t.to_dict(), g_t.results))
@@ -7176,6 +7181,12 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
     import control, gui
     real = (gui.RUNNER, gui.CLAIMS, gui.MGR, gui.WEBDEV)
     navs = {}
+    import types
+    import gateway as gateway_mod
+    types_ns = types.SimpleNamespace
+
+    def types_clock():
+        return types_ns(t=0.0)
 
     class Mgr:
         board_map, sessions = {}, navs
@@ -7291,15 +7302,37 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         # không mua qua app: bảng mua App Store / hộp mật khẩu Apple đang mở → từ chối mọi thao tác tay
         h = stuck("T-048k5")
         real_lines, line = r.nav.e.text_lines, lambda t, y: {"text": t, "x": 20, "y": y, "w": 20, "h": 6}
-        for ls, what in (([line("App Store", 10), line("$0.99", 20), line("Purchase", 30)], "BẢNG MUA"), ([line("Sign in with Apple ID", 10), line("Password", 20)], "mật khẩu Apple")):
+        for ls, what in (([line("App Store", 10), line("$0.99", 20), line("Purchase", 9)], "BẢNG MUA"), ([line("Sign in with Apple ID", 10), line("Password", 20)], "mật khẩu Apple")):
             r.nav.e.text_lines = lambda img=None, ls=ls: ls
             n1, k1 = g.clicks, len(g.keylog)
             res = [api.machine_manual(r.name, a) for a in (tap, {"type": "key", "name": "enter"}, {"type": "type", "text": "x"}, {"type": "hold", "x": 1, "y": 1},
                                                           {"type": "swipe", "x1": 1, "y1": 1, "x2": 9, "y2": 9}, {"type": "open_game"})]
-            ok(not any(x["ok"] for x in res) and all(what in x["error"] for x in res) and g.clicks == n1 and len(g.keylog) == k1, "màn hình có %s → app từ chối mọi thao tác tay" % what, res)
+            ok(not any(x["ok"] for x in res) and all(what.lower() in x["error"].lower() for x in res) and g.clicks == n1 and len(g.keylog) == k1,
+               "màn hình có %s mà không đọc ra chỗ được bấm / thao tác khác cú bấm → app từ chối" % what, res)
         n1, r.nav.e.text_lines = g.clicks, lambda img=None: [line("Purchase", 30), line("Purchase history", 50)]
         ok(api.machine_manual(r.name, tap)["ok"] is True and g.clicks == n1 + 1, "chỉ có chữ «Purchase» (không phải bảng mua) → vẫn bấm được")
-        seq = [[], [line("App Store", 10), line("Purchase", 30)]]                   # bảng mua hiện ra lúc con trỏ đang được đưa tới
+        # có kiểm soát: bảng mua → bấm được NGOÀI dải nút «Purchase» (✕); hộp mật khẩu → chỉ «Cancel», bấm đúng tâm chữ
+        nv = SheetNav(types_clock(), stale=True)
+        at = lambda x, y, t="tap": jobflow.manual_gate(nv, {"type": t, "x": x, "y": y})
+        x0, y0, x1, y1 = nv.BUTTON
+        inside = [at(x, y) for x in (x0, (x0 + x1) // 2, x1) for y in (y0, (y0 + y1) // 2, y1)] + [at(1263 - 55, 375), at(1263 + 55, 375), at(1263, y0 - 40), at(1263, y1 + 40)]
+        ok(not any(a for a, _ in inside) and all("Purchase" in w for _, w in inside), "ảnh thật đơn 78: MỌI điểm trên nút «Purchase» (nút dài hơn chữ) + lề 40 px → từ chối, lời rõ", inside[0][1])
+        ok(at(734, 80)[0] == {"type": "tap", "x": 734, "y": 80} and at(300, 400)[0], "bấm ✕ / ngoài nút khi có bảng mua → được, đúng điểm đã bấm")
+        ok(not any(at(734, 80, t)[0] for t in ("hold", "swipe", "key", "type", "launch")), "có bảng mua: bấm giữ / vuốt / phím / gõ / mở app → từ chối")
+        nv.button = ""
+        ok(at(734, 80)[0] is None and "chưa đọc ra nút" in at(734, 80)[1], "có bảng mua mà không đọc ra nút «Purchase» → không cho bấm đâu cả")
+        nv.button, nv.state, nv.ok_after = "Purchase", "pw", None
+        ok(at(590, 432)[0] == {"type": "tap", "x": 580, "y": 440} and at(760, 440)[0] is None and at(734, 80)[0] is None and "Cancel" in at(760, 440)[1]
+           and not any(at(580, 440, t)[0] for t in ("key", "type", "hold", "swipe")), "có hộp mật khẩu: chỉ bấm trúng «Cancel» (tool bấm đúng tâm chữ); «Sign In», ✕, gõ, phím → từ chối")
+        r.nav.e.text_lines = lambda img=None: [dict(line("App Store", 10), x=300), dict(line("Purchase", 300), x=300)]
+        n1 = g.clicks
+        ok(api.machine_manual(r.name, tap)["ok"] is True and g.clicks == n1 + 1 and g.pointer[:2] == (7, 9), "app: bảng mua đang mở, bấm ✕ → máy bấm đúng chỗ")
+        r.nav.e.text_lines = lambda img=None: [line("Sign in with Apple ID", 100), dict(line("Cancel", 12), x=12)]
+        n1 = g.clicks
+        ok(api.machine_manual(r.name, tap)["ok"] is True and g.clicks == n1 + 1 and g.pointer[:2] == (12, 12)
+           and api.machine_manual(r.name, {"type": "type", "text": "x"})["ok"] is False and api.machine_manual(r.name, {"type": "tap", "x": 40, "y": 70})["ok"] is False
+           and g.clicks == n1 + 1, "app: hộp mật khẩu → «Cancel» bấm được (tâm chữ), gõ / bấm chỗ khác bị từ chối", g.pointer)
+        seq = [[], [line("App Store", 10), line("Purchase", 9)]]                   # bảng mua hiện ra lúc con trỏ đang được đưa tới
         r.nav.e.text_lines = lambda img=None: seq.pop(0) if len(seq) > 1 else seq[0]
         n1 = g.clicks
         ok(api.machine_manual(r.name, tap)["ok"] is False and g.clicks == n1, "bảng mua hiện ra trong lúc đưa con trỏ → không bấm")
@@ -7316,7 +7349,7 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
             r.client.job = real_job
             ok(wait_until(lambda: "mất kết nối" not in (r.status().get("status") or ""), 5), "(hỏi lại được)")
         E = GatewayError
-        ok([jobflow.job_gone(x) for x in (E(404, "job_not_found"), E(403, "job_other_install"), E(404, "http_error"), E(403, "http_error"), E(404, "not_found"), E(500, "job_not_found"),
+        ok([x.kind == "gone" for x in (E(404, "job_not_found"), E(403, "job_other_install"), E(404, "http_error"), E(403, "http_error"), E(404, "not_found"), E(500, "job_not_found"),
                                           E(0, "network"))] == [True, True, False, False, False, False, False], "chỉ mã đúng của web nghĩa là job không còn của máy")
         # …kể cả lúc «Chạy lại» máy đang giữ đơn treo
         r.stop()
@@ -7401,12 +7434,80 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
             jobflow.JobFlow._hold_wait = real_wait
         g.behavior["shop_locked"] = False
         ok(shop.admin_hold_resume(h, first_label) is None and shop.wait_job(h, ("done", "failed", "review"), 30)["status"] == "done", "…rồi tiếp tục được như thường")
+        # trang lỗi HTML ở mọi luồng ≠ «đơn đã đóng / web đã chốt»
+        for code in (403, 404, 409):
+            html = GatewayError(code, "http_error", "HTTP %d" % code)
+            jobflow.gone_error(html)                     # (không ném gì)
+            out = jobflow.Outcome("review", "x")
+            rr = runner_mod.Runner(lambda n: None, journal=None)
+            rr.RESULT_BASE, rr.RESULT_TRIES = 0.01, 2
+            gw_ = types_ns(result=lambda *a, **k: (_ for _ in ()).throw(html))
+            ok(html.kind == "network" and html.retryable and rr._deliver(gw_, "m", "1", "R", out, lambda *a, **k: None) is False,
+               "gửi kết quả ra %d HTML → CHƯA gửi được, gửi lại sau (không coi là web đã chốt)" % code)
+            known = GatewayError(code, {403: "job_other_install", 404: "job_not_found", 409: "conflict"}[code])
+            gw_ = types_ns(result=lambda *a, **k: (_ for _ in ()).throw(known))
+            ok(known.kind == "gone" and rr._deliver(gw_, "m", "1", "R", out, lambda *a, **k: None) is True, "…mã JSON đúng «%s» → thôi gửi như cũ" % known.error)
+            tries_ = []
+            fl = jobflow.JobFlow(r.nav, types_ns(upload_image=lambda *a, **k: (tries_.append(1), (_ for _ in ()).throw(html))[1],
+                                                 pause=lambda *a, **k: (_ for _ in ()).throw(html), job=lambda j: (_ for _ in ()).throw(html)),
+                                 {"id": "1", "run": 1, "items": []}, {"rules": []}, {}, device="m", features=frozenset(["pause"]), log=lambda *a, **k: None)
+            fl.PAUSE_BACKOFF = (0, 0)
+            gateway_mod.call_retry.__defaults__, dflt = (3, 0.0, lambda s: None), gateway_mod.call_retry.__defaults__
+            try:
+                sent_ = fl._upload("store", data=b"x")
+                p_ = fl._pause("otp_timeout", "thử")
+            finally:
+                gateway_mod.call_retry.__defaults__ = dflt
+            ok(sent_ is False and len(tries_) == 3, "gửi ảnh ra %d HTML → thử lại rồi báo chưa gửi được, đơn vẫn chạy" % code)
+            ok(p_ is not None and p_.unsure == "otp_timeout" and p_.halt and p_.result is None, "tạm dừng chờ khách ra %d HTML → KHÔNG BIẾT, máy giữ (không bỏ đơn, không «làm như cũ»)" % code, p_ and p_.to_dict())
         try:
             jobflow.gone_error(GatewayError(409, "holding"))
             kind = None
         except Exception as e:
             kind = type(e)
         ok(kind is jobflow.JobHolding and not issubclass(kind, jobflow.JobGone), "409 `holding` ở mọi lời gọi khác ≠ «đơn đã đóng»", kind)
+        # lỗi của MÁY (Apple ID không trả được) trước mốc tiền: đơn treo; quản trị kết thúc → đăng xuất rồi máy DỪNG; làm tiếp thành công → bỏ cờ
+        real_buy, pay = jobflow.JobFlow._buy_one, [None]
+
+        def buy(self, item, pv, mark=None):
+            return ("failed_pay" if pay[0] == "pay" else "failed", "giả") if pay[0] else real_buy(self, item, pv, mark)
+        lazy = [{"type": "tap_text", "text": "{{package.ocr_text}}"}, {"type": "tap_text", "text": "Mua ngay", "money": True}]
+        r.stop()
+        jobflow.JobFlow._buy_one = buy
+        try:
+            def fresh_rig(kind):
+                pay[0] = kind
+                gg = FakeGame(accounts())
+                rr = hrig(gg, local_steps={"nav": [{"type": "tap_text", "text": "Cửa hàng"}], "purchase": lazy})
+                rr.start()
+                hh = shop.create_order("T-048h-%d" % len(shop.hold_calls), "a@test.vn", "PassA#1", one, pool=pool)
+                ok(holding(hh) and waiting(rr), "(%s trước mốc → treo)" % kind)
+                return gg, rr, hh
+            gg, rr, hh = fresh_rig("pay")
+            nxt = shop.create_order("T-048h-sau", "a@test.vn", "PassA#1", one, pool=pool)
+            shop.admin_hold_cancel(hh)
+            ok(wait_until(lambda: not rr.running(), 15) and gg.user is None and "Apple ID" in (rr.runner.hold_reason(rr.name) or "") and shop.job(nxt)["status"] == "queued",
+               "Apple ID không trả được → quản trị kết thúc đơn treo → máy đăng xuất rồi DỪNG, không nhận đơn kế tiếp", (rr.status(), shop.job(nxt)["status"]))
+            shop.move_to_manual(nxt)
+            gg, rr, hh = fresh_rig("pay")                # …kể cả khi app tắt lúc quản trị kết thúc
+            rr.stop()
+            shop.admin_hold_cancel(hh)
+            rr.start()
+            ok(wait_until(lambda: not rr.running(), 15) and gg.user is None and "Apple ID" in (rr.runner.hold_reason(rr.name) or ""), "…mở lại app sau khi quản trị kết thúc → cũng đăng xuất rồi dừng",
+               rr.status())
+            gg, rr, hh = fresh_rig("pay")
+            pay[0] = None
+            gg.screen = "shop"
+            ok(shop.admin_hold_resume(hh, "Mua 1. Tap chữ «{{package.ocr_text}}»") is None and shop.wait_job(hh, ends := ("done", "failed", "review"), 30)["status"] == "done"
+               and wait_until(lambda: rr.status().get("status") == "Chờ đơn", 10), "nạp tiền Apple ID rồi tiếp tục thành công → bỏ cờ, máy nhận đơn tiếp", rr.status())
+            rr.stop()
+            gg, rr, hh = fresh_rig("game")
+            shop.admin_hold_cancel(hh)
+            ok(wait_until(lambda: gg.user is None and rr.status().get("status") == "Chờ đơn", 15) and rr.running(), "lỗi do GAME báo → quản trị kết thúc xong máy nhận đơn mới bình thường", rr.status())
+            rr.stop()
+        finally:
+            jobflow.JobFlow._buy_one = real_buy
+        r.start()
         # W5: lối vào «Mở lại game» — mặc định TẮT; bật thì mở app KHÔNG fresh tới màn tiêu đề rồi chạy chặng vào gói từ đầu
         d = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]
         mk = lambda st, **o: jobflow.JobFlow(r.nav, None, {"id": "J", "run": 1, "items": []}, {"rules": []}, st, opts=o)

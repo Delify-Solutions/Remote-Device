@@ -96,22 +96,16 @@ class JobHolding(Exception):
     không bao giờ chạy bước kết thúc (đăng xuất tài khoản khách)."""
 
 
-def job_gone(e) -> bool:
-    """Lỗi web nạp CHẮC CHẮN nghĩa là «job không còn do máy này giữ»: phản hồi JSON của web với ĐÚNG mã (FarmApiController: 404 `job_not_found`,
-    403 `job_other_install`). Trang lỗi HTML của nginx / WAF, 403 / 404 lạ, 5xx, mất mạng → False (= chưa biết, hỏi lại)."""
-    return isinstance(e, GatewayError) and ((e.status, e.error) in ((404, "job_not_found"), (403, "job_other_install")))
-
-
 def gone_error(e) -> None:
-    """Lỗi web nạp nghĩa là «đơn không còn là của lần chạy / của máy này» → ném StaleRun / JobGone; lỗi khác thì không làm gì (nơi gọi xử lý).
-    MỘT chỗ quyết định cho mọi lời báo theo job (tiến độ, xin / đọc OTP, ảnh, tạm dừng)."""
+    """Lỗi web nạp nghĩa là «đơn không còn là của lần chạy / của máy này» → ném StaleRun / JobGone (đang treo → JobHolding); lỗi khác thì không làm gì
+    (nơi gọi xử lý). MỘT chỗ quyết định cho mọi lời báo theo job (tiến độ, xin / đọc OTP, ảnh, tạm dừng) — theo GatewayError.kind."""
     if not isinstance(e, GatewayError):
         return
-    if e.error == "stale_run":
+    if e.kind == "stale":
         raise StaleRun(str(e.body.get("run") or ""))
-    if e.error == "holding":
+    if e.kind == "holding":
         raise JobHolding(str(e.error))
-    if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
+    if e.kind == "gone":
         raise JobGone(e.body.get("status") or e.error)
 
 
@@ -173,22 +167,52 @@ def sheet_signs(img, lines, st) -> tuple:
 MANUAL_GUARD = {"sheet": "App Store", "text": "Purchase", "confirm": "Sign in with Apple ID|Enter the password for"}
 
 
-def manual_blocked(nav, guard=None, img=None) -> str:
-    """Lý do KHÔNG được thao tác tay lên màn hình hiện tại ("" = được). Không đọc được màn hình → không cho."""
+MANUAL_CANCEL = "Cancel|Huỷ|Hủy"
+MANUAL_LANE = 40             # px: lề quanh DẢI nút «Purchase» — bấm trong dải là từ chối
+
+
+def _guarded_line(ln, x, y, lane: bool) -> bool:
+    """(x, y) có nằm trong vùng cấm / vùng nhận của dòng chữ `ln` không. `lane`: DẢI chạy hết màn hình theo CHIỀU DÀI của dòng, rộng bằng dòng + lề — nút
+    thật dài hơn chữ của nó nhiều (ảnh thật đơn 78: chữ dài 123 px, nút 260 px; bảng ngang trên iPhone dọc: nút gần hết bề ngang) nên khung chữ +
+    40 px vẫn hở hai đầu nút."""
+    w, h = float(ln.get("w") or 0), float(ln.get("h") or 0)
+    in_x, in_y = abs(x - float(ln["x"])) <= w / 2 + MANUAL_LANE, abs(y - float(ln["y"])) <= h / 2 + MANUAL_LANE
+    return (in_x if h > w else in_y) if lane else (abs(x - float(ln["x"])) <= w / 2 + 20 and abs(y - float(ln["y"])) <= h / 2 + 20)
+
+
+def manual_gate(nav, step: dict, guard=None, img=None):
+    """Thao tác tay `step` có được làm trên màn hình HIỆN TẠI không (người vận hành không mua qua app). Trả (bước được làm | None, lý do từ chối):
+      * hộp mật khẩu Apple → chỉ cú BẤM trúng dòng «Cancel» (nguyên dòng, đúng một dòng) — tool bấm vào TÂM dòng chữ, không theo toạ độ người bấm;
+      * bảng mua App Store → chỉ cú BẤM ngoài dải nút «Purchase» (_guarded_line) — để bấm ✕ đóng bảng; không đọc ra nút thì không cho bấm gì;
+      * không đọc được màn hình → không cho; còn lại → làm nguyên bước."""
+    import ocr
     try:
         img = nav.e.screenshot() if img is None else img
         lines = nav.e.text_lines(img) or []
     except Exception as e:
-        return "không đọc được màn hình (%s) — không thao tác" % e.__class__.__name__
+        return None, "không đọc được màn hình (%s) — chưa làm gì, thử lại" % e.__class__.__name__
+    guards = [g for g in (MANUAL_GUARD, guard) if isinstance(g, dict)]
+    tap = step.get("type") == "tap"
+    whole = lambda ln, text: any(ocr.whole_line(stepexec._flat(ln.get("text")), stepexec._flat(a)) for a in stepexec.alternatives(str(text or "")))
     txt = norm_text(" ".join(str(ln.get("text") or "") for ln in lines))
-    for g in (MANUAL_GUARD, guard):
-        if not isinstance(g, dict):
+    if any(text_has(txt, a) for g in guards for a in stepexec.alternatives(str(g.get("confirm") or ""))):
+        how = "màn hình đang có HỘP MẬT KHẨU Apple — app không mua thay bạn: chỉ được bấm đúng chữ «Cancel» để huỷ hộp"
+        cancel = [ln for ln in lines if whole(ln, MANUAL_CANCEL)]
+        if tap and len(cancel) == 1 and _guarded_line(cancel[0], step["x"], step["y"], False):
+            return dict(step, x=int(cancel[0]["x"]), y=int(cancel[0]["y"])), ""
+        return None, how + (" (chưa đọc ra đúng một chữ «Cancel» — chụp lại rồi thử, hoặc huỷ trên iPhone)" if len(cancel) != 1 else "")
+    for g in guards:
+        if sum(sheet_signs(img, lines, g)) < 2:
             continue
-        if sum(sheet_signs(img, lines, g)) >= 2:
-            return "màn hình đang có BẢNG MUA App Store — không mua / thao tác qua app; đóng bảng trực tiếp trên iPhone"
-        if any(text_has(txt, a) for a in stepexec.alternatives(str(g.get("confirm") or ""))):
-            return "màn hình đang có hộp mật khẩu Apple — không mua / thao tác qua app; huỷ hộp trực tiếp trên iPhone"
-    return ""
+        how = "màn hình đang có BẢNG MUA App Store — app không mua thay bạn: chỉ được BẤM ngoài nút «Purchase» (bấm ✕ để đóng bảng)"
+        buttons = [ln for ln in lines if whole(ln, g.get("text"))]
+        if not buttons:
+            return None, how + "; chưa đọc ra nút «Purchase» ở đâu nên chưa cho bấm — chụp lại rồi thử, hoặc đóng bảng trên iPhone"
+        if not tap:
+            return None, how + "; không gõ / nhấn phím / vuốt / bấm giữ lúc này"
+        if any(_guarded_line(ln, step["x"], step["y"], True) for ln in buttons):
+            return None, how + "; điểm vừa bấm nằm trên hoặc quá gần nút «Purchase»"
+    return step, ""
 
 
 def hold_message(msg: str, sheet) -> str:
@@ -717,6 +741,9 @@ class JobFlow:
         #   hold_stop    () → True khi người vận hành bấm Dừng (dừng êm): rời vòng chờ, job VẪN treo trên web, máy giữ tài khoản khách.
         self.hold_resume = dict(hold_resume) if isinstance(hold_resume, dict) else None
         self.on_hold, self.hold_request, self.hold_stop = on_hold, hold_request, hold_stop
+        # lỗi của MÁY (Apple ID không trả được) làm đơn này treo: quản trị kết thúc đơn treo rồi thì máy DỪNG như trước (đơn kế tiếp cũng sẽ kẹt đúng
+        # chỗ đó, mỗi đơn tốn một lượt chuyển dữ liệu của khách). Bền trong bản ghi treo (`halt`); mua được một gói thì bỏ
+        self._halt_why = ""
         self._at = None               # (chặng, chỉ số) bước đang chạy của chặng sau đăng nhập — chỗ treo khi lỗi bất ngờ (xem _after_login)
         self._hold_rec = None         # bản ghi treo hiện tại (đã gửi / đang chờ lệnh / đã chạy tiếp)
         # «chờ khách» (FARM-TOOL.md §4.1): tính năng web nạp báo ở phản hồi `claim` đã giao đơn này; tên máy (API pause đòi đúng máy giữ job);
@@ -828,7 +855,7 @@ class JobFlow:
             except GatewayError as e:
                 if e.error == "stale_run":
                     gone_error(e)               # job đã sang lần chạy khác (vd web đã nhận tạm dừng, mất phản hồi, rồi khách cho chạy lại)
-                if 400 <= e.status < 500 and not e.retryable:
+                if not e.retryable:
                     return self._pause_refused(reason, e)          # web TỪ CHỐI rõ ràng: lời này chưa bao giờ được nhận (xem _pause_refused)
                 last = e.vi()                   # lỗi tạm / mất phản hồi / phản hồi không đọc được: web CÓ THỂ đã nhận
             else:
@@ -860,7 +887,7 @@ class JobFlow:
         được nhận luôn trả 200 «replayed» (hoặc stale_run nếu khách đã cho chạy lại) — nên lời từ chối nghĩa là CHƯA tạm dừng, kể cả khi lần gửi
         trước mất phản hồi:
           * 409 purchase_touched / touched: web ghi job đã tới bước mua → KHÔNG được báo «thất bại» — đối soát + giữ máy;
-          * 409 conflict / 403 / 404: job không còn do máy này giữ (đã kết thúc / bản tool khác) → JobGone (dừng, không báo gì thêm);
+          * 409 conflict / 403 job_other_install / 404 job_not_found: job không còn do máy này giữ (đã kết thúc / bản tool khác) → JobGone (dừng, không báo gì thêm);
           * còn lại (not_holder, stage_not_pausable, otp_pending, reason_mismatch, 422…): job vẫn đang giao cho máy → None, làm như cũ."""
         label = WAIT_LABEL[reason]
         if e.error in ("purchase_touched", "touched"):
@@ -868,7 +895,7 @@ class JobFlow:
             out = self._finalize("Web nạp không cho tạm dừng chờ khách (%s) vì job đã tới bước mua theo web (%s) — cần đối soát" % (label, e.error))
             out.result = "review"
             return out
-        if e.error in ("conflict", "job_other_install") or e.status in (403, 404):
+        if e.kind == "gone":
             self._say("Web nạp không nhận tạm dừng chờ khách (%s): %s — đơn không còn do máy này giữ, dừng" % (label, e.vi()), "warn")
             raise JobGone(e.body.get("status") or e.error)
         self._say("Web nạp không nhận tạm dừng chờ khách (%s): %s — làm như cũ" % (label, e.vi()), "warn")
@@ -883,8 +910,7 @@ class JobFlow:
         try:
             j = call_retry(lambda: self.gw.job(self.jid), tries=1 if stopped else 3, sleep=stepexec._sleep)
         except GatewayError as e:
-            if e.status in (403, 404) or e.error == "job_other_install":
-                gone_error(e)
+            gone_error(e)
             j, last = None, "%s; hỏi trạng thái đơn cũng lỗi: %s" % (last, e.vi())
         st = str((j or {}).get("status") or "")
         cur = (run_of((j or {}).get("run")) or 1) if j else None
@@ -1475,6 +1501,7 @@ class JobFlow:
             if go is None:                               # web không nhận treo → như cũ
                 if err is not None:
                     raise err
+                out.halt = out.halt or bool(self._halt_why)
                 return out
             if isinstance(go, Outcome):
                 return go
@@ -1526,6 +1553,8 @@ class JobFlow:
         step = labels[pts.index(at)]
         msg = "Kẹt sau đăng nhập ở bước «%s» — %s" % (step, kind)
         self._say("Lỗi sau đăng nhập, CHƯA chạm bước mua (%s) → TREO đơn chờ quản trị xử lý (không huỷ, giữ tài khoản khách)" % why, "warn")
+        if self._halt_why:
+            self._say("Lỗi của MÁY (%s): quản trị kết thúc đơn này rồi thì máy sẽ DỪNG, không nhận đơn mới" % self._halt_why, "bad")
         self._flush_shots()                              # ảnh bằng chứng còn chờ (vd «login» / «game»)
         if sheet is None:
             sheet = self._sheet_seen(strict=at[0] != "purchase")
@@ -1533,7 +1562,7 @@ class JobFlow:
             self._say(SHEET_NOTE[sheet], "bad")
         rec = {"job": str(self.jid), "ref": str(self.job.get("ref") or self.jid), "run": self.run_no, "at": list(at), "step": step,
                "steps": labels, "points": [list(p) for p in pts], "sig": self._hold_sig(), "seq": self.seq, "since": time.time(),
-               "message": hold_message(msg, sheet), "base": msg, "sheet": sheet, "app": self._launch_app(), "guard": self._guard(), "manual": False,
+               "message": hold_message(msg, sheet), "base": msg, "sheet": sheet, "halt": self._halt_why, "app": self._launch_app(), "guard": self._guard(), "manual": False,
                "remote": "", "state": "sending", "ack": None, "resumed": None}
         self._hold_save(rec)                             # sổ đơn TRƯỚC khi gửi (tool tắt giữa chừng → lần sau biết job có thể đang treo)
         r = self._hold_send(rec)
@@ -1555,7 +1584,7 @@ class JobFlow:
         return self._hold_wait(rec)
 
     def _guard(self):
-        """Chữ của bảng mua / hộp mật khẩu theo kịch bản — app không cho thao tác tay khi màn hình có chúng (manual_blocked)."""
+        """Chữ của bảng mua / hộp mật khẩu theo kịch bản — app không cho thao tác tay khi màn hình có chúng (manual_gate)."""
         st = next((x for x in self.steps.get("purchase") or [] if stepexec.is_sheet(x)), None)
         return {k: str(st.get(k) or "") for k in ("sheet", "text", "confirm")} if st else None
 
@@ -1583,7 +1612,7 @@ class JobFlow:
         except GatewayError as e:
             if e.error == "stale_run":
                 raise StaleRun(str(e.body.get("run") or ""))
-            if e.error == "conflict" or job_gone(e):
+            if e.kind == "gone":
                 raise JobGone(e.body.get("status") or e.error)
             if e.error in ("purchase_touched", "touched"):
                 self._say("Web nạp không cho treo: %s → đơn chuyển ĐỐI SOÁT, máy giữ" % e.vi(), "bad")
@@ -1596,8 +1625,7 @@ class JobFlow:
                 self._hold_status(rec)
                 self._hold_save(rec)
                 return "holding"
-            if e.retryable or e.status in (401, 403) or e.error in ("http_error", "bad_response", "redirect", "holding"):
-                # (kể cả trang lỗi HTML của nginx / WAF: không phải câu trả lời của web nạp)
+            if e.retryable or e.status == 401 or e.kind == "holding":
                 self._say("Gửi treo chưa có trả lời rõ (%s) — giữ treo, hỏi lại web nạp" % e.vi(), "warn")
                 return "unknown"
             self._say("Web nạp không nhận treo (%s) — làm như cũ" % e.vi(), "warn")
@@ -1628,6 +1656,7 @@ class JobFlow:
         # lệnh lại (màn hình có thể đã khác sau lần tắt)
         rec["state"], rec["ack"], rec["remote"] = "rejoin", None, ""
         rec["app"], rec["guard"] = self._launch_app(), self._guard()
+        self._halt_why = str(rec.get("halt") or "")
         self._say("Nhận lại đơn đang TREO «kẹt sau đăng nhập» (bước «%s») — không đăng nhập lại, không đăng xuất; chờ quản trị" % (rec.get("step") or "?"), "warn")
         self._hold_save(rec)
         return self._hold_wait(rec)
@@ -1692,7 +1721,7 @@ class JobFlow:
             try:
                 j = self.gw.job(self.jid)
             except GatewayError as e:
-                if job_gone(e):
+                if e.kind == "gone":
                     return self._hold_ended(rec, "không còn do máy này giữ (%s)" % e.error)
                 lost += 1
                 self._hold_status(rec, "mất kết nối web nạp (%s) — vẫn treo, thử lại" % e.vi()[:80])
@@ -1870,7 +1899,8 @@ class JobFlow:
         self._hold_save(None)
         what = {"done": "«đã nạp tay → hoàn tất»", "failed": "«huỷ + hoàn tiền» / chuyển xử lý tay"}.get(st, "trạng thái «%s»" % st)
         self._say("Quản trị đã kết thúc đơn đang treo trên web (%s) — máy chạy bước kết thúc (đăng xuất tài khoản khách) rồi nhận đơn mới" % what, "warn")
-        return Outcome(None, "Đơn treo «kẹt sau đăng nhập» đã được quản trị xử lý trên web (%s) — không báo kết quả" % what, session="in", ended=st or "gone")
+        return Outcome(None, "Đơn treo «kẹt sau đăng nhập» đã được quản trị xử lý trên web (%s) — không báo kết quả%s" % (
+            what, ("; máy DỪNG: " + self._halt_why) if self._halt_why else ""), session="in", ended=st or "gone", halt=bool(self._halt_why))
 
     def _hold_held(self, rec) -> Outcome:
         self._say("Người vận hành dừng máy khi đơn đang TREO — đơn vẫn treo trên web, máy giữ tài khoản khách (Chạy lại để tiếp tục chờ quản trị)", "warn")
@@ -1938,6 +1968,7 @@ class JobFlow:
                 if verdict == "ok":
                     res["qty_done"] += 1
                     self.bought += 1
+                    self._halt_why = ""
                     self._say("Đã mua %s (%d/%d)" % (name, n + 1, qty), "ok")
                     bill = self._capture("bill")             # chụp «Purchase Successful» NGAY, rồi mới gửi ảnh chờ («store») và bill
                     self._flush_shots()
@@ -1959,6 +1990,7 @@ class JobFlow:
                     # lỗi của MÁY (Apple ID không trả được): đơn báo thất bại (chưa trừ tiền → về nhân viên) và máy DỪNG chờ người xử lý
                     out = self._finalize("%s: %s" % (name, why), fault=True)
                     out.halt = out.result != "review"
+                    self._halt_why = "Apple ID của máy không trả được (hết số dư / thiếu phương thức thanh toán)"
                     out.message = "%s: %s" % (name, why)
                 else:
                     # không mua được gói này (chắc chắn chưa tốn tiền) → dừng, không mò tiếp từ màn hình lạ

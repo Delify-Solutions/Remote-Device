@@ -1671,13 +1671,22 @@ class Api:
                 return {"ok": False, "error": why}
             try:
                 nav = hold.session()
-                # không mua qua app: màn hình đang có bảng mua App Store / hộp mật khẩu Apple → từ chối (cú bấm còn nhìn lại lúc con trỏ tới nơi)
+                # không mua qua app: đang có bảng mua App Store / hộp mật khẩu Apple → chỉ cho bấm để ĐÓNG chúng (jobflow.manual_gate); nhìn màn hình
+                # MỚI trước khi làm và lần nữa lúc con trỏ tới nơi
                 with stepexec.careful_ocr(nav):
-                    stop = jobflow.manual_blocked(nav, guard)
-                    if stop:
+                    do, stop = jobflow.manual_gate(nav, step, guard)
+                    if do is None:
                         ok, msg = False, stop
                     elif step["type"] == "tap":
-                        ok, msg, _ = stepexec._tap(nav, step["x"], step["y"], verify=lambda im: not jobflow.manual_blocked(nav, guard, im))
+                        late = []
+
+                        def still(im):                   # ngay trước cú bấm: màn hình MỚI vẫn cho đúng cú bấm này
+                            again, why2 = jobflow.manual_gate(nav, step, guard, im)
+                            late[:] = [] if again == do else [why2 or "màn hình vừa đổi — chưa bấm, chụp lại rồi thử"]
+                            return not late
+                        ok, msg, _ = stepexec._tap(nav, do["x"], do["y"], verify=still)
+                        if not ok and late:
+                            msg = late[0]
                     else:
                         ok, msg, _ = stepexec.exec_step(nav, step, {})
             except Exception as e:
