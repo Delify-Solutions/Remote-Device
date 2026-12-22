@@ -171,6 +171,13 @@ MANUAL_GUARD = {"sheet": "App Store", "text": "Purchase", "confirm": "Sign in wi
 MANUAL_CANCEL = "Cancel|Huỷ|Hủy"
 # hộp mật khẩu Apple khi bộ đọc hụt dòng tiêu đề: cả ba chữ này cùng có, mỗi chữ nguyên một dòng
 MANUAL_PASSWORD = ("Password|Mật khẩu", "Sign In|Đăng nhập", MANUAL_CANCEL)
+# màn nền trắng không phải bảng mua (manual_gate): chữ nút đóng được bấm; ít nhất chừng này dòng chữ mới tin là «đọc được màn hình»; thấy một trong các
+# chữ này (đã chuẩn hoá) thì vẫn coi là bảng mua / hộp Apple đọc hụt
+MANUAL_CLOSE = "Cancel|Close|Đóng|Huỷ|Hủy|Done|Xong|OK"
+MANUAL_WORDS = 4
+MANUAL_APPLE = tuple(norm_text(s) for s in ("App Store", "Purchase", "In-App", "One-time", "Subscri", "Account:", "Apple ID", "Apple Account", "Sign In",
+                                          "Enter the password", "Double Click", "Confirm with", "Touch ID", "Face ID", "Side Button", "Giao dịch mua",
+                                          "Tài khoản Apple", "ID Apple"))
 MANUAL_LANE = 40             # px: lề quanh DẢI nút «Purchase» — bấm trong dải là từ chối
 
 
@@ -219,6 +226,18 @@ def manual_gate(nav, step: dict, guard=None, img=None):
             return None, how + "; điểm vừa bấm nằm trên hoặc quá gần nút «Purchase»"
         return step, ""
     if stepexec.sheet_panel(img):
+        # nền sáng gần kín mà đọc được NHIỀU chữ, không chữ nào của bảng mua / hộp Apple → là trang khác (web KONAMI, Cài đặt…): cho đúng cách thoát ra —
+        # bấm trúng một nút đóng (tool bấm tâm chữ) hoặc «Mở game»
+        words = [ln for ln in lines if sum(ch.isalnum() for ch in str(ln.get("text") or "")) >= 2]
+        import money
+        if len(words) >= MANUAL_WORDS and not any(b in txt for b in MANUAL_APPLE) and not any(money.parse(str(ln.get("text") or "")) for ln in lines):
+            if step.get("type") == "launch":
+                return step, ""
+            hit = [ln for ln in lines if whole(ln, MANUAL_CLOSE) and tap and _guarded_line(ln, step["x"], step["y"], False)]
+            if len(hit) == 1:
+                return dict(step, x=int(hit[0]["x"]), y=int(hit[0]["y"])), ""
+            return None, ("màn hình nền trắng gần kín (không phân biệt chắc với bảng mua App Store) — chỉ bấm được đúng chữ nút đóng (Cancel / Close / Done / "
+                          "OK / Đóng / Huỷ / Xong) hoặc «Mở game»; việc khác thì xử lý trên iPhone")
         return None, "có vẻ đang có BẢNG MUA App Store nhưng không đọc được chữ — chưa bấm gì; bấm «Chụp lại» rồi thử, hoặc xử lý trên iPhone"
     return step, ""
 
@@ -1934,7 +1953,10 @@ class JobFlow:
                 if self.hold_request is not None and hasattr(self.hold_request, "hands"):
                     self.hold_request.hands = False      # (đã xác nhận, hoặc chưa hề có) — lần treo sau tính lại từ đầu
                 self._go_at = self._snap()
-                self._hold_save(rec)                     # sổ đơn vẫn «đang treo»: tool tắt giữa lúc chạy tiếp → lần sau treo lại, không tự chạy
+        if not hit:
+            # (ghi sổ NGOÀI `book`: thao tác tay lọt vào từ đây tới bước đầu tiên thì _start_gate bắt). Sổ đơn vẫn «đang treo»: tool tắt giữa lúc chạy
+            # tiếp → lần sau treo lại, không tự chạy
+            self._hold_save(rec)
         if hit:
             rec["manual"] = True
             self._say("KHÔNG chạy bước «%s» (%s): người vận hành vừa thao tác tay / Tạm dừng máy đúng lúc nhận lệnh → treo lại; lệnh đó coi như ĐÃ DÙNG — "

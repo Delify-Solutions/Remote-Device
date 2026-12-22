@@ -16,6 +16,7 @@ Không đụng iPhone thật, không đụng dữ liệu thật, không cần PH
 """
 from __future__ import annotations
 import json, os, re, shutil, sys, tempfile, threading, time
+from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(HERE)
@@ -7379,6 +7380,18 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         ok(at(734, 80)[0] is None and "chưa đọc ra nút" in at(734, 80)[1], "có bảng mua mà không đọc ra nút «Purchase» → không cho bấm đâu cả")
         nv.lines = lambda: []
         ok(at(734, 80)[0] is None and "Chụp lại" in at(734, 80)[1], "đọc hụt cả «App Store» lẫn «Purchase» mà ảnh có tấm sáng của bảng mua → không cho bấm đâu cả", at(734, 80)[1])
+        # nền trắng gần kín mà ĐỌC ĐƯỢC nhiều chữ, không dấu nào của bảng mua / hộp Apple → chỉ nút đóng (tâm chữ) + «Mở game»
+        page = [("Cancel", 86, 43, 110, 30), ("my.konami.net", 667, 43, 200, 30), ("KONAMI ID", 667, 200, 200, 40), ("E-mail address", 667, 300, 260, 30), ("Login", 667, 420, 120, 40),
+                ("Done", 1256, 708, 80, 30)]
+        nv.lines = lambda: page
+        ok(at(100, 50)[0] == {"type": "tap", "x": 86, "y": 43} and at(1250, 700)[0] == {"type": "tap", "x": 1256, "y": 708} and at(0, 0, "launch")[0], "trang web nền trắng: bấm «Cancel» / «Done» (đúng tâm chữ) và «Mở game» → được")
+        ok(at(667, 420)[0] is None and at(400, 600)[0] is None and not any(at(86, 43, t)[0] for t in ("key", "type", "hold", "swipe")) and "Mở game" in at(667, 420)[1], "…mọi thao tác khác vẫn từ chối, lời rõ",
+           at(667, 420)[1])
+        for extra in (("One-time charge", 1053, 590, 31, 199), ("Apple ID", 667, 100, 200, 30), ("$0.99", 1016, 646, 39, 94)):
+            nv.lines = lambda extra=extra: page + [extra]
+            ok(at(100, 50)[0] is None and at(0, 0, "launch")[0] is None, "…có một dấu của bảng mua / hộp Apple («%s») → khoá hoàn toàn" % extra[0])
+        nv.lines = lambda: page[:3]
+        ok(at(100, 50)[0] is None, "…đọc được quá ít chữ → vẫn khoá")
         nv.lines = lambda: [("Password", 667, 330, 160, 30), ("Cancel", 580, 440, 100, 34), ("Sign In", 760, 440, 100, 34)]
         ok(at(590, 432)[0] == {"type": "tap", "x": 580, "y": 440} and at(760, 440)[0] is None and at(667, 330)[0] is None, "hộp mật khẩu đọc hụt tiêu đề (chỉ còn Password + Sign In + Cancel) → vẫn chỉ cho «Cancel»")
         nv.lines, nv.image = (lambda: [("Password", 667, 330, 160, 30), ("Login", 667, 440, 100, 34)]), (lambda: np.zeros((750, 1334, 3), dtype=np.uint8))
@@ -7672,6 +7685,151 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         gui.RUNNER, gui.CLAIMS, gui.MGR, gui.WEBDEV = real
 
 
+class RecLock:
+    """Khoá thật + ghi lại CẶP «đang giữ A thì xin B» (theo tên) của mọi luồng — hai chiều cùng có mặt = có thể kẹt cứng, dù lần chạy này không kẹt."""
+    edges, held = set(), threading.local()
+
+    def __init__(self, name, inner):
+        self.name, self.inner = name, inner
+
+    def acquire(self, *a, **k):
+        st = self.held.__dict__.setdefault("st", [])
+        for h in st:
+            if h != self.name:
+                self.edges.add((h, self.name))
+        got = self.inner.acquire(*a, **k)
+        if got:
+            st.append(self.name)
+        return got
+
+    def release(self):
+        st = self.held.__dict__.setdefault("st", [])
+        if self.name in st:
+            del st[len(st) - 1 - st[::-1].index(self.name)]
+        self.inner.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+def lock_order_tests(shop, hrig, one, pool, holding, waiting, calls, first):
+    """Khoá: người vận hành bấm «Tiếp tục» ở app đúng lúc máy nhận lệnh từ xa và đang ghi sổ → không được chờ nhau mãi (đã kẹt ở bản e95629d: put() giữ
+    `_lock` xin `book`, _hold_go giữ `book` xin `_lock`, kéo theo khoá chung của bộ chạy → status() / nút Dừng kẹt)."""
+    import control, runner as runner_mod, types, usbheal
+
+    def spawn(fn):
+        t = threading.Thread(target=fn, daemon=True)
+        t.start()
+        return t
+    ends = ("done", "failed", "review")
+    # (1) ép đúng thứ tự xen kẽ đó
+    g = FakeGame(accounts(), shop_locked=True)
+    r = hrig(g)
+    r.start()
+    h = shop.create_order("T-048L1", "a@test.vn", "PassA#1", one, pool=pool)
+    ok(holding(h) and waiting(r), "(đơn kẹt → treo)")
+    g.behavior["shop_locked"] = False
+    req = r.runner.workers[r.name]["hold_req"]
+    in_put, saving, ui = threading.Event(), threading.Event(), []
+    real_snap, real_set = req.snap, r.journal.set
+
+    def snap():
+        if ui and threading.current_thread() is ui[0]:
+            in_put.set()                                     # luồng app: đang ở giữa put()
+            saving.wait(8)
+        return real_snap()
+
+    def slow_set(name, **kw):
+        if (kw.get("hold") or {}).get("state") == "running":
+            saving.set()                                     # luồng máy: đã quyết định chạy tiếp, đang ghi sổ
+            time.sleep(0.4)
+        return real_set(name, **kw)
+    req.snap, r.journal.set = snap, slow_set
+    gate = threading.Event()
+    ui.append(spawn(lambda: (gate.wait(5), r.runner.hold_resume(r.name, first))))
+    gate.set()
+    ok(in_put.wait(5), "(app: đang gửi lời «Tiếp tục»)")
+    ok(shop.admin_hold_resume(h, first) is None and saving.wait(8), "(đúng lúc đó máy nhận lệnh từ xa, đang ghi sổ)")
+    st_ = []
+    t_st = spawn(lambda: st_.append(r.runner.status()))
+    ui[0].join(6)
+    t_st.join(6)
+    stuck = ui[0].is_alive() or t_st.is_alive()
+    ok(not stuck and st_, "«Tiếp tục» ở app × máy đang nhận lệnh từ xa: không kẹt khoá; trạng thái / nút Dừng vẫn trả lời", (ui[0].is_alive(), t_st.is_alive()))
+    if stuck:                                                # (bản lỗi: thay khoá để bài thử kết thúc được)
+        r.runner.lock, req._lock = threading.Lock(), threading.Lock()
+        return
+    ok(shop.wait_job(h, ends, 30)["status"] == "done" and g.purchases == [("a@test.vn", "coin_1050")], "…đơn chạy xong, một lần mua", g.purchases)
+    req.snap, r.journal.set = real_snap, real_set
+    r.stop()
+
+    # (2) nhiều luồng cùng lúc ~4 giây + ghi lại thứ tự lấy khoá
+    RecLock.edges = set()
+    real_init = runner_mod.HoldRequests.__init__
+
+    def init(self):
+        real_init(self)
+        self._lock, self.book = RecLock("lá:_lock", self._lock), RecLock("book", self.book)
+        self._door = threading.Condition(RecLock("lá:_door", threading.Lock()))
+    runner_mod.HoldRequests.__init__ = init
+    real_usb = usbheal.windows, usbheal.heal
+    threads = []
+    try:
+        g = FakeGame(accounts(), shop_locked=True)
+        r = hrig(g)
+        claims = control.Claims(running=r.runner.is_running)
+        r.runner.lock, r.journal.lock, claims.lock = RecLock("runner", threading.Lock()), RecLock("lá:journal", threading.Lock()), RecLock("claims", threading.RLock())
+        r.runner.usb_busy = lambda: bool(claims.names())
+        usbheal.windows, usbheal.heal = (lambda: True), (lambda udid, log, busy=None, **k: (busy(), ("skipped", ""))[1])
+        r.start()
+        h = shop.create_order("T-048L2", "a@test.vn", "PassA#1", one, pool=pool)
+        ok(holding(h) and waiting(r), "(đơn kẹt → treo)")
+        end, turns, errs = time.time() + 4.0, Counter(), []
+        nav_ = types.SimpleNamespace(e=types.SimpleNamespace(udid="U-KHAC"))
+        r.runner.parked.add("zz")
+
+        def manual():
+            done, _ = r.runner.manual_begin(r.name)
+            if done:
+                done()
+        jobs = {"tiếp tục ở app": lambda: r.runner.hold_resume(r.name, first, not_bought=True), "lệnh từ xa": lambda: shop.admin_hold_resume(h, first),
+                "status": r.runner.status, "tạm dừng": lambda: (r.runner.pause_machine(r.name), r.runner.resume_machine(r.name)), "thao tác tay": manual,
+                "usbheal": lambda: r.runner._usb_heal("khac", nav_, lambda *a: None, {}), "chạy máy khác": lambda: claims.start(["zz"], lambda: r.runner.start_machine("zz", r.group, r.script)),
+                "đã kiểm tra": lambda: r.runner.ack_hold(r.name)}
+
+        def loop(name, fn):
+            while time.time() < end:
+                try:
+                    fn()
+                except Exception as e:
+                    errs.append((name, repr(e)))
+                turns[name] += 1
+                time.sleep(0.01)
+        threads = [spawn(lambda n=n, f=f: loop(n, f)) for n, f in jobs.items()]
+        for t in threads:
+            t.join(max(0.1, end + 8 - time.time()))
+        alive = [n for n, t in zip(jobs, threads) if t.is_alive()]
+        ok(not alive and not errs and all(turns[n] > 3 for n in jobs), "8 luồng (tiếp tục ở app × lệnh từ xa × status × tạm dừng × thao tác tay × usbheal × chạy máy khác) ~4 giây: không luồng nào kẹt",
+           (alive, errs[:2], dict(turns)))
+        if alive:
+            r.runner.lock = threading.Lock()
+            return
+        E = set(RecLock.edges)
+        both = sorted((a, b) for a, b in E if (b, a) in E)
+        ok(not both and ("claims", "runner") in E and ("book", "lá:journal") in E, "thứ tự khoá: không cặp khoá nào bị lấy theo hai chiều", (both, sorted(E)))
+        ok(not [e for e in E if e[0].startswith("lá:")] and not {("runner", "book"), ("book", "runner")} & E, "thứ tự khoá: đang giữ khoá lá không xin khoá khác; `book` và khoá chung không giữ cùng lúc", sorted(E))
+        ok(g.purchases == [], "(cửa hàng vẫn khoá: chưa mua gì trong lúc đó)")
+        shop.admin_hold_cancel(h)
+        r.stop(force=True)
+    finally:
+        runner_mod.HoldRequests.__init__ = real_init
+        usbheal.windows, usbheal.heal = real_usb
+
+
 def login_hold_tests(shop, rig):
     """48. «KẸT SAU ĐĂNG NHẬP — TREO CHỜ QUẢN TRỊ» (web nạp có «login_hold» — FARM-TOOL.md §4.3, chủ dự án chốt 2026-12-22): đã đăng nhập tài
     khoản khách, chưa chạm tiền mà lỗi → treo (không huỷ), chờ quản trị / người vận hành «tiếp tục từ bước…». `rig(game, **kw)` như run_all."""
@@ -7913,6 +8071,7 @@ def login_hold_tests(shop, rig):
         ok((r4.journal.get(r4.name) or {}).get("phase") != "holding" and not r4.runner.hold_reason(r4.name), "sổ đơn hết «holding», máy không còn bị giữ")
         r4.stop()
         manual_hold_tests(shop, hrig, one, POOL, holding, waiting, calls, L1)
+        lock_order_tests(shop, hrig, one, POOL, holding, waiting, calls, L1)
 
         # (h) KHÔNG treo: chưa đăng nhập (sai mật khẩu → như cũ) · web không có «login_hold» · web từ chối treo · đã chạm tiền (vị từ JobFlow)
         gn = FakeGame(accounts(), shop_locked=True)

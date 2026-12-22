@@ -61,8 +61,11 @@
       hết màn theo chiều dài chữ nút, rộng = chữ + 40 px mỗi bên — khung chữ + 40 px vẫn hở hai đầu nút thật) để bấm ✕; hộp mật khẩu Apple → chỉ cú
       bấm trúng «Cancel» (tool bấm tâm chữ); còn lại từ chối. `jobflow.manual_gate`, nhìn màn hình mới trước khi làm + lần nữa lúc con trỏ tới nơi.
       CHƯA đo máy thật: chỗ ✕ của bảng xoay dọc, bộ đọc có đọc được «Cancel» không;
-    - chỉ thấy tấm sáng của bảng mua mà không đọc ra chữ → từ chối mọi thao tác (trang nền TRẮNG phủ nửa phải màn, vd trang web KONAMI, cũng bị chặn —
-      khi đó xử lý trên iPhone); hộp mật khẩu đọc hụt tiêu đề vẫn nhận ra bằng «Password» + «Sign In» + «Cancel»;
+    - chỉ thấy tấm sáng của bảng mua mà không đọc ra chữ → từ chối mọi thao tác. Trang nền TRẮNG khác (vd web KONAMI) mà đọc được ≥ 4 dòng chữ, không dấu
+      nào của bảng mua / hộp Apple (`MANUAL_APPLE`, không dòng giá) → chỉ bấm được nút đóng (Cancel / Close / Done / OK / Đóng / Huỷ / Xong — tool bấm tâm
+      chữ) + «Mở game». Thử trên 10 ảnh thật trang KONAMI (tại chỗ, không vào repo): cả 10 bấm được «Cancel» / «Hủy»; ảnh bảng mua đơn 78 vẫn theo luật bảng mua; hộp mật khẩu đọc hụt tiêu đề vẫn nhận ra bằng «Password» + «Sign In» + «Cancel»;
+    - THỨ TỰ KHOÁ của app ghi ở `runner.HoldRequests` (MGR.lock → Claims.lock → Runner.lock → khoá lá; `book` → khoá lá; hai khoá đó không giữ cùng lúc;
+      không ghi nhật ký / gọi web khi đang giữ) — sửa runner / jobflow / gui thì giữ đúng; `test_api_mode` ghi lại cặp khoá thật để bắt chiều ngược;
     - cờ gắn với đơn, xoá khi đơn kết thúc; xét dưới MỘT khoá (`HoldRequests.book`) với chỗ đặt cờ: lần cuối ngay trước bước đầu tiên (`_hold_go`,
       `_start_gate`). Tạm dừng rơi vào lúc máy đang nhận lệnh → treo lại, lệnh coi như đã dùng. Tạm dừng SAU khi bước đầu đã chạy thì máy làm nốt đơn;
     - cờ `manual` trong bản ghi treo (sổ đơn, ghi TRƯỚC khi thao tác): có thao tác tay qua app, hoặc máy đã «Tạm dừng» trong lần treo → lệnh tiếp tục
