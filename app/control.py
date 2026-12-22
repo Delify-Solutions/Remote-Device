@@ -533,6 +533,12 @@ class Control:
             lines.append("%s: %s%s — %s%s" % (n, "đang chạy" if m.get("running") else ("DỪNG CHỜ NGƯỜI KIỂM TRA (ON HOLD)" if m.get("hold") else "nghỉ"),
                                               (" " + what) if (what and (m.get("running") or m.get("hold"))) else "", m.get("status") or "",
                                               (" (xong %s, lỗi %s, đối soát %s)" % (c.get("done", 0), c.get("failed", 0), c.get("review", 0))) if c else ""))
+            lh = m.get("login_hold") if isinstance(m.get("login_hold"), dict) else None
+            if lh:
+                # đơn TREO «kẹt sau đăng nhập»: chỉ NGƯỜI xử lý (quản trị trên web / Telegram, hoặc người vận hành bấm trong app) — AI / dòng lệnh
+                # không có lệnh tiếp tục, không điều khiển được máy đang giữ tài khoản khách
+                lines.append("   ↳ KẸT SAU ĐĂNG NHẬP — đơn %s treo ở bước «%s», chờ quản trị (web nạp / Telegram) hoặc người vận hành bấm «Tiếp tục "
+                             "từ bước…» trong app; máy giữ tài khoản khách, không nhận đơn khác" % (lh.get("ref") or lh.get("job") or "?", lh.get("step") or "?"))
         log = (st.get("log") or [])[-int(log_lines):] if int(log_lines) > 0 else []
         body = ("\n".join(lines) or "Chưa có máy nào chạy.") + (("\n" + st["note"]) if st.get("note") else "")
         if log:

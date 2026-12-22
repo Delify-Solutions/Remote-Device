@@ -59,6 +59,12 @@ FEATURES = ("pause", "run", "login_refused")          # FarmJobRepository::FEATU
 # (mọi gói đều đã mua, chưa chạm bước mua) → huỷ + hoàn. Bật riêng từng bài thử: shop.features = FEATURES + (UNAVAILABLE_REFUND,)
 UNAVAILABLE_REFUND = "unavailable_refund"
 CAP_RUN = "run"                                       # FarmTool::CAP_RUN
+# «Kẹt sau đăng nhập — treo chờ quản trị» (FARM-TOOL.md §4.3, migration 2026_12_22_farm_login_hold — web ĐÃ lên thật 2026-12-22): web báo tính năng
+# «login_hold», tool gửi năng lực «hold». Bật riêng từng bài thử: shop.features = FEATURES + (LOGIN_HOLD,) — mặc định TẮT (các phần cũ chạy y như trước)
+LOGIN_HOLD = "login_hold"
+CAP_HOLD = "hold"                                     # FarmTool::CAP_HOLD
+HOLD_CMD_TTL = 900                                    # FarmJobRepository::HOLD_CMD_TTL — lệnh «tiếp tục từ bước…» hết hạn sau chừng này giây
+HOLD_STEPS_MAX = 40                                   # FarmJobRepository::HOLD_STEPS_MAX
 WAIT_REASONS = ("otp_timeout", "otp_limit", "bad_login")
 WAIT_SECONDS = 7200
 PAUSE_STAGES = ("claimed", "login", "otp", "otp_entered", "otp_relogin")
@@ -78,6 +84,14 @@ def clean(v, n: int) -> str:
         return ""
     s = "".join(c for c in str(v) if not unicodedata.category(c).startswith("C"))
     return s.strip()[:n]
+
+
+def plain_text(s, n: int) -> str:
+    """PushEvents::plainText: ký tự điều khiển / định dạng (\\p{Cc} \\p{Cf}, U+2028/2029) → khoảng trắng, gộp khoảng trắng, cắt hai đầu; dài hơn
+    `n` → cắt còn n − 1 ký tự + «…». (Web lọc tên bước / lời máy của API hold bằng hàm này.)"""
+    s = "".join(" " if unicodedata.category(c) in ("Cc", "Cf") or c in "\u2028\u2029" else c for c in str(s))
+    s = re.sub(r"\s+", " ", s).strip()
+    return (s[: n - 1].rstrip() + "…") if len(s) > n else s
 
 
 def currency(v):
@@ -138,6 +152,8 @@ class FakeShop:
         # lời báo THEO JOB: {method, path, job, run (tool gửi; None = không gửi), code (HTTP), error} — soi «tool gửi gì, sau stale_run có gọi
         # thêm không» mà không phải đoán
         self.job_calls = []
+        # «kẹt sau đăng nhập»: thân lời treo đã qua kiểm dạng {job, step, steps, message} / lời xác nhận {job, token} / lời tiếp tục của app {job, step}
+        self.hold_calls, self.ack_calls, self.resume_calls = [], [], []
         shop = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -166,6 +182,12 @@ class FakeShop:
     pause_flaky = 0                 # bài thử: số lần ĐẦU gọi pause bị lỗi tạm (503) — tool phải gửi lại đúng lời đó
     pause_lost = 0                  # bài thử: số lần gọi pause mà web ĐÃ XỬ LÝ (nhận / trả lại «replayed») nhưng phản hồi bị mất (503)
     job_flaky = 0                   # bài thử: số lần ĐẦU gọi GET jobs/{id} bị lỗi tạm (503)
+    hold_refuse = None              # bài thử: (HTTP, error) — API hold từ chối như vậy (không đổi gì), vd (409, "hold_unavailable")
+    hold_flaky = 0                  # bài thử: số lần ĐẦU gọi POST hold bị lỗi tạm (503, không đổi gì)
+    hold_lost = 0                   # bài thử: số lần gọi POST hold mà web ĐÃ XỬ LÝ nhưng phản hồi bị mất (503)
+    ack_lost = 0                    # bài thử: số lần gọi hold/ack mà web ĐÃ XỬ LÝ nhưng phản hồi bị mất (503)
+    ack_refuse = None               # bài thử: (HTTP, error) — hold/ack từ chối như vậy (không đổi gì), vd (409, "bad_token") / (410, "command_expired")
+    job_down = False                # bài thử: GET jobs/{id} lỗi mạng (503) cho tới khi tắt cờ (máy treo vẫn phải treo, thử lại)
 
     def now(self) -> float:
         return time.time() + self.shift
@@ -236,6 +258,10 @@ class FakeShop:
             }.get((method, rest))
             if fn is None and (method, rest) == ("POST", ("pause",)) and self._has("pause"):     # web bản cũ: không có API này (404)
                 fn = lambda: self.api_pause(self._job404(jid), self._json(raw))
+            if fn is None and self._has(LOGIN_HOLD):       # web chưa có «kẹt sau đăng nhập»: không có các API này (404)
+                fn = {("POST", ("hold",)): lambda: self.api_hold(self._job404(jid), self._json(raw)),
+                      ("POST", ("hold", "ack")): lambda: self.api_hold_ack(self._job404(jid), self._json(raw)),
+                      ("POST", ("hold", "resume")): lambda: self.api_hold_resume(self._job404(jid), self._json(raw))}.get((method, rest))
         if fn is None:
             raise ApiError(404, "not_found", "Không có API này.")
         self._auth(headers, ip)
@@ -656,6 +682,11 @@ class FakeShop:
             self._device_touch(device, g["slug"], "busy", held["id"])
             return 200, {"ok": True, "paused": False, "job": None, "update_required": "Máy đang giữ đơn khách đã cho chạy lại (lần %d) mà bản tool "
                          "đang chạy không báo năng lực «run» — cài lại bản tool mới." % held["run"]}
+        if held is not None and self._holding(held) and CAP_HOLD not in caps:
+            # job TREO mà bản tool đang xin không hiểu hợp đồng treo → không trả job (bản cũ sẽ chạy lại từ đầu); job vẫn treo, máy vẫn bận
+            self._device_touch(device, g["slug"], "busy", held["id"])
+            return 200, {"ok": True, "paused": False, "job": None, "update_required": "Máy đang giữ đơn KẸT SAU ĐĂNG NHẬP chờ quản trị mà bản tool "
+                         "đang chạy không báo năng lực «hold» — cài lại bản tool mới; đơn vẫn treo tới khi quản trị xử lý."}
         if held is not None:                               # máy còn giữ một job chưa xong (tool khởi động lại / mất phản hồi) → trả lại đúng job đó
             held["seen_at"] = self.now()
             self._device_touch(device, g["slug"], "busy", held["id"])
@@ -773,7 +804,11 @@ class FakeShop:
              "otp_message": None, "message": None, "review_reason": None, "result": None, "images": {}, "late_report": None,
              "wallet_state": None, "resolved_by": None, "sent_at": None, "seen_at": None, "finished_at": None, "created_at": self.now(),
              # «chờ khách» (§4.1): lần chạy, lý do / hạn chờ khách, lúc xếp hàng lại, cờ MỘT CHIỀU «đã từng tới bước mua», lý do kết thúc
-             "run": 1, "wait_reason": None, "wait_until": None, "requeued_at": None, "purchase_touched": False, "end_reason": None}
+             "run": 1, "wait_reason": None, "wait_until": None, "requeued_at": None, "purchase_touched": False, "end_reason": None,
+             # «kẹt sau đăng nhập» (§4.3): lúc treo / bước lỗi / danh sách bước / lời máy / lệnh tiếp tục đang chờ (bước, mã, hạn, người ra lệnh) /
+             # mã lệnh máy đã xác nhận gần nhất (xác nhận lại vì mất phản hồi → trả cùng bước)
+             "hold_since": None, "hold_step": None, "hold_steps": None, "hold_message": None, "hold_cmd_step": None, "hold_cmd_token": None,
+             "hold_cmd_expires": None, "hold_cmd_by": None, "hold_ack_token": None}
         j.update(kw)
         self.jobs[j["id"]] = j
         return j
@@ -808,6 +843,8 @@ class FakeShop:
             out.update(run=j["run"], wait_reason=j["wait_reason"])
         if for_tool and j["currency"] and j["device"]:
             out["wallet"] = {"source": "tool", "currency": j["currency"], "cost": j["cost"]}
+        if for_tool and self._holding(j):                  # job TREO: {since, step, steps, message, command} (command = lệnh còn hạn hoặc None)
+            out["hold"] = self._hold_view(j)
         if with_login:                                     # chỉ job máy ĐANG làm mới kèm thông tin đăng nhập
             out["login"] = dict(o["login"]) if j["status"] == "sent" and o else {}
         return out
@@ -818,6 +855,8 @@ class FakeShop:
         if self.job_flaky > 0:                             # (bài thử) lỗi tạm của máy chủ
             self.job_flaky -= 1
             raise ApiError(503, "server_error", "Lỗi máy chủ (đồ giả, tạm thời).")
+        if self.job_down:                                  # (bài thử) mất mạng kéo dài
+            raise ApiError(503, "server_error", "Lỗi máy chủ (đồ giả, mất kết nối kéo dài).")
         return 200, {"ok": True, "job": self.view(j, True, False)}
 
     # ------------------------------------------------------------------ nhịp tim, tiến độ
@@ -915,7 +954,7 @@ class FakeShop:
     def _late_evidence(self, j, report_run, what):
         """Bằng chứng mua tới job không nhận nữa (lateEvidenceLocked): ghi `late_report` + nhật ký đơn, một lần cho mỗi lời khác nhau."""
         state = {"done": "đơn đã hoàn thành ở lần chạy %d — có thể đã mua HAI lần" % j["run"], "review": "job đang chờ đối soát"}.get(
-            j["status"], "đơn đã huỷ + hoàn tiền" if j["end_reason"] in ("customer", "admin_cancel", "expired", "login_refused", "unavailable") else "đơn đã về nhân viên")
+            j["status"], "đơn đã huỷ + hoàn tiền" if j["end_reason"] in ("customer", "admin_cancel", "expired", "login_refused", "unavailable", "hold_cancel") else "đơn đã về nhân viên")
         late = ("Máy nạp gửi %s của lần chạy %d SAU KHI job đã kết thúc / không còn nhận (%s) — có thể đã mua gói, cần đối soát tay"
                 % (what, report_run, state))[:700]
         if late != (j["late_report"] or ""):
@@ -930,6 +969,11 @@ class FakeShop:
         touch = stage not in PRE_PURCHASE_STAGES
         if cls == "stale" or (cls == "previous" and not touch):
             self._stale_out(j, body.get("run"))
+        # job TREO: tiến độ thường → 409 holding (máy phải nhận lệnh trước); tiến độ ở bước mua = bằng chứng mua → hết treo, đi tiếp như thường
+        if cls == "current" and self._holding(j):
+            if not touch:
+                raise ApiError(409, "holding", "Job đang treo (kẹt sau đăng nhập) — chờ lệnh tiếp tục.", hold=self._hold_view(j))
+            self._hold_clear(j, "máy báo tiến độ ở bước mua «%s»" % stage)
         # giai đoạn ngoài danh sách «chắc chắn trước bước mua» → cờ MỘT CHIỀU purchase_touched, kể cả khi giai đoạn không được ghi (đang chờ mã).
         # Web có «chờ khách»: đó là BẰNG CHỨNG MUA — máy đã nhả job (chờ khách / xếp hàng lại / máy khác nhận lại) mà vẫn tới bước mua → đối soát
         if touch and self._has("run"):
@@ -968,6 +1012,8 @@ class FakeShop:
         self._stale(j, body.get("run"))
         if j["status"] != "sent":
             raise ApiError(409, "conflict", "Đơn đã kết thúc.", status=self.api_status(j))
+        if self._holding(j):
+            raise ApiError(409, "holding", "Job đang treo (kẹt sau đăng nhập) — không xin mã khi chưa nhận lệnh tiếp tục.", hold=self._hold_view(j))
         a = body.get("attempt")
         attempt = int(a) if is_int(a) or (isinstance(a, str) and a.isdigit()) else 0
         if 1 <= attempt <= j["otp_seq"] and j["otp_state"] in ("waiting", "submitted"):
@@ -1064,6 +1110,8 @@ class FakeShop:
             j["seen_at"] = self.now()
         if bill:
             j["purchase_touched"] = True                   # có hoá đơn = có thể đã mua: cờ một chiều
+            if self._holding(j):                           # job TREO nhận bằng chứng mua → hết treo, lệnh đang chờ bị huỷ
+                self._hold_clear(j, "máy gửi " + what)
         out = {"ok": True, "seq": seq, "url": url}
         if self._has("run"):
             out.update(run=img_run, key=key)
@@ -1097,6 +1145,12 @@ class FakeShop:
         evidence = res != "failed" or any(i["qty_done"] > 0 for i in items)
         if cls == "stale" or (cls == "previous" and not evidence):
             self._stale_out(j, body.get("run"))
+        if cls == "current" and self._holding(j):
+            # job TREO chỉ quản trị kết thúc được: kết quả KHÔNG có bằng chứng mua (failed, kể cả login_refused / unavailable) → 409 holding;
+            # có bằng chứng mua → hết treo, đi tiếp như thường
+            if not evidence:
+                raise ApiError(409, "holding", "Job đang treo (kẹt sau đăng nhập) — chỉ quản trị kết thúc được.", hold=self._hold_view(j))
+            self._hold_clear(j, "máy báo kết quả «%s» (có thể đã mua)" % res)
         o = self.orders[j["order_id"]]
         per = ", ".join("%s %s %d" % (i["code"], i["status"], i["qty_done"]) for i in items)
         if evidence and self._has("run"):
@@ -1211,6 +1265,8 @@ class FakeShop:
             raise ApiError(409, "conflict", "Job không còn do máy giữ.", status=self.api_status(j))
         if j["device"] != device:
             raise ApiError(409, "not_holder", "Job không do máy «%s» giữ." % device)
+        if self._holding(j):
+            raise ApiError(409, "holding", "Job đang treo (kẹt sau đăng nhập) — máy đã đăng nhập, không tạm dừng chờ khách được; chờ quản trị.")
         if j["purchase_touched"]:
             raise ApiError(409, "purchase_touched", "Job đã tới bước mua — không tạm dừng được; báo result (done / review).")
         stage = j["stage"] or "claimed"
@@ -1233,6 +1289,175 @@ class FakeShop:
         self.changed.notify_all()
         return 200, {"ok": True, "status": "paused", "run": j["run"], "wait_reason": reason, "wait_until": iso(until)}
 
+    # ------------------------------------------------------------------ «kẹt sau đăng nhập» (FarmJobRepository: hold / holdAck / holdResumeByTool)
+    @staticmethod
+    def _holding(j) -> bool:
+        return j is not None and j["status"] == "sent" and j.get("hold_since") is not None
+
+    def _hold_view(self, j) -> dict:
+        cmd = None
+        if j["hold_cmd_token"] and j["hold_cmd_expires"] is not None and j["hold_cmd_expires"] > self.now():
+            cmd = {"step": j["hold_cmd_step"], "token": j["hold_cmd_token"], "expires_at": iso(j["hold_cmd_expires"]), "by": j["hold_cmd_by"]}
+        return {"since": iso(j["hold_since"]), "step": j["hold_step"] or "", "steps": list(j["hold_steps"] or []),
+                "message": j["hold_message"] or "", "command": cmd}
+
+    _HOLD_CLEAR = {"hold_since": None, "hold_step": None, "hold_steps": None, "hold_message": None, "hold_cmd_step": None,
+                   "hold_cmd_token": None, "hold_cmd_expires": None, "hold_cmd_by": None}
+
+    def _hold_clear(self, j, why):
+        if self._holding(j):
+            j.update(self._HOLD_CLEAR)
+            self._log(j["order_id"], "tool_hold_cleared", "Máy «%s» hết treo: %s." % (j["device"], why))
+
+    def api_hold(self, j, body):
+        """Tool TREO job (hold): chỉ khi job `sent`, tiến độ `logged_in`, chưa từng tới bước mua. Gửi lại cùng bước khi đang treo → replayed;
+        bước khác → 409 already_holding. (Bài thử: hold_refuse / hold_flaky / hold_lost.)"""
+        if self.hold_flaky > 0:
+            self.hold_flaky -= 1
+            raise ApiError(503, "server_error", "Lỗi máy chủ (đồ giả, tạm thời).")
+        code, out = self._hold(j, body)
+        if self.hold_lost > 0:
+            self.hold_lost -= 1
+            raise ApiError(503, "server_error", "Phản hồi bị mất (đồ giả: web đã xử lý lời treo).")
+        return code, out
+
+    def _hold(self, j, body):
+        if self.hold_refuse:
+            raise ApiError(self.hold_refuse[0], self.hold_refuse[1], "Từ chối (đồ giả).")
+        if "run" not in body or body["run"] is None:
+            raise ApiError(422, "missing_run", "Thiếu run (lần chạy của job, lấy từ claim).")
+        self._stale(j, body["run"])
+        steps = []
+        for st in body.get("steps") if isinstance(body.get("steps"), list) else []:
+            name = plain_text(st, 120) if isinstance(st, str) else ""
+            if not name or name in steps:
+                raise ApiError(422, "invalid_steps", "steps: danh sách tên bước (chuỗi, không rỗng, không trùng, ≤ 120 ký tự).")
+            steps.append(name)
+        if not steps or len(steps) > HOLD_STEPS_MAX:
+            raise ApiError(422, "invalid_steps", "steps: 1..%d bước của chặng vào gói." % HOLD_STEPS_MAX)
+        step = plain_text(body["step"], 120) if isinstance(body.get("step"), str) else ""
+        if step not in steps:
+            raise ApiError(422, "invalid_step", "step (bước lỗi) phải là một tên trong steps.")
+        msg = plain_text(body["message"], 300) if isinstance(body.get("message"), str) else ""
+        self.hold_calls.append({"job": j["id"], "step": step, "steps": list(steps), "message": msg})
+        if self._holding(j):
+            if j["hold_step"] == step:
+                return 200, {"ok": True, "status": "holding", "replayed": True, "hold": self._hold_view(j)}
+            raise ApiError(409, "already_holding", "Job đang treo ở bước «%s» — chờ lệnh tiếp tục." % j["hold_step"], hold=self._hold_view(j))
+        if j["status"] != "sent":
+            raise ApiError(409, "conflict", "Job không còn do máy giữ.", status=self.api_status(j))
+        if j["purchase_touched"] or (j["stage"] not in (None, "") and j["stage"] not in PRE_PURCHASE_STAGES):
+            raise ApiError(409, "purchase_touched", "Job đã tới bước mua — không treo được; báo result (done / review) như cũ.")
+        if j["stage"] != "logged_in":
+            raise ApiError(409, "not_logged_in", "Chỉ treo được job ĐÃ đăng nhập (tiến độ logged_in) — lỗi trước đăng nhập báo như cũ.")
+        j.update(hold_since=self.now(), hold_step=step, hold_steps=steps, hold_message=msg or None, hold_cmd_step=None, hold_cmd_token=None,
+                 hold_cmd_expires=None, hold_cmd_by=None, otp_enc=None, seen_at=self.now())
+        self._log(j["order_id"], "tool_hold", "Máy «%s» KẸT SAU ĐĂNG NHẬP ở bước «%s»%s." % (j["device"], step, (" — " + msg) if msg else ""))
+        self.changed.notify_all()
+        return 200, {"ok": True, "status": "holding", "hold": self._hold_view(j)}
+
+    def api_hold_ack(self, j, body):
+        """Máy xác nhận lệnh «tiếp tục từ bước…» (hold/ack {run, token}). (Bài thử: ack_lost — web xử lý rồi phản hồi bị mất.)"""
+        code, out = self._hold_ack(j, body)
+        if self.ack_lost > 0:
+            self.ack_lost -= 1
+            raise ApiError(503, "server_error", "Phản hồi bị mất (đồ giả: web đã xử lý lời xác nhận).")
+        return code, out
+
+    def _hold_ack(self, j, body):
+        self._stale(j, body.get("run"))
+        token = body.get("token") if isinstance(body.get("token"), str) else ""
+        self.ack_calls.append({"job": j["id"], "token": token})
+        if self.ack_refuse:
+            raise ApiError(self.ack_refuse[0], self.ack_refuse[1], "Từ chối (đồ giả).", hold=self._hold_view(j) if self._holding(j) else None)
+        if not re.fullmatch(r"[0-9a-f]{32}", token):
+            raise ApiError(422, "invalid_token", "token: mã lệnh 32 ký tự hex lấy từ hold.command.")
+        if not self._holding(j):
+            if j["status"] == "sent" and j["hold_ack_token"] == token:
+                return 200, {"ok": True, "status": "running", "replayed": True, "step": j["hold_cmd_step"]}
+            raise ApiError(409, "not_holding", "Job không còn treo.", status=self.api_status(j))
+        if not j["hold_cmd_token"] or j["hold_cmd_token"] != token:
+            raise ApiError(409, "bad_token", "Mã lệnh không đúng (đã bị thay / chưa có lệnh) — job vẫn treo.", hold=self._hold_view(j))
+        if j["hold_cmd_expires"] is None or j["hold_cmd_expires"] <= self.now():
+            raise ApiError(410, "command_expired", "Lệnh tiếp tục đã hết hạn — job vẫn treo, chờ lệnh mới.", hold=self._hold_view(j))
+        if j["purchase_touched"]:
+            raise ApiError(409, "purchase_touched", "Job đã tới bước mua — không tiếp tục từ xa được.")
+        step = j["hold_cmd_step"]
+        j.update(self._HOLD_CLEAR)
+        j.update(hold_cmd_step=step, hold_ack_token=token, seen_at=self.now())
+        self._log(j["order_id"], "tool_hold_resumed", "Máy «%s» đã nhận lệnh tiếp tục — chạy tiếp từ bước «%s»." % (j["device"], step))
+        self.changed.notify_all()
+        return 200, {"ok": True, "status": "running", "step": step}
+
+    def api_hold_resume(self, j, body):
+        """Người vận hành bấm «tiếp tục từ bước…» trên app tool (hold/resume {run, step})."""
+        self._stale(j, body.get("run"))
+        step = plain_text(body["step"], 120) if isinstance(body.get("step"), str) else ""
+        self.resume_calls.append({"job": j["id"], "step": step})
+        if not self._holding(j):
+            raise ApiError(409, "not_holding", "Job không còn treo.", status=self.api_status(j))
+        if step not in (j["hold_steps"] or []):
+            raise ApiError(422, "invalid_step", "step phải là một bước trong danh sách đã báo lúc treo.")
+        if j["purchase_touched"]:
+            raise ApiError(409, "purchase_touched", "Job đã tới bước mua — không tiếp tục được.")
+        j.update(self._HOLD_CLEAR)
+        j["seen_at"] = self.now()
+        self._log(j["order_id"], "tool_hold_resumed", "Người vận hành tool tiếp tục máy «%s» từ bước «%s» (bấm trên app tool)." % (j["device"], step))
+        self.changed.notify_all()
+        return 200, {"ok": True, "status": "running", "step": step}
+
+    # ---- phía quản trị (trang đơn / bot Telegram): tiếp tục từ bước… / đã nạp tay / huỷ + hoàn ----
+    def admin_hold_resume(self, handle, step, by="admin:1"):
+        """Quản trị ra lệnh «tiếp tục từ bước…» (adminHoldResume): mã một lần 32 hex, hạn HOLD_CMD_TTL. Trả None hoặc câu từ chối
+        (job không treo / bước lạ / đã có lệnh còn hạn)."""
+        import secrets
+        with self.lock:
+            j = self._job_of(int(handle))
+            if not self._holding(j):
+                return "Đơn không còn treo."
+            if step not in (j["hold_steps"] or []):
+                return "Bước không có trong danh sách máy đã báo."
+            v = self._hold_view(j)
+            if v["command"]:
+                return "Đã có lệnh tiếp tục từ bước «%s» đang chờ máy nhận." % v["command"]["step"]
+            j.update(hold_cmd_step=step, hold_cmd_token=secrets.token_hex(16), hold_cmd_expires=self.now() + HOLD_CMD_TTL, hold_cmd_by=by[:40])
+            self._log(j["order_id"], "tool_hold_command", "Lệnh tiếp tục từ bước «%s» — chờ máy «%s» nhận." % (step, j["device"]))
+            self.changed.notify_all()
+            return None
+
+    def expire_hold_command(self, handle):
+        """Bài thử: lệnh «tiếp tục» đang chờ của đơn hết hạn ngay (như quá HOLD_CMD_TTL — không phải dời đồng hồ của cả web)."""
+        with self.lock:
+            j = self._job_of(int(handle))
+            if j is not None and j["hold_cmd_expires"] is not None:
+                j["hold_cmd_expires"] = self.now() - 1
+
+    def admin_hold_done(self, handle):
+        """«Đã nạp tay → hoàn tất» (adminHoldDone): job done (quản trị chốt), đơn hoàn tất, ví máy KHÔNG trừ, nhả máy."""
+        with self.lock:
+            j = self._job_of(int(handle))
+            if not self._holding(j):
+                return "Đơn không còn treo."
+            j.update(self._HOLD_CLEAR)
+            # (ví máy KHÔNG trừ — đồ giả không mô phỏng phần ví của đường này)
+            j.update(status="done", stage="done", resolved_by="admin", finished_at=self.now(), otp_enc=None)
+            self._complete(self.orders[j["order_id"]])
+            self._device_free(j["device"])
+            self._log(j["order_id"], "tool_hold_done", "Quản trị: đã nạp tay đơn máy treo → hoàn tất.")
+            self.changed.notify_all()
+            return None
+
+    def admin_hold_cancel(self, handle):
+        """«Huỷ + hoàn tiền» (adminHoldCancel): job failed (end_reason hold_cancel), đơn huỷ + hoàn đúng một lần, nhả máy."""
+        with self.lock:
+            j = self._job_of(int(handle))
+            if not self._holding(j):
+                return "Đơn không còn treo."
+            j.update(self._HOLD_CLEAR)
+            self._refund(j, "hold_cancel", "Cửa hàng huỷ đơn khi máy nạp gặp lỗi sau đăng nhập")
+            self._device_free(j["device"])
+            return None
+
     def _complete(self, o):
         o["status"] = "completed"
         o["login"].pop("password", None)                   # đơn kết thúc → xoá mật khẩu game của khách khỏi đơn
@@ -1244,7 +1469,8 @@ class FakeShop:
         n = 0
         with self.lock:
             for j in sorted(self.jobs.values(), key=lambda x: x["id"]):
-                if j["status"] == "sent" and (j["seen_at"] or j["sent_at"] or 0) < cutoff:
+                # job TREO «kẹt sau đăng nhập» không bao giờ bị coi là im lặng (treo MÃI tới khi quản trị xử lý)
+                if j["status"] == "sent" and not self._holding(j) and (j["seen_at"] or j["sent_at"] or 0) < cutoff:
                     j.update(status="review", review_reason="timeout", stage="review", otp_enc=None, purchase_touched=True,
                              message="Connector không nhắc tới job này suốt %d phút (tool không báo lại kết quả)." % TIMEOUT_MINUTES)
                     self._settle(j, "review", [], "system")

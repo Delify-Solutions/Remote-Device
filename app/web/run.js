@@ -12,11 +12,49 @@ function whatRuns(st) { return [st.group_name, st.script_name].filter(Boolean).j
 //   ⏸ Tạm dừng  = dừng để xử lý tay (việc đang chạy vẫn giữ nguyên, máy vẫn giữ chỗ);  ▶ Tiếp tục = chạy tiếp;  Dừng = kết thúc hẳn.
 // Trạng thái chạy của một máy trong danh sách thiết bị (đủ cho bộ nút dùng chung)
 function devRunState(d) {
-  return { running: !!d.running, hold: d.hold, parked: !!d.parked, paused: d.paused, pause_requested: d.pause_requested, stopping: d.stopping, mode: d.run_mode };
+  return { running: !!d.running, hold: d.hold, parked: !!d.parked, paused: d.paused, pause_requested: d.pause_requested, stopping: d.stopping, mode: d.run_mode, login_hold: d.login_hold || null };
 }
 // Máy đã dừng giữa đơn của khách và đang GIỮ nguyên màn hình chờ người kiểm tra / đối soát
 function isHeld(st) { return !!(st && !st.running && st.hold); }
+// Đơn TREO «kẹt sau đăng nhập» (máy đã đăng nhập tài khoản khách, lỗi trước khi mua — web đã báo quản trị qua Telegram): nhãn đỏ + (máy đang
+// chờ lệnh) ô chọn «Tiếp tục từ bước…» + nút. Bước lỗi chọn sẵn; lựa chọn của người dùng giữ qua các lần vẽ lại (HOLD_PICK).
+const HOLD_PICK = {};
+function loginHoldHtml(name, st) {
+  const lh = st && st.login_hold;
+  if (!lh) return "";
+  const steps = Array.isArray(lh.steps) ? lh.steps : [];
+  const pick = steps.includes(HOLD_PICK[name]) ? HOLD_PICK[name] : (lh.step || steps[0] || "");
+  const tip = `Đơn ${lh.ref || lh.job || ""} kẹt sau đăng nhập ở bước «${lh.step || "?"}» — máy GIỮ tài khoản khách, không nhận đơn khác, chờ quản trị (web / Telegram) hoặc bạn chọn bước để chạy tiếp.${lh.message ? "\n" + lh.message : ""}`;
+  let h = `<span class="pill bad" title="${esc(tip)}">⚠ Kẹt sau đăng nhập — chờ quản trị</span>`;
+  if (lh.can_resume && steps.length) {
+    h += `<select class="form-select form-select-sm d-inline-block w-auto" data-holdpick="${esc(name)}" title="Tiếp tục từ bước… (đưa màn hình iPhone về đúng màn của bước này trước)">`
+       + steps.map(s => `<option value="${esc(s)}"${s === pick ? " selected" : ""}>${esc(s)}</option>`).join("") + `</select>
+         <button class="btn btn-sm btn-warning" data-holdgo="${esc(name)}" title="Báo web nạp rồi chạy tiếp từ bước đã chọn">▶ Tiếp tục từ bước này</button>`;
+  }
+  return h;
+}
+function bindLoginHold(root) {
+  $$("[data-holdpick]", root).forEach(s => { s.onclick = (e) => e.stopPropagation(); s.onchange = () => { HOLD_PICK[s.dataset.holdpick] = s.value; }; });
+  $$("[data-holdgo]", root).forEach(b => b.onclick = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const n = b.dataset.holdgo, sel = $(`[data-holdpick="${CSS.escape(n)}"]`, root);
+    holdResume(n, sel ? sel.value : "");
+  });
+}
+async function holdResume(name, step) {
+  if (!step) return;
+  if (!confirmBox(`Máy ${name}: chạy tiếp đơn đang TREO từ bước\n«${step}»?\n\nĐưa màn hình iPhone về đúng màn của bước đó trước. Máy báo web nạp rồi mới chạy (chưa chạm bước mua). Lỗi lại thì máy treo lại.`)) return;
+  try {
+    const r = await API().machine_hold_resume(name, step);
+    if (r && r.ok) { log(`▶ ${name}: tiếp tục đơn treo từ bước «${step}»`); toast(r.message || "Đã gửi", "ok"); delete HOLD_PICK[name]; }
+    else toast((r && r.error) || "Không tiếp tục được", "warn");
+  } catch (e) { toast("Lỗi: " + e, "bad"); }
+  pollStatus();
+}
 function runControlsHtml(name, st) {
+  return loginHoldHtml(name, st) + runControlsBase(name, st);
+}
+function runControlsBase(name, st) {
   // máy đang «dừng để xử lý tay» mà không chạy gì: nhãn + nút Tiếp tục (dùng cho cả máy đang nghỉ lẫn máy đang giữ chờ kiểm tra)
   const parkedHtml = `<span class="pill warn" title="Bạn đã dừng máy này để xử lý tay: không kịch bản / đơn nào chạy lên máy cho tới khi bấm Tiếp tục">⏸ đang dừng · xử lý tay</span>
               <button class="btn btn-sm btn-success" data-mresume="${esc(name)}" title="Cho máy dùng lại bình thường">▶ Tiếp tục</button>`;
@@ -56,6 +94,7 @@ function bindRunControls(root) {
   $$("[data-mstop]", root).forEach(b => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); stopMachine(b.dataset.mstop); });
   $$("[data-mforce]", root).forEach(b => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); stopMachine(b.dataset.mforce, true); });
   $$("[data-mack]", root).forEach(b => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); ackHold(b.dataset.mack); });
+  bindLoginHold(root);
 }
 // «Đã kiểm tra xong»: người vận hành xác nhận đã đối soát máy đang giữ (chế độ web không nhận lời xác nhận này — backend sẽ nói rõ)
 async function ackHold(name) {
@@ -118,7 +157,10 @@ async function runMachine(name, scriptId) {       // chạy kịch bản `script
   pollStatus();
 }
 async function stopMachine(name, force = false) {
-  if (force && !confirmBox(`Dừng NGAY máy ${name}?\n\nĐơn đang làm sẽ bị bỏ dở:\n• chưa chạm tới bước mua → báo «thất bại (chưa nạp)»\n• đã chạm bước mua → báo «chờ đối soát» để bạn kiểm tra trong game.`)) return;
+  const lh = (RUN_STATUS[name] || {}).login_hold;
+  if (force && !confirmBox(lh && lh.can_resume
+      ? `Dừng NGAY máy ${name}?\n\nĐơn ${lh.ref || ""} đang TREO «kẹt sau đăng nhập»: máy dừng, đơn VẪN treo trên web, game vẫn ở tài khoản khách (không đăng xuất). Chạy lại kịch bản nhận đơn để máy tiếp tục chờ quản trị.`
+      : `Dừng NGAY máy ${name}?\n\nĐơn đang làm sẽ bị bỏ dở:\n• chưa chạm tới bước mua → báo «thất bại (chưa nạp)»\n• đã chạm bước mua → báo «chờ đối soát» để bạn kiểm tra trong game.`)) return;
   try {
     const r = await API().machine_stop(name, force);
     if (r && r.ok === false) toast(r.error || "Không dừng được", "warn");
@@ -152,9 +194,11 @@ async function pollStatus(force = true) {
     d.paused = d.running && !!st.paused; d.pause_requested = d.running && !!st.pause_requested; d.stopping = d.running && !!st.stopping; d.run_mode = d.running ? st.mode : null;
     d.hold = (st && !st.running && st.hold) || null;
     d.parked = !!(st && st.parked);
+    d.login_hold = (st && st.login_hold) || null;                 // đơn TREO «kẹt sau đăng nhập» (bộ nút: ô «Tiếp tục từ bước…»)
   });
   // Chỉ vẽ lại khi trạng thái chạy THẬT SỰ đổi: vẽ lại mỗi 2,5 giây làm mất con trỏ / nuốt cú bấm đang dở
-  const sig = JSON.stringify(Object.keys(RUN_STATUS).sort().map(n => { const x = RUN_STATUS[n]; return [n, x.running, x.paused, x.pause_requested, x.stopping, x.group_id, x.script_id, x.status, x.last_msg, x.hold, x.parked, x.counts]; }));
+  const sig = JSON.stringify(Object.keys(RUN_STATUS).sort().map(n => { const x = RUN_STATUS[n]; return [n, x.running, x.paused, x.pause_requested, x.stopping, x.group_id, x.script_id, x.status, x.last_msg, x.hold, x.parked, x.counts,
+                                                                                         x.login_hold ? [x.login_hold.step, x.login_hold.state, x.login_hold.can_resume, x.login_hold.steps] : null]; }));
   const changed = sig !== RUN_SIG || force;
   RUN_SIG = sig;
   if (active && active.id === "view-flows") paintProgress();     // tiến độ từng bước: mỗi nhịp, chỉ đổi lớp CSS / dải tiến độ (không vẽ lại lộ trình)

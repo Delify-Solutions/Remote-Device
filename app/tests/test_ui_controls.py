@@ -86,7 +86,8 @@ def main():
         print("BỎ QUA: cần lệnh `node` để chạy mã giao diện.")
         return 0
     src = ui_source()
-    funcs = "\n".join(function_source(src, n) for n in ("isHeld", "runControlsHtml", "devRunState"))
+    # (bộ nút = ô «Tiếp tục từ bước…» của đơn TREO «kẹt sau đăng nhập» + các nút chạy / dừng)
+    funcs = "const HOLD_PICK = {};\n" + "\n".join(function_source(src, n) for n in ("isHeld", "loginHoldHtml", "runControlsBase", "runControlsHtml", "devRunState"))
     esc_line = next(l for l in src.splitlines() if l.startswith("const esc ="))
     states = []
     for running, parked, paused, pause_req, stopping, mode, hold in itertools.product(
@@ -104,6 +105,10 @@ const out = states.map(st => runControlsHtml("M1", st));
 out.push(runControlsHtml("M1", undefined));                         // máy chưa có trạng thái gì
 out.push(runControlsHtml('x"><img src=x onerror=1>', {running: false}));   // tên máy lạ
 out.push(JSON.stringify(devRunState({running: 1, hold: null, parked: 1, paused: 0, pause_requested: 1, stopping: 0, run_mode: "api"})));
+// đơn TREO «kẹt sau đăng nhập»: máy đang chờ lệnh (ô chọn + nút, bước lỗi chọn sẵn, nhãn lạ được vô hiệu hoá) / máy đã dừng (chỉ nhãn)
+const LH = {ref: "T-48", step: "Vào gói 2. Chờ chữ «Shop»", steps: ["Vào gói 1. Tap chữ «Cửa hàng»", "Vào gói 2. Chờ chữ «Shop»", 'Mua 1. "><img src=x>'], can_resume: true};
+out.push(runControlsHtml("M1", {running: true, mode: "api", login_hold: LH}));
+out.push(runControlsHtml("M1", {running: false, hold: "đơn T-48 đang TREO", login_hold: Object.assign({}, LH, {can_resume: false})}));
 process.stdout.write(JSON.stringify(out));
 """ % (esc_line, funcs, json.dumps(states, ensure_ascii=False))
     r = nodejs.run([node, "-e", script], capture_output=True, text=True, timeout=60)
@@ -138,8 +143,15 @@ process.stdout.write(JSON.stringify(out));
     ok(has(html[len(states)], "mpause"), "máy chưa có trạng thái gì (chưa từng chạy) → vẫn có «Dừng máy»")
     odd = html[len(states) + 1]
     ok("<img" not in odd and "&lt;img" in odd, "tên máy chứa mã HTML được vô hiệu hoá (không chèn được thẻ)", odd[:120])
-    ok(json.loads(html[len(states) + 2]) == {"running": True, "hold": None, "parked": True, "paused": 0, "pause_requested": 1, "stopping": 0, "mode": "api"},
-       "trạng thái lấy từ danh sách thiết bị (devRunState) mang đủ các cờ, kể cả «đang dừng»", html[len(states) + 2])
+    ok(json.loads(html[len(states) + 2]) == {"running": True, "hold": None, "parked": True, "paused": 0, "pause_requested": 1, "stopping": 0, "mode": "api",
+                                              "login_hold": None},
+       "trạng thái lấy từ danh sách thiết bị (devRunState) mang đủ các cờ, kể cả «đang dừng» / đơn treo", html[len(states) + 2])
+    lh_wait, lh_stop = html[len(states) + 3], html[len(states) + 4]
+    ok("Kẹt sau đăng nhập" in lh_wait and has(lh_wait, "holdpick") and has(lh_wait, "holdgo") and has(lh_wait, "mstop")
+       and 'selected>Vào gói 2. Chờ chữ «Shop»</option>' in lh_wait and "<img" not in lh_wait,
+       "máy có đơn TREO đang chờ lệnh → nhãn «Kẹt sau đăng nhập» + ô «Tiếp tục từ bước…» (bước lỗi chọn sẵn, nhãn lạ vô hiệu hoá) + nút Dừng", lh_wait[:300])
+    ok("Kẹt sau đăng nhập" in lh_stop and not has(lh_stop, "holdgo") and has(lh_stop, "mack"),
+       "máy đã dừng khi đơn còn treo → chỉ nhãn (không có nút tiếp tục — phải Chạy lại để máy nhận lại job)", lh_stop[:300])
 
     print("== Hộp kiểm tra danh mục: cuộn được kết quả, luôn có nút đóng / kiểm tra lại ==")
     css = open(os.path.join(WEB, "style.css"), encoding="utf-8").read()

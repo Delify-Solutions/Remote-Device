@@ -444,7 +444,9 @@ class FakeGame:
         elif s in ("otp", "otp_error", "otp_busy") and "nhapma" in label:
             self.focus, self.otp_bar = "otp", True           # bấm vào ô mã: ô có con trỏ, thanh của bàn phím hiện ra
         elif s == "main" and "cuahang" in label:
-            self.screen = "shop"
+            self.shop_taps = getattr(self, "shop_taps", 0) + 1
+            if not self.behavior.get("shop_locked"):      # behavior shop_locked: cửa hàng «bảo trì» — bấm không vào (kẹt sau đăng nhập)
+                self.screen = "shop"
         elif s in ("main", "shop", "shop2") and "dangxuat" in label:
             if not self.behavior.get("no_logout"):
                 self.user, self.screen, self.focus = None, "login", None
@@ -3199,12 +3201,12 @@ def run_all(shop, rigs):
 
     cur_phase, banner_runs, real_run_steps = [None], [], stepexec.run_steps
 
-    def spy_phase(self, phase, vars, on_step=None):
+    def spy_phase(self, phase, vars, on_step=None, **kw):
         # mỗi giai đoạn chạy khi máy có đang ở chế độ «luồng tiền» (stepexec.money: nav.buying hoặc careful_ocr) không
         phase_money.append((phase, stepexec.money(self.nav)))
         cur_phase[0] = phase
         try:
-            return real_phase(self, phase, vars, on_step)
+            return real_phase(self, phase, vars, on_step, **kw)
         finally:
             cur_phase[0] = None
 
@@ -5744,8 +5746,12 @@ def run_all(shop, rigs):
 
     if OLD_SHOP:
         print("\n== 41. «Chờ khách» — BỎ QUA (chạy với web nạp chưa có «chờ khách», --old-shop) ==")
+        print("\n== 48. «Kẹt sau đăng nhập» — BỎ QUA phần treo (web nạp chưa có «login_hold», --old-shop) ==")
+        ok(not shop.hold_calls and not [c for c in shop.job_calls if str(c.get("what") or "").startswith("hold")],
+           "web nạp bản cũ: tool KHÔNG BAO GIỜ gọi API treo (mọi lỗi sau đăng nhập báo như cũ)", shop.hold_calls[:3])
     else:
         wait_tests(shop, rig)
+        login_hold_tests(shop, rig)
 
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)
@@ -6500,6 +6506,326 @@ def otp_page_tests(shop, rig):
        and fault_of(r, "T-042e") is not True and g.purchases == [],
        "mã sai độ dài cả 3 lần → không gõ gì vào trang, hết lượt xin mã (web mới: tạm dừng chờ khách; web cũ: thất bại) — do khách, không phải lỗi máy",
        (job["status"], job["message"], job["otp"]["seq"], g.k_submits, fault_of(r, "T-042e")))
+
+
+def login_hold_tests(shop, rig):
+    """48. «KẸT SAU ĐĂNG NHẬP — TREO CHỜ QUẢN TRỊ» (web nạp có «login_hold» — FARM-TOOL.md §4.3, chủ dự án chốt 2026-12-22): đã đăng nhập tài
+    khoản khách, chưa chạm tiền mà lỗi → treo (không huỷ), chờ quản trị / người vận hành «tiếp tục từ bước…». `rig(game, **kw)` như run_all."""
+    print("\n== 48. Kẹt sau đăng nhập → TREO đơn chờ quản trị (web «login_hold»): tiếp tục từ bước…, quản trị kết thúc, khởi động lại, kịch bản đổi ==")
+    HOLD = tuple(fake_shop.FEATURES) + (fake_shop.LOGIN_HOLD,)
+    shop.features = HOLD
+    real_poll = jobflow.JobFlow.HOLD_POLL
+    jobflow.JobFlow.HOLD_POLL = 0.15
+    # pool riêng của phần này (máy của các phần khác không nhận nhầm đơn); gói «ghost» không có trên màn hình
+    POOL = "game-hold"
+    if POOL not in shop.games:
+        shop.add_game(POOL, "Game treo", RULES, OTP_CFG, packages=[COIN, {"code": "ghost", "name": "Gói không có trên màn", "ocr_text": "Kim cương vô cực",
+                                                                         "limit_type": "multi"}])
+    # chặng vào gói: bấm «Cửa hàng» rồi chờ chữ của danh sách gói — behavior shop_locked: bấm không vào (cửa hàng «bảo trì») → bước 2 hỏng
+    NAV = [{"type": "tap_text", "text": "Cửa hàng"}, {"type": "wait_text", "text": "eFootball Coins", "timeout": 1}]
+    L1, L2, LBUY = "Vào gói 1. Tap chữ «Cửa hàng»", "Vào gói 2. Chờ chữ «eFootball Coins»", "Mua 1. Tap chữ «{{package.ocr_text}}»"
+    one = [{"code": "coin_1050", "qty": 1}]
+    ends = ("done", "failed", "review")
+    SECRETS = ("@test.vn", "@example.com", "PassA#1", "User ID", "654321")
+
+    def hrig(game, **kw):
+        kw.setdefault("local_steps", {"nav": NAV})
+        kw.setdefault("pool", POOL)
+        r = rig(game, **kw)
+        r.runner.MAX_FAULTS = 1                  # treo / đơn treo quản trị đã xử lý mà bị tính là «lỗi máy» thì máy dừng ngay
+        return r
+
+    def jid(h):
+        return int(shop.job_id(h))
+
+    def holding(h, t=20):
+        return wait_until(lambda: shop.job_row(h).get("hold_since") is not None, t)
+
+    def holds(h):
+        return [c for c in list(shop.hold_calls) if c["job"] == jid(h)]
+
+    def calls(h, **m):
+        j = shop.job_id(h)
+        return [c for c in list(shop.job_calls) if c["job"] == j and all(c.get(k) == v for k, v in m.items())]
+
+    def waiting(r, t=10):
+        return wait_until(lambda: r.running() and ((r.status().get("login_hold") or {}).get("can_resume") is True), t)
+
+    try:
+        # (a) cửa hàng không mở được SAU khi đăng nhập → TREO: bước lỗi + danh sách bước (nhãn của kịch bản), ảnh lỗi, không kết quả
+        g = FakeGame(accounts(), shop_locked=True)
+        r = hrig(g)
+        ha = shop.create_order("T-048a", "a@test.vn", "PassA#1", one, pool=POOL)
+        r.start()
+        ok(holding(ha), "đăng nhập xong, cửa hàng không mở (bước «Chờ chữ» hỏng) → web TREO job thay vì báo thất bại", shop.job_row(ha))
+        hc = holds(ha)
+        ok(hc and hc[-1]["step"] == L2 and hc[-1]["steps"] == [L1, L2, LBUY],
+           "lời treo: bước lỗi + các bước tiếp tục được theo thứ tự = NHÃN BƯỚC của kịch bản (chặng vào gói + lối vào chặng mua)", hc[-1:] if hc else hc)
+        flat = json.dumps(list(shop.hold_calls), ensure_ascii=False)
+        ok(not [s for s in SECRETS if s in flat] and all(len(x) <= 120 for c in hc for x in c["steps"]),
+           "nhãn bước / lời treo KHÔNG chứa chữ đọc từ màn hình, email / mật khẩu / OTP của khách (≤ 120 ký tự)", flat[:300])
+        ok(waiting(r) and jobflow.HOLD_WAITING in (r.status().get("status") or ""),
+           "máy hiện «Kẹt sau đăng nhập — chờ quản trị» (trạng thái app / farm status) + ô «Tiếp tục từ bước…» (login_hold.can_resume)", r.status())
+        lh = r.status().get("login_hold") or {}
+        ok(lh.get("step") == L2 and lh.get("steps") == [L1, L2, LBUY] and lh.get("ref") == "T-048a", "app thấy đơn treo: mã đơn, bước lỗi, danh sách bước", lh)
+        ok(not calls(ha, what="result") and g.purchases == [] and g.user == "a@test.vn" and shop.job(ha)["status"] == "running",
+           "không báo kết quả, không mua gì, KHÔNG đăng xuất (game vẫn ở tài khoản khách), job vẫn đang giao cho máy", (g.user, shop.job(ha)["status"]))
+        ok([i["kind"] for i in shop.job(ha)["images"]] == ["error"], "ảnh lỗi (kind error) vẫn gửi để quản trị xem", shop.job(ha)["images"])
+        t_hold = time.time()
+        hb = shop.create_order("T-048a2", "a@test.vn", "PassA#1", one, pool=POOL)          # đơn khác tới trong lúc máy treo
+        time.sleep(1.2)
+        dev = shop.device(r.name) or {}
+        ok(shop.job(hb)["status"] == "queued" and dev.get("state") == "busy" and str(dev.get("job_id")) == str(jid(ha)),
+           "đang treo: máy KHÔNG nhận đơn khác, vẫn báo bận với job treo (nhịp tim)", (shop.job(hb)["status"], dev))
+        ok(not [c for c in calls(ha) if c["t"] > t_hold and c["what"] in ("progress", "otp/request", "pause", "result")]
+           and calls(ha, what="job"), "đang treo: chỉ HỎI job (GET jobs/{id}) — không tiến độ / xin mã / tạm dừng / kết quả", [c["what"] for c in calls(ha)][-6:])
+        # mất mạng một lúc → vẫn treo, thử lại
+        shop.job_down = True
+        ok(wait_until(lambda: "mất kết nối" in (r.status().get("status") or ""), 5), "mất kết nối web nạp lúc treo → vẫn treo, báo rõ, thử lại", r.status().get("status"))
+        shop.job_down = False
+        ok(waiting(r) and r.running() and shop.job_row(ha).get("hold_since"), "có mạng lại → vẫn treo chờ lệnh (không làm gì với máy)")
+
+        # (b) lệnh tiếp tục mà web từ chối mã (sai / hết hạn) → KHÔNG chạy, vẫn treo; mã bị từ chối không gửi lại
+        taps0 = g.shop_taps
+        shop.ack_refuse = (409, "bad_token")
+        ok(shop.admin_hold_resume(ha, L1) is None, "(quản trị ra lệnh «tiếp tục từ bước 1»)")
+        ok(wait_until(lambda: [a for a in shop.ack_calls if a["job"] == jid(ha)], 5), "máy thấy hold.command → gửi hold/ack {run, token}")
+        time.sleep(0.8)
+        ok(len([a for a in shop.ack_calls if a["job"] == jid(ha)]) == 1 and g.shop_taps == taps0 and shop.job_row(ha).get("hold_since"),
+           "mã SAI (409 bad_token) → không chạy bước nào, vẫn treo, không gửi lại mã đó", (shop.ack_calls[-2:], g.shop_taps))
+        shop.expire_hold_command(ha)                                 # lệnh cũ hết hạn (web không còn đưa lệnh đó)
+        shop.ack_refuse = (410, "command_expired")
+        ok(shop.admin_hold_resume(ha, L1) is None, "(quản trị ra lệnh lần nữa)")
+        ok(wait_until(lambda: len([a for a in shop.ack_calls if a["job"] == jid(ha)]) == 2, 5), "lệnh mới → máy xác nhận")
+        time.sleep(0.8)
+        ok(g.shop_taps == taps0 and shop.job_row(ha).get("hold_since") and waiting(r),
+           "lệnh HẾT HẠN (410 command_expired) → không chạy, vẫn treo chờ lệnh mới", g.shop_taps)
+        shop.ack_refuse = None
+        shop.expire_hold_command(ha)
+
+        # (c) quản trị «tiếp tục từ bước 1» (sau khi xử lý tay trên máy) → máy chạy tiếp từ đó: KHÔNG đăng nhập lại, mua, ảnh đếm tiếp
+        g.behavior["shop_locked"] = False
+        ok(shop.admin_hold_resume(ha, L1) is None, "(quản trị gỡ được cửa hàng, ra lệnh «tiếp tục từ bước 1»)")
+        job = shop.wait_job(ha, ends, 30)
+        imgs = shop.job(ha)["images"]
+        ok(job["status"] == "done" and g.purchases == [("a@test.vn", "coin_1050")] and g.keylog.count("a@test.vn") == 1,
+           "xác nhận lệnh → chạy tiếp từ bước «Tap Cửa hàng» → mua → HOÀN TẤT; tài khoản khách chỉ gõ MỘT lần (không đăng nhập lại)",
+           (job["status"], job["message"], g.purchases))
+        ok([i["kind"] for i in imgs] == ["error", "bill"] and [i["seq"] for i in imgs] == [1, 2],
+           "ảnh đã gửi giữ nguyên: ảnh lỗi (số 1) + hoá đơn (số 2) — không ghi đè", imgs)
+        ok([c["code"] for c in calls(ha, what="hold/ack")][-1:] == [200] and shop.job_row(ha).get("hold_since") is None, "web nhận xác nhận (200), job hết treo")
+        jb = shop.wait_job(hb, ends, 30)
+        ok(jb["status"] == "done" and r.running() and r.status()["counts"] == {"done": 2, "failed": 0, "review": 0} and not r.status().get("login_hold"),
+           "đơn xong → đăng xuất → nhận đơn khác đang chờ như thường; treo không tính là lỗi máy", (jb["status"], r.status()))
+
+        # (d) người vận hành bấm «Tiếp tục từ bước…» trên app: bước lại hỏng → TREO LẠI (không hỏng đơn); quản trị «đã nạp tay» → đăng xuất,
+        #     nhận đơn mới
+        g.behavior["shop_locked"] = True
+        hd = shop.create_order("T-048d", "a@test.vn", "PassA#1", one, pool=POOL)
+        ok(holding(hd) and waiting(r), "đơn mới lại kẹt sau đăng nhập → treo")
+        ok(r.runner.hold_resume(r.name, "Bước lạ")[0] is False, "app: bước không có trong danh sách → từ chối ngay")
+        ok(r.runner.hold_resume(r.name, L2)[0] is True, "app: «Tiếp tục từ bước 2» (cửa hàng vẫn chưa mở)")
+        ok(wait_until(lambda: [c for c in shop.resume_calls if c["job"] == jid(hd)] and len(holds(hd)) >= 2 and shop.job_row(hd).get("hold_since"), 15),
+           "máy báo web (hold/resume) TRƯỚC khi chạy; bước lại hỏng → TREO LẠI (lời treo mới), không báo thất bại",
+           ([c for c in shop.resume_calls if c["job"] == jid(hd)], holds(hd)))
+        ok([c["step"] for c in shop.resume_calls if c["job"] == jid(hd)] == [L2] and not calls(hd, what="result") and g.purchases == [("a@test.vn", "coin_1050")] * 2,
+           "đúng bước người vận hành chọn; không kết quả, không mua thêm", shop.resume_calls[-1:])
+        ok(waiting(r), "treo lại → chờ lệnh tiếp")
+        ok(shop.admin_hold_done(hd) is None, "(quản trị «đã nạp tay → hoàn tất» trên web)")
+        ok(wait_until(lambda: g.user is None and r.status().get("status") == "Chờ đơn" and r.running(), 15),
+           "job `done` do quản trị chốt → máy chạy bước kết thúc (ĐĂNG XUẤT tài khoản khách) rồi về «Chờ đơn»", (g.user, r.status()))
+        ok(not calls(hd, what="result") and shop.job(hd)["status"] == "done", "không gửi kết quả cho job quản trị đã chốt", [c["what"] for c in calls(hd)][-4:])
+
+        # (e) quản trị «huỷ + hoàn tiền» → đăng xuất rồi nhận đơn mới; người vận hành bấm tiếp tục trên app → chạy xong
+        he = shop.create_order("T-048e", "a@test.vn", "PassA#1", one, pool=POOL)
+        ok(holding(he) and waiting(r), "(đơn kẹt → treo)")
+        ok(shop.admin_hold_cancel(he) is None and shop.refunded(he) == 1, "(quản trị «huỷ + hoàn tiền»)")
+        ok(wait_until(lambda: g.user is None and r.status().get("status") == "Chờ đơn", 15) and not calls(he, what="result"),
+           "job `failed` (huỷ + hoàn) → đăng xuất, không gửi kết quả, máy chờ đơn mới", (g.user, r.status()))
+        hf = shop.create_order("T-048f", "a@test.vn", "PassA#1", one, pool=POOL)
+        ok(holding(hf) and waiting(r), "(đơn kẹt → treo)")
+        g.behavior["shop_locked"] = False
+        ok(r.runner.hold_resume(r.name, L1)[0] is True, "app: người vận hành «Tiếp tục từ bước 1» sau khi gỡ màn hình")
+        jf = shop.wait_job(hf, ends, 30)
+        ok(jf["status"] == "done" and [c["code"] for c in calls(hf, what="hold/resume")] == [200] and g.keylog.count("a@test.vn") == 5,
+           "web ghi nhận (hold/resume 200) → chạy tiếp → HOÀN TẤT (không đăng nhập lại cho đơn này)", (jf["status"], jf["message"], g.keylog.count("a@test.vn")))
+
+        # (f) KHỞI ĐỘNG LẠI app giữa lúc treo: dừng êm vẫn giữ treo; mở lại → nhận lại job treo, TIẾP TỤC TREO (không đăng nhập lại, không
+        #     đăng xuất, không tự chạy), rồi lệnh của quản trị → chạy xong
+        g.behavior["shop_locked"] = True
+        hg = shop.create_order("T-048g", "a@test.vn", "PassA#1", one, pool=POOL)
+        ok(holding(hg) and waiting(r), "(đơn kẹt → treo)")
+        r.stop()
+        ok(not r.running() and g.user == "a@test.vn" and shop.job_row(hg).get("hold_since") and (r.journal.get(r.name) or {}).get("phase") == "holding",
+           "bấm Dừng lúc treo → máy dừng, KHÔNG đăng xuất, job vẫn treo trên web, sổ đơn ghi «holding»", (g.user, r.journal.get(r.name)))
+        hr = r.runner.hold_reason(r.name) or ""
+        ok("TREO" in hr and r.runner.ack_hold(r.name) is False and r.runner.conflict(r.name) == r.name,
+           "máy GIỮ (AI / dòng lệnh không điều khiển được); «Đã kiểm tra xong» không gỡ được", hr)
+        ok(r.runner.start_machine(r.name, r.group, {"id": "k-1", "name": "Một lần", "mode": "once", "steps": [{"type": "home"}]}) is False,
+           "kịch bản khác không chạy đè lên máy đang treo")
+        keys0, launch0, taps0 = g.keylog.count("a@test.vn"), g.launches, g.shop_taps
+        r2 = hrig(g, name=r.name, journal_dir=r.jdir)                 # app mở lại: bộ chạy mới, cùng sổ đơn
+        ok(r2.runner.hold_reason(r2.name) and r2.runner.conflict(r2.name) == r2.name,
+           "app vừa mở lại (chưa chạy gì): sổ đơn ghi treo → máy vẫn bị giữ", r2.runner.hold_reason(r2.name))
+        s2 = r2.runner.status().get(r2.name) or {}
+        ok(s2.get("hold") and s2.get("running") is False and (s2.get("group_id"), s2.get("script_id")) == (r.group["id"], r.script["id"])
+           and (s2.get("login_hold") or {}).get("ref") == "T-048g" and (s2.get("login_hold") or {}).get("can_resume") is False,
+           "trạng thái chạy (app vừa mở lại) có máy treo + nhóm / kịch bản nhận đơn đã giữ nó → app cho «Chạy lại» đúng kịch bản đó", s2)
+        r2.start()
+        ok(waiting(r2, 15) and (r2.status().get("login_hold") or {}).get("ref") == "T-048g",
+           "Chạy lại → nhận LẠI job treo (claim resumed) → vòng chờ lệnh", r2.status())
+        time.sleep(0.6)
+        ok(g.keylog.count("a@test.vn") == keys0 and g.launches == launch0 and g.shop_taps == taps0 and g.user == "a@test.vn"
+           and shop.job_row(hg).get("hold_since"),
+           "sau khởi động lại: không đăng nhập lại, không mở lại game, không đăng xuất, không tự chạy bước nào — vẫn treo", (g.keylog.count("a@test.vn"), g.launches))
+        ok("hold" in (shop.last_caps or []), "lời xin việc báo năng lực «hold»", shop.last_caps)
+        g.behavior["shop_locked"] = False
+        ok(shop.admin_hold_resume(hg, L1) is None, "(quản trị ra lệnh tiếp tục)")
+        jg = shop.wait_job(hg, ends, 30)
+        imgs = shop.job(hg)["images"]
+        ok(jg["status"] == "done" and [i["seq"] for i in imgs] == [1, 2] and [i["kind"] for i in imgs] == ["error", "bill"],
+           "→ HOÀN TẤT; ảnh đếm tiếp sau khởi động lại (không ghi đè ảnh lỗi số 1)", (jg["status"], jg["message"], imgs))
+
+        # (g) kịch bản bị SỬA trong lúc treo (thêm một bước) → lệnh cho bước cũ: KHÔNG chạy, treo lại với danh sách mới + lời báo rõ
+        g.behavior["shop_locked"] = True
+        hh = shop.create_order("T-048h", "a@test.vn", "PassA#1", one, pool=POOL)
+        ok(holding(hh) and waiting(r2), "(đơn kẹt → treo)")
+        r2.stop()
+        NAV2 = NAV + [{"type": "wait_text", "text": "1,050", "timeout": 1}]
+        L3 = "Vào gói 3. Chờ chữ «1,050»"
+        r3 = hrig(g, name=r.name, journal_dir=r.jdir, local_steps={"nav": NAV2})
+        r3.start()
+        ok(waiting(r3, 15) and "kịch bản đã đổi" in (r3.status().get("status") or ""), "nhận lại job treo; app báo kịch bản đã đổi kể từ lúc treo", r3.status().get("status"))
+        g.behavior["shop_locked"] = False
+        taps0 = g.shop_taps
+        ok(shop.admin_hold_resume(hh, L1) is None, "(quản trị ra lệnh theo danh sách CŨ)")
+        ok(wait_until(lambda: len(holds(hh)) >= 2 and shop.job_row(hh).get("hold_since"), 15),
+           "lệnh theo danh sách cũ → máy xác nhận rồi TREO LẠI ngay", holds(hh))
+        last = holds(hh)[-1]
+        ok(last["steps"] == [L1, L2, L3, LBUY] and "Kịch bản đã đổi" in last["message"] and g.shop_taps == taps0 and g.purchases.count(("a@test.vn", "coin_1050")) == 4,
+           "treo lại với danh sách bước MỚI + lời báo «kịch bản đã đổi»; không chạy bước nào", last)
+        ok(waiting(r3), "chờ lệnh theo danh sách mới")
+        ok(shop.admin_hold_resume(hh, L1) is None, "(quản trị ra lệnh theo danh sách mới)")
+        jh = shop.wait_job(hh, ends, 30)
+        ok(jh["status"] == "done", "lệnh theo danh sách mới → chạy tiếp → HOÀN TẤT", (jh["status"], jh["message"]))
+
+        # (j) mất phản hồi lời treo / lời xác nhận → gửi lại ĐÚNG lời đó (web trả «replayed») — không treo đôi, không chạy đôi
+        g.behavior["shop_locked"] = True
+        shop.hold_lost = 1
+        hl = shop.create_order("T-048l", "a@test.vn", "PassA#1", one, pool=POOL)
+        ok(holding(hl) and waiting(r3), "(đơn kẹt → treo)")
+        ok([c["code"] for c in calls(hl, what="hold")] == [503, 200] and len(holds(hl)) == 2,
+           "mất phản hồi lời treo (web đã nhận) → gửi lại đúng lời đó → web trả «replayed» → treo, chờ lệnh", [(c["code"], c["error"]) for c in calls(hl, what="hold")])
+        g.behavior["shop_locked"] = False
+        shop.ack_lost = 1
+        ok(shop.admin_hold_resume(hl, L1) is None, "(quản trị ra lệnh tiếp tục)")
+        jl = shop.wait_job(hl, ends, 30)
+        ok(jl["status"] == "done" and [c["code"] for c in calls(hl, what="hold/ack")] == [503, 200] and g.purchases.count(("a@test.vn", "coin_1050")) == 6,
+           "mất phản hồi lời xác nhận → xác nhận lại đúng mã (replayed) → chạy tiếp MỘT lần → hoàn tất", [(c["code"], c["error"]) for c in calls(hl, what="hold/ack")])
+        shop.hold_lost = shop.ack_lost = 0
+
+        # (k) quản trị kết thúc đơn treo trong lúc app TẮT → mở lại: hỏi web TRƯỚC, ĐĂNG XUẤT rồi mới xin việc (không nhận đơn mới khi game còn ở
+        #     tài khoản của khách cũ)
+        g.behavior["shop_locked"] = True
+        hk = shop.create_order("T-048k", "a@test.vn", "PassA#1", one, pool=POOL)
+        ok(holding(hk) and waiting(r3), "(đơn kẹt → treo)")
+        r3.stop()
+        ok(shop.admin_hold_cancel(hk) is None and g.user == "a@test.vn", "(app tắt; quản trị «huỷ + hoàn» đơn treo)")
+        g.behavior["shop_locked"] = False
+        hq = shop.create_order("T-048q", "a@test.vn", "PassA#1", one, pool=POOL)       # đơn mới đang chờ máy
+        r4 = hrig(g, name=r.name, journal_dir=r.jdir, local_steps={"nav": NAV2})
+        users_at_claim, real_claim = [], r4.client.claim
+        r4.client.claim = lambda *a, **k: (users_at_claim.append(g.user), real_claim(*a, **k))[1]
+        r4.start()
+        jq = shop.wait_job(hq, ends, 30)
+        ok(jq["status"] == "done" and users_at_claim and users_at_claim[0] is None and not calls(hk, what="result"),
+           "mở lại app: job treo đã kết thúc → chạy bước kết thúc (đăng xuất) TRƯỚC lần xin việc đầu tiên → đơn mới làm như thường",
+           (jq["status"], users_at_claim[:2]))
+        ok((r4.journal.get(r4.name) or {}).get("phase") != "holding" and not r4.runner.hold_reason(r4.name), "sổ đơn hết «holding», máy không còn bị giữ")
+        r4.stop()
+
+        # (h) KHÔNG treo: chưa đăng nhập (sai mật khẩu → như cũ) · web không có «login_hold» · web từ chối treo · đã chạm tiền (vị từ JobFlow)
+        gn = FakeGame(accounts(), shop_locked=True)
+        rn = rig(gn, local_steps={"nav": NAV}, pool=POOL)
+        rn.runner.MAX_FAULTS = 99
+        rn.start()
+        hw = shop.create_order("T-048w", "a@test.vn", "SaiMatKhau48", one, pool=POOL)
+        jw = shop.wait_job(hw, ends + ("paused",), 30)
+        ok(jw["status"] in ("paused", "failed") and not holds(hw), "lỗi TRƯỚC đăng nhập (sai mật khẩu) → như cũ, không treo", (jw["status"], holds(hw)))
+        for feats, refuse, label in ((tuple(fake_shop.FEATURES), None, "web chưa có «login_hold»"), ((), None, "web bản cũ (không features)"),
+                                     (HOLD, (409, "hold_unavailable"), "web từ chối treo (409 hold_unavailable)"),
+                                     (HOLD, (409, "not_logged_in"), "web từ chối treo (409 not_logged_in)")):
+            shop.features, shop.hold_refuse = feats, refuse
+            hx = shop.create_order("T-048x-%s" % (refuse[1] if refuse else (feats and "f" or "o")), "a@test.vn", "PassA#1", one, pool=POOL)
+            jx = shop.wait_job(hx, ends, 30)
+            hcalls = [(c["code"], c["error"]) for c in calls(hx, what="hold")]
+            ok(jx["status"] == "failed" and "Lỗi đường vào danh sách gói" in (jx["message"] or "") and shop.job_row(hx).get("hold_since") is None
+               and hcalls == ([(refuse[0], refuse[1])] if refuse else []),
+               "%s → lỗi sau đăng nhập báo như CŨ (thất bại, lỗi máy)%s" % (label, "" if refuse else "; không gọi API treo"),
+               (jx["status"], jx["message"], hcalls))
+        shop.features, shop.hold_refuse = HOLD, None
+        real_touched = jobflow.JobFlow._money_touched
+        jobflow.JobFlow._money_touched = lambda self: self.reached_nav       # (giả: vị từ «đã chạm tiền» bật ngay sau đăng nhập)
+        try:
+            hy = shop.create_order("T-048y", "a@test.vn", "PassA#1", one, pool=POOL)
+            jy = shop.wait_job(hy, ends, 30)
+        finally:
+            jobflow.JobFlow._money_touched = real_touched
+        ok(jy["status"] == "failed" and not holds(hy), "vị từ «đã chạm tiền» của JobFlow bật → KHÔNG treo (luật cũ) — treo chỉ dựa vào MỘT vị từ đó",
+           (jy["status"], holds(hy)))
+        gn.behavior["shop_locked"] = False
+        hz = shop.create_order("T-048z", "a@test.vn", "PassA#1", [{"code": "ghost", "qty": 1}], pool=POOL)
+        jz = shop.wait_job(hz, ends, 30)
+        ok(jz["status"] == "failed" and not holds(hz), "lỗi trong chặng MUA sau mốc chạm tiền hiện tại (đã báo «purchasing») → như cũ, không treo",
+           (jz["status"], jz["message"], holds(hz)))
+
+        # (i) MỐC TIỀN DỜI vào trong chặng mua (như bản sửa bước «Purchase» sắp gộp): lỗi ở bước mua TRƯỚC mốc → treo ở lối vào chặng mua;
+        #     tiếp tục từ «Mua 1» → mua xong. Giả lập: bỏ lời «purchasing» + sổ «bắt đầu mua» và lần mua đầu hỏng mà chưa chạm tiền.
+        real_buy, real_prog, real_mark = jobflow.JobFlow._buy_one, jobflow.JobFlow._progress, rn.journal.mark_purchasing
+        state = {"fail": True}
+
+        def buy_moved(self, item, pv):
+            if state["fail"]:
+                self._marked = False                     # (mốc tiền chưa tới: hỏng ở bước tìm ô gói)
+                return "failed_tool", "không thấy ô gói (giả lập)"
+            self._marked = True
+            return real_buy(self, item, pv)
+
+        def prog_moved(self, stage, message=None):
+            if stage == "purchasing" and state["fail"]:
+                return None
+            return real_prog(self, stage, message)
+        jobflow.JobFlow._buy_one, jobflow.JobFlow._progress = buy_moved, prog_moved
+        rn.journal.mark_purchasing = lambda *a, **k: None
+        try:
+            hm = shop.create_order("T-048m", "a@test.vn", "PassA#1", one, pool=POOL)
+            ok(holding(hm) and waiting(rn), "lỗi ở chặng mua mà CHƯA chạm tiền (vị từ tắt) → TREO", shop.job_row(hm))
+            ok(holds(hm) and holds(hm)[-1]["step"] == LBUY, "bước lỗi = lối vào chặng mua «Mua 1»", holds(hm)[-1:])
+            state["fail"] = False
+            rn.journal.mark_purchasing = real_mark
+            ok(rn.runner.hold_resume(rn.name, LBUY)[0] is True, "app: tiếp tục từ «Mua 1»")
+            jm = shop.wait_job(hm, ends, 30)
+        finally:
+            jobflow.JobFlow._buy_one, jobflow.JobFlow._progress = real_buy, real_prog
+            rn.journal.mark_purchasing = real_mark
+        ok(jm["status"] == "done" and gn.purchases.count(("a@test.vn", "coin_1050")) == 1 and gn.keylog.count("a@test.vn") >= 1,
+           "→ mua từ đầu chặng mua → HOÀN TẤT (đúng một lần mua)", (jm["status"], jm["message"], gn.purchases))
+        # web nói job đã tới bước mua (purchase_touched) mà tool tưởng chưa → KHÔNG báo «thất bại»: đối soát, máy giữ
+        state["fail"] = True
+        jobflow.JobFlow._buy_one = buy_moved
+        rn.journal.mark_purchasing = lambda *a, **k: None
+        try:
+            hp = shop.create_order("T-048p", "a@test.vn", "PassA#1", one, pool=POOL)
+            jp = shop.wait_job(hp, ends, 30)
+        finally:
+            jobflow.JobFlow._buy_one = real_buy
+            rn.journal.mark_purchasing = real_mark
+        ok(jp["status"] == "review" and [c["error"] for c in calls(hp, what="hold")] == ["purchase_touched"] and shop.job_row(hp).get("hold_since") is None,
+           "web từ chối treo vì đã tới bước mua (409 purchase_touched) → ĐỐI SOÁT (không báo thất bại)", (jp["status"], calls(hp, what="hold")))
+        ok(wait_until(lambda: not rn.running(), 10) and rn.runner.hold_reason(rn.name), "…máy dừng giữ chờ người kiểm tra (như mọi đơn đối soát)")
+    finally:
+        shop.features, shop.hold_refuse, shop.ack_refuse, shop.job_down = BASE_FEATURES, None, None, False
+        jobflow.JobFlow.HOLD_POLL = real_poll
 
 
 if __name__ == "__main__":

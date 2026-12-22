@@ -633,6 +633,8 @@ html.ipf-menu-off.layout-navbar-fixed .layout-navbar.navbar-detached { inline-si
 .mon-live-main { min-width: 0; flex: 1 1 auto; }
 .mon-live-name { font-weight: 500; display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
 .mon-live-head { font-size: .84rem; color: var(--bs-secondary-color); margin-top: .1rem; overflow-wrap: anywhere; }
+.mon-live-hold { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .3rem; }
+.mon-live-hold select { max-width: 26rem; }
 .mon-live-step { font-size: .9rem; margin-top: .15rem; display: flex; gap: .6rem; justify-content: space-between; overflow-wrap: anywhere; }
 .mon-live-step.done { color: var(--bs-secondary-color); }
 .mon-live-step.bad { color: var(--bs-danger); }

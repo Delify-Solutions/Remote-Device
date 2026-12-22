@@ -32,6 +32,44 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-22: TOOL «kẹt sau đăng nhập → TREO đơn, tiếp tục từ bước…» (web đã lên thật — FARM-TOOL.md §4.3 của shop; CHƯA thử máy thật,
+  CHƯA lên máy phụ).** Chủ dự án chốt: đã đăng nhập thành công mà lỗi thì treo (không huỷ), web báo Telegram cho quản trị xử lý tay; chưa đăng
+  nhập thì như cũ; đã chạm tiền thì như cũ (ON HOLD đối soát, không bao giờ tiếp tục từ xa).
+  - Hợp đồng: `caps` của claim có `hold`; chỉ treo khi web báo tính năng `login_hold`. `POST jobs/{id}/hold {run, step, steps, message}` ·
+    `GET jobs/{id}` mỗi `JobFlow.HOLD_POLL` = 6 s (không dùng claim để hỏi) · `job.hold.command {step, token}` → `POST …/hold/ack {run, token}` ·
+    người vận hành bấm trong app → `POST …/hold/resume {run, step}` trước khi chạy · job `done` / `failed` (quản trị «đã nạp tay» / «huỷ + hoàn»)
+    → bước kết thúc (đăng xuất) rồi nhận đơn mới. `gateway.Gateway.hold / hold_ack / hold_resume`.
+  - Điều kiện treo (`JobFlow._can_hold`): web có `login_hold` + job có `run` + đã báo `logged_in` + `not _money_touched()` (MỘT vị từ =
+    `_marked or risky or bought` — mốc tiền do chặng mua đặt, treo không tự định nghĩa lại). Chỗ treo: kết quả «lỗi máy» (`failed` + `fault`,
+    không `halt` / `reason` / `setup`) hoặc lỗi bất ngờ ở chặng sau đăng nhập (`_after_login`). Luật cũ THẮNG: Dừng ngay (Aborted), web đóng đơn /
+    lần chạy khác, phiên dùng lại sai User ID (`hold_at = False`), gói «1 lần» đã mua, Apple ID máy không trả được (halt), kết quả game báo
+    (không phải lỗi máy), đã chạm tiền. Web từ chối (`not_logged_in` / `hold_unavailable` / 422…) → như cũ; `purchase_touched` → ĐỐI SOÁT.
+  - Danh sách bước gửi web (`_hold_points` / `hold_label`): mọi bước «Vào gói» + lối vào chặng mua «Mua 1» (= bắt đầu mua như sau khi vào xong
+    danh sách gói). Nhãn = «<chặng> <số>. <mô tả bước>» từ `stepexec.observed_what(bước, {})` — KHÔNG thế biến, không chữ màn hình, ≤ 120 ký
+    tự, lọc như `PushEvents::plainText`. Lời treo cố định («Kẹt sau đăng nhập ở bước «…» — <loại lỗi>»), lý do chi tiết chỉ ở nhật ký máy.
+  - Vòng treo (`_hold_wait`): nhịp tim vẫn chạy (job trong `active`), không nhận đơn khác, không đụng máy; mã bị từ chối (bad_token /
+    command_expired / not_holding…) → không chạy, vẫn treo, không gửi lại mã đó; mất mạng → vẫn treo; job không treo mà còn giao cho máy → treo
+    lại; chạy tiếp giữ nguyên JobFlow (nhật ký, số thứ tự ảnh, bộ đếm); bước lại hỏng → treo lại. Kịch bản đổi kể từ lúc treo (dấu nội dung
+    `sig` khác / nhãn không còn) → xác nhận lệnh rồi TREO LẠI với danh sách mới + lời «Kịch bản đã đổi…». Treo / quản trị kết thúc không tính
+    vào «lỗi liên tiếp».
+  - Bền qua khởi động lại: sổ đơn (`api_state.json`) phase **`holding`** + `hold` {job, run, at, step, steps, sig, seq, state, ack…} (không mật
+    khẩu / OTP / tài khoản). Dừng (êm hoặc ngay) lúc treo → máy dừng GIỮ (`w["hold"]`), không đăng xuất. Mở lại app: `Runner.hold_reason` /
+    `customers()` đọc sổ → máy vẫn bị giữ (AI / CLI / kịch bản khác không chạy lên; «Đã kiểm tra xong» không gỡ). Chạy lại kịch bản nhận đơn:
+    `_held_check` hỏi `GET jobs/{id}` TRƯỚC (bỏ kiểm ngôn ngữ / bàn phím / đăng xuất / board — đều đụng máy) → còn giao cho máy thì claim nhận
+    lại (resumed + `hold`) → vòng chờ, KHÔNG tự chạy tiếp (mã xác nhận dở bị bỏ, job hết treo thì treo lại); đã kết thúc → đăng xuất rồi như thường.
+    `Runner.status()` có máy treo của sổ đơn (kèm nhóm / kịch bản nhận đơn đã giữ nó) → app hiện «Chạy lại» đúng kịch bản đó. Mở lại app thì
+    KHÔNG tự chạy lại: người vận hành phải bấm Chạy lại — tới lúc đó lệnh của quản trị chờ (hết hạn sau 15 phút, quản trị ra lệnh lại được).
+    Job treo vừa kết thúc giữa lúc hỏi và lúc xin việc (web giao đơn MỚI) → đăng xuất trước; không được thì báo đơn mới «thất bại» (chưa đụng gì).
+    Job treo của POOL KHÁC (máy chạy kịch bản nhận đơn của pool khác) → không báo đối soát (= bằng chứng mua, web hết treo): máy dừng giữ.
+  - App: trang Theo dõi + bộ nút của máy (Thiết bị / nhóm / kịch bản) hiện «⚠ Kẹt sau đăng nhập — chờ quản trị» + ô chọn «Tiếp tục từ bước…»
+    + nút (`Api.machine_hold_resume` — chỉ app cửa sổ, không có ở chế độ web / MCP / CLI). `farm status` thêm dòng «KẸT SAU ĐĂNG NHẬP — đơn …».
+    Không thêm lệnh `farm` / MCP để tiếp tục (AI gọi được dòng lệnh — quyết định tiếp tục là của người).
+  - Test: `test_api_mode` phần 48 (fake_shop có đủ hold / ack / resume / hold.command / 409 holding / admin_hold_resume / done / cancel; tính năng
+    bật riêng `fake_shop.LOGIN_HOLD`). Phần 48 giả lập cả «mốc tiền dời vào trong chặng mua» (bản sửa bước «Purchase» đang làm song song).
+  - CHƯA đo trên máy thật: treo / tiếp tục với kịch bản eFootball thật; màn hình sau khi quản trị xử lý tay rồi «tiếp tục từ bước» có khớp bước
+    không; thời gian treo dài (game tự đăng xuất / mất phiên sau nhiều giờ?). Khi gộp bản sửa «Purchase»: chạy lại phần 48 — lỗi ở chặng mua
+    TRƯỚC mốc mới sẽ treo ở «Mua 1» (với code hiện tại thì không, vì «purchasing» báo trước khi vào `_buy_one`).
+
 - **2026-12-21: fix OTP — trang mã KONAMI CUỘN sau khi gõ làm hỏng 2 đơn thật (CHƯA commit, CHƯA thử máy thật).** Bằng chứng: gõ mã xong bàn
   phím iOS còn mở, Safari cuộn trang → tiêu đề «Two-Step Verification» (luật `need_otp`) khuất, toạ độ ô mã (366,690) rơi vào thanh phụ bàn
   phím. Đơn A (job 12): mã 1 sai → mã 2 tới → `_at_otp()` sai → không dọn ô, bước chờ tiêu đề hết giờ → hỏng, mã 2 không được gõ. Đơn B

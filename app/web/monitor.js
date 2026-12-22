@@ -23,6 +23,8 @@ function monResult(r) {
   return ({ done: ["Hoàn tất", "ok"], failed: ["Thất bại", "bad"], review: ["Chờ đối soát", "warn"], error: ["Bộ chạy lỗi giữa chừng", "bad"],
             paused: ["Tạm dừng chờ khách", "warn"], stale: ["Bỏ — đơn đã sang lần chạy khác", "mut"],
             pause_unsure: ["Không chắc web đã nhận tạm dừng — kiểm tra đơn", "bad"],
+            // «kẹt sau đăng nhập»: máy dừng khi đơn còn TREO (giữ tài khoản khách) / quản trị đã xử lý đơn treo trên web
+            held: ["Đơn đang treo — máy dừng, giữ tài khoản khách", "warn"], hold_ended: ["Đơn treo đã được quản trị xử lý trên web", "mut"],
             // sổ đơn không ghi được → kết quả CHƯA gửi web nạp (đơn có thể đã mua) — tuyệt đối không phải «web đã đóng đơn»
             unlogged: ["Không ghi được sổ đơn — chưa gửi kết quả, cần đối soát", "bad"] })[r] || ["Web nạp đã đóng đơn", "mut"];
 }
@@ -96,6 +98,9 @@ function renderMonLive() {
     return;
   }
   box.dataset.empty = "";
+  // đang chọn bước «Tiếp tục từ bước…» của một đơn treo: không vẽ lại (vẽ lại 2 giây một lần làm đóng ô chọn đang mở)
+  const ae = document.activeElement;
+  if (ae && box.contains(ae) && ae.matches && ae.matches("[data-holdpick]")) return;
   let busy = 0;
   box.innerHTML = names.map(n => {
     const st = RUN_STATUS[n] || {}, v = monLiveLine(MON.live[n]);
@@ -106,10 +111,13 @@ function renderMonLive() {
     const line = v ? `<div class="mon-live-head">${esc(v.head)}</div>`
       + (v.step ? `<div class="mon-live-step ${v.running ? "" : (v.ok === false ? "bad" : "done")}">${v.running ? "" : (v.ok === false ? "✗ " : "✓ ")}${esc(v.step)}${v.msg ? ` — ${esc(v.msg)}` : ""}`
         + (v.since ? `<span class="mon-dur">${v.running ? esc(monDur(MON.now - v.since)) : "xong " + esc(monDur(MON.now - v.since)) + " trước"}</span>` : "") + `</div>` : "") : "";
+    // đơn TREO «kẹt sau đăng nhập»: nhãn + ô «Tiếp tục từ bước…» (run.js — loginHoldHtml)
+    const held = st.login_hold ? `<div class="mon-live-hold">${loginHoldHtml(n, st)}</div>` : "";
     return `<div class="mon-live-row ${running ? "on" : ""}" data-mon-pick="${esc(n)}" role="button" tabindex="0" title="Xem lịch sử của máy này">
-      <span class="dot ${running ? "on" : ""}"></span><div class="mon-live-main"><div class="mon-live-name">${esc(monName(n))} ${state}</div>${line}</div></div>`;
+      <span class="dot ${running ? "on" : ""}"></span><div class="mon-live-main"><div class="mon-live-name">${esc(monName(n))} ${state}</div>${held}${line}</div></div>`;
   }).join("");
   $$("[data-mon-pick]", box).forEach(r => r.onclick = () => { setMonTab("machine"); pickMonMachine(r.dataset.monPick); });
+  bindLoginHold(box);
   const badge = $("#nav-mon-count"); if (badge) { badge.hidden = !busy; badge.textContent = String(busy); }
   const sel = $("#mon-machine"), keep = MON.machine || sel.value;
   const opts = names.map(n => `<option value="${esc(n)}">${esc(monName(n))}</option>`).join("");
