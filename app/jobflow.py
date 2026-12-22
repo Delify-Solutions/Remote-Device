@@ -42,7 +42,7 @@ Chỉ dùng các thao tác cơ bản của máy (để test được bằng máy
 """
 from __future__ import annotations
 import contextlib
-import json, os, re, threading, time
+import functools, json, os, re, threading, time
 from collections import Counter
 
 import cv2
@@ -634,6 +634,21 @@ def ident_problem(pool: dict, steps: dict, scan_all: bool = False) -> str:
                 return ""
             return "bước bấm gói trong «Mua» không tìm theo ô (cần «chữ giá» đi kèm hoặc «lướt danh sách»)"
     return "kịch bản không có bước bấm chữ {{package.ocr_text}} trong «Mua»"
+
+
+def _manual_door(fn):
+    """(bọc JobFlow._hold / _hold_rejoin — suốt lúc treo, JobFlow không gửi lệnh nào xuống máy) mở cửa thao tác tay của người vận hành
+    (runner.HoldRequests; Runner.manual_begin còn đòi web đã xác nhận treo); ra khỏi lúc treo (chạy tiếp / kết thúc / lỗi) thì đóng cửa và CHỜ
+    thao tác đang dở xong. Thao tác tay không đổi trạng thái treo, không gọi web."""
+    @functools.wraps(fn)
+    def run(self, *a, **k):
+        door = lambda what: getattr(self.hold_request, what, lambda: None)()
+        door("open")
+        try:
+            return fn(self, *a, **k)
+        finally:
+            door("close")
+    return run
 
 
 class JobFlow:
@@ -1407,6 +1422,7 @@ class JobFlow:
         là đủ; vào một bước «Vào gói» khác: cần hai dấu (xem _sheet_seen)."""
         return self._sheet_seen(strict=start[0] == "nav" and not (self._hold_rec or {}).get("sheet"))
 
+    @_manual_door
     def _hold(self, at, why: str, kind: str, sheet: str | None = None):
         """Treo job ở chỗ `at` (chặng, chỉ số bước hỏng): ghi sổ, gửi ảnh lỗi, POST hold, rồi chờ lệnh (_hold_wait). Trả None = web KHÔNG nhận
         treo (làm như cũ), Outcome = dừng (quản trị kết thúc / máy dừng / đối soát), (chặng, chỉ số) = chạy tiếp từ đó.
@@ -1486,6 +1502,7 @@ class JobFlow:
         self._say("Đơn đang TREO trên web ở bước «%s» — chờ quản trị: tiếp tục từ một bước / nạp tay / huỷ + hoàn" % rec["step"], "warn")
         return "holding"
 
+    @_manual_door
     def _hold_rejoin(self, held):
         """Tool nhận LẠI job đang treo (khởi động lại / Chạy lại): `held` = bản ghi trong sổ đơn (hoặc dựng từ `job.hold` của web). Ảnh đếm
         tiếp (không ghi đè ảnh đã gửi của lần chạy này). Vào vòng chờ: job còn treo → chờ lệnh; job đã hết treo (vd tool tắt ngay sau khi xác
@@ -1548,18 +1565,7 @@ class JobFlow:
           * job còn giao cho máy mà KHÔNG treo (lời treo chưa tới / tool tắt sau khi xác nhận lệnh) → treo lại;
           * mất mạng → vẫn treo, hỏi lại; người vận hành bấm Dừng → Outcome(held): rời vòng, job VẪN treo trên web.
         Lệnh tiếp tục mà kịch bản đã đổi kể từ lúc treo → không chạy bước cũ: treo LẠI với danh sách bước mới + lời báo rõ.
-        Trong lúc chờ, người vận hành được thao tác tay lên máy từ app (cửa thao tác tay của `hold_request` — runner.HoldRequests); ra khỏi vòng
-        (chạy tiếp / kết thúc / lỗi) thì đóng cửa và chờ thao tác đang dở xong. Thao tác tay không đổi trạng thái treo, không gọi web.
         Trả (chặng, chỉ số) để chạy tiếp, hoặc Outcome."""
-        door = lambda what: getattr(self.hold_request, what, lambda: None)()
-        door("open")
-        try:
-            return self._hold_loop(rec)
-        finally:
-            door("close")
-
-    def _hold_loop(self, rec):
-        """(xem _hold_wait)"""
         tried = set()                                    # mã lệnh web đã từ chối (không gửi lại)
         lost = 0
         while True:

@@ -7198,6 +7198,7 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         ok(api.machine_manual(r.name, tap)["ok"] is False and gui.CLAIMS.names() == [], "máy đang nhận đơn mà KHÔNG treo → app không được thao tác tay")
         h = shop.create_order("T-048k0", "a@test.vn", "PassA#1", one, pool=pool)
         ok(holding(h) and waiting(r), "(đơn kẹt → treo)")
+        wait_until(lambda: shop.job(h)["images"], 10)            # (ảnh lỗi của lần treo gửi xong rồi mới đếm lời gọi web)
         n0, web0, seen = g.clicks, len([c for c in calls(h) if c["what"] != "job"]), []
         real_tap = r.nav.tap_at
 
@@ -7221,13 +7222,15 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         ok(not any(b["ok"] for b in bad) and g.clicks == n0 + 1, "về màn chính / mở app / tổ hợp phím / loại bước khác / {{biến}} → từ chối", bad)
         blocked = [api.run_step(r.name, tap), api.test_flow(r.name, [tap]), api.test_api_steps(r.name, [tap]), api.iphone_setup(r.name), api.pointer_fix(r.name)]
         ok(not any(b["ok"] for b in blocked) and g.clicks == n0 + 1, "thử bước / thử kịch bản / Setup / Con trỏ trên máy đang treo → vẫn bị chặn", blocked)
-        try:
+
+        def ai_sees(name):
             ai.mgr._udid = lambda n: "U"
-            ai.eyes(r.name)
-            saw = True
-        except control.ToolError:
-            saw = False
-        ok(bool(ai.acquire(r.name)) and not saw, "AI / MCP / dòng lệnh: máy đang treo vẫn bị chặn cả điều khiển lẫn xem màn hình")
+            try:
+                ai.eyes(name)
+                return True
+            except control.ToolError:
+                return False
+        ok(bool(ai.acquire(r.name)) and not ai_sees(r.name), "AI / MCP / dòng lệnh: máy đang treo vẫn bị chặn cả điều khiển lẫn xem màn hình")
         gui.WEBDEV = object()
         ok(api.machine_manual(r.name, tap)["ok"] is False and gui._web_gate("machine_manual"), "chế độ web (có thể do AI điều khiển) → từ chối")
         gui.WEBDEV = None
@@ -7259,8 +7262,8 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         ok(jb["status"] == "review" and wait_until(lambda: not rb.running(), 10) and rb.runner.hold_reason(rb.name), "(đơn chạm tiền → đối soát, máy ON HOLD)", jb["status"])
         api, ai = attach(rb)
         nb = gb.clicks
-        ok(api.machine_manual(rb.name, tap)["ok"] is False and api.run_step(rb.name, tap)["ok"] is False and bool(ai.acquire(rb.name)) and gb.clicks == nb
-           and gui.CLAIMS.names() == [], "máy ON HOLD đối soát (đã chạm tiền): app lẫn AI / dòng lệnh đều bị chặn")
+        ok(api.machine_manual(rb.name, tap)["ok"] is False and api.run_step(rb.name, tap)["ok"] is False and bool(ai.acquire(rb.name)) and not ai_sees(rb.name) and gb.clicks == nb
+           and gui.CLAIMS.names() == [], "máy ON HOLD đối soát (đã chạm tiền): app lẫn AI / dòng lệnh đều bị chặn (AI cả xem màn hình)")
     finally:
         gui.RUNNER, gui.CLAIMS, gui.MGR, gui.WEBDEV = real
 
@@ -7327,7 +7330,8 @@ def login_hold_tests(shop, rig):
         ok(lh.get("step") == L2 and lh.get("steps") == [L1, L2, LBUY] and lh.get("ref") == "T-048a", "app thấy đơn treo: mã đơn, bước lỗi, danh sách bước", lh)
         ok(not calls(ha, what="result") and g.purchases == [] and g.user == "a@test.vn" and shop.job(ha)["status"] == "running",
            "không báo kết quả, không mua gì, KHÔNG đăng xuất (game vẫn ở tài khoản khách), job vẫn đang giao cho máy", (g.user, shop.job(ha)["status"]))
-        ok([i["kind"] for i in shop.job(ha)["images"]] == ["error"], "ảnh lỗi (kind error) vẫn gửi để quản trị xem", shop.job(ha)["images"])
+        # (ảnh gửi NGAY SAU khi web nhận treo — máy đã báo «chờ quản trị» trước đó một nhịp)
+        ok(wait_until(lambda: [i["kind"] for i in shop.job(ha)["images"]] == ["error"], 10), "ảnh lỗi (kind error) vẫn gửi để quản trị xem", shop.job(ha)["images"])
         t_hold = time.time()
         hb = shop.create_order("T-048a2", "a@test.vn", "PassA#1", one, pool=POOL)          # đơn khác tới trong lúc máy treo
         time.sleep(1.2)
