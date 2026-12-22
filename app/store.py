@@ -454,8 +454,9 @@ RULE_THEN_MAX = 1800            # «bấm xong thì chờ chữ …» chờ tố
 
 
 def norm_rules(raw):
-    """«Luật luôn bật» của kịch bản → [{text, tap[, then, then_max]}]: thấy chữ `text` → bấm nút `tap` (trống = bấm chính chữ đó); có
-    `then` thì sau khi bấm chờ nút đó hiện (tối đa `then_max` giây) rồi bấm nó. Luật thiếu chữ cần thấy bị bỏ; tối đa RULES_MAX luật."""
+    """«Luật luôn bật» của kịch bản → [{text, tap[, then, then_max][, scroll, scroll_max]}]: thấy chữ `text` → bấm nút `tap` (trống = bấm
+    chính chữ đó); có `then` thì sau khi bấm chờ nút đó hiện (tối đa `then_max` giây) rồi bấm nó; có `scroll` thì nút chưa thấy → lướt TRONG
+    hộp theo hướng đó (tối đa `scroll_max` lần) tìm nút. Luật thiếu chữ cần thấy bị bỏ; tối đa RULES_MAX luật."""
     out = []
     for r in raw if isinstance(raw, list) else []:
         if not isinstance(r, dict):
@@ -471,6 +472,27 @@ def norm_rules(raw):
             except (TypeError, ValueError, OverflowError):
                 wait = 600
             rule.update(then=then, then_max=max(5, min(wait, RULE_THEN_MAX)))
+        # `scroll` (up / down / left / right — hướng ngón tay) + `scroll_max`: nút nằm cuối nội dung dài của hộp → lướt TRONG hộp tìm nút
+        # (stepexec.scroll_tap); hướng lạ → bỏ
+        sc = str(r.get("scroll") or "").strip().lower()
+        if sc in ("up", "down", "left", "right"):
+            try:
+                n = int(float(r.get("scroll_max") or 8))
+            except (TypeError, ValueError, OverflowError):
+                n = 8
+            rule.update(scroll=sc, scroll_max=max(1, min(n, 20)))
+        # `before_buy`: luật này được chạy THÊM một lần ngay trước lần chạm mua ĐẦU TIÊN của đơn (hộp đè lên danh sách gói, vd «Show Ad
+        # Rewards?») — jobflow._clear_before_buy; không bao giờ sau khi đã chạm bước mua
+        if r.get("before_buy") is True:
+            rule["before_buy"] = True
+        # `check` (+ `tap_retry`): tích ô bên trái dòng chữ đó rồi mới bấm nút (nút xám tới khi tích) — stepexec.scroll_tap / _tick
+        check = " ".join(str(r.get("check") or "").split())[:120]
+        if check:
+            try:
+                n = int(float(r.get("tap_retry") if r.get("tap_retry") not in (None, "") else 3))
+            except (TypeError, ValueError, OverflowError):
+                n = 3
+            rule.update(check=check, tap_retry=max(0, min(n, 5)))
         out.append(rule)
         if len(out) >= RULES_MAX:
             break

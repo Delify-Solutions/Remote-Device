@@ -898,6 +898,64 @@ def once_proof_fuzz():
         stepexec.park, stepexec.settle, stepexec.settle_still, stepexec._sleep, stepexec.gesture, stepexec._doubt_shot = real
 
 
+def usd_shop_tests():
+    """Đơn THẬT 69 / 73 (2026-12-21/22, máy 04, cửa hàng $): bộ đọc chữ đọc ô thứ hai «Paid: 477» thành «Paid477» (mất «:» và khoảng trắng) →
+    dòng mốc «Paid:» không nhận → cả màn thành MỘT cột / một ô bị cắt → không chọn được ô 190 (đơn hỏng 2 lần, máy tự dừng). Ảnh cửa hàng thật
+    (không thông tin khách) + dòng chữ bộ đọc đọc ra lúc đó: app/tests/fixtures/efootball-shop-usd/."""
+    import money, jobflow
+    print("== 12. Cửa hàng $ thật: dòng mốc bị đọc dính chữ–số («Paid477») ==")
+    d = os.path.join(HERE, "fixtures", "efootball-shop-usd")
+    usd = lambda c: money.Price.of(c, "USD")
+    ident = {"marker": MARKER, "need": [], "deny": [], "scan": "first"}
+    cases = {"shop-sale-190-800": [("190", 89, (197, 405)), ("800", 429, (787, 405)), ("100", 89, None)],
+             "shop-sale-190-1500": [("190", 89, (197, 405)), ("1,500|1500", 849, (798, 406)), ("100", 89, None), ("800", 429, None)]}
+    fresh = {}
+    try:
+        import cv2, ocr
+        for name in cases:
+            img = cv2.imread(os.path.join(d, name + ".jpg"))
+            fresh[name] = ([{k: r[k] for k in ("text", "x", "y", "w", "h")} for r in ocr.lines(img)], (img.shape[1], img.shape[0]))
+    except Exception as e:                               # máy không có bộ đọc chữ: chỉ thử trên dòng chữ đã lưu
+        print("  (không chạy được bộ đọc chữ trên ảnh: %s — chỉ thử dòng chữ đã lưu)" % e)
+    for name, want in cases.items():
+        fx = json.load(open(os.path.join(d, name + ".json"), encoding="utf-8"))
+        reads = [("đã lưu", fx["lines"], tuple(fx["size"]))] + ([("đọc lại", fresh[name][0], fresh[name][1])] if name in fresh else [])
+        for how, lines, size in reads:
+            cs = cards.group_cards(lines, size, MARKER)
+            got = []
+            for text, cents, pos in want:
+                card = {"near_alts": [usd(cents)], "dir": "below", "ident": dict(ident)}
+                p, why = stepexec._decide(lines, size, stepexec.alternatives(text), card)
+                okp = (p is None and not why) if pos is None else (p is not None and not why and abs(p[0] - pos[0]) <= 12 and abs(p[1] - pos[1]) <= 12)
+                got.append((text, p, why, okp))
+            ok(all(g[3] for g in got) and sum(1 for c in cs if not c["partial"]) >= 2,
+               "[%s, %s] gom được ≥ 2 ô đủ dù dòng mốc đọc dính «Paid477»; 190 @ $0.89 / %s → đúng ô; «100» @ $0.89 → không ô nào (ô Sale 190 cùng "
+               "giá không bị nhận nhầm)" % (name, how, want[1][0]), got)
+            m = [c for c in cs if not c["partial"] and cards.card_has(c, "190")]
+            ok(stepexec.once_left_in_card([{"text": "190", "x": 300, "y": 200, "w": 60, "h": 20}, {"text": "Remaining1", "x": 300, "y": 300, "w": 120, "h": 20}],
+                                          (300, 200), [stepexec._flat("Remaining: 1")], (1334, 750))
+               and not stepexec.once_left_in_card([{"text": "190", "x": 300, "y": 200, "w": 60, "h": 20}, {"text": "Remaining 0", "x": 300, "y": 300, "w": 120, "h": 20}],
+                                                  (300, 200), [stepexec._flat("Remaining: 1")], (1334, 750)),
+               "[%s, %s] «còn 1 lượt» cách cũ: «Remaining1» (mất «:» + khoảng trắng) vẫn khớp «Remaining: 1»; «Remaining 0» không" % (name, how))
+            ok(len(m) == 1 and cards.card_has(m[0], "Remaining: 1") and cards.card_has(m[0], "Paid: 97") and not cards.card_has(m[0], "Paid: 9"),
+               "[%s, %s] ô 190 có «Remaining:1» (đọc dính) = «Remaining: 1»; «Paid: 97» ≠ «Paid: 9» (so cả từ số)" % (name, how), [c["fp"] for c in m])
+    # đường thật của gói «1 lần» (jobflow._once_left) trên dòng chữ đã lưu của đơn 73: ô 190 @ $0.89 còn «Remaining: 1» → CÒN mua được
+    fx = json.load(open(os.path.join(d, "shop-sale-190-800.json"), encoding="utf-8"))
+    steps = {"purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}", "near": "{{package.price_text}}", "scroll": "left", "timeout": 0}],
+             "login": [], "finish": []}
+    item = {"code": "sale_190", "name": "190 Coin Sale", "ocr_text": "190", "price_text": "$0.89", "price": 89, "currency": "USD", "limit_type": "once"}
+    real = (stepexec.park, stepexec.settle, stepexec._sleep)
+    stepexec.park, stepexec.settle, stepexec._sleep = (lambda nav: None), (lambda nav, abort=None, cap=None: None), (lambda *a, **k: None)
+    try:
+        nav = _ReadNav(fx["lines"], fx["lines"])
+        f = jobflow.JobFlow(nav, None, {"id": "J73", "items": [item]}, {"rules": [{"when": "card_marker", "value": "Paid:"}], "packages": []}, steps)
+        f.nav.card_ident = f._ident(item)
+        r = f._once_left(item, f._pkg_vars(item))
+        ok(r == (True, ""), "đơn 73 (190 Coin Sale $0.89) trên dòng chữ thật: tìm đúng ô 190, CÒN «Remaining: 1» → mua được", r)
+    finally:
+        stepexec.park, stepexec.settle, stepexec._sleep = real
+
+
 def money_tests(shots):
     """Giá gói so theo SỐ TIỀN + LOẠI TIỀN (app/money.py) thay vì so nguyên chữ — sự cố thật 2026-12-21: web khai «0.89US$», game ghi «$0.89»."""
     import money, catalog
@@ -978,6 +1036,7 @@ def money_tests(shots):
     once_read_tests(L, S, yen)
     sweep_proof_tests()
     once_proof_fuzz()
+    usd_shop_tests()
 
     # ảnh cửa hàng THẬT (¥, 2026-12-17): bộ đọc chữ bỏ mất «¥» ở MỌI dòng giá («120», «590», «1,160»…) → theo luật chặt, so theo số tiền
     # KHÔNG thấy gói nào (không bấm). Ghi lại để thấy ngay: máy ví JPY mà OCR vẫn bỏ «¥» thì không mua được (xem HANDOFF).

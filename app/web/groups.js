@@ -122,6 +122,13 @@ function setGroupSub(sub) {
 }
 // «Luật luôn bật» của kịch bản đang sửa (xem store.norm_rules): thấy chữ → bấm nút [→ chờ nút → bấm]; bộ chạy dùng khi một bước không làm
 // được. Ô nhập ghi thẳng vào sc.rules (lưu cùng kịch bản); vẽ KHÔNG thêm khoá rỗng vào kịch bản (không làm «có thay đổi chưa lưu» giả).
+function ruleExtra(r) {                  // tuỳ chọn của luật không có ô sửa riêng (lướt trong hộp / tích ô / chỉ trước khi mua) — hiện để biết; sửa luật vẫn giữ
+  const out = [];
+  if (["up", "down", "left", "right"].includes(r && r.scroll)) out.push(`lướt ${({ up: "lên", down: "xuống", left: "sang trái", right: "sang phải" })[r.scroll]} trong hộp tìm nút`);
+  if (r && typeof r.check === "string" && r.check.trim()) out.push(`tích ô «${r.check.trim()}» trước`);
+  if (r && r.before_buy === true) out.push("chạy cả ngay trước lần mua đầu tiên");
+  return out.join(" · ");
+}
 function renderRules() {
   const box = $("#script-rules"), list = $("#rules-list");
   const sc = currentScript();
@@ -135,7 +142,7 @@ function renderRules() {
       <label>Thấy chữ<input class="form-control form-control-sm" data-rk="text" value="${esc(r.text || "")}" placeholder="vd Update Available"></label>
       <label>Bấm nút<input class="form-control form-control-sm" data-rk="tap" value="${esc(r.tap || "")}" placeholder="trống = bấm chính chữ đó"></label>
       <label>Rồi chờ nút<input class="form-control form-control-sm" data-rk="then" value="${esc(r.then || "")}" placeholder="tuỳ chọn, vd Mở"></label>
-      <label class="rule-wait"${r.then ? "" : " hidden"}>tối đa (giây)<input class="form-control form-control-sm" type="number" min="5" max="1800" data-rk="then_max" value="${esc(r.then_max || 600)}"></label>
+      <label class="rule-wait"${r.then ? "" : " hidden"}>tối đa (giây)<input class="form-control form-control-sm" type="number" min="5" max="1800" data-rk="then_max" value="${esc(r.then_max || 600)}"></label>${ruleExtra(r) ? `<span class="text-muted small">${esc(ruleExtra(r))}</span>` : ""}
       <button type="button" class="btn btn-sm btn-label-secondary" data-rdel="${i}" title="Xoá luật" aria-label="Xoá luật ${i + 1}">✕</button>
     </div>`).join("");
   list.oninput = (e) => {

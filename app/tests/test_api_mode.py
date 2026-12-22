@@ -160,6 +160,8 @@ class FakeGame:
         if self.behavior.get("konami") and self.screen in ("otp", "otp_error"):
             return (self._status_bar() + " " + self._konami_text()).strip()
         t = SCREENS[self.screen]
+        if self.screen == "shop" and self.behavior.get("sar"):   # behavior sar: hộp «Show Ad Rewards?» ĐÈ lên danh sách gói (chữ phía sau vẫn đọc được)
+            t += " Show Ad Rewards? Get rewards just by watching advertising videos. Don't Show Show"
         uids = self.behavior.get("uids")                 # behavior uids={email: User ID}: màn tiêu đề hiện User ID của tài khoản game đang có
         if self.screen == "title" and uids and self.user and uids.get(self.user):
             t += " User ID: " + uids[self.user]
@@ -418,6 +420,13 @@ class FakeGame:
 
     def tap(self, label):
         s = self.screen
+        self.tapped = getattr(self, "tapped", []) + [label]
+        if s == "shop" and self.behavior.get("sar"):            # hộp «Show Ad Rewards?» đang che: chỉ hai nút của hộp ăn cú bấm
+            if label in ("show", "dontshow") and not self.behavior.get("sar_stuck"):
+                self.behavior["sar"] = False
+                self.sar_answer = label
+                self.sar_at = len(self.purchases)
+            return
         if s in ("login", "login_error") and "dangnhap" in label:
             self.screen, self.focus = "login", "user"
         elif s == "store_ok" and label == "ok":
@@ -473,6 +482,8 @@ class FakeGame:
         elif s in ("result_ok", "result_fail", "owned") and "dong" in label:
             if not (s == "result_ok" and self.behavior.get("sticky_result")):    # hộp thoại «mua thành công» kẹt, không đóng được
                 self.screen = "shop"
+                if self.behavior.get("sar_after_buy"):          # hộp «Show Ad Rewards?» hiện SAU khi đã mua (đóng hộp kết quả)
+                    self.behavior["sar"], self.behavior["sar_after_buy"] = True, False
 
 
 class FakeHands:
@@ -558,6 +569,8 @@ class FakeEyes:
             out = [box("1,050", 33, 20), box("249.000", 33, 40)]
             if g.behavior.get("scroll_shop"):
                 out.append(box("Đầu danh sách", 22, 70))        # chữ chỉ có ở màn ĐẦU danh sách (luật pool «list_start»)
+            if g.behavior.get("sar"):                          # hộp «Show Ad Rewards?» đè lên danh sách: tiêu đề + hai nút, mỗi nút MỘT dòng
+                out += [box("Show Ad Rewards?", 22, 8), box("Don't Show", 14, 60), box("Show", 30, 60)]
             if not (g.user and "starter" in (g.accounts.get(g.user) or {}).get("owned", set())):
                 # behavior starter_price: ô gói khởi đầu ghi giá KHÁC giá web khai (lệch dữ liệu — đơn thử 69)
                 out += [box("Khởi đầu", 12, 20), box(g.behavior.get("starter_price", "25.000"), 12, 40), box("Remaining: 1", 12, 12)]
@@ -2826,9 +2839,271 @@ def then_key_tests():
         stepexec.LOOK_SETTLE, stepexec.IF_RECHECK, stepexec.IF_AFTER_TAP = real
 
 
+class AbandonGame(RuleGame):
+    """Màn tiêu đề eFootball bị che bởi hộp «Previous Match Abandoned» (đơn thật 74: khách đang đá dở trận trên máy của họ) — nút «OK»."""
+    SCREENS = {"abandon": ["Previous Match Abandoned", "Unable to return to match. You have been handed a loss.", "OK",
+                           "©2026 Konami Digital Entertainment"],
+               "title": ["©2026 Konami Digital Entertainment", "Tap to Start"],
+               "other_ok": ["Konami Digital Entertainment", "Some Notice", "OK"]}
+    FLOW = {("abandon", "ok"): "title"}
+
+
+def abandon_tests():
+    """Đơn thật 74 (2026-12-22): sau khi đăng nhập, vào game hiện «Previous Match Abandoned» → máy không đi tiếp, hỏng 2 đơn, tự dừng."""
+    print("== Hộp «Previous Match Abandoned» (đơn thật 74) ==")
+    real_settle = stepexec.LOOK_SETTLE
+    stepexec.LOOK_SETTLE = 0
+    d = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]
+    nav_steps = d["orders"]["steps"]["nav"]
+    try:
+        g = AbandonGame("abandon")
+        nv = RuleNav(g)
+        ok_, why, acted = stepexec.exec_step(nv, nav_steps[1], {})            # bước «nếu thấy chữ…» chờ màn tiêu đề của kịch bản mặc định
+        ok(ok_ and g.taps == ["ok"] and g.screen == "title", "chặng vào gói (kịch bản mặc định): thấy «Previous Match Abandoned» → bấm «OK» → về màn "
+           "tiêu đề", (ok_, why, g.taps, g.screen))
+        g2 = AbandonGame("abandon")
+        ok_, why, acted = stepexec.exec_step(RuleNav(g2), dict(nav_steps[4], timeout=2), {})
+        ok(g2.taps == ["ok"], "…cả ở bước chờ «Shop» sau khi bấm vào game", (ok_, why, g2.taps))
+        # luật luôn bật (đoạn mở game / kiểm game trước khi nhận đơn): chỉ bấm «OK» khi CÓ chữ «Previous Match Abandoned»
+        rules = d["rules"]
+        g3 = AbandonGame("abandon")
+        n3 = RuleNav(g3, rules)
+        fired, note = stepexec.apply_rules(n3)
+        g4 = AbandonGame("other_ok")
+        fired4, _ = stepexec.apply_rules(RuleNav(g4, rules))
+        g5 = AbandonGame("abandon")
+        n5 = RuleNav(g5, rules)
+        n5.buying = True
+        fired5, _ = stepexec.apply_rules(n5)
+        ok(fired and g3.taps == ["ok"] and not fired4 and g4.taps == [] and not fired5 and g5.taps == [],
+           "luật luôn bật của kịch bản mặc định: thấy «Previous Match Abandoned» → bấm «OK»; chỉ có nút «OK» (hộp khác) → không bấm; giai đoạn MUA "
+           "→ không bấm", (fired, note, g3.taps, fired4, g4.taps, fired5, g5.taps))
+        ok(len(stepexec.compile_rules(rules)) == len(rules) <= 12, "luật mặc định hợp lệ (đủ chỗ: tối đa 12 luật)", len(rules))
+    finally:
+        stepexec.LOOK_SETTLE = real_settle
+
+
+class PurposeNav:
+    """Hộp «Purpose of Data Processing for Digital Advertising» (eFootball, màn ngang 1334×750, hộp ~ x 220–1105 · y 165–620): nội dung dài; ở
+    CUỐI có ô tích bên trái «I consent to the display of personalized ads.», nút «Refusal» và «Consent» (XÁM — chỉ ăn khi đã tích) — phải lướt
+    lên `need` lần trong hộp mới thấy. `eats`: ô tích ăn ở lần bấm thứ mấy (None = không bao giờ). Cú lướt ra ngoài hộp → không cuộn gì."""
+    BOX = (220, 165, 1105, 620)
+    CONSENT = "I consent to the display of personalized ads."
+
+    def __init__(self, need=3, eats=1, late=0, consent_dead=False):
+        # late: dấu tích (và nút hết xám) hiện CHẬM — ảnh chụp chỉ đổi sau chừng này lần chụp kể từ cú bấm; consent_dead: bấm «Consent» không ăn
+        self.need, self.eats, self.scrolled, self.closed, self.checked = need, eats, 0, False, False
+        self.late, self.pending, self.shown, self.consent_dead = late, 0, False, consent_dead
+        self.taps, self.swipes, self.outside, self.box_taps = [], [], [], 0
+        self.pointer, self.buying = None, False
+        nv = self
+
+        class H:
+            def send(_s, cmd, wait=0.5):
+                if cmd == "click" and nv.pointer is not None:
+                    nv.click(*nv.pointer)
+                return "OK " + cmd.split()[0]
+
+            def wait_connected(_s, timeout=15.0):
+                return True
+
+        class E:
+            careful = False
+
+            def screenshot(_s):
+                img = np.zeros((750, 1334, 3), dtype=np.uint8)
+                if nv.pending > 0:                          # dấu tích hiện chậm: ảnh còn trạng thái cũ thêm vài lần chụp
+                    nv.pending -= 1
+                else:
+                    nv.shown = nv.checked
+                if nv.shown and not nv.closed:              # ô đã tích + nút «Consent» hết xám
+                    bx, by = nv.box()
+                    img[by - 12:by + 12, bx - 12:bx + 12] = 255
+                    img[545:575, 790:870] = 200
+                return img
+
+            def text_lines(_s, img=None):
+                return [{"text": t, "x": x, "y": y, "w": max(40, 11 * len(t)), "h": 26} for t, x, y in nv.lines()]
+
+            def read_text(_s, img=None, **kw):
+                return " ".join(t for t, _x, _y in nv.lines())
+
+            def find_text(_s, needle, img=None, **kw):
+                n = norm_text(needle).replace(" ", "")
+                for t, x, y in nv.lines():
+                    if n and n in norm_text(t).replace(" ", ""):
+                        return (x, y)
+                return None
+        self.h, self.e = H(), E()
+
+    def box(self):                                               # tâm ô tích: bên trái dòng «I consent…», cách ~ một chiều cao dòng
+        w = max(40, 11 * len(self.CONSENT))
+        return int(662 - w / 2 - 26), 430
+
+    def lines(self):
+        bg = [("©2026 Konami Digital Entertainment", 980, 685)]
+        if self.closed:
+            return bg + [("Tap to Start", 667, 600)]
+        body = []
+        if self.scrolled < 2:                                    # tiêu đề cuộn khuất sau 2 lần lướt
+            body.append(("Purpose of Data Processing for Digital Advertising", 662, 200 - 60 * self.scrolled))
+        body.append(("We process certain personal data to deliver digital ads, including: (part %d)" % self.scrolled, 662, 300))
+        if self.scrolled >= self.need:
+            body += [(self.CONSENT, 662, 430), ("If you do not consent, no ads will be displayed to you.", 662, 470),
+                     ("Refusal", 500, 560), ("Consent", 830, 560)]
+        return bg + body
+
+    def click(self, x, y, label):
+        lab = norm_text(label).replace(" ", "")
+        bx, by = self.box()
+        if not label and abs(x - bx) <= 15 and abs(y - by) <= 15:
+            self.box_taps += 1
+            self.taps.append("box")
+            if self.eats is not None and self.box_taps >= self.eats:
+                self.checked = not self.checked              # ô tích thật: bấm lần nữa là GỠ tích
+                self.pending = self.late
+            return
+        self.taps.append(lab)
+        if lab == "consent" and self.checked and not self.consent_dead:
+            self.closed = True
+        elif lab == "refusal":
+            self.closed = True
+
+    def swipe(self, x1, y1, x2, y2):
+        self.swipes.append((x1, y1, x2, y2))
+        bx0, by0, bx1, by1 = self.BOX
+        inside = all(bx0 <= x <= bx1 for x in (x1, x2)) and all(by0 <= y <= by1 for y in (y1, y2))
+        if not inside:
+            self.outside.append((x1, y1, x2, y2))
+        elif not self.closed and y2 < y1:
+            self.scrolled += 1
+        return True
+
+    def tap_at(self, x, y, click=True, verify=None, **kw):
+        if verify is not None and not verify(self.e.screenshot()):
+            self.miss = VANISHED
+            return False
+        line = next((l for l in self.e.text_lines() if (int(l["x"]), int(l["y"])) == (x, y)), None)
+        self.pointer = (x, y, line["text"] if line else "")
+        if click:
+            self.h.send("click")
+        return True
+
+
+def purpose_tests():
+    """Hộp «Purpose of Data Processing for Digital Advertising» (chủ dự án chốt 2026-12-22): lướt TRONG hộp tới cuối, TÍCH ô bên trái «I
+    consent to the display of personalized…» (nhìn lại — chỉ đi tiếp khi màn hình đổi; không ăn thì bấm lại tối đa `tap_retry` lần), rồi bấm
+    «Consent»; KHÔNG bấm «Refusal»; không bao giờ ở giai đoạn mua."""
+    print("== Hộp «Purpose of Data Processing…»: lướt, tích ô «I consent…», bấm «Consent» ==")
+    import store
+    real_settle = stepexec.LOOK_SETTLE
+    stepexec.LOOK_SETTLE = 0
+    d = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]
+    nav_steps = d["orders"]["steps"]["nav"]
+    try:
+        nv = PurposeNav(3)
+        ok_, why, acted = stepexec.exec_step(nv, nav_steps[1], {})          # bước «nếu thấy chữ…» chờ màn tiêu đề của kịch bản mặc định
+        ok(ok_ and nv.closed and nv.taps == ["box", "consent"] and len(nv.swipes) == 3 and not nv.outside,
+           "chặng vào gói (kịch bản mặc định): hộp cần 3 lần lướt → lướt 3 lần TRONG hộp, tích ô «I consent…», bấm «Consent»; không bấm «Refusal», "
+           "không lướt ra nền game", (ok_, why, nv.taps, nv.swipes, nv.outside))
+        n4 = PurposeNav(2, eats=4)
+        ok_, why, _ = stepexec.exec_step(n4, dict(nav_steps[4], timeout=2), {})
+        ok(n4.closed and n4.taps == ["box"] * 4 + ["consent"], "ô tích ăn ở lần bấm thứ 4 (bấm lại 3 lần, mỗi lần nhìn lại) → rồi mới bấm «Consent» "
+           "(cả ở bước chờ «Shop»)", (ok_, why, n4.taps))
+        nn = PurposeNav(3, eats=None)
+        ok_, why, _ = stepexec.exec_step(nn, nav_steps[1], {})
+        ok(not ok_ and nn.taps == ["box"] * 4 and not nn.closed and "4 lần" in why and "Refusal" not in why,
+           "ô tích KHÔNG BAO GIỜ ăn → bấm 4 lần rồi thôi: không bấm «Consent» (đang xám), không bấm «Refusal», bước hỏng có lý do rõ", (why, nn.taps))
+        nl = PurposeNav(3, late=1)
+        ok_, why, _ = stepexec.exec_step(nl, nav_steps[1], {})
+        ok(ok_ and nl.taps == ["box", "consent"] and nl.closed,
+           "dấu tích hiện CHẬM (lần nhìn đầu chưa thấy) → nhìn thêm rồi mới quyết, KHÔNG bấm lại (bấm lại là gỡ tích) → bấm «Consent»", (why, nl.taps))
+        nl2 = PurposeNav(3, late=2)
+        ok_, why, _ = stepexec.exec_step(nl2, nav_steps[1], {})
+        ok(not ok_ and not nl2.closed and "vẫn còn" in why and "refusal" not in nl2.taps,
+           "dấu tích hiện chậm hơn cả lần nhìn thêm (bấm lại thành GỠ tích, «Consent» còn xám) → hộp không đóng → bước HỎNG, không báo «xong»",
+           (why, nl2.taps))
+        nd = PurposeNav(3, consent_dead=True)
+        ok_, why, _ = stepexec.exec_step(nd, nav_steps[1], {})
+        ok(not ok_ and nd.taps == ["box", "consent"] and not nd.closed and "vẫn còn" in why,
+           "bấm «Consent» mà hộp không đóng → bước HỎNG, lý do rõ (không báo «xong» khi hộp còn)", (ok_, why, nd.taps))
+        rules = store.norm_rules(d["rules"])
+        nr = PurposeNav(3)
+        nr.rules = stepexec.compile_rules(rules)
+        fired, note = stepexec.apply_rules(nr)
+        ok(fired and nr.taps == ["box", "consent"] and len(nr.swipes) == 3 and not nr.outside and "tích ô" in note,
+           "luật luôn bật mặc định: thấy hộp → lướt, tích ô, bấm «Consent»", (fired, note, nr.taps, nr.swipes))
+        nb = PurposeNav(3)
+        nb.rules, nb.buying = stepexec.compile_rules(rules), True
+        fired_b, _ = stepexec.apply_rules(nb)
+        nc = PurposeNav(3)
+        with stepexec.careful_ocr(nc):
+            sok, swhy, sacted = stepexec.scroll_tap(nc, ["Purpose of Data Processing"], ["Consent"], "up", 8, check_alts=["I consent"])
+        ok(not fired_b and not nb.swipes and not nb.taps and not sok and not sacted and not nc.swipes,
+           "giai đoạn MUA → không lướt, không bấm gì", (fired_b, nb.swipes, swhy))
+        nf = PurposeNav(5)
+        nf.rules = stepexec.compile_rules([dict(rules[[r.get("check") for r in rules].index("I consent to the display of personalized")], scroll_max=2)])
+        fired_f, note_f = stepexec.apply_rules(nf)
+        ok(not nf.taps and len(nf.swipes) == 2 and "không thấy dòng «I consent" in note_f,
+           "lướt đủ số lần tối đa mà chưa thấy ô tích + nút → không bấm gì, báo rõ lý do", (fired_f, note_f, nf.taps))
+        pr = [r for r in rules if r.get("check")]
+        ok(pr == [{"text": "Purpose of Data Processing for Digital Advertising", "tap": "Consent", "scroll": "up", "scroll_max": 8,
+                   "check": "I consent to the display of personalized", "tap_retry": 3}]
+           and store.norm_rules([{"text": "A", "tap": "B", "scroll": "cheo", "scroll_max": 3}]) == [{"text": "A", "tap": "B"}]
+           and store.norm_rules([{"text": "A", "scroll": "down", "scroll_max": 99, "check": "x", "tap_retry": 9}])[0] == {
+               "text": "A", "tap": "", "scroll": "down", "scroll_max": 20, "check": "x", "tap_retry": 5},
+           "luật lưu giữ `scroll` / `scroll_max` / `check` / `tap_retry` (hướng lạ bị bỏ, tối đa 20 lần lướt, 5 lần bấm lại)", pr)
+    finally:
+        stepexec.LOOK_SETTLE = real_settle
+
+
+def sar_tests():
+    """Hộp «Show Ad Rewards?» (2026-12-22): nút «Don't Show» / «Show» — chủ dự án chốt bấm «Show»; «Show» là chuỗi con của «Don't Show» và của
+    tiêu đề → phải khớp NGUYÊN DÒNG. Hộp hiện ĐÈ lên danh sách gói."""
+    print("== Hộp «Show Ad Rewards?»: bấm «Show» (nguyên dòng) ==")
+    import store
+    real_settle = stepexec.LOOK_SETTLE
+    stepexec.LOOK_SETTLE = 0
+
+    class SarGame(RuleGame):
+        SCREENS = {"sar": ["Terms of Use", "Paid: 0", "Free: 5", "Watch Ad", "Sold Out", "Remaining: 1", "Show Ad Rewards?",
+                           "Get rewards just by watching advertising videos. Change how Ad Rewards are shown at any time.", "Don't Show", "Show"],
+                   "shop": ["Terms of Use", "Paid: 0", "Free: 5", "Watch Ad", "Sold Out", "Remaining: 1"]}
+        FLOW = {("sar", "show"): "shop", ("sar", "dontshow"): "shop"}
+    d = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]
+    nav_steps = d["orders"]["steps"]["nav"]
+    try:
+        g = SarGame("sar")
+        ok_, why, _ = stepexec.exec_step(RuleNav(g), nav_steps[8], {})
+        g2 = SarGame("sar")
+        ok2, why2, _ = stepexec.exec_step(RuleNav(g2), dict(nav_steps[4], timeout=2), {})
+        ok(ok_ and g.taps == ["show"] and g.screen == "shop" and g2.taps == ["show"],
+           "chặng vào gói (kịch bản mặc định): hộp «Show Ad Rewards?» → bấm đúng nút «Show» (KHÔNG «Don't Show», không bấm vào tiêu đề)",
+           (why, g.taps, why2, g2.taps))
+        g3 = SarGame("sar")
+        fired, note = stepexec.apply_rules(RuleNav(g3, store.norm_rules(d["rules"])))
+        ok(fired and g3.taps == ["show"], "luật luôn bật mặc định «Show Ad Rewards» → bấm «Show» (nút khớp nguyên dòng)", (note, g3.taps))
+        # bộ đọc không đọc ra dòng «Show» (chỉ có tiêu đề + «Don't Show»): trường hợp `exact` KHÔNG bấm gì; bỏ `exact` thì bấm nhầm (đối chứng)
+        class NoShow(SarGame):
+            SCREENS = dict(SarGame.SCREENS, sar=[x for x in SarGame.SCREENS["sar"] if x != "Show"])
+        g5 = NoShow("sar")
+        ok5, why5, _ = stepexec.exec_step(RuleNav(g5), dict(nav_steps[8], timeout=1), {})
+        g6 = NoShow("sar")
+        stepexec.exec_step(RuleNav(g6), dict({k: v for k, v in nav_steps[8].items() if k != "exact"}, timeout=1), {})
+        ok(g5.taps == [] and not ok5 and g6.taps and g6.taps != ["show"],
+           "dòng «Show» không đọc được: `exact` → KHÔNG bấm gì (bước hỏng); đối chứng bỏ `exact` → bấm nhầm «%s»" % (g6.taps[:1] or ["?"])[0], (why5, g6.taps))
+        ok([r for r in store.norm_rules(d["rules"]) if r.get("before_buy")] == [{"text": "Show Ad Rewards", "tap": "Show", "before_buy": True}]
+           and stepexec.ai_targets(nav_steps[8], {}) == [], "luật «trước khi mua» lưu được; trường hợp `exact` không giao cho AI bấm thay")
+    finally:
+        stepexec.LOOK_SETTLE = real_settle
+
+
 def main():
     find_wait_tests()
     rules_tests()
+    abandon_tests()
+    purpose_tests()
+    sar_tests()
     gamecenter_tests()
     banner_tests()
     then_key_tests()
@@ -5463,6 +5738,7 @@ def run_all(shop, rigs):
     otp_page_tests(shop, rig)
     once_refund_tests(shop, rig)
     evidence_tests(shop, rig)
+    before_buy_tests(shop, rig)
     reuse_tests(shop, rig)
     usb_heal_tests(shop, rig)
 
@@ -5731,6 +6007,60 @@ def evidence_tests(shop, rig):
        "ảnh «login»: trong bước chỉ CHỤP (không đọc chữ — không làm chậm cú bấm «To Title Screen»); mỗi loại ảnh một lần mỗi đơn", (reads, len(fl2._shots)))
     fl2._flush_shots()
     ok(fl2.transfers_left == 7, "…đọc «còn 7 lượt chuyển dữ liệu» lúc gửi ảnh (sau bước)", fl2.transfers_left)
+
+
+def before_buy_tests(shop, rig):
+    """Hộp «Show Ad Rewards?» ĐÈ lên danh sách gói (chữ mờ phía sau vẫn đọc được → bước chờ cuối chặng vào gói vẫn qua): luật `before_buy` được
+    chạy MỘT lần ngay TRƯỚC lần chạm mua đầu tiên của đơn; sau khi đã chạm bước mua thì KHÔNG BAO GIỜ — hộp mà còn thì không mua."""
+    print("\n== 47. Hộp đè lên danh sách gói («Show Ad Rewards?»): chỉ xử lý TRƯỚC lần chạm mua đầu tiên ==")
+    sar_rule = [{"text": "Show Ad Rewards", "tap": "Show", "before_buy": True}]
+    g = FakeGame(accounts(), sar=True)
+    r = rig(g)
+    r.script["rules"] = sar_rule
+    h = shop.create_order("T-047a", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    r.start()
+    job = shop.wait_job(h, ("done", "failed", "review"))
+    r.stop()
+    ok(job["status"] == "done" and getattr(g, "sar_answer", None) == "show" and g.sar_at == 0 and g.purchases == [("a@test.vn", "coin_1050")]
+       and "dontshow" not in getattr(g, "tapped", []),
+       "hộp đè lên danh sách khi vừa vào cửa hàng → bấm «Show» (không «Don't Show») TRƯỚC khi mua gì → mua bình thường",
+       (job["status"], job["message"], getattr(g, "tapped", [])))
+    g2 = FakeGame(accounts(), sar_after_buy=True)
+    r2 = rig(g2)
+    r2.script["rules"] = sar_rule
+    h2 = shop.create_order("T-047b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
+    r2.start()
+    job = shop.wait_job(h2, ("done", "failed", "review"))
+    r2.stop()
+    ok(job["status"] == "review" and len(g2.purchases) == 1 and not getattr(g2, "sar_answer", None) and "show" not in getattr(g2, "tapped", [])
+       and "đang che danh sách gói" in (job["message"] or "") + r2.text(),
+       "hộp hiện SAU khi đã mua lần 1 → KHÔNG tự bấm (đã chạm luồng mua), không mua lần 2 (đơn 1/2 → đối soát)",
+       (job["status"], job["message"], getattr(g2, "tapped", [])))
+    g4 = FakeGame(accounts(), sar=True, sar_stuck=True)
+    r4 = rig(g4)
+    r4.script["rules"] = sar_rule
+    h4 = shop.create_order("T-047d", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    r4.start()
+    job = shop.wait_job(h4, ("done", "failed", "review"))
+    r4.stop()
+    ok(job["status"] == "failed" and g4.purchases == [] and "vẫn che danh sách gói" in (job["message"] or "")
+       and not any("1050" in t for t in getattr(g4, "tapped", [])),
+       "bấm «Show» mà hộp không đóng → dừng đơn TRƯỚC khi kiểm / tìm ô gói (lỗi máy), không bấm ô gói nào", (job["status"], job["message"], g4.tapped))
+    # tìm ô gói khi hộp đang che: không chọn ô nào (chữ mờ phía sau vẫn đọc được)
+    lines = [{"text": "1,050", "x": 33, "y": 20, "w": 8, "h": 4}, {"text": "249.000", "x": 33, "y": 40, "w": 8, "h": 4},
+             {"text": "Show Ad Rewards?", "x": 22, "y": 8, "w": 8, "h": 4}]
+    p_, why_ = stepexec._decide(lines, (45, 80), ["1,050"], {"near_alts": ["249.000"], "dir": "below", "blockers": ["Show Ad Rewards"]})
+    p2_, why2_ = stepexec._decide(lines[:2], (45, 80), ["1,050"], {"near_alts": ["249.000"], "dir": "below", "blockers": ["Show Ad Rewards"]})
+    ok(p_ is None and "đang che" in why_ and p2_ is not None and not why2_, "tìm ô gói: chữ của hộp «trước khi mua» trên màn → không chọn ô nào; "
+       "hộp đã đóng → chọn như thường", (why_, p2_))
+    g3 = FakeGame(accounts(), sar=True)
+    r3 = rig(g3)                                         # kịch bản KHÔNG có luật «trước khi mua»: hộp che → không mua, không bấm bừa
+    h3 = shop.create_order("T-047c", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    r3.start()
+    job = shop.wait_job(h3, ("done", "failed", "review"))
+    r3.stop()
+    ok(job["status"] in ("failed", "review") and g3.purchases == [] and not getattr(g3, "sar_answer", None),
+       "kịch bản không khai luật «trước khi mua»: hộp che danh sách → không mua gì, không bấm vào hộp", (job["status"], job["message"]))
 
 
 TRANSFER_RULES = [r for r in RULES if r["when"] != "login_success"] + [{"when": "login_success", "value": "Trang chủ|Data Transferred"}]

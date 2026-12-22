@@ -118,11 +118,13 @@ function cardText(s) {                      // phần câu mô tả «có … ng
   return out.length ? " " + out.join(" ") : "";
 }
 // Ghi các trường hợp gõ ở ô chữ (`text`, mỗi dòng một trường hợp) vào bước «nếu thấy chữ … thì bấm» `s`; `cur` = bước cũ (null khi thêm mới).
-// Ảnh bằng chứng (`shot`) của trường hợp cũ CÙNG chữ «thấy» được giữ (`shot` ghi ở cả bước cũ = của mọi trường hợp của nó). Không có dòng nào → false.
+// Ảnh bằng chứng (`shot`) và «lướt trong hộp tìm nút» (`scroll`, `scroll_max`) của trường hợp cũ CÙNG chữ «thấy» được giữ (`shot` ghi ở cả bước
+// cũ = của mọi trường hợp của nó). Không có dòng nào → false.
 function setIfCases(s, cur, text) {
   const cases = keepCaseShots(parseIfCases(text), cur ? ifCases(cur).map(k => Object.assign({}, k, { shot: k.shot || cur.shot })) : []);
   if (!cases.length) return false;
-  delete s.text; delete s.tap; delete s.key; delete s.at; delete s.then_key; delete s.cases; delete s.shot;
+  delete s.text; delete s.tap; delete s.key; delete s.at; delete s.then_key; delete s.cases; delete s.shot; delete s.scroll; delete s.scroll_max; delete s.exact;
+  delete s.check; delete s.tap_retry;
   if (cases.length === 1) Object.assign(s, cases[0]);        // một trường hợp: ghi gọn `text` / `tap`
   else s.cases = cases;
   return true;

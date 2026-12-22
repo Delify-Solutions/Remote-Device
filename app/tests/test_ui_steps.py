@@ -277,6 +277,19 @@ const so = JSON.parse(JSON.stringify(odd));
 setIfCases(so, odd, "A\nB");
 out.shotKeep = [s7.cases, s7b.cases, s7c, t1, t1b, so.cases];
 out.shotSentence = [stepSentence(P7), stepSentence(T1), stepSentence({ type: "tap", x: 1, y: 2, shot: "game" }), stepSentence(odd)];
+// «lướt trong hộp tìm nút» (`scroll`, `scroll_max`) và «chữ nút khớp nguyên dòng» (`exact`) giữ nguyên khi sửa bước rồi lưu
+const PU = { type: "tap_if", timeout: 60, until: "Konami Digital Entertainment", cases: [
+  { text: "Purpose of Data Processing for Digital Advertising", tap: "Consent", scroll: "up", scroll_max: 8, check: "I consent to the display of personalized", tap_retry: 3 },
+  { text: "Show Ad Rewards", tap: "Show", exact: true }] };
+const pu = JSON.parse(JSON.stringify(PU));
+setIfCases(pu, PU, ifCases(PU).map(ifCaseLine).join("\n") + "\nKhác => Đóng");
+const SA = { type: "tap_if", text: "Show Ad Rewards", tap: "Show", exact: true, timeout: 5 };
+const sa = JSON.parse(JSON.stringify(SA));
+setIfCases(sa, SA, ifCases(SA).map(ifCaseLine).join("\n"));
+const bad = { type: "tap_if", cases: [{ text: "A", tap: "B", scroll: "cheo", scroll_max: 3 }, { text: "C", key: "esc", scroll: "up", exact: true }] };
+const bd = JSON.parse(JSON.stringify(bad));
+setIfCases(bd, bad, "A => B\nC => phím esc");
+out.scrollKeep = [pu.cases, sa, bd.cases, stepSentence(PU)];
 out.reuseApi = [normApi({}).reuse_login, normApi({ reuse_login: true }).reuse_login, normApi({ reuse_login: false }).reuse_login,
                 normApi({ reuse_login: "yes" }).reuse_login, normApi(JSON.parse(JSON.stringify(normApi({ reuse_login: true })))).reuse_login];
 console.log(JSON.stringify(out));
@@ -291,13 +304,13 @@ def main():
     src = ui_source()
     esc_line = next(l for l in src.splitlines() if l.startswith("const esc ="))
     parts = [esc_line] + [const_source(src, n) for n in ("SWIPE_DIR", "STEP_LABEL", "STEP_KIND", "API_PHASES", "ORDER_LABEL", "REQUIRED_PHASES", "TEXT_WAIT_NEW", "REGION_DRAG", "IF_KEYS",
-                                                         "NEAR_DIR_LABEL", "SCROLL_LABEL")]
+                                                         "NEAR_DIR_LABEL", "SCROLL_LABEL", "IF_SCROLL")]
     parts += [function_source(src, n) for n in ("monDur", "monClock", "monResult", "monItems", "monLiveLine", "monGroup", "monEventHtml", "monBlocksHtml")]
     parts += [function_source(src, n) for n in ("ifCases", "parseIfCases", "stepText", "stepKind", "isOn", "stepVal", "stepSentence", "normApi", "scriptStepCount", "setScriptMode", "addPicked",
                                                 "orderVars", "varChips", "insertAtCursor", "textWaitField", "setTextWait", "imageSrc", "dragRegion",
                                                 "ifKey", "ifThenKey", "ifAt", "ifCaseLine", "canRerunHeld", "parseImageMin", "flatPixels",
                                                 "cardText", "setCard", "cardFields", "flowLists", "ordersMissing", "adoptedText",
-                                                "keepCaseShots", "shotNote", "setIfCases")]
+                                                "keepCaseShots", "shotNote", "setIfCases", "scrollNote")]
     stubs = ("let FLOW = { steps: [] }; let PICK_TO = null; let ORDERS = null; let RENDERS = 0; const TOASTS = []; let CFG = null; let GW_POOL = null; let GW = { url: \"\", has_key: false };\n"
              "function scriptOrders() { return ORDERS; }\nfunction ordersCfg() { return CFG; }\nfunction renderSteps() { RENDERS++; }\nfunction toast(m) { TOASTS.push(m); }\n")
     r = nodejs.run([node, "-e", stubs + "\n".join(parts) + HARNESS], capture_output=True, text=True, timeout=60)
@@ -483,6 +496,15 @@ def main():
     ok(o["missNone"] == [], "giai đoạn bắt buộc nào cũng có bước → không còn lời nhắc về giai đoạn", o["missNone"])
     ok(o["missNoPoolCfg"] == ["chưa có bước cho giai đoạn <b>«Đăng nhập»</b>"] and o["missNoGw"] == ["chưa nối web nạp", "chưa có bước cho giai đoạn <b>«Đăng nhập»</b>"],
        "chưa đọc được pool / chưa nối gateway: giai đoạn bắt buộc đang trống vẫn được nhắc (không còn chờ xem gateway có bước hay không)", [o["missNoPoolCfg"], o["missNoGw"]])
+    sc_ = o["scrollKeep"]
+    ok(sc_[0][0] == {"text": "Purpose of Data Processing for Digital Advertising", "tap": "Consent", "scroll": "up", "scroll_max": 8,
+                     "check": "I consent to the display of personalized", "tap_retry": 3}
+       and sc_[0][1] == {"text": "Show Ad Rewards", "tap": "Show", "exact": True} and sc_[0][2] == {"text": "Khác", "tap": "Đóng"}
+       and sc_[1].get("exact") is True and sc_[1].get("tap") == "Show" and sc_[1].get("timeout") == 5
+       and sc_[2] == [{"text": "A", "tap": "B"}, {"text": "C", "key": "esc"}] and "lướt lên trong hộp tìm nút (tối đa 8 lần)" in sc_[3]
+       and "tích ô bên trái «I consent to the display of personalized» trước (không ăn thì bấm lại tối đa 3 lần)" in sc_[3],
+       "sửa bước «nếu thấy chữ…» rồi lưu: «lướt trong hộp tìm nút» + «tích ô» + «khớp nguyên dòng» của trường hợp cùng chữ được GIỮ; hướng lạ / trường hợp "
+       "nhấn phím thì bỏ; câu mô tả ghi rõ", sc_)
     sk = o["shotKeep"]
     ok(sk[0][1].get("shot") == "store" and "shot" not in sk[0][0] and sk[1][1].get("shot") == "store" and sk[1][2] == {"text": "Confirmation", "tap": "Buy"}
        and sk[2].get("shot") == "store" and "cases" not in sk[2] and sk[3].get("shot") == "login" and sk[3].get("text") == "To Title Screen"
@@ -2042,6 +2064,7 @@ const updateDirty = () => dirty.push(1);
 let SC = null; const currentScript = () => SC;
 %s
 %s
+%s
 const row = (i) => ({ dataset: { ri: String(i) } });
 const input = (i, k, v) => els["#rules-list"].oninput({ target: { dataset: { rk: k }, value: v, closest: () => row(i) } });
 const out = {};
@@ -2056,9 +2079,15 @@ els["#rules-list"].onclick({ target: { closest: () => ({ dataset: { rdel: "0" } 
 out.deleted = [SC.rules.length, SC.rules[0].text];
 els["#rules-list"].onclick({ target: { closest: () => ({ dataset: { rdel: "0" } }) } });
 out.allGone = ["rules" in SC, els["#rules-count"].textContent];
+// luật có tuỳ chọn không có ô sửa riêng (lướt trong hộp / tích ô / trước khi mua): hiện để biết, sửa ô khác vẫn GIỮ nguyên các trường đó
+SC = { id: "b", name: "B", steps: [], rules: [{ text: "Purpose of Data Processing", tap: "Consent", scroll: "up", scroll_max: 8, check: "I consent", tap_retry: 3 },
+                                              { text: "Show Ad Rewards", tap: "Show", before_buy: true }] };
+renderRules(); input(0, "tap", "Consent");
+out.extras = [JSON.parse(JSON.stringify(SC.rules)), els["#rules-list"].innerHTML.includes("tích ô «I consent» trước"),
+              els["#rules-list"].innerHTML.includes("chạy cả ngay trước lần mua đầu tiên")];
 SC = null; renderRules(); out.noScript = els["#script-rules"].hidden;
 process.stdout.write(JSON.stringify(out));
-""" % (function_source(js, "renderRules"), function_source(js, "addRule"))
+""" % (function_source(js, "ruleExtra"), function_source(js, "renderRules"), function_source(js, "addRule"))
         r12 = nodejs.run([node, "-e", h12], capture_output=True, text=True, timeout=30)
         g12 = json.loads(r12.stdout) if r12.returncode == 0 and r12.stdout else {}
         sel_src = function_source(js, "selectGroup")
@@ -2066,7 +2095,9 @@ process.stdout.write(JSON.stringify(out));
            and g12.get("edited") == [{"text": "Update Available", "tap": "Update", "then_max": 1800}] and g12.get("escaped") is True
            and g12.get("deleted") == [1, 'A<b>"c'] and g12.get("allGone") == [False, "· chưa có"] and g12.get("noScript") is True
            and "if (Array.isArray(x.rules) && x.rules.length) one.rules" in sel_src and "renderRules();" in function_source(js, "setGroupSub")
-           and '$("#btn-rule-add").onclick = addRule;' in js,
+           and '$("#btn-rule-add").onclick = addRule;' in js
+           and g12.get("extras") == [[{"text": "Purpose of Data Processing", "tap": "Consent", "scroll": "up", "scroll_max": 8, "check": "I consent",
+                                       "tap_retry": 3}, {"text": "Show Ad Rewards", "tap": "Show", "before_buy": True}], True, True],
            "trình sửa kịch bản → «Luật luôn bật»: vẽ không thêm khoá rỗng (không «thay đổi chưa lưu» giả); «Thêm luật» mở mục + thêm một hàng; sửa ô "
            "ghi thẳng vào kịch bản (chờ tối đa 1800 giây); chữ lạ được thoát; xoá hết thì bỏ khoá; nạp nhóm giữ nguyên luật khi lưu lại", g12 or r12.stderr[-300:])
 

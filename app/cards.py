@@ -29,8 +29,10 @@ _TIME_UNITS = {"day", "days", "hr", "hrs", "hour", "hours", "min", "mins", "minu
 
 
 def words(s) -> list:
-    """Các TỪ của một dòng (chữ thường, bỏ dấu; dấu nghìn trong số được gộp: «1,500» → «1500»)."""
-    return re.findall(r"[0-9a-z]+", _THOUSANDS.sub("", norm_text(s)))
+    """Các TỪ của một dòng (chữ thường, bỏ dấu; dấu nghìn trong số được gộp: «1,500» → «1500»). Ranh giới CHỮ ↔ SỐ cũng là ranh giới từ:
+    bộ đọc chữ có lúc bỏ mất dấu «:» và khoảng trắng («Paid: 477» → «Paid477», «Free: 323» → «Free323» — đo thật, đơn 69 / 73, ô thứ hai của
+    màn cửa hàng $) → vẫn ra «paid» + «477» (dòng mốc «Paid:» nhận được; «free 3» vẫn ≠ «free 323» vì so cả TỪ số)."""
+    return re.findall(r"[0-9]+|[a-z]+", _THOUSANDS.sub("", norm_text(s)))
 
 
 def line_has(text, needle) -> bool:

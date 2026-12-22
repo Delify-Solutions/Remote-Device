@@ -965,6 +965,7 @@ class JobFlow:
         finally:
             try:
                 self.nav.card_ident = None               # nhận diện gói chỉ dùng trong đơn này (mọi lối ra, kể cả web nạp đóng đơn)
+                self.nav.card_blockers = None
             except Exception:
                 pass
             try:
@@ -1077,6 +1078,12 @@ class JobFlow:
                 gone_error(e)
                 self._say("Không báo được số lượt chuyển dữ liệu còn lại: %s" % e.vi(), "warn")
 
+        # 3a) hộp đè lên danh sách gói (luật «trước khi mua» — vd «Show Ad Rewards?»): xử lý MỘT lần, TRƯỚC khi tìm / kiểm ô gói nào và trước
+        #     lần chạm mua đầu tiên của đơn
+        out = self._clear_before_buy()
+        if out is not None:
+            return out
+
         # 3b) web nạp có «unavailable_refund»: kiểm MỌI gói «1 lần» TRƯỚC khi chạm luồng mua — gói đã được tài khoản mua trước đó (CHỨNG MINH
         #     được ô gói không có) thì bỏ qua gói đó (web hoàn gói đó), mua các gói còn lại; không chắc → lỗi máy, không mua gì
         out = self._precheck_once(vars)
@@ -1157,6 +1164,61 @@ class JobFlow:
             out["package.price"] = str(item.get("price"))
             out["package.currency"] = str(item.get("currency"))
         return out
+
+    BEFORE_BUY_LOOKS = 3        # luật «trước khi mua»: nhìn tối đa chừng này lần (hộp này đóng có thể hiện hộp khác)
+
+    def _buy_blockers(self) -> list:
+        """Luật luôn bật của kịch bản có `before_buy` (store.norm_rules) — hộp hay hiện ĐÈ lên danh sách gói ngay khi vào cửa hàng (chữ mờ phía
+        sau vẫn đọc được nên bước chờ cuối chặng vào gói vẫn qua)."""
+        return [r for r in (getattr(self.nav, "order_rules", None) or []) if isinstance(r, dict) and r.get("before_buy")]
+
+    def _clear_before_buy(self):
+        """Ngay TRƯỚC lần chạm mua đầu tiên của đơn (chưa báo «purchasing», chưa ghi sổ «bắt đầu mua», chưa bấm ô gói nào): cho các luật
+        `before_buy` xử lý hộp đang đè lên danh sách gói (stepexec.apply_rules — bấm nút khớp NGUYÊN DÒNG, vd «Show» chứ không «Don't Show»).
+        Không bao giờ chạy khi đơn đã chạm luồng mua (sau đó hộp mà còn thì _buy_one từ chối mua — không tự bấm gì). Xong mà chữ của hộp VẪN
+        còn trên màn (nhìn hai lần) → Outcome lỗi máy (chưa mua gì) — không kiểm / tìm ô gói nào dưới hộp. Trả None khi sạch."""
+        rules = self._buy_blockers()
+        if not rules or self._marked or self.bought or self.risky:
+            return None
+        # từ đây tới hết đơn: thấy chữ của hộp thì bước tìm / bấm ô gói không chọn ô nào (stepexec.card_blocked)
+        self.nav.card_blockers = [a for r in rules for a in r["alts"]]
+        nav = self.nav
+        saved = (getattr(nav, "rules", None), getattr(nav, "rules_guard", None))
+        try:
+            nav.rules, nav.rules_guard = rules, None
+            for _ in range(self.BEFORE_BUY_LOOKS):
+                nav.rules_used = 0
+                fired, note = stepexec.apply_rules(nav, self.abort)
+                if note:
+                    self._say("Trước khi mua: " + note)
+                if not fired:
+                    break
+                stepexec._sleep(1.0, self.abort)
+        finally:
+            nav.rules, nav.rules_guard = saved
+        left = self._blocker_on_screen()
+        if left:
+            return self._finalize("hộp «%s» vẫn che danh sách gói sau khi xử lý — không kiểm / tìm ô gói nào, chưa mua gì" % left, fault=True)
+        return None
+
+    def _blocker_on_screen(self) -> str:
+        """Chữ của một hộp `before_buy` còn trên màn (cất con trỏ, nhìn HAI lần; đọc lỗi = coi như còn — không cho mua): trả chữ đó, "" nếu sạch."""
+        rules = self._buy_blockers()
+        if not rules:
+            return ""
+        stepexec.park(self.nav)
+        for k in range(2):
+            stepexec._sleep(stepexec.LOOK_SETTLE if k == 0 else 0.6, self.abort)
+            try:
+                txt = stepexec._screen_text(self.nav)
+            except stepexec.Aborted:
+                raise
+            except Exception:
+                return "(không đọc được màn hình)"
+            hit = next((a for r in rules for a in r["alts"] if text_has(txt, a)), "")
+            if hit:
+                return hit
+        return ""
 
     def _precheck_once(self, vars: dict):
         """Tính năng «unavailable_refund» của web nạp (chủ dự án chốt 2026-12-21: «mua phần còn, hoàn gói Sale»): ngay sau khi tới cửa hàng,
@@ -1310,6 +1372,7 @@ class JobFlow:
         card["label"] = item.get("name") or item.get("code")
         card["ident"] = getattr(self.nav, "card_ident", None)
         card["explain"] = self._explainer(item, alts)
+        card["blockers"] = getattr(self.nav, "card_blockers", None)      # hộp che danh sách → không chọn ô (stepexec.card_blocked)
         # pool có đủ mốc đầu + cuối danh sách → không thấy ô thì lần tìm phải CHỨNG MINH được đã lướt hết (stepexec._sweep_proof); không đủ →
         # tìm như cũ (không tốn thêm cú lướt — đằng nào cũng không chứng minh được)
         card["prove"] = self._can_prove()
@@ -1393,6 +1456,11 @@ class JobFlow:
         #       • chữ «thành công» phải VẮNG ở PRE_LOOKS lần nhìn LIỀN NHAU mới coi là sạch;
         #       • chữ «thất bại» / «không mua được» thấy ở BẤT KỲ lần nhìn nào đều tính là có SẴN (vd nhãn in
         #         trên ô gói khác) → không dùng nó để kết luận cho lần mua này.
+        # (0) hộp «trước khi mua» (luật `before_buy`) còn đè lên danh sách gói → KHÔNG mua (giai đoạn mua không tự bấm hộp nào; tìm ô gói lúc
+        #     hộp che có thể chọn ô mờ phía sau). Chưa chạm gì → «lỗi tool», không mất tiền.
+        hit = self._blocker_on_screen()
+        if hit:
+            return "failed_tool", "hộp «%s» đang che danh sách gói lúc bắt đầu mua — không tự bấm trong giai đoạn mua, chưa chạm gì" % hit
         end = time.time() + self.clear_wait
         stepexec.park(self.nav)          # con trỏ còn nằm trên nút vừa bấm có thể che đúng chữ cần đọc
         stepexec._sleep(stepexec.LOOK_SETTLE, self.abort)

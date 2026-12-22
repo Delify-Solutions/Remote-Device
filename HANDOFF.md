@@ -806,6 +806,44 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
+- **2026-12-22: sửa gấp sau 2 đơn thật hỏng trên máy phụ (bản `043792b`, máy 04 tự dừng sau 2 lỗi máy) — CHƯA push.**
+  - Đơn 73 (190 Coin Sale $0.89; đơn thử 69 cũng vậy): bộ đọc chữ đọc ô thứ hai «Paid: 477» thành «Paid477» (mất «:» + khoảng trắng; «Free323»)
+    → `cards.words` ra MỘT từ «paid477» → dòng mốc «Paid:» không nhận → cả màn một cột / một ô bị cắt → không chọn được ô 190. Sửa gốc:
+    `cards.words` tách ranh giới CHỮ ↔ SỐ («paid» + «477») — dùng chung cho dòng mốc, chữ phụ need / deny, «còn 1 lượt», dấu vân tay ô;
+    «free 3» vẫn ≠ «free 323». Ảnh cửa hàng $ thật (không thông tin khách) + dòng chữ bộ đọc đọc ra lúc đó: `app/tests/fixtures/efootball-shop-usd/`
+    (`test_cards` phần 12: 190 @ $0.89 / 800 @ $4.29 / 1,500 @ $8.49 → đúng ô; «100» @ $0.89 → không ô nào; «Remaining:1» dính vẫn khớp;
+    đường `_once_left` của đơn 73 → còn mua được). Cùng ảnh cho thấy bộ đọc chữ trên máy này ĐỌC ĐƯỢC «$» («$0.89», «$4.29») — giá theo số
+    tiền dùng được cho máy ví USD.
+  - Đơn 74: sau khi đăng nhập, màn tiêu đề bị hộp «Previous Match Abandoned — Unable to return to match. You have been handed a loss. — OK» che
+    (khách đang đá dở trận trên máy của họ). LUẬT LUÔN BẬT KHÔNG chạy trong chặng vào gói (cố ý — không tự bấm trên tài khoản khách), nên chỉ
+    thêm luật thì KHÔNG đủ: thêm trường hợp «Previous Match Abandoned → OK» vào bước «nếu thấy chữ…» chờ màn tiêu đề VÀ bước chờ «Shop» của
+    kịch bản mặc định, cộng luật luôn bật cùng chữ (cho đoạn mở game / kiểm game trước khi nhận đơn). Máy phụ: `ops/may-phu/ipf_patch_data.py`
+    (đã kiểm: áp lên `68ccb81` và `043792b` ra đúng bản mặc định mới, chạy lại không đổi). Test: `test_api_mode` «Hộp Previous Match Abandoned».
+  - Hộp «Purpose of Data Processing for Digital Advertising» (chủ dự án chốt): nội dung dài, cuối hộp có ô tích bên trái «I consent to the
+    display of personalized ads.», nút «Refusal» và «Consent» (XÁM tới khi tích). Trường dữ liệu MỚI của luật luôn bật và của trường hợp bước
+    «nếu thấy chữ…»: `scroll` (up/down/left/right — hướng ngón tay) + `scroll_max` (≤ 20): nút chưa thấy → lướt TRONG hộp (cùng cột với dòng
+    tiêu đề, từ dưới tiêu đề 12% tới 45% chiều cao màn hình — không vuốt ra nền game), mỗi lần nhìn lại; `check` (+ `tap_retry`, mặc định 3,
+    ≤ 5): tích ô ngay bên trái dòng chữ đó (cách mép trái dòng ~một chiều cao dòng), NHÌN LẠI — chỉ đi tiếp khi màn hình đổi quanh ô tích /
+    quanh nút; không đổi thì bấm lại tối đa `tap_retry` lần, vẫn không → bước hỏng, lý do rõ, KHÔNG bấm nút (`stepexec.scroll_tap` / `_tick`).
+    Kịch bản mặc định: hai trường hợp «Purpose…» ở chặng vào gói + luật luôn bật = `tap: Consent, scroll: up, scroll_max: 8, check: I consent to
+    the display of personalized, tap_retry: 3` — không bấm «Refusal». CHƯA đo: chỗ ô tích thật (giả định ~1 chiều cao dòng bên trái chữ), màn
+    hình có đổi đủ rõ quanh ô / nút sau khi tích không.
+  - Hộp «Show Ad Rewards?» («Don't Show» / «Show») — chủ dự án chốt bấm «Show»: trường MỚI `exact: true` của trường hợp bước «nếu thấy chữ…»
+    (chữ nút khớp NGUYÊN DÒNG — «Show» là chuỗi con của «Don't Show» và của tiêu đề); luật luôn bật vốn đã so nguyên dòng. Hộp hiện ĐÈ lên danh
+    sách gói (chữ phía sau vẫn đọc được → bước chờ «Terms of Use» vẫn qua): trường MỚI `before_buy: true` của luật — JobFlow cho các luật đó chạy
+    MỘT lần ngay sau chặng vào gói, TRƯỚC khi kiểm / tìm ô gói và trước lần chạm mua đầu tiên (chưa báo «purchasing»); từ khi đã chạm luồng mua
+    thì không bao giờ — hộp mà còn lúc bắt đầu một lần mua thì KHÔNG mua (chưa chạm gì: «lỗi tool»; đã mua gói trước: đối soát).
+  - Sau kiểm độc lập (PASS WITH NOTES) đã vá: (W1) ô tích so với ảnh TRƯỚC lần bấm ĐẦU (tích rồi gỡ không tính là đã tích), chưa đổi thì
+    nhìn thêm 1,2 s trước khi bấm lại (dấu tích hiện chậm — bấm lại là gỡ tích); bấm nút xong phải thấy hộp ĐÓNG, còn thì bước hỏng (không
+    báo «xong»); (W2) xử lý hộp «trước khi mua» xong mà chữ hộp còn (nhìn 2 lần) → dừng đơn TRƯỚC khi kiểm / tìm ô gói (lỗi máy); từ đó tới hết
+    đơn, bước tìm / bấm ô gói (cả lúc con trỏ tới nơi) thấy chữ của hộp thì KHÔNG chọn ô (`stepexec.card_blocked`); đầu mỗi lần mua nhìn 2 lần
+    (cất con trỏ trước), đọc lỗi = không mua; (W4) test «dòng Show không đọc được» (exact → không bấm; đối chứng không exact → bấm nhầm);
+    (W5) «còn 1 lượt» cách cũ cũng khớp theo dãy từ («Remaining1»); «OK» của «Previous Match Abandoned» thêm `exact`. CÒN LẠI: (W3) hộp
+    Purpose phụ thuộc đọc được tiêu đề thành MỘT dòng + dòng «I consent…» + chữ «Consent» xám — cần ảnh thật trước khi tin; AI cứu bước (chỉ
+    đoạn mở game của «Đăng nhập») không biết quyết định «bấm Consent» của chủ dự án.
+  - Trình sửa: `shot` / `scroll` / `scroll_max` / `check` / `tap_retry` / `exact` của trường hợp được giữ khi sửa bước; luật giữ mọi trường
+    (hiện chú thích «lướt trong hộp / tích ô / trước khi mua»). `ops/may-phu/ipf_patch_data.py` thêm hết các mục trên (đã kiểm như trên).
+
 - **Đợt 2026-12-21 tối (CHƯA commit, CHƯA thử máy thật): giá theo số tiền · ảnh bằng chứng · dùng lại phiên · tự gỡ «mất iPhone» · gói 1 lần
   hoàn phần.**
   - **Giá gói so theo SỐ TIỀN + LOẠI TIỀN** (`app/money.py`, `stepexec.near_targets` / `_line_hits` / `_price_piece`): bước có «chữ đi kèm»

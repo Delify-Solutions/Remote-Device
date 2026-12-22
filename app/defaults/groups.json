@@ -172,7 +172,18 @@
         "cases": [
          {
           "text": "Purpose of Data Processing for Digital Advertising",
-          "tap": "Refusal"
+          "tap": "Consent",
+          "scroll": "up",
+          "scroll_max": 8,
+          "check": "I consent to the display of personalized",
+          "tap_retry": 3,
+          "note": "lướt lên trong hộp tới cuối, TÍCH ô bên trái «I consent to the display of personalized ads.» (nút «Consent» xám tới khi tích; tích không ăn thì bấm lại tối đa `tap_retry` lần) rồi bấm «Consent» — chủ dự án chốt 2026-12-22; không bấm «Refusal»"
+         },
+         {
+          "text": "Previous Match Abandoned",
+          "tap": "OK",
+          "exact": true,
+          "note": "khách đang đá dở trận trên máy của họ: «Unable to return to match. You have been handed a loss.» che màn tiêu đề (đơn thật 74, 2026-12-22)"
          }
         ],
         "until": "Konami Digital Entertainment",
@@ -220,11 +231,18 @@
          },
          {
           "text": "Show Ad Rewards",
-          "tap": "Don't Show"
+          "tap": "Show",
+          "exact": true,
+          "note": "hộp «Show Ad Rewards?» (nút «Don't Show» / «Show»): chủ dự án chốt bấm «Show» — khớp NGUYÊN DÒNG («Show» là chuỗi con của «Don't Show»)"
          },
          {
           "text": "Purpose of Data Processing for Digital Advertising",
-          "tap": "Refusal"
+          "tap": "Consent",
+          "scroll": "up",
+          "scroll_max": 8,
+          "check": "I consent to the display of personalized",
+          "tap_retry": 3,
+          "note": "lướt lên trong hộp tới cuối, TÍCH ô bên trái «I consent to the display of personalized ads.» (nút «Consent» xám tới khi tích; tích không ăn thì bấm lại tối đa `tap_retry` lần) rồi bấm «Consent» — chủ dự án chốt 2026-12-22; không bấm «Refusal»"
          },
          {
           "text": "Limited Draw",
@@ -233,6 +251,12 @@
            55
           ],
           "note": "banner gói («Limited Draw») hiện sau màn chính — bấm ✕ góc trên phải (đo thật 2026-12-21)"
+         },
+         {
+          "text": "Previous Match Abandoned",
+          "tap": "OK",
+          "exact": true,
+          "note": "hộp «trận trước bị bỏ» có thể hiện cả sau khi bấm vào game (đơn thật 74, 2026-12-22)"
          }
         ],
         "until": "Shop"
@@ -265,8 +289,10 @@
        {
         "type": "tap_if",
         "text": "Show Ad Rewards",
-        "tap": "Don't Show",
-        "timeout": 5
+        "tap": "Show",
+        "exact": true,
+        "timeout": 5,
+        "note": "hộp «Show Ad Rewards?» (nút «Don't Show» / «Show»): chủ dự án chốt bấm «Show» — khớp NGUYÊN DÒNG («Show» là chuỗi con của «Don't Show»)"
        },
        {
         "type": "wait_text",
@@ -393,6 +419,23 @@
      {
       "text": "Game Center",
       "tap": "Tiếp tục|Continue"
+     },
+     {
+      "text": "Previous Match Abandoned",
+      "tap": "OK"
+     },
+     {
+      "text": "Purpose of Data Processing for Digital Advertising",
+      "tap": "Consent",
+      "scroll": "up",
+      "scroll_max": 8,
+      "check": "I consent to the display of personalized",
+      "tap_retry": 3
+     },
+     {
+      "text": "Show Ad Rewards",
+      "tap": "Show",
+      "before_buy": true
      }
     ]
    }

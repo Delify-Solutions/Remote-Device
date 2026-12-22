@@ -78,6 +78,7 @@ function stepSentence(s) {
       return ifCases(s).map(k => `Nếu thấy chữ ${stepVal(`«${k.text}»`)} thì ` + (ifKey(k) ? `nhấn phím ${stepVal(ifKey(k))}`
         : ifAt(k) ? `bấm tại ${stepVal(`(${ifAt(k)[0]}, ${ifAt(k)[1]})`)}` : `bấm ${stepVal(`«${k.tap || k.text}»`)}`)
         + (ifThenKey(k) ? ` (bấm không ăn thì nhấn phím ${stepVal(ifThenKey(k))})` : "")
+        + (scrollNote(k) ? dim(scrollNote(k).slice(3)) : "")
         + (shotNote(k.shot || s.shot) ? dim(shotNote(k.shot || s.shot).slice(3)) : "")).join("<br>")
         + dim((ifCases(s).length > 1 ? "không thấy gì thì bỏ qua · " : "") + (Number(s.timeout) > 0 ? `chờ tối đa ${s.timeout} giây` : "xem một lần")
               + (s.until ? ` · xong khi thấy «${s.until}»` : "") + (s.until && Number(s.ai_after) > 0 ? ` · chờ quá ${Number(s.ai_after)} giây thì hỏi AI` : ""));
@@ -99,7 +100,8 @@ function stepSentence(s) {
 // Bước «nếu thấy chữ … thì bấm …»: danh sách trường hợp [{text, tap}] — bước ghi `cases` (nhiều) hoặc `text` / `tap` (một).
 function ifCases(s) {
   const cs = Array.isArray(s.cases) ? s.cases.filter(k => k && typeof k === "object") : [];
-  return cs.length ? cs : [{ text: s.text, tap: s.tap, key: s.key, at: s.at, then_key: s.then_key, shot: s.shot }];
+  return cs.length ? cs : [{ text: s.text, tap: s.tap, key: s.key, at: s.at, then_key: s.then_key, shot: s.shot, scroll: s.scroll, scroll_max: s.scroll_max,
+                             exact: s.exact, check: s.check, tap_retry: s.tap_retry }];
 }
 // phím dùng được ở trường hợp «thì nhấn phím» (hộp thoại không nhận cú bấm của con trỏ)
 const IF_KEYS = ["esc", "enter", "tab", "back", "space"];
@@ -136,14 +138,47 @@ function parseIfCases(text) {
 }
 // Sửa bước «nếu thấy chữ … thì bấm» bằng ô chữ (parseIfCases) không có chỗ cho ẢNH BẰNG CHỨNG (`shot` — tool chụp màn hình trước khi bấm, làm
 // ảnh của đơn): trường hợp mới cùng chữ «thấy» với một trường hợp cũ giữ lại `shot` của nó — sửa dòng khác không làm mất ảnh của đơn.
+// Cùng cách đó giữ «lướt trong hộp tìm nút» (`scroll` + `scroll_max`, nút nằm cuối nội dung dài của hộp — xem stepexec.scroll_tap).
+const IF_SCROLL = ["up", "down", "left", "right"];
 function keepCaseShots(cases, old) {
-  const shots = {};
+  const extras = {};
   (Array.isArray(old) ? old : []).forEach(k => {
-    const v = k && typeof k.shot === "string" ? k.shot.trim().toLowerCase() : "";
-    if (k && k.text && /^[a-z][a-z0-9_]{0,19}$/.test(v) && !(String(k.text) in shots)) shots[String(k.text)] = v;
+    if (!k || !k.text || Object.hasOwn(extras, String(k.text))) return;
+    const e = {};
+    const v = typeof k.shot === "string" ? k.shot.trim().toLowerCase() : "";
+    if (/^[a-z][a-z0-9_]{0,19}$/.test(v)) e.shot = v;
+    const sc = typeof k.scroll === "string" ? k.scroll.trim().toLowerCase() : "";
+    if (IF_SCROLL.includes(sc)) {
+      e.scroll = sc;
+      const n = parseInt(k.scroll_max);
+      if (Number.isFinite(n)) e.scroll_max = Math.max(1, Math.min(20, n));
+    }
+    if (k.exact === true) e.exact = true;                // chữ nút khớp NGUYÊN DÒNG («Show» ≠ «Don't Show»)
+    if (typeof k.check === "string" && k.check.trim()) {  // tích ô bên trái dòng chữ đó rồi mới bấm nút (+ số lần bấm lại ô tích khi không ăn)
+      e.check = k.check.trim().slice(0, 120);
+      const t = parseInt(k.tap_retry);
+      if (Number.isFinite(t)) e.tap_retry = Math.max(0, Math.min(5, t));
+    }
+    extras[String(k.text)] = e;
   });
-  (cases || []).forEach(k => { if (Object.hasOwn(shots, k.text)) k.shot = shots[k.text]; });
+  (cases || []).forEach(k => {
+    const e = Object.hasOwn(extras, k.text) ? extras[k.text] : null;
+    if (!e) return;
+    if (e.shot) k.shot = e.shot;
+    if (e.scroll && !k.key && !k.at) { k.scroll = e.scroll; if (e.scroll_max) k.scroll_max = e.scroll_max; }
+    if (e.exact && !k.key && !k.at) k.exact = true;
+    if (e.check && !k.key && !k.at) { k.check = e.check; if (e.tap_retry !== undefined) k.tap_retry = e.tap_retry; }
+  });
   return cases;
+}
+function scrollNote(k) {                 // «· lướt lên tìm nút (tối đa 8 lần) · tích ô «…»» trong câu mô tả trường hợp; dữ liệu lạ chỉ in đã thoát
+  const sc = k && typeof k.scroll === "string" ? k.scroll.trim().toLowerCase() : "";
+  const n = parseInt(k && k.scroll_max);
+  const s1 = IF_SCROLL.includes(sc) ? ` · lướt ${({ up: "lên", down: "xuống", left: "sang trái", right: "sang phải" })[sc]} trong hộp tìm nút (tối đa ${Number.isFinite(n) ? Math.max(1, Math.min(20, n)) : 8} lần)` : "";
+  const ck = k && typeof k.check === "string" ? k.check.trim() : "";
+  const t = parseInt(k && k.tap_retry);
+  const s2 = ck ? ` · tích ô bên trái «${ck}» trước (không ăn thì bấm lại tối đa ${Number.isFinite(t) ? Math.max(0, Math.min(5, t)) : 3} lần)` : "";
+  return s1 + s2;
 }
 function shotNote(v) {                   // «· chụp ảnh «login»» trong câu mô tả bước; dữ liệu lạ không được in ra
   const t = typeof v === "string" ? v.trim().toLowerCase() : "";

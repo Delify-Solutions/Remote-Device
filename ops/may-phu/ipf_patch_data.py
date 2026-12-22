@@ -6,6 +6,16 @@ app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
   2. Ảnh bằng chứng của đơn (trường `shot`, tool từ bản có app/money.py): bước «nếu thấy To Title Screen» (chặng vào gói) → `shot: login`;
      bước bấm nút tròn (665, 645) của màn tiêu đề → `shot: game`; trường hợp «You're all set» của bước mua cuối → thêm chữ iOS tiếng Việt
      «Bạn Đã Hoàn Tất» + `shot: store`. Chỉ thêm khi bước đó CHƯA có `shot` (chạy lại không đổi gì).
+  3. (2026-12-22, đơn thật 74) Hộp «Previous Match Abandoned» («Unable to return to match. You have been handed a loss.» — khách đang đá dở
+     trên máy của họ) → bấm «OK»: thêm trường hợp vào bước «nếu thấy chữ…» chờ màn tiêu đề (until «Konami Digital Entertainment») và bước chờ
+     «Shop» của chặng vào gói (luật luôn bật KHÔNG chạy trong chặng này), và thêm luật luôn bật cùng chữ (đoạn mở game). Đã có thì thôi.
+  4. (2026-12-22, chủ dự án chốt) Hộp «Purpose of Data Processing for Digital Advertising»: lướt lên trong hộp tới cuối, TÍCH ô bên trái
+     «I consent to the display of personalized ads.» (nút «Consent» xám tới khi tích; không ăn thì bấm lại tối đa 3 lần) rồi bấm «Consent» →
+     trường hợp đó (các bước «nếu thấy chữ…» của chặng vào gói) thành `tap: Consent, scroll: up, scroll_max: 8, check: …, tap_retry: 3`;
+     thêm luật luôn bật cùng chữ + cùng cách.
+  5. (2026-12-22) Hộp «Show Ad Rewards?» (nút «Don't Show» / «Show»): chủ dự án chốt bấm «Show» → các chỗ «Show Ad Rewards» → «Don't Show»
+     của chặng vào gói đổi thành `tap: Show` + `exact: true` (khớp NGUYÊN DÒNG); thêm luật luôn bật cùng chữ có `before_buy: true` (hộp đè lên
+     danh sách gói — tool xử lý MỘT lần ngay trước lần chạm mua đầu tiên của đơn).
 
     python ipf_patch_data.py <đường dẫn groups.json> [--dry]
 
@@ -26,6 +36,18 @@ NOTE_GAME = "nút tròn giữa màn tiêu đề (vào game): chụp màn tiêu �
 NOTE_STORE = ("hộp App Store «Your purchase was successful» (iOS tiếng Việt: «Giao dịch mua của bạn đã thành công»): chụp làm ảnh xác nhận "
               "mua của đơn rồi bấm OK")
 STORE_TEXT = "You're all set|Bạn Đã Hoàn Tất"
+ABANDON = "Previous Match Abandoned"
+NOTE_ABANDON_TITLE = ("khách đang đá dở trận trên máy của họ: «Unable to return to match. You have been handed a loss.» che màn tiêu đề "
+                      "(đơn thật 74, 2026-12-22)")
+NOTE_ABANDON_SHOP = "hộp «trận trước bị bỏ» có thể hiện cả sau khi bấm vào game (đơn thật 74, 2026-12-22)"
+RULES_MAX = 12          # (khớp store.RULES_MAX)
+SAR = "Show Ad Rewards"
+NOTE_SAR = "hộp «Show Ad Rewards?» (nút «Don't Show» / «Show»): chủ dự án chốt bấm «Show» — khớp NGUYÊN DÒNG («Show» là chuỗi con của «Don't Show»)"
+PURPOSE = "Purpose of Data Processing for Digital Advertising"
+CHECK = "I consent to the display of personalized"
+NOTE_PURPOSE = ("lướt lên trong hộp tới cuối, TÍCH ô bên trái «I consent to the display of personalized ads.» (nút «Consent» xám tới khi tích; "
+                "tích không ăn thì bấm lại tối đa `tap_retry` lần) rồi bấm «Consent» — chủ dự án chốt 2026-12-22; không bấm «Refusal»")
+PURPOSE_DO = {"tap": "Consent", "scroll": "up", "scroll_max": 8, "check": CHECK, "tap_retry": 3}
 n = 0
 
 
@@ -47,6 +69,17 @@ for g in groups:
         steps = (s.get("orders") or {}).get("steps") or {}
         name = "%s / %s" % (g.get("name"), s.get("name"))
         for k, st in enumerate(steps.get("nav") or []):
+            for c in ([st] if st.get("type") == "tap_if" and not st.get("cases") else
+                      [c for c in st.get("cases") or [] if isinstance(c, dict)] if st.get("type") == "tap_if" else []):
+                if c.get("text") == SAR and c.get("tap") == "Don't Show":
+                    c["tap"], c["exact"] = "Show", True
+                    if c is st and "timeout" in st:      # giữ thứ tự khoá như bản mặc định (text, tap, exact, timeout, note)
+                        st["timeout"] = st.pop("timeout")
+                    c["note"] = NOTE_SAR
+                    n += 1
+                    print("sua:", name, "| nav buoc", k + 1, "-> «Show Ad Rewards» bam «Show» (nguyen dong)")
+                elif c.get("text") == SAR and c.get("tap") == "Show":
+                    print("da co roi:", name, "| nav buoc", k + 1, "«Show Ad Rewards» => Show")
             if st.get("type") == "wait_text" and st.get("text") == "Product Details":
                 st["text"], st["note"] = "Terms of Use", NOTE_TERMS
                 n += 1
@@ -57,6 +90,55 @@ for g in groups:
                 n += shot(st, "login", NOTE_LOGIN, name, "nav buoc %d" % (k + 1))
             elif st.get("type") == "tap" and st.get("x") == 665 and st.get("y") == 645:
                 n += shot(st, "game", NOTE_GAME, name, "nav buoc %d" % (k + 1))
+            for c in st.get("cases") or [] if st.get("type") == "tap_if" and isinstance(st.get("cases"), list) else []:
+                if isinstance(c, dict) and c.get("text") == PURPOSE:
+                    if all(c.get(kk) == vv for kk, vv in PURPOSE_DO.items()):
+                        print("da co roi:", name, "| nav buoc", k + 1, "«Purpose…» luot + tich o + Consent")
+                    else:
+                        c.pop("note", None)
+                        c.update(PURPOSE_DO)
+                        c["note"] = NOTE_PURPOSE
+                        n += 1
+                        print("sua:", name, "| nav buoc", k + 1, "-> «Purpose…» luot len, tich o «I consent…», bam «Consent»")
+            if st.get("type") == "tap_if" and isinstance(st.get("cases"), list) and st.get("until") in ("Konami Digital Entertainment", "Shop"):
+                if any(isinstance(c, dict) and c.get("text") == ABANDON for c in st["cases"]):
+                    print("da co roi:", name, "| nav buoc", k + 1, "«%s»" % ABANDON)
+                else:
+                    st["cases"].append({"text": ABANDON, "tap": "OK", "exact": True,       # «OK» khớp NGUYÊN DÒNG
+                                        "note": NOTE_ABANDON_TITLE if st.get("until") == "Konami Digital Entertainment" else NOTE_ABANDON_SHOP})
+                    n += 1
+                    print("sua:", name, "| nav buoc", k + 1, "-> them «%s» => OK" % ABANDON)
+        if isinstance(s.get("orders"), dict):
+            rules = s.setdefault("rules", [])
+            if any(isinstance(r, dict) and r.get("text") == ABANDON for r in rules):
+                print("da co roi:", name, "| luat «%s»" % ABANDON)
+            elif len(rules) >= RULES_MAX:
+                print("CANH BAO:", name, "| da du %d luat, KHONG them luat «%s» — them tay" % (RULES_MAX, ABANDON))
+            else:
+                rules.append({"text": ABANDON, "tap": "OK"})
+                n += 1
+                print("sua:", name, "| them luat «%s» => OK" % ABANDON)
+            pr = next((r for r in rules if isinstance(r, dict) and r.get("text") == PURPOSE), None)
+            if pr is not None and all(pr.get(kk) == vv for kk, vv in PURPOSE_DO.items()):
+                print("da co roi:", name, "| luat «Purpose…»")
+            elif pr is not None:
+                pr.update(PURPOSE_DO)
+                n += 1
+                print("sua:", name, "| luat «Purpose…» -> luot, tich o, bam Consent")
+            elif len(rules) >= RULES_MAX:
+                print("CANH BAO:", name, "| da du %d luat, KHONG them luat «Purpose…» — them tay" % RULES_MAX)
+            else:
+                rules.append(dict({"text": PURPOSE}, **PURPOSE_DO))
+                n += 1
+                print("sua:", name, "| them luat «Purpose…» => luot len, tich o, bam Consent")
+            if any(isinstance(r, dict) and r.get("text") == SAR for r in rules):
+                print("da co roi:", name, "| luat «Show Ad Rewards»")
+            elif len(rules) >= RULES_MAX:
+                print("CANH BAO:", name, "| da du %d luat, KHONG them luat «Show Ad Rewards» — them tay" % RULES_MAX)
+            else:
+                rules.append({"text": SAR, "tap": "Show", "before_buy": True})
+                n += 1
+                print("sua:", name, "| them luat «Show Ad Rewards» => Show (truoc khi mua)")
         for k, st in enumerate(steps.get("purchase") or []):
             for c in (st.get("cases") or []) if st.get("type") == "tap_if" and isinstance(st.get("cases"), list) else []:
                 if not isinstance(c, dict) or str(c.get("text") or "").split("|")[0] != "You're all set":
