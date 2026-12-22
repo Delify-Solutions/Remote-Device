@@ -312,6 +312,7 @@
        {
         "type": "tap_text",
         "text": "Purchase",
+        "timeout": 20,
         "sheet": "App Store",
         "price": "{{package.price_text}}",
         "sheet_wait": 90,

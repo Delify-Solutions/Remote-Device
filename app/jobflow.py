@@ -379,10 +379,19 @@ def validate(pool: dict, steps: dict) -> list:
     return out + money_problems(steps)
 
 
-# Trước bước MỐC TIỀN (`money: true`) chỉ được các bước không thể xác nhận một khoản trả: bấm chữ / vùng ảnh (vd ô gói — mở bảng mua), vuốt,
-# chờ, kiểm chữ. Bước gõ (mật khẩu), phím / tổ hợp phím, «nếu thấy … thì bấm» (vd «Buy»), bấm toạ độ / bấm giữ → kịch bản sai, máy không nhận đơn:
-# lỗi trước mốc được báo «thất bại» thường (nhân viên nạp tay) — mốc đặt muộn hơn cú chạm trừ tiền thật là nạp hai lần.
-MONEY_PRE_TYPES = ("tap_text", "tap_image", "swipe", "wait", "wait_text", "assert_text")
+# Trước bước MỐC TIỀN (`money: true`) chỉ được: bước BẤM Ô GÓI (bấm chữ có {{package.ocr_text}} — mở bảng mua, không tự trả tiền) và các
+# bước chỉ nhìn / lướt (chờ, chờ chữ, kiểm chữ, vuốt). MỌI cú chạm khác (bấm chữ khác — vd «Purchase» kiểu cũ, bấm vùng ảnh, bấm toạ độ / giữ,
+# phím, gõ, «nếu thấy … thì bấm») trước mốc → kịch bản sai, máy không nhận đơn: lỗi trước mốc được báo «thất bại» thường (nhân viên nạp tay)
+# — một cú chạm trả tiền đứng trước mốc là nạp hai lần.
+MONEY_PRE_TYPES = ("swipe", "wait", "wait_text", "assert_text")
+
+
+def _card_step(st) -> bool:
+    """Bước bấm Ô GÓI của chặng mua: «bấm vào chữ» mà chữ cần bấm ĐÚNG LÀ {{package.ocr_text}} (mọi cách viết «|» đều là biến đó — «…|Buy»
+    là thêm một nút trả tiền trước mốc, không phải bước ô gói)."""
+    alts = [a.strip() for a in str(st.get("text") or "").split("|")]
+    return (st.get("type") == "tap_text" and not stepexec.is_sheet(st)
+            and all(re.fullmatch(r"\{\{\s*package\.ocr_text\s*\}\}", a) for a in alts))
 
 
 def money_problems(steps: dict) -> list:
@@ -398,17 +407,18 @@ def money_problems(steps: dict) -> list:
             out.append("chặng «%s» có %d bước «mốc tiền» — chỉ được một" % (PHASE_LABEL["purchase"], len(marks)))
         else:
             m = marks[0]
-            bad = [st for st in lst[:m] if not isinstance(st, dict) or st.get("type") not in MONEY_PRE_TYPES]
+            bad = [st for st in lst[:m] if not isinstance(st, dict) or not (st.get("type") in MONEY_PRE_TYPES or _card_step(st))]
             if bad:
-                out.append("trước bước «mốc tiền» chỉ được bấm chữ / vùng ảnh, vuốt, chờ, kiểm chữ — đang có bước «%s»"
+                out.append("trước bước «mốc tiền» chỉ được bước bấm ô gói ({{package.ocr_text}}) và chờ / kiểm chữ / vuốt — đang có bước «%s»"
                            % (stepexec.said(bad[0], {}) if isinstance(bad[0], dict) else "?"))
             if lst[m].get("optional"):
                 # bước mốc «bỏ qua nếu lỗi»: hỏng trước mốc mà các bước sau vẫn chạy như CHƯA tới mốc → cú bấm trả tiền phía sau bị coi là «chưa
                 # chạm tiền» → lỗi báo «thất bại» thường
                 out.append("bước «mốc tiền» không được «bỏ qua nếu lỗi»")
-            if any(stepexec.is_sheet(st) for st in lst[:m]):
-                # bước bảng mua (bấm «Purchase» — có thể là cú mua) đứng TRƯỚC mốc thì cú bấm của nó không được tính là đã chạm tiền
-                out.append("bước bấm nút bảng mua (`sheet`) phải là bước «mốc tiền» hoặc đứng sau nó")
+            if any(stepexec.is_sheet(st) for i, st in enumerate(lst) if i != m and isinstance(st, dict)):
+                # bước bảng mua (bấm «Purchase» — có thể là cú mua) khác bước mốc: đứng TRƯỚC mốc thì cú bấm không được tính là đã chạm tiền;
+                # đứng SAU thì không có lần kiểm «không có bảng» nào trước nó (mua hai lần trong một lượt)
+                out.append("kịch bản khai mốc tiền thì bước bấm nút bảng mua (`sheet`) phải là CHÍNH bước «mốc tiền» (một bước duy nhất)")
     return out
 
 
@@ -1009,6 +1019,7 @@ class JobFlow:
                 self.nav.card_blockers = None
                 self.nav.purchase_stops = None            # (bước mua — xem _buy_one)
                 self.nav.money_mark = None
+                self.nav.sheet_ready = False
             except Exception:
                 pass
             try:
@@ -1209,13 +1220,16 @@ class JobFlow:
         kèm» {{package.price_text}} khi đó so giá theo SỐ TIỀN + LOẠI TIỀN (stepexec.near_targets), không so nguyên chữ."""
         out = {"package.ocr_text": item.get("ocr_text") or item.get("name") or "",
                "package.price_text": item.get("price_text") or "",
-               "package.name": item.get("name") or "", "package.code": item.get("code") or ""}
+               "package.name": item.get("name") or "", "package.code": item.get("code") or "",
+               # chữ tên gói trên BẢNG MUA App Store (web chưa gửi — hỗ trợ sẵn): có thì bảng phải có dòng chứa chữ đó mới bấm «Purchase»
+               "package.sheet_text": str(item.get("sheet_text") or "").strip()}
         if item.get("price") is not None and not isinstance(item.get("price"), bool) and str(item.get("currency") or "").strip():
             out["package.price"] = str(item.get("price"))
             out["package.currency"] = str(item.get("currency"))
         return out
 
     BEFORE_BUY_LOOKS = 3        # luật «trước khi mua»: nhìn tối đa chừng này lần (hộp này đóng có thể hiện hộp khác)
+    SHEET_CLEAR_LOOKS = 2       # trước khi bấm ô gói: chừng này lần nhìn liền nhau đều KHÔNG có bảng mua (bước `sheet`) mới được mua
 
     def _buy_blockers(self) -> list:
         """Luật luôn bật của kịch bản có `before_buy` (store.norm_rules) — hộp hay hiện ĐÈ lên danh sách gói ngay khi vào cửa hàng (chữ mờ phía
@@ -1562,16 +1576,22 @@ class JobFlow:
             self.risky = True
         sheet_st = next((st for st in plist if stepexec.is_sheet(st)), None)
         if sheet_st is not None:
-            # bảng mua của lần trước còn MỞ (vd lần trước hỏng trước mốc tiền): bấm ô gói lúc này có thể rơi vào bảng cũ → không mua, chưa chạm gì
-            try:
-                stale = stepexec.sheet_open(self.nav.e.text_lines(self.nav.e.screenshot()) or [], sheet_st, pv)
-            except stepexec.Aborted:
-                raise
-            except Exception as e:
-                return "failed_tool", "không đọc được màn hình trước khi mua (%s)" % e.__class__.__name__
-            if stale:
-                return "failed_tool", ("bảng mua «%s» đã mở sẵn trước khi bấm ô gói (bảng của lần trước?) — không mua, chưa chạm gì"
-                                       % stepexec.alternatives(str(sheet_st.get("sheet")))[0])
+            # bảng mua của lần trước còn MỞ (vd lần trước hỏng trước mốc tiền): bấm ô gói lúc này có thể rơi vào bảng cũ (gói khác cùng giá) →
+            # KHÔNG mua, chưa chạm gì. Phải HAI lần nhìn liền nhau đều không thấy bảng (chữ «App Store» / nút nguyên dòng, tấm sáng nửa phải màn);
+            # qua rồi mới đặt nav.sheet_ready — bước bảng mua chỉ nhận bảng hiện ra SAU đó (sau cú bấm ô gói của chính lần mua này)
+            for k in range(self.SHEET_CLEAR_LOOKS):
+                if k:
+                    stepexec._sleep(stepexec.LOOK_SETTLE, self.abort)
+                try:
+                    img = self.nav.e.screenshot()
+                    stale = stepexec.sheet_open(self.nav.e.text_lines(img) or [], sheet_st, pv) or stepexec.sheet_panel(img)
+                except stepexec.Aborted:
+                    raise
+                except Exception as e:
+                    return "failed_tool", "không đọc được màn hình trước khi mua (%s)" % e.__class__.__name__
+                if stale:
+                    return "failed_tool", ("có thể đang có bảng mua «%s» mở sẵn trước khi bấm ô gói (bảng của lần trước?) — không mua, chưa chạm gì"
+                                           % stepexec.alternatives(str(sheet_st.get("sheet")))[0])
         stepexec.watch_phase(self.nav, PHASE_LABEL["purchase"], len(plist))
         fail_why = ""
         failed = False
@@ -1580,6 +1600,8 @@ class JobFlow:
         # chữ kết quả MỚI của luật pool: bước bảng mua thấy thì dừng chờ / không bấm lại (stepexec.sheet_tap)
         self.nav.purchase_stops = {"ok": self._rule_alts("purchase_success") if "purchase_success" in fresh else [],
                                    "fail": [a for k in fresh if k != "purchase_success" for a in self._rule_alts(k)]}
+        self.nav.sheet_info = None
+        self.nav.sheet_ready = sheet_st is not None       # (đã kiểm hai lần: không có bảng mua ngay trước bước đầu — bấm ô gói)
         try:
             for i, st in enumerate(plist):
                 if i == mi and not stepexec.is_sheet(st):
@@ -1647,6 +1669,12 @@ class JobFlow:
         finally:
             self.nav.purchase_stops = None
             self.nav.money_mark = None
+            self.nav.sheet_ready = False
+            info = getattr(self.nav, "sheet_info", None) or {}
+            self.nav.sheet_info = None
+            if info.get("name") or info.get("price"):
+                self._say("Bảng mua App Store: %s%s" % (("gói «%s»" % info["name"]) if info.get("name") else "",
+                                                       (" · giá «%s»" % info["price"]) if info.get("price") else ""))
         if not touched:
             # lỗi TRƯỚC mốc tiền / trước khi chạm vào gì (vd không thấy ô gói). Đã bấm gì đó (ô gói) mà game đang báo chữ của luật pool (lỗi mua /
             # không mua được / Apple chặn / — chuyện lạ — nạp thành công) → đọc kết quả như mọi lần mua; không thì «lỗi tool» (chưa thể trừ tiền)

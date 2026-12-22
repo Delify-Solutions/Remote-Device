@@ -1538,6 +1538,7 @@ SHEET_CONFIRM_MAX = 120.0
 SHEET_TAP_WINDOW = 15.0      # …và MỖI cú bấm (kể cả cú bấm lại) còn ít nhất chừng này giây để hộp mật khẩu hiện (máy phụ: đọc chữ bảng xoay dọc
                              # ~5 s / lần nhìn — một vòng bấm lại mất cả chục giây; cú bấm lại ăn sát hạn chót không được thành «không thấy»)
 SHEET_SAME = 12              # px: nút ở hai lần nhìn lệch không quá chừng này = cùng chỗ
+SHEET_PANEL = 0.8            # phần điểm ảnh SÁNG (> 200) của nửa phải màn hình từ chừng này = có thể đang có bảng mua (sheet_panel)
 
 
 def is_sheet(st: dict) -> bool:
@@ -1560,7 +1561,7 @@ def sheet_opts(tmpl: dict, vars: dict):
         retry = int(tmpl.get("retry") if tmpl.get("retry") not in (None, "") else 0)
     except (TypeError, ValueError):
         raise ConfigError("bước «%s»: số lần bấm lại phải là số" % what)
-    return {"anchor": anchor, "price": price, "confirm": confirm,
+    return {"anchor": anchor, "price": price, "confirm": confirm, "name_need": str(vars.get("package.sheet_text") or "").strip(),
             "wait": min(_seconds(tmpl, "sheet_wait", SHEET_WAIT, what), SHEET_WAIT_MAX),
             "settle": min(max(_seconds(tmpl, "settle", SHEET_SETTLE, what), 0.5), SHEET_SETTLE_MAX),
             "retry": max(0, min(retry, SHEET_RETRY_CAP)) if confirm else 0,      # bấm lại chỉ khi có chữ `confirm` để biết cú bấm đã ăn
@@ -1603,11 +1604,19 @@ def sheet_state(lines, alts, o):
               and x0 - mx <= float(ln["x"]) <= x1 + mx and y0 - my <= float(ln["y"]) <= y1 + my]
     priced = [ln for ln in inside if _money.parse(str(ln.get("text") or "")) is not None]
     st = {"pos": (int(bt["x"]), int(bt["y"])), "price": None, "name": None}
-    # dòng dài nhất trong bảng (thường là tên gói) — chỉ để ghi nhật ký; KHÔNG BAO GIỜ dòng «Account: <Apple ID của máy>» (có «@» / «account»)
-    named = [ln for ln in inside if ln not in priced and len(_flat(ln.get("text"))) >= 4 and "@" not in str(ln.get("text") or "")
-             and "account" not in norm_text(ln.get("text")) and "tai khoan" not in norm_text(ln.get("text"))]
-    if named:
-        st["name"] = str(max(named, key=lambda ln: len(str(ln.get("text") or ""))).get("text") or "")
+    # tên gói (ghi nhật ký + lời báo đối soát): dòng dài nhất nằm GIỮA chữ «App Store» và dòng giá theo trục đọc của bảng (bảng dọc: trục x —
+    # ảnh thật đơn 78: «App Store» 734 · tên 850 · giá 1016 · «Account: <Apple ID>» 1135 · nút 1263; bảng ngang: trục y). Dòng tài khoản luôn
+    # ở SAU giá nên không bao giờ được chọn; thêm _safe_name cho chắc. Không có dòng giá → không ghi tên.
+    if len(priced) == 1:
+        axis = (lambda ln: float(ln["x"])) if tall else (lambda ln: float(ln["y"]))
+        lo, hi = sorted((axis(an), axis(priced[0])))
+        named = [ln for ln in inside if ln not in priced and lo < axis(ln) < hi and len(_flat(ln.get("text"))) >= 4 and _safe_name(ln.get("text"))]
+        if named:
+            st["name"] = str(max(named, key=lambda ln: len(str(ln.get("text") or ""))).get("text") or "")
+    if o.get("name_need"):
+        # web gửi chữ tên gói trên bảng (`sheet_text` của gói): bảng phải có dòng chứa chữ đó — không có → không bấm (bảng của gói khác)
+        if not any(text_has(norm_text(ln.get("text")), o["name_need"]) for ln in inside):
+            return None, "bảng mua không có chữ «%s» của gói" % o["name_need"], True
     p = o["price"]
     if p is not None:
         if not priced:
@@ -1620,6 +1629,26 @@ def sheet_state(lines, alts, o):
     if priced:
         st["price"] = str(priced[0].get("text") or "")
     return st, "", False
+
+
+def _safe_name(t) -> bool:
+    """Chữ đọc trên bảng KHÔNG giống tài khoản / Apple ID («Account: …», email — kể cả đọc sai «Acc0unt…», «…©tilvex.click») — mới được ghi
+    vào lời báo. Phỏng đoán theo chữ: thà bỏ tên gói còn hơn lộ Apple ID của máy."""
+    raw = str(t or "")
+    n = norm_text(raw)
+    return not (re.search(r"[@©®]", raw) or re.search(r"acc[o0]unt|tai khoan|apple ?id", n) or re.search(r"\w\.[a-z]{2,}\b", n))
+
+
+def sheet_panel(img) -> bool:
+    """TẤM SÁNG lớn ở nửa phải màn hình (bảng mua App Store dọc trên iPhone 8 phủ cả nửa phải: ảnh thật đơn 78 — 93% điểm ảnh nửa phải sáng;
+    cửa hàng eFootball ~1%, hộp «Purpose…» ~50%). Kiểm bằng HÌNH, thêm cho kiểm bằng chữ khi bộ đọc đọc hụt một bảng cũ."""
+    import cv2
+    if not hasattr(img, "shape"):
+        return False
+    H, W = img.shape[:2]
+    half = img[:, W // 2:]
+    g = cv2.cvtColor(half, cv2.COLOR_BGR2GRAY) if half.ndim == 3 else half
+    return float((g > 200).mean()) > SHEET_PANEL
 
 
 def _sheet_same(a, b) -> bool:
@@ -1645,6 +1674,15 @@ def sheet_tap(nav, tmpl: dict, alts: list, label: str, vars: dict, abort=None):
     """Bước «bấm vào chữ» có `sheet` — nút xác nhận của bảng mua hệ thống (xem chú thích đầu mục). Trả (ok, lời, đã chạm máy?)."""
     o = sheet_opts(tmpl, vars)
     ok_txt, fail_txt = _stops(nav)
+    ready = getattr(nav, "sheet_ready", False)
+    try:
+        nav.sheet_ready = False                          # dấu dùng MỘT lần: bước bảng mua thứ hai trong cùng lượt không có lần kiểm nào trước nó
+    except Exception:
+        pass
+    if not ready:
+        # chỉ bấm nút của bảng mua trong ĐƠN THẬT, khi jobflow đã thấy KHÔNG có bảng nào (hai lần nhìn + kiểm bằng hình) ngay trước cú bấm ô gói
+        # của chính lần mua này — bảng đang thấy chắc chắn là bảng vừa mở, không phải bảng cũ (gói khác cùng giá)
+        return False, "chưa xác nhận «không có bảng mua» ngay trước khi bấm ô gói của lần mua này — không bấm «%s»" % label, False
 
     def look():
         img = nav.e.screenshot()
@@ -1684,9 +1722,13 @@ def sheet_tap(nav, tmpl: dict, alts: list, label: str, vars: dict, abort=None):
                 o["anchor"][0], int(o["wait"]), last or "bảng chưa đứng yên", label), False
         _sleep(o["settle"] if st else 1.0, abort)
     base, first = img, st
-    # lời báo: giá đọc trên bảng; tên gói CHỈ ở lời thành công (nhật ký máy) — lời hỏng đi lên web, không mang chữ đọc từ bảng ngoài giá
-    info = "bảng %s%s" % (o["anchor"][0], (" · giá «%s»" % st["price"]) if st["price"] else "")
-    named = "%s%s" % (info, (" · «%s»" % st["name"]) if st["name"] else "")
+    # lời báo: giá + tên gói đọc trên bảng (tên qua _safe_name — không bao giờ dòng giống Apple ID); trước mốc tiền thì lời hỏng chỉ có lý do
+    info = "bảng %s%s%s" % (o["anchor"][0], (" · «%s»" % st["name"]) if st["name"] else "", (" · giá «%s»" % st["price"]) if st["price"] else "")
+    named = info
+    try:
+        nav.sheet_info = {"name": st["name"], "price": st["price"]}          # jobflow ghi nhật ký máy
+    except Exception:
+        pass
 
     def still(im) -> bool:                               # lúc con trỏ tới nơi: bảng vẫn y nguyên, chưa có hộp mật khẩu / chữ kết quả
         ls = nav.e.text_lines(im) or []
@@ -1698,12 +1740,13 @@ def sheet_tap(nav, tmpl: dict, alts: list, label: str, vars: dict, abort=None):
     # (2) mốc tiền rồi bấm
     _money_mark(nav)
     evidence(nav, tmpl)
-    taps, acted, changed = 0, False, False
+    taps, clicks, acted, changed = 0, 0, False, False
     cend, t0 = None, time.time()
     while True:
         ok, why, a = _tap(nav, first["pos"][0], first["pos"][1], verify=still, abort=abort)
         acted = acted or a
-        taps += 1
+        taps += 1                                        # lần THỬ bấm (kể cả lần con trỏ tới nơi thấy bảng đã đổi → không bấm)
+        clicks += 1 if a else 0                          # cú bấm ĐÃ gửi xuống máy
         if not ok and taps == 1:
             return False, "%s: bấm «%s» không được — %s" % (info, label, why), acted
         last_tap = time.time()
@@ -1719,12 +1762,12 @@ def sheet_tap(nav, tmpl: dict, alts: list, label: str, vars: dict, abort=None):
             img, lines, txt = look()
             c, s, f = has(txt, o["confirm"]), has(txt, ok_txt), has(txt, fail_txt)
             if c:
-                return True, "%s: bấm «%s» %d lần → thấy «%s»" % (named, label, taps, c), acted
+                return True, "%s: bấm «%s» %d lần → thấy «%s»" % (named, label, clicks, c), acted
             if s or f:
                 return False, "%s: sau khi bấm «%s» thấy chữ kết quả «%s» — không bấm lại" % (info, label, s or f), acted
             if time.time() >= cend:
                 return False, "%s: đã bấm «%s» %d lần, chờ %d giây không thấy «%s» — không bấm thêm" % (
-                    info, label, taps, int(time.time() - t0), o["confirm"][0]), acted
+                    info, label, clicks, int(time.time() - t0), o["confirm"][0]), acted
             s2, _w, _d = sheet_state(lines, alts, o)
             if not (s2 and _sheet_same(first, s2) and _patch_same(base, img, first["pos"])):
                 changed = True
@@ -1740,16 +1783,16 @@ def money_index(plist):
 
 
 def sheet_open(lines, st: dict, vars: dict) -> bool:
-    """Bảng mua của bước `st` (có `sheet`) ĐANG mở trên các dòng chữ `lines`: chữ bảng nguyên dòng + ít nhất một nút nguyên dòng cùng hướng chữ
-    (không xét giá) — jobflow dùng để KHÔNG bấm ô gói khi bảng của lần trước còn mở."""
+    """CÓ THỂ đang có bảng mua của bước `st` (có `sheet`) trên các dòng chữ `lines`: thấy chữ bảng («App Store») nguyên dòng HOẶC nút
+    («Purchase») nguyên dòng — một trong hai là đủ (không xét giá / hướng chữ) — jobflow dùng để KHÔNG bấm ô gói khi bảng của lần trước còn mở
+    (kèm sheet_panel — kiểm bằng hình)."""
     import ocr as _ocr
     anchor = alternatives(subst(str(st.get("sheet") or ""), vars))
     alts = alternatives(subst(str(st.get("text") or ""), vars))
     if not anchor or not alts:
         return False
     whole = lambda ln, al: any(_ocr.whole_line(_flat(ln.get("text")), _flat(a)) for a in al)
-    anchors = [ln for ln in lines or [] if whole(ln, anchor)]
-    return any(_tall(ln) == _tall(an) and whole(ln, alts) for an in anchors for ln in lines)
+    return any(whole(ln, anchor) or whole(ln, alts) for ln in lines or [])
 
 
 def _exec_step(nav, tmpl: dict, vars: dict, abort=None):

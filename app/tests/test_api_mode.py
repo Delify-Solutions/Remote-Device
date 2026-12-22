@@ -3159,10 +3159,13 @@ class SheetNav:
     CARD = (300, 400)
 
     def __init__(self, clock, appear=1, eats=1, price="$0.99", price2=None, no_pw=False, pw_at_retap=False, detail_button=False,
-                 button="Purchase", game_error=False, stale=False, ok_after=2, look=5.0, reopen=0):
+                 button="Purchase", game_error=False, stale=False, ok_after=2, look=5.0, reopen=0, stale_miss=0, stale_blind=False):
         self.clock, self.look = clock, look
         self.appear, self.eats, self.price, self.price2, self.no_pw, self.pw_at_retap = appear, eats, price, price2, no_pw, pw_at_retap
         self.detail_button, self.button, self.game_error, self.ok_after, self.reopen = detail_button, button, game_error, ok_after, reopen
+        # stale_miss: bảng cũ đang mở nhưng chừng này lần đọc dòng chữ ĐẦU TIÊN đọc hụt cả bảng (ảnh cũng chưa vẽ tấm sáng); stale_blind: bảng
+        # cũ đang mở, bộ đọc KHÔNG BAO GIỜ đọc ra chữ của bảng (chỉ còn kiểm bằng hình)
+        self.stale_miss, self.stale_blind = stale_miss, stale_blind
         self.state = "sheet" if stale else "list"
         self.countdown, self.button_taps, self.taps, self.verifies, self.pw_shots = 0, 0, [], 0, 0
         self.pointer, self.buying, self.miss = None, False, None
@@ -3186,7 +3189,11 @@ class SheetNav:
                 return nv.image()
 
             def text_lines(_s, img=None):
-                return [{"text": t, "x": x, "y": y, "w": w, "h": h} for t, x, y, w, h in nv.lines()]
+                ls = nv.lines()
+                if nv.state == "sheet" and (nv.stale_blind or nv.stale_miss > 0):
+                    nv.stale_miss = max(0, nv.stale_miss - 1)
+                    ls = [l for l in ls if l[1] < 664]               # đọc hụt cả bảng (chỉ còn chữ nửa trái — trang của game)
+                return [{"text": t, "x": x, "y": y, "w": w, "h": h} for t, x, y, w, h in ls]
 
             def read_text(_s, img=None, **kw):
                 return " ".join(t for t, *_r in nv.lines())
@@ -3215,7 +3222,7 @@ class SheetNav:
 
     def image(self):
         img = np.full((750, 1334, 3), 40, dtype=np.uint8)
-        if self.state in ("sheet", "pw"):
+        if self.state in ("sheet", "pw") and not (self.state == "sheet" and self.stale_miss > 0):
             img[:, 664:] = 235
             x0, y0, x1, y1 = self.BUTTON
             img[y0:y1, x0:x1] = (246, 120, 52)
@@ -3302,16 +3309,16 @@ def sheet_tests():
     stepexec._sleep = lambda sec, abort=None: setattr(Clock, "t", Clock.t + max(0.0, sec))
     pv = {"package.ocr_text": "Starter Set: Luis Suárez", "package.price_text": "$0.99", "package.price": "99", "package.currency": "USD",
           "package.name": "Starter Set", "package.code": "starter_suarez"}
-    card = {"type": "tap_text", "text": "Starter Set"}
+    card = {"type": "tap_text", "text": "{{package.ocr_text}}"}            # bước bấm Ô GÓI (money_problems: trước mốc chỉ được bước này)
     steps3 = [card, sheet_step, buy[2]]                                   # bấm ô gói → bảng mua → chờ hộp mật khẩu (mặc định)
 
-    def buy_one(nv, plist=steps3, lazy=True, vars=pv):
+    def buy_one(nv, plist=steps3, lazy=True, vars=pv, mark_fn=None):
         Clock.t = 0.0
         marks = []
         flow = jobflow.JobFlow(nv, None, {"id": "J", "items": [{"code": "starter_suarez", "qty": 1}]}, {"rules": SHEET_RULES},
                                {"login": [], "otp": [], "nav": [], "purchase": plist, "after": [], "finish": []},
                                opts={"purchase_wait": 40, "clear_wait": 8}, log=lambda *a, **k: None)
-        mark = (lambda: marks.append(Clock.t)) if lazy else None
+        mark = (mark_fn or (lambda: marks.append(list(nv.taps)))) if lazy else None
         verdict, why = flow._buy_one({"code": "starter_suarez", "name": "Starter Set", "qty": 1}, dict(vars), mark)
         return verdict, why, marks, flow
 
@@ -3319,9 +3326,32 @@ def sheet_tests():
         # (a) bảng hiện CHẬM (6 lần chụp ~30 s — máy phản hồi lâu) → đợi tới khi bảng đủ + đứng yên → mốc tiền → bấm MỘT lần → hộp mật khẩu
         nv = SheetNav(Clock, appear=6)
         v, why, marks, fl = buy_one(nv)
-        ok(v == "ok" and nv.taps == ["card", "purchase"] and len(marks) == 1 and fl.risky is False,
-           "bảng mua hiện chậm (~30 s sau khi bấm ô gói) → chờ, bảng đủ + đứng yên + đúng giá → mốc tiền một lần → bấm «Purchase» một lần → mua xong",
-           (v, why, nv.taps, marks))
+        ok(v == "ok" and nv.taps == ["card", "purchase"] and marks == [["card"]] and fl.risky is False,
+           "bảng mua hiện chậm (~30 s sau khi bấm ô gói) → chờ, bảng đủ + đứng yên + đúng giá → mốc tiền một lần, TRƯỚC cú bấm «Purchase» → bấm "
+           "một lần → mua xong", (v, why, nv.taps, marks))
+        # (a2) mốc tiền ném lỗi (web đóng đơn — JobGone khi báo «purchasing») → KHÔNG bấm «Purchase», lỗi đi lên, không «không chắc»
+        nv = SheetNav(Clock)
+
+        def gone():
+            raise jobflow.JobGone("web đóng đơn")
+        try:
+            buy_one(nv, mark_fn=gone)
+            raised = False
+        except jobflow.JobGone:
+            raised = True
+        ok(raised and nv.taps == ["card"], "báo mốc tiền lỗi (web đóng đơn) → KHÔNG bấm «Purchase», lỗi đi lên bộ chạy", (raised, nv.taps))
+        # (a3) sau cú bấm đầu chữ nút đọc hụt (chỉ còn «In-App Purchase»), không có hộp mật khẩu → không bấm lại (bảng coi như đã đổi) → đối soát
+        nv = SheetNav(Clock, eats=None)
+        orig_click = nv.click
+
+        def click_then_misread(x, y, label, nv=nv, orig=orig_click):
+            orig(x, y, label)
+            if nv.button_taps:                                  # sau cú bấm NÚT (không phải ô gói): chữ nút đọc hụt từ đó
+                nv.button = ""
+        nv.click = click_then_misread
+        v, why, marks, fl = buy_one(nv)
+        ok(v == "uncertain" and nv.taps == ["card", "purchase"] and "1 lần" in why,
+           "sau cú bấm đầu chỉ còn chữ «In-App Purchase» (nút đọc hụt), không hộp mật khẩu → KHÔNG bấm lại → đối soát", (v, why, nv.taps))
         # (b) cú bấm đầu không ăn → bấm lại; ăn ở lần 2 / lần 3 (mỗi lần nhìn tốn 5 s)
         for eats in (2, 3):
             nv = SheetNav(Clock, eats=eats)
@@ -3335,9 +3365,9 @@ def sheet_tests():
         v, why, marks, fl = buy_one(nv)
         m = re.search(r"chờ (\d+) giây", why)
         ok(v == "uncertain" and nv.taps == ["card"] + ["purchase"] * 3 and len(marks) == 1 and fl.risky is True and "3 lần" in why
-           and m and int(m.group(1)) <= 75 and "Suärez" not in why,
+           and m and int(m.group(1)) <= 75 and "Starter Set: Luis Suärez" in why and "@" not in why and "account" not in why.lower(),
            "cú bấm «Purchase» không bao giờ ăn → tối đa 3 cú bấm (2 lần bấm lại) trong ≤ 75 s → không thấy hộp mật khẩu → ĐỐI SOÁT (đã qua mốc "
-           "tiền); lời hỏng (lên web) không mang chữ đọc từ bảng ngoài giá", (v, why, nv.taps))
+           "tiền); lời đối soát có tên gói + giá đọc trên bảng, KHÔNG có dòng «Account: <Apple ID>»", (v, why, nv.taps))
         # (c2) cú bấm không ăn, bảng ĐÓNG một lúc rồi hiện lại y hệt (có thể là yêu cầu thanh toán MỚI) → KHÔNG bấm lại
         for k in (1, 2):
             nv = SheetNav(Clock, eats=None, reopen=k)
@@ -3386,6 +3416,25 @@ def sheet_tests():
         v, why, marks, fl = buy_one(nv)
         ok(v == "failed_tool" and nv.taps == [] and marks == [] and "mở sẵn" in why,
            "bảng mua đã mở sẵn trước khi bấm ô gói (của lần trước) → không bấm gì, không mua", (v, why, nv.taps))
+        nv = SheetNav(Clock, stale=True, stale_miss=1)
+        v, why, marks, fl = buy_one(nv)
+        ok(v == "failed_tool" and nv.taps == [] and "mở sẵn" in why,
+           "bảng cũ mà lần nhìn ĐẦU đọc hụt cả bảng (ảnh chưa có tấm sáng) → lần nhìn thứ hai thấy → không bấm gì", (v, why, nv.taps))
+        nv = SheetNav(Clock, stale=True, stale_blind=True)
+        v, why, marks, fl = buy_one(nv)
+        ok(v == "failed_tool" and nv.taps == [] and "mở sẵn" in why,
+           "bảng cũ mà bộ đọc không đọc ra chữ nào của bảng → kiểm bằng HÌNH (tấm sáng nửa phải màn) vẫn chặn → không bấm gì", (v, why, nv.taps))
+        shop_img = cv2.imread(os.path.join(HERE, "fixtures", "efootball-shop-usd", "shop-sale-190-800.jpg"))
+        ok(stepexec.sheet_panel(SheetNav(Clock, stale=True).image()) and not stepexec.sheet_panel(shop_img) and not stepexec.sheet_panel(SheetNav(Clock).image()),
+           "kiểm bằng hình: bảng mua (nửa phải sáng) → có; ảnh THẬT cửa hàng eFootball / danh sách gói → không")
+        # (k2) tên gói trên bảng do web gửi (`sheet_text`): khớp → bấm; không có trên bảng → không bấm (bảng của gói khác)
+        nv = SheetNav(Clock)
+        v, why, marks, fl = buy_one(nv, vars=dict(pv, **{"package.sheet_text": "Luis Suárez"}))
+        nv2 = SheetNav(Clock)
+        v2, why2, marks2, fl2 = buy_one(nv2, vars=dict(pv, **{"package.sheet_text": "Bambang Pamungkas"}))
+        ok(v == "ok" and nv.taps == ["card", "purchase"] and v2 == "failed_tool" and nv2.taps == ["card"] and marks2 == [] and "Bambang" in why2,
+           "web gửi chữ tên gói trên bảng: bảng có dòng chứa chữ đó → bấm; không có (bảng của gói khác cùng giá) → KHÔNG bấm, chưa tới mốc tiền",
+           (v, nv.taps, v2, why2, nv2.taps))
         # (l) kịch bản KHÔNG khai mốc tiền (cách cũ): giá lệch → không bấm nút, nhưng ô gói đã bấm = đã chạm bước mua → đối soát như trước
         old = [card, {k: v_ for k, v_ in sheet_step.items() if k != "money"}, buy[2]]
         nv = SheetNav(Clock, price="$0.89")
@@ -3403,6 +3452,10 @@ def sheet_tests():
         nv = SheetNav(Clock)
         Clock.t = 0.0
         nv.state = "sheet"
+        okk0, why0, acted0 = stepexec.exec_step(nv, sheet_step, pv)
+        ok(not okk0 and not acted0 and nv.taps == [] and "chưa xác nhận" in why0,
+           "bước bảng mua chạy NGOÀI đơn thật (chưa có dấu «không có bảng trước khi bấm ô gói» của lần mua này) → không bấm", why0)
+        nv.sheet_ready = True
         okk, why2, acted = stepexec.exec_step(nv, sheet_step, pv)
         ok(okk and "Starter Set: Luis Suärez" in why2 and "$0.99" in why2 and "@" not in why2 and "account" not in why2.lower(),
            "lời của bước ghi tên gói + giá đọc trên bảng; KHÔNG lộ dòng «Account: <Apple ID của máy>»", why2)
@@ -3433,11 +3486,19 @@ def sheet_tests():
            dict(base, purchase=[{"type": "tap_if", "text": "Buy", "tap": "Buy"}, dict(card, money=True)]),
            dict(base, purchase=[{"type": "tap", "x": 1, "y": 2}, dict(card, money=True)]),
            dict(base, purchase=[card, dict(card, money=True, optional=True)]),
+           dict(base, purchase=[card, {"type": "tap_text", "text": "Purchase"}, {"type": "wait_text", "text": "Sign in", "money": True}]),
+           dict(base, purchase=[card, {"type": "tap_image", "image": "x"}, dict(sheet_step)]),
+           dict(base, purchase=[{"type": "key", "name": "enter"}, dict(sheet_step)]),
+           dict(base, purchase=[{"type": "tap_text", "text": "{{package.ocr_text}}|Buy"}, dict(sheet_step)]),
+           dict(base, purchase=[card, dict(sheet_step), {"type": "wait_text", "text": "x"}, card, {k: v_ for k, v_ in sheet_step.items() if k != "money"}]),
            dict(base, purchase=[card, {k: v_ for k, v_ in sheet_step.items() if k != "money"}, dict(card, money=True)])]
     probs = [jobflow.money_problems(s) for s in bad]
-    ok(all(probs) and jobflow.money_problems(dict(base, purchase=[card, dict(card, money=True), {"type": "type", "text": "x"}])) == [],
-       "kịch bản khai mốc tiền sai (hai mốc / ngoài chặng mua / trước mốc có bước gõ, «nếu thấy thì bấm», bấm toạ độ / mốc «bỏ qua nếu lỗi» / "
-       "bước bảng mua đứng trước mốc) → máy không nhận đơn", probs)
+    ok(all(probs) and jobflow.money_problems(dict(base, purchase=[card, {"type": "wait_text", "text": "x"}, {"type": "swipe", "dir": "up"},
+                                                                    dict(sheet_step), {"type": "type", "text": "x"}])) == [],
+       "kịch bản khai mốc tiền sai (hai mốc / ngoài chặng mua / trước mốc có bước gõ, «nếu thấy thì bấm», bấm toạ độ, bấm chữ «Purchase» kiểu "
+       "cũ, bấm vùng ảnh, phím, ô gói «…|Buy» / mốc «bỏ qua nếu lỗi» / bước bảng mua khác bước mốc) → máy không nhận đơn; trước mốc chỉ bấm ô gói "
+       "+ chờ / vuốt",
+       probs)
 
 
 def sar_tests():
