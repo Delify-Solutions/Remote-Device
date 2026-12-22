@@ -1554,7 +1554,20 @@ class Api:
         if WEBDEV is not None:
             return {"ok": False, "error": "Máy «%s» đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s). Xác nhận «đã kiểm tra xong» chỉ làm được ở app dạng cửa sổ "
                                           "(chạy `python app/gui.py` không kèm --web)." % (name, hold)}
-        return {"ok": bool(RUNNER.ack_hold(name))}
+        ok = bool(RUNNER.ack_hold(name))
+        if not ok and RUNNER._journal_hold(name):
+            return {"ok": False, "error": "Máy «%s» có đơn đang TREO «kẹt sau đăng nhập» (game vẫn ở tài khoản của khách) — chỉ quản trị xử lý trên web "
+                                          "(tiếp tục từ bước… / đã nạp tay / huỷ + hoàn), hoặc Chạy lại kịch bản nhận đơn rồi «Tiếp tục từ bước…»." % name}
+        return {"ok": ok}
+
+    def machine_hold_resume(self, name, step):
+        """«Tiếp tục từ bước…» cho máy có đơn TREO «kẹt sau đăng nhập» (FARM-TOOL.md §4.3): máy báo web (hold/resume) rồi chạy tiếp từ bước đó.
+        Lời của NGƯỜI vận hành — chỉ nhận ở app dạng CỬA SỔ (trang web có thể đang do AI điều khiển; AI / MCP / dòng lệnh không có lệnh này)."""
+        if WEBDEV is not None:
+            return {"ok": False, "error": "«Tiếp tục từ bước…» của máy đang giữ đơn khách chỉ làm được ở app dạng cửa sổ (chạy `python app/gui.py` "
+                                          "không kèm --web) — hoặc quản trị bấm trên trang đơn của web nạp / Telegram."}
+        ok, msg = RUNNER.hold_resume(str(name), str(step or ""))
+        return {"ok": ok, ("message" if ok else "error"): msg}
 
     def run_status(self):
         return RUNNER.status()

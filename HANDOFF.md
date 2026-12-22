@@ -1,6 +1,6 @@
 # Bàn giao ngữ cảnh (cho phiên Claude / máy khác)
 
-> Cập nhật: 2026-12-21. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
+> Cập nhật: 2026-12-23. Đọc file này trước khi làm tiếp. Nhật ký cài đặt chi tiết nằm ở `SETUP.md`.
 > Repo này đang **PUBLIC**: không ghi tên tài khoản, email, UDID iPhone, tên wifi, địa chỉ IP, tên máy tính hay ID người chơi vào bất cứ file nào được commit.
 
 ## 1. Dự án là gì
@@ -31,6 +31,62 @@
 | `app/tests/test_*.py` | 20 file test, chạy độc lập (không cần iPhone) |
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
+
+- **2026-12-23: ĐÃ GỘP nhánh «treo đơn sau đăng nhập» vào main (merge commit) — CHƯA push, CHƯA thử máy thật, CHƯA lên máy phụ, chờ kiểm độc
+  lập.** Chi tiết hai phần: mục treo đơn ngay dưới + mục «bước «Purchase» của BẢNG MUA» (2026-12-22 tối). Hành vi sau gộp:
+  - MỘT vị từ «đã chạm tiền»: `JobFlow.money_touched()`. Đã đăng nhập + chưa tới mốc tiền mà hỏng (vào gói; bảng mua không hiện sau 90 s, giá bảng
+    lệch, hộp che, bảng mở sẵn; game / Apple báo lỗi trước cú bấm «Purchase» — `Outcome.premark`; rớt cổng serial) → TREO. Từ mốc trở đi → đối
+    soát, không bao giờ treo. Vẫn như cũ, không treo: chưa đăng nhập, «Dừng ngay», gói «1 lần» đã mua, phiên dùng lại sai User ID, kịch bản không
+    khai `money` (mốc = bước mua đầu), web cũ / web từ chối treo.
+  - `risky` chỉ bật từ mốc: bước trước mốc ném lỗi khi lệnh đã ra cổng KHÔNG còn thành đối soát (web không treo → «thất bại» thường, trước đây là
+    đối soát). Đã vào mốc mà ghi sổ / bấm lỗi → như sau mốc.
+  - Bảng mua App Store đang mở lúc treo: KHÔNG tắt game, KHÔNG tự đóng bảng; lời treo + trạng thái máy ghi «BẢNG MUA App Store ĐANG MỞ» / «CÓ THỂ…»
+    (`SHEET_NOTE`, câu cố định, đứng đầu để không bị cắt ở 300 ký tự). Người vận hành phải đóng bảng BẰNG TAY trên iPhone — quản trị ở xa không gỡ
+    được ca này (chỉ «đã nạp tay» / «huỷ + hoàn»).
+  - Trước khi chạy tiếp từ BẤT CỨ bước nào (`_sheet_gate` — kể cả bước «Vào gói», vì bước toạ độ / đóng banner / AI có thể trúng nút «Purchase» khi
+    đơn còn tính là chưa chạm tiền): bảng còn mở → treo lại, không gửi lệnh nào xuống máy. Bước «Vào gói» cần hai dấu (chữ «App Store» / nút /
+    tấm sáng) để màn chính iPhone, trang nền trắng không chặn nhầm; chặng mua, hoặc lần treo trước đã thấy bảng: một dấu là đủ.
+  - Apple ID của máy không trả được mà báo TRƯỚC mốc: nay treo (trước đây thất bại + máy dừng). Quản trị kết thúc đơn treo đó rồi thì máy nhận đơn
+    mới ngay — nhớ nạp tiền Apple ID trước.
+  - Đơn treo nhận lại sau khởi động lại: kiểm cấu hình (`_check_config`: ví Apple, luật pool, mốc tiền) trước khi vào chặng mua; thiếu → treo lại.
+  - CHƯA đo máy thật: treo / tiếp tục đơn thật; hộp / bảng nào làm `_sheet_seen` nhìn nhầm; đóng bảng bằng tay rồi tiếp tục «Mua 1»; game còn giữ
+    phiên sau khi treo lâu. Test: `test_api_mode` «Bảng mua App Store × kẹt sau đăng nhập», phần 48 (treo), phần 49 (mốc tiền).
+
+- **2026-12-22: TOOL «kẹt sau đăng nhập → TREO đơn, tiếp tục từ bước…» (web đã lên thật — FARM-TOOL.md §4.3 của shop; CHƯA thử máy thật,
+  CHƯA lên máy phụ).** Chủ dự án chốt: đã đăng nhập thành công mà lỗi thì treo (không huỷ), web báo Telegram cho quản trị xử lý tay; chưa đăng
+  nhập thì như cũ; đã chạm tiền thì như cũ (ON HOLD đối soát, không bao giờ tiếp tục từ xa).
+  - Hợp đồng: `caps` của claim có `hold`; chỉ treo khi web báo tính năng `login_hold`. `POST jobs/{id}/hold {run, step, steps, message}` ·
+    `GET jobs/{id}` mỗi `JobFlow.HOLD_POLL` = 6 s (không dùng claim để hỏi) · `job.hold.command {step, token}` → `POST …/hold/ack {run, token}` ·
+    người vận hành bấm trong app → `POST …/hold/resume {run, step}` trước khi chạy · job `done` / `failed` (quản trị «đã nạp tay» / «huỷ + hoàn»)
+    → bước kết thúc (đăng xuất) rồi nhận đơn mới. `gateway.Gateway.hold / hold_ack / hold_resume`.
+  - Điều kiện treo (`JobFlow._can_hold`): web có `login_hold` + job có `run` + đã báo `logged_in` + `not money_touched()` (MỘT vị từ =
+    `_marked or risky or bought` — mốc tiền do chặng mua đặt, treo không tự định nghĩa lại). Chỗ treo: kết quả «lỗi máy» (`failed` + `fault`,
+    không `halt` / `reason` / `setup`), mọi lần mua hỏng TRƯỚC mốc tiền (`premark`), hoặc lỗi bất ngờ ở chặng sau đăng nhập (`_after_login`). Luật cũ THẮNG: Dừng ngay (Aborted), web đóng đơn /
+    lần chạy khác, phiên dùng lại sai User ID (`hold_at = False`), gói «1 lần» đã mua, đã chạm tiền. Web từ chối (`not_logged_in` / `hold_unavailable` / 422…) → như cũ; `purchase_touched` → ĐỐI SOÁT.
+  - Danh sách bước gửi web (`_hold_points` / `hold_label`): mọi bước «Vào gói» + lối vào chặng mua «Mua 1» (= bắt đầu mua như sau khi vào xong
+    danh sách gói). Nhãn = «<chặng> <số>. <mô tả bước>» từ `stepexec.observed_what(bước, {})` — KHÔNG thế biến, không chữ màn hình, ≤ 120 ký
+    tự, lọc như `PushEvents::plainText`. Lời treo cố định («Kẹt sau đăng nhập ở bước «…» — <loại lỗi>»), lý do chi tiết chỉ ở nhật ký máy.
+  - Vòng treo (`_hold_wait`): nhịp tim vẫn chạy (job trong `active`), không nhận đơn khác, không đụng máy; mã bị từ chối (bad_token /
+    command_expired / not_holding…) → không chạy, vẫn treo, không gửi lại mã đó; mất mạng → vẫn treo; job không treo mà còn giao cho máy → treo
+    lại; chạy tiếp giữ nguyên JobFlow (nhật ký, số thứ tự ảnh, bộ đếm); bước lại hỏng → treo lại. Kịch bản đổi kể từ lúc treo (dấu nội dung
+    `sig` khác / nhãn không còn) → xác nhận lệnh rồi TREO LẠI với danh sách mới + lời «Kịch bản đã đổi…». Treo / quản trị kết thúc không tính
+    vào «lỗi liên tiếp».
+  - Bền qua khởi động lại: sổ đơn (`api_state.json`) phase **`holding`** + `hold` {job, run, at, step, steps, sig, seq, state, ack…} (không mật
+    khẩu / OTP / tài khoản). Dừng (êm hoặc ngay) lúc treo → máy dừng GIỮ (`w["hold"]`), không đăng xuất. Mở lại app: `Runner.hold_reason` /
+    `customers()` đọc sổ → máy vẫn bị giữ (AI / CLI / kịch bản khác không chạy lên; «Đã kiểm tra xong» không gỡ). Chạy lại kịch bản nhận đơn:
+    `_held_check` hỏi `GET jobs/{id}` TRƯỚC (bỏ kiểm ngôn ngữ / bàn phím / đăng xuất / board — đều đụng máy) → còn giao cho máy thì claim nhận
+    lại (resumed + `hold`) → vòng chờ, KHÔNG tự chạy tiếp (mã xác nhận dở bị bỏ, job hết treo thì treo lại); đã kết thúc → đăng xuất rồi như thường.
+    `Runner.status()` có máy treo của sổ đơn (kèm nhóm / kịch bản nhận đơn đã giữ nó) → app hiện «Chạy lại» đúng kịch bản đó. Mở lại app thì
+    KHÔNG tự chạy lại: người vận hành phải bấm Chạy lại — tới lúc đó lệnh của quản trị chờ (hết hạn sau 15 phút, quản trị ra lệnh lại được).
+    Job treo vừa kết thúc giữa lúc hỏi và lúc xin việc (web giao đơn MỚI) → đăng xuất trước; không được thì báo đơn mới «thất bại» (chưa đụng gì).
+    Job treo của POOL KHÁC (máy chạy kịch bản nhận đơn của pool khác) → không báo đối soát (= bằng chứng mua, web hết treo): máy dừng giữ.
+  - App: trang Theo dõi + bộ nút của máy (Thiết bị / nhóm / kịch bản) hiện «⚠ Kẹt sau đăng nhập — chờ quản trị» + ô chọn «Tiếp tục từ bước…»
+    + nút (`Api.machine_hold_resume` — chỉ app cửa sổ, không có ở chế độ web / MCP / CLI). `farm status` thêm dòng «KẸT SAU ĐĂNG NHẬP — đơn …».
+    Không thêm lệnh `farm` / MCP để tiếp tục (AI gọi được dòng lệnh — quyết định tiếp tục là của người).
+  - Test: `test_api_mode` phần 48 (fake_shop có đủ hold / ack / resume / hold.command / 409 holding / admin_hold_resume / done / cancel; tính năng
+    bật riêng `fake_shop.LOGIN_HOLD`).
+  - CHƯA đo trên máy thật: treo / tiếp tục với kịch bản eFootball thật; màn hình sau khi quản trị xử lý tay rồi «tiếp tục từ bước» có khớp bước
+    không; thời gian treo dài (game tự đăng xuất / mất phiên sau nhiều giờ?).
 
 - **2026-12-21: fix OTP — trang mã KONAMI CUỘN sau khi gõ làm hỏng 2 đơn thật (CHƯA commit, CHƯA thử máy thật).** Bằng chứng: gõ mã xong bàn
   phím iOS còn mở, Safari cuộn trang → tiêu đề «Two-Step Verification» (luật `need_otp`) khuất, toạ độ ô mã (366,690) rơi vào thanh phụ bàn
@@ -806,20 +862,6 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
-- **VIỆC TIẾP (phiên sau): GỘP nhánh «treo đơn sau đăng nhập» `worktree-agent-abafe22a619cc0f36` (3979bc1 · 591cead · 41dddb3, gốc e53ba20;
-  worktree `.claude/worktrees/agent-abafe22a619cc0f36` — chỉ đọc) vào main — CHƯA làm.** `git merge` (merge commit, không rebase / squash);
-  xung đột chính ở `jobflow.py` (họ chuyển khối «vào gói» sang `_nav_stage`, chặng mua sang `_buy_stage` — thân vòng mua giữ nguyên chữ nên
-  sửa «mốc tiền» trong vòng mua của bản này nhiều khả năng tự gộp; `_buy_one` họ không đụng; stepexec họ không đụng), còn runner / gui /
-  gateway / control / web / tests / HANDOFF. Yêu cầu của điều phối khi gộp: (1) MỘT vị từ «đã chạm tiền»: hợp nhất `_money_touched()` của họ
-  với `JobFlow.money_touched()` của bản này (giữ một tên, sửa mọi chỗ gọi — `_can_hold`, `_reset_buy`, `_clear_before_buy`, `_untouched`);
-  (2) lỗi SAU đăng nhập và TRƯỚC mốc tiền (kể cả trong chặng mua trước cú bấm «Purchase»: bảng không hiện sau 90 s, giá bảng lệch, hộp che,
-  bảng mở sẵn…) → TREO (web có `login_hold`), không đối soát, không failed; từ mốc → đối soát như cũ; (3) cờ `risky` khớp mốc mới — hiện
-  `_buy_one` chỉ bật `risky` từ mốc trở đi, TRỪ đường «bước ném lỗi khi lệnh đã ra cổng» vẫn bật cả trước mốc (định đổi: trước mốc không bật,
-  vì `money_problems` bảo đảm bước trước mốc không thể trả tiền) — tuyệt đối không nới sau mốc; (4) danh sách «tiếp tục từ bước» giữ như họ
-  (mọi bước «Vào gói» + «Mua 1»); tiếp tục vào chặng mua vẫn qua chốt «bảng mua đã mở sẵn» (mở sẵn → treo lại, lời rõ); (5) hai bên cùng
-  đánh số phần 48 trong `test_api_mode` — đổi phần «Mốc tiền» của bản này thành 49; (6) chạy ĐỦ bộ test tuần tự (cả `--old-shop`),
-  `ipf_patch_data.py` vẫn idempotent; (7) kiểm độc lập trước khi push / cài máy phụ.
-
 - **2026-12-22 (tối): bước «Purchase» của BẢNG MUA App Store làm lại + MỐC TIỀN là dữ liệu của bước — CHƯA push, CHƯA thử máy thật.**
   - Đơn thật 78 («Starter Set: Luis Suárez» $0.99, máy 04, bản `043792b`) dừng đối soát: 20 s sau bước bấm «Purchase» bảng App Store VẪN mở,
     nút vẫn xanh, không có hộp mật khẩu (ảnh lúc hỏng — có Apple ID của shop, KHÔNG vào repo). RapidOCR trên ảnh đó đọc được chữ dọc: «Purchase»
@@ -866,11 +908,11 @@
     `_buy_one`: bước mốc xong mà chưa tới mốc thì dừng, không chạy các bước sau như chưa chạm tiền): «purchasing» + ghi sổ «bắt đầu mua» (fsync) dời tới ngay trước cú chạm có thể trừ tiền (bước bảng
     mua: ngay trước cú bấm nút; bước khác: ngay trước bước). Lỗi TRƯỚC mốc (đã bấm ô gói) → «thất bại» thường (lỗi máy), web không nhận
     «purchasing» (purchase_touched = 0) — trừ khi game đang báo chữ của luật pool (đọc kết quả như thường: thất bại / không mua được / Apple
-    chặn; «nạp thành công» = coi như đã chạm tiền). Từ mốc trở đi → như cũ (đối soát). Lệnh đã ra cổng mà bước ném lỗi → vẫn «không chắc» như
-    cũ, kể cả trước mốc. Kịch bản không khai `money` → y như cũ (mốc trước bước mua đầu tiên). VỊ TỪ DUY NHẤT «đơn đã chạm tiền chưa»:
+    chặn; «nạp thành công» = coi như đã chạm tiền). Từ mốc trở đi → như cũ (đối soát). Lệnh đã ra cổng mà bước ném lỗi → «không chắc» chỉ từ mốc
+    trở đi (đổi lúc gộp 2026-12-23). Kịch bản không khai `money` → y như cũ (mốc trước bước mua đầu tiên). VỊ TỪ DUY NHẤT «đơn đã chạm tiền chưa»:
     `JobFlow.money_touched()` = `_marked` (đã qua mốc ở lượt nào đó) hoặc `risky` (lượt mua chưa xác nhận) hoặc `bought` — `_untouched()`
     (tạm dừng chờ khách) và `_clear_before_buy` (hộp `before_buy`) dùng nó; tính năng «treo đơn sau đăng nhập» nên dùng đúng hàm này —
-    nhưng `money_touched()` False KHÔNG có nghĩa máy sạch: bảng App Store có thể còn mở (lỗi trước mốc) → treo / nhả máy thì tắt game trước. GIỮ NGUYÊN từ bước mua đầu tiên (bấm ô gói):
+    nhưng `money_touched()` False KHÔNG có nghĩa máy sạch: bảng App Store có thể còn mở (lỗi trước mốc) → treo thì giữ nguyên, báo rõ (2026-12-23); nhả máy thì bước kết thúc như cũ. GIỮ NGUYÊN từ bước mua đầu tiên (bấm ô gói):
     chỉ bộ đọc chính (careful_ocr), không luật luôn bật (nav.rules = None), không AI (bước mua gọi thẳng exec_step; AI cũng không bấm thay nút
     bảng mua), không đóng banner, không đưa lại con trỏ; ngoại lệ duy nhất = bấm lại nút bảng mua ở trên. `nav.buying` vốn chỉ bật quanh
     `screen_gate` (không bật lúc chạy bước mua) — các chốt dựa vào nó (giới hạn bấm lặp của «nếu thấy … thì bấm» ~stepexec:1633 — kịch bản
@@ -894,7 +936,7 @@
     hiện điều kiện bảng mua + «MỐC TIỀN». Đo trên ảnh thật đơn 78 (tại chỗ): bước mới nhận đúng bảng + giá «$0.99» + nút (1263, 375), tên
     «Starter Set: Luis Suärez»; giá gói $0.89 / ¥120 → không bấm; chỉ trang chi tiết game → không bấm; chốt «bảng đã mở sẵn» nhận ra bảng; đọc
     bảng dọc ~5,6 s / lần trên laptop. Test: `test_api_mode` «Bảng mua App Store» (máy giả theo hình học ảnh thật, đồng hồ giả 5 s / lần nhìn)
-    + phần 48 «Mốc tiền».
+    + phần 49 «Mốc tiền».
   - Đơn 76: hỏng vì hộp «Purpose…» (bản `043792b` chưa xử lý) — đã sửa ở `11771d0`, kiểm trên ảnh chụp thẳng của chính đơn 76.
 
 - **2026-12-22: sửa gấp sau 2 đơn thật hỏng trên máy phụ (bản `043792b`, máy 04 tự dừng sau 2 lỗi máy) — CHƯA push.**

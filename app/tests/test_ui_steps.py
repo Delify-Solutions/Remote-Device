@@ -760,6 +760,7 @@ const MON = { timer: 1, live: {}, now: 0, machine: "", sig: "" };
 const calls = [], n = (name) => calls.filter(c => c === name).length;
 let failList = false, OVR = null, OV_LAST = null, OV_BUSY = null, OV_NEXT = null;
 const monLiveLine = () => null, monName = (x) => x;
+const loginHoldHtml = () => "", bindLoginHold = () => {}, document = { activeElement: null };     // (ô «Tiếp tục từ bước…» của đơn treo — run.js)
 const API = () => ({ list_devices: async () => { calls.push("list_devices"); await null; if (failList) throw new Error("mat ket noi"); return []; },
                      ios_list: async () => [], sys_overview: async () => { calls.push("sys_overview"); return OVR; } });
 const tick = () => new Promise(r => setTimeout(r, 5));

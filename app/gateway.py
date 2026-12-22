@@ -17,6 +17,10 @@ chờ với run + 1), `login_refused` (game từ chối đăng nhập vì lý do
 `run` của job (body JSON, hoặc `?run=` với `GET otp` / `POST images`); `run` khác lần chạy hiện tại → 409 `stale_run`. Job không có `run`
 (web bản cũ) thì không gửi gì thêm — đúng y lời gọi của bản trước.
 
+«Kẹt sau đăng nhập» (FARM-TOOL.md §4.3, tính năng `login_hold`, năng lực tool `hold`): máy đã đăng nhập tài khoản khách mà lỗi ở chặng vào gói
+(chưa chạm bước mua) thì TREO job (`hold`), giữ tài khoản khách, hỏi `GET jobs/{id}` chờ lệnh `hold.command` → `hold_ack`, hoặc người vận hành
+bấm tiếp tục trên app (`hold_resume`). Quản trị kết thúc trên web → job `done` / `failed`.
+
 Chỉ dùng thư viện chuẩn (urllib) — không thêm phụ thuộc.
 """
 from __future__ import annotations
@@ -93,8 +97,10 @@ INSTALL_HEADER = "X-Farm-Install"
 # giao gói cần nhận diện mới cho tool có năng lực này (tool cũ sẽ mua theo «số coin + giá» đơn thuần đúng ở chỗ không an toàn)
 CAPS = ["ident2"]
 # năng lực CHỈ báo khi xin đơn: «run» = hiểu lần chạy + tạm dừng chờ khách (FARM-TOOL.md §4.1) — web nạp chỉ giao lại job khách đã cho chạy lại
-# (run > 1) cho lời xin có năng lực này (bản tool cũ không gửi `run` nên mọi lời báo của nó cho job đó sẽ bị coi là của lần chạy cũ)
-CLAIM_CAPS = CAPS + ["run"]
+# (run > 1) cho lời xin có năng lực này (bản tool cũ không gửi `run` nên mọi lời báo của nó cho job đó sẽ bị coi là của lần chạy cũ).
+# «hold» = hiểu hợp đồng «kẹt sau đăng nhập — treo chờ quản trị» (FARM-TOOL.md §4.3): web chỉ trả lại job đang TREO cho lời xin có năng lực này
+# (bản thiếu năng lực nhận `job: null` + `update_required` — bản cũ sẽ chạy lại từ đầu, đăng nhập đè lên tài khoản khách đang giữ).
+CLAIM_CAPS = CAPS + ["run", "hold"]
 
 
 def features_of(resp) -> frozenset:
@@ -271,3 +277,24 @@ class Gateway:
         if message:
             body["message"] = message[:300]
         return self._call("POST", f"{PREFIX}/jobs/{job_id}/pause", _with_run(body, run))
+
+    # ---------- «kẹt sau đăng nhập — treo chờ quản trị» (FARM-TOOL.md §4.3, tính năng `login_hold`) ----------
+    def hold(self, job_id: str, run: int, step: str, steps: list, message: str | None = None) -> dict:
+        """TREO job: máy đã đăng nhập tài khoản khách (tiến độ `logged_in`), lỗi ở chặng vào gói, CHƯA chạm bước mua. `steps` = NHÃN các bước
+        tiếp tục được (theo thứ tự, không trùng, ≤ 120 ký tự, 1..40), `step` = bước lỗi (có trong `steps`). KHÔNG chứa chữ đọc từ màn hình.
+        200 {status: holding, hold} (gửi lại cùng bước → `replayed`). 409 not_logged_in / purchase_touched / already_holding / conflict / stale_run /
+        hold_unavailable; 422 missing_run / invalid_steps / invalid_step."""
+        body = {"step": step, "steps": list(steps)}
+        if message:
+            body["message"] = message[:300]
+        return self._call("POST", f"{PREFIX}/jobs/{job_id}/hold", _with_run(body, run))
+
+    def hold_ack(self, job_id: str, run: int, token: str) -> dict:
+        """Xác nhận lệnh «tiếp tục từ bước…» (`job.hold.command.token`) → 200 {status: running, step} (gửi lại cùng mã → `replayed`, cùng bước).
+        422 invalid_token · 409 bad_token / not_holding / purchase_touched / stale_run · 410 command_expired → KHÔNG chạy, vẫn treo."""
+        return self._call("POST", f"{PREFIX}/jobs/{job_id}/hold/ack", _with_run({"token": str(token)}, run))
+
+    def hold_resume(self, job_id: str, run: int, step: str) -> dict:
+        """Người vận hành bấm «tiếp tục từ bước…» TRÊN APP: báo web TRƯỚC khi chạy → 200 {status: running, step}. 409 not_holding (đọc lại job) /
+        purchase_touched / stale_run / hold_unavailable, 422 invalid_step → không chạy."""
+        return self._call("POST", f"{PREFIX}/jobs/{job_id}/hold/resume", _with_run({"step": step}, run))

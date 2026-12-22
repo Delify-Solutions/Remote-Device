@@ -37,6 +37,29 @@ STALE_LABEL = "BỎ — đơn đã sang lần chạy khác"           # web nạ
 UNSURE_LABEL = "KHÔNG CHẮC web đã nhận tạm dừng chờ khách"   # gửi tạm dừng mãi không có trả lời rõ — không báo gì thêm, máy giữ
 # sổ đơn không ghi được kết quả → kết quả CHƯA gửi web nạp (Outcome.unlogged) — không phải «web đã đóng đơn»; máy giữ, cần đối soát
 UNLOGGED_LABEL = "KHÔNG GHI ĐƯỢC SỔ ĐƠN — chưa gửi kết quả, cần đối soát"
+# «kẹt sau đăng nhập» (FARM-TOOL.md §4.3): job TREO trên web mà máy dừng (giữ tài khoản khách) / quản trị đã xử lý đơn treo trên web
+HELD_LABEL = "TREO — kẹt sau đăng nhập, chờ quản trị"
+HOLD_ENDED_LABEL = "đơn treo đã được quản trị xử lý trên web"
+
+
+class HoldRequests:
+    """Lời «Tiếp tục từ bước…» người vận hành bấm trên app cho máy đang treo (một lời mỗi lần — JobFlow lấy ra ở vòng chờ)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._label = None
+
+    def put(self, label):
+        with self._lock:
+            self._label = str(label)
+
+    def pending(self) -> bool:
+        return self._label is not None
+
+    def __call__(self):
+        with self._lock:
+            label, self._label = self._label, None
+            return label
 
 
 
@@ -343,7 +366,10 @@ class Runner:
             "pause_requested": alive and w["pause"].is_set(), "paused": alive and bool(w.get("paused")),     # tạm dừng để người xử lý tay
             "parked": name in self.parked,
             "iter": w["iter"], "status": w["status"],
-            "last_ok": w.get("last_ok"), "last_msg": w.get("last_msg"), "hold": (w.get("hold") if not alive else None),
+            "last_ok": w.get("last_ok"), "last_msg": w.get("last_msg"), "hold": ((w.get("hold") or self._journal_hold(name)) if not alive else None),
+            # đơn đang TREO «kẹt sau đăng nhập» (FARM-TOOL.md §4.3): {job, ref, step, steps, since, message, state, can_resume} — app hiện ô chọn
+            # «Tiếp tục từ bước…» khi máy đang chờ lệnh (can_resume). Không chứa chữ màn hình / dữ liệu khách (nhãn bước của kịch bản).
+            "login_hold": w.get("login_hold"),
             "job": w.get("job_ref"), "counts": dict(w["counts"]),
             # tiến độ của lượt chạy kịch bản (1 lần / lặp) gần nhất: máy đang ở bước nào, bước nào xong / lỗi — còn giữ sau khi máy dừng
             # để giao diện tô lên lộ trình và đưa nút «Chạy tiếp từ bước N». Mỗi lần cập nhật là một dict MỚI (không sửa tại chỗ).
@@ -353,6 +379,17 @@ class Runner:
     def status(self):
         with self.lock:
             out = {n: self._snap(n) for n in list(self.workers)}
+            for n in self._journal_held_names():
+                # máy có đơn TREO «kẹt sau đăng nhập» trong sổ đơn mà chưa có lần chạy nào (app vừa mở lại): hiện «dừng chờ kiểm tra» + đơn treo,
+                # kèm nhóm / kịch bản nhận đơn đã giữ nó — app cho «Chạy lại» ĐÚNG kịch bản đó (nhận lại job treo); kịch bản khác không chạy đè
+                if n in out:
+                    continue
+                h = self._held_record(n) or {}
+                text = self._journal_hold(n)
+                out[n] = {"name": n, "running": False, "parked": n in self.parked, "status": "DỪNG: " + (text or ""), "hold": text,
+                          "group_id": h.get("group_id"), "script_id": h.get("script_id"), "group_name": h.get("group_name"),
+                          "script_name": h.get("script_name"), "mode": "api", "login_hold": self._hold_view(h, running=False),
+                          "counts": {"done": 0, "failed": 0, "review": 0}}
             for n in self.parked:                      # máy đang nghỉ nhưng bị dừng để xử lý tay cũng phải hiện ra
                 if n not in out:
                     out[n] = {"name": n, "running": False, "parked": True, "status": "ĐANG DỪNG · xử lý tay rồi bấm Tiếp tục"}
@@ -473,14 +510,45 @@ class Runner:
             w["port"] = port
 
     def customers(self):
-        """Các máy đang làm đơn của KHÁCH (chế độ API còn chạy) hoặc đang DỪNG CHỜ NGƯỜI KIỂM TRA — kèm iPhone + cổng board ghi lúc bắt đầu."""
+        """Các máy đang làm đơn của KHÁCH (chế độ API còn chạy) hoặc đang DỪNG CHỜ NGƯỜI KIỂM TRA — kèm iPhone + cổng board ghi lúc bắt đầu.
+        Kể cả máy có đơn TREO «kẹt sau đăng nhập» trong sổ đơn mà chưa có lần chạy nào (vừa mở lại app): game vẫn ở tài khoản của khách."""
         out = []
         for n, w in list(self.workers.items()):
             alive = w["thread"].is_alive()
-            hold = (w.get("hold") or None) if not alive else None
+            hold = ((w.get("hold") or None) or self._journal_hold(n)) if not alive else None
             if (w.get("mode") == "api" and alive) or hold:
                 out.append({"name": n, "udid": w.get("udid"), "port": w.get("port"), "running": alive, "hold": hold, "group_id": w.get("group_id")})
+        for n in self._journal_held_names():
+            if n not in self.workers:
+                out.append({"name": n, "udid": None, "port": None, "running": False, "hold": self._journal_hold(n), "group_id": None})
         return out
+
+    def _journal_held_names(self):
+        """Tên các máy có đơn TREO «kẹt sau đăng nhập» trong sổ đơn (bền qua lần khởi động lại)."""
+        j = self.journal
+        if j is None or not hasattr(j, "_read"):
+            return []
+        try:
+            with j.lock:
+                d = j._read()
+        except Exception:
+            return []
+        return [n for n, v in d.items() if isinstance(v, dict) and v.get("phase") == "holding"]
+
+    def _journal_hold(self, name):
+        """Lời «đang giữ» khi sổ đơn ghi máy `name` đang có đơn TREO «kẹt sau đăng nhập» (None = không)."""
+        j = self.journal
+        if j is None:
+            return None
+        try:
+            st = j.get(name)
+        except Exception:
+            return None
+        if not (isinstance(st, dict) and st.get("phase") == "holding"):
+            return None
+        h = st.get("hold") if isinstance(st.get("hold"), dict) else {}
+        return ("đơn %s đang TREO «kẹt sau đăng nhập» (bước «%s») chờ quản trị — game vẫn ở tài khoản của khách; Chạy lại kịch bản nhận đơn để "
+                "máy tiếp tục chờ lệnh" % (h.get("ref") or st.get("ref") or st.get("job") or "?", h.get("step") or "?"))
 
     def conflict(self, name, udid=None, port=None):
         """Tên máy của khách mà (`name` / iPhone `udid` / cổng `port`) trùng vào — None nếu không trùng máy nào. Trùng theo MÁY THẬT:
@@ -494,6 +562,10 @@ class Runner:
     def ack_hold(self, name):
         """Người vận hành XÁC NHẬN đã kiểm tra / đối soát xong máy đang giữ → gỡ giữ. Đây là cách DUY NHẤT gỡ trạng thái giữ mà không chạy lại
         (Dừng, Dừng nhóm, Dừng tất cả, xoá nhóm đều KHÔNG gỡ). True nếu vừa gỡ."""
+        if self._journal_hold(name):
+            # đơn TREO «kẹt sau đăng nhập»: chỉ quản trị (web) kết thúc / ra lệnh tiếp tục được — «đã kiểm tra xong» không gỡ (game vẫn ở tài
+            # khoản của khách, job vẫn treo trên web)
+            return False
         with self.lock:
             w = self.workers.get(name)
             if w and not w["thread"].is_alive() and w.get("hold"):
@@ -508,7 +580,29 @@ class Runner:
         không đăng xuất được, không nhận ra màn hình…) thì màn hình được GIỮ NGUYÊN để người vận hành xem — cho tới
         khi họ bấm «Đã kiểm tra xong» (ack_hold) hoặc Chạy lại, không ai khác (AI, dòng lệnh) được điều khiển máy đó."""
         w = self.workers.get(name)
-        return (w.get("hold") or None) if (w and not w["thread"].is_alive()) else None
+        if w and w["thread"].is_alive():
+            return None
+        # máy có đơn TREO «kẹt sau đăng nhập» trong sổ đơn: game vẫn ở tài khoản của khách — giữ dù «Đã kiểm tra xong» / app vừa mở lại
+        return ((w.get("hold") or None) if w else None) or self._journal_hold(name)
+
+    def hold_resume(self, name, label):
+        """Người vận hành bấm «Tiếp tục từ bước…» cho máy đang TREO «kẹt sau đăng nhập» (máy phải đang chạy và chờ lệnh): đưa lời vào vòng
+        chờ của máy — máy báo web (hold/resume) rồi chạy tiếp; kết quả hiện ở nhật ký máy. Trả (True, lời) / (False, lý do)."""
+        with self.lock:
+            w = self.workers.get(name)
+            if not (w and w["thread"].is_alive() and w.get("mode") == "api"):
+                return False, "Máy «%s» không đang chạy kịch bản nhận đơn — bấm Chạy lại để máy nhận lại đơn đang treo rồi mới tiếp tục được." % name
+            lh = w.get("login_hold") or {}
+            if not lh.get("can_resume"):
+                return False, "Máy «%s» không có đơn đang treo chờ lệnh." % name
+            if str(label) not in (lh.get("steps") or []):
+                return False, "Bước «%s» không có trong danh sách đã báo lúc treo." % label
+            req = w.get("hold_req")
+            if req is None:
+                return False, "Máy «%s» chưa sẵn sàng nhận lời tiếp tục." % name
+            req.put(label)
+        self._log(name, "Người vận hành bấm «Tiếp tục từ bước «%s»» — máy báo web nạp rồi chạy tiếp" % label)
+        return True, "Đã gửi lời tiếp tục từ bước «%s» — xem nhật ký của máy." % label
 
     # ====================== điều khiển ======================
     def start_machine(self, name, group, script=None, start_at=0):
@@ -554,6 +648,9 @@ class Runner:
                 return False
             same_orders = (mode == "api" and plan["id"] is not None and script.get("id") is not None and held is not None
                            and held.get("group_id") == plan["id"] and held.get("script_id") == script.get("id"))
+            if mode != "api" and self._journal_hold(name):
+                # đơn TREO «kẹt sau đăng nhập» (sổ đơn): game đang ở tài khoản của khách — chỉ kịch bản nhận đơn mới được chạy (nhận lại job treo)
+                return False
             if held is not None and held.get("hold") and not same_orders:
                 # Máy đang DỪNG CHỜ NGƯỜI KIỂM TRA sau đơn của khách (màn hình giữ nguyên, game có thể còn đăng nhập tài khoản của khách).
                 # Chỉ «Chạy lại» của CHÍNH kịch bản nhận đơn đó mới được chạy tiếp (đường đó tự đăng xuất + kiểm game sạch trước; kịch bản đổi
@@ -574,7 +671,9 @@ class Runner:
                  "prog": (held.get("prog") if held is not None and held.get("group_id") == plan["id"]
                           and held.get("script_id") == script.get("id") else None),
                  "job_id": None, "job_ref": None, "pool": None, "counts": {"done": 0, "failed": 0, "review": 0},
-                 "rules": plan.get("rules") or []}
+                 "rules": plan.get("rules") or [],
+                 # «kẹt sau đăng nhập»: lời «Tiếp tục từ bước…» của người vận hành (app) + đơn đang treo hiện ở app (xem _snap)
+                 "hold_req": HoldRequests(), "login_hold": None}
             target = self._run_api if mode == "api" else self._run
             t = threading.Thread(target=self._guard, args=(target, name, plan, w), daemon=True)
             w["thread"] = t
@@ -934,6 +1033,22 @@ class Runner:
                     return halt("chưa đủ cấu hình để máy tự chạy đơn của pool «%s»: %s — luật thì thêm ở tab «Tool nạp tự động» của game trên web nạp, "
                                 "bước thì thêm trong kịch bản nhận đơn ở tool" % (pool_code, "; ".join(missing)))
 
+            # --- máy đang giữ đơn TREO «kẹt sau đăng nhập» (sổ đơn: phase holding — Chạy lại / mở lại app giữa lúc treo) ---
+            #     game vẫn ở tài khoản của khách: KHÔNG kiểm ngôn ngữ (khởi động lại iPhone), bàn phím (gõ vào Spotlight), game đã đăng xuất (chạy
+            #     bước kết thúc), board (reset) — HỎI web trạng thái job TRƯỚC (không xin việc trước: job đã kết thúc thì claim giao đơn MỚI trong
+            #     lúc game còn ở tài khoản cũ). Job còn giao cho máy → xin việc để nhận LẠI job đó (vòng chờ lệnh); đã kết thúc → đăng xuất rồi
+            #     nhận đơn như thường.
+            hold_rec = self._held_record(name)
+            if hold_rec is not None:
+                verdict = self._held_check(name, w, gw, nav, steps, hold_rec, say, status)
+                if verdict == "wait":
+                    stop.wait(self.NOT_READY_WAIT)
+                    continue
+                if verdict not in ("claim", "done"):
+                    return halt(verdict, hold=True)
+                if verdict == "done":                    # đã kết thúc + đã đăng xuất, sổ đã ghi xong: kiểm máy như thường ở dưới rồi mới nhận đơn
+                    hold_rec, clean = None, False
+
             # --- máy có sẵn sàng không? (không nhận đơn khi máy đang hỏng) ---
             try:
                 problem = jobflow.preflight(nav)
@@ -959,7 +1074,7 @@ class Runner:
                 continue
             not_ready = 0
             w["usb_heal"] = None
-            if not lang_checked:
+            if not lang_checked and hold_rec is None:
                 try:
                     # bấm «Dừng» (không chỉ «Dừng ngay») cũng ngắt được lúc đang chờ iPhone khởi động lại — chưa có đơn nào dở
                     kind, problem = self._ensure_lang(nav, say, status, lambda: abort.is_set() or stop.is_set())
@@ -979,7 +1094,7 @@ class Runner:
                     return halt(problem)
                 if kind == "changed":
                     continue                    # vừa khởi động lại iPhone → kiểm lại máy từ đầu (Bluetooth, chụp màn) rồi mới đi tiếp
-            if not kb_checked:
+            if not kb_checked and hold_rec is None:
                 status("Kiểm tra bàn phím tiếng Anh…")
                 try:
                     ok, _ = nav.ensure_english()
@@ -1007,7 +1122,7 @@ class Runner:
                                 "trên iPhone vào Cài đặt → Cài đặt chung → Bàn phím → Bàn phím, thêm «English» và xoá «Tiếng Việt», rồi bấm Chạy lại")
 
             # --- game phải đang ở trạng thái CHƯA đăng nhập thì mới được nhận đơn ---
-            if not clean:
+            if not clean and hold_rec is None:
                 if not relog():                     # kịch bản đổi tài khoản ở bước Đăng nhập: không có gì để kiểm (xem _ensure_logged_out)
                     status("Kiểm tra game đã đăng xuất chưa…")
                 try:
@@ -1040,7 +1155,7 @@ class Runner:
                     break
 
             # --- board ESP32 còn khoẻ không? (LÚC RẢNH — reset giữa đơn sẽ làm rớt BLE) ---
-            if time.time() - board_checked > self.BOARD_CHECK_EVERY:
+            if time.time() - board_checked > self.BOARD_CHECK_EVERY and hold_rec is None:
                 board_checked = time.time()
                 board_ok, board_why = self._board_check(nav, say)
                 if not board_ok:
@@ -1065,7 +1180,7 @@ class Runner:
                            if k.startswith("apple.")})
             have = wallets.apple(name) if need else {}
             miss = [k for k in need if not have.get(k.split(".", 1)[1])]
-            if miss:
+            if miss and hold_rec is None:
                 why = "bước mua cần %s nhưng ví của máy chưa lưu — khai ở trang «Ví & Apple» của tool" % ", ".join("{{%s}}" % k for k in miss)
                 status("Chờ — " + why)
                 if w.get("apple_missing") != tuple(miss):
@@ -1104,10 +1219,29 @@ class Runner:
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             job = r.get("job")
+            if not job and hold_rec is not None:
+                # máy giữ đơn treo mà web không trả lại job (vd «update_required») — không nhận gì, hỏi lại sau (sổ đơn vẫn «holding»)
+                status("%s — web nạp chưa trả lại đơn %s đang treo%s" % (jobflow.HOLD_WAITING, hold_rec.get("ref") or hold_rec.get("job"),
+                                                                         (": " + str(r.get("update_required"))[:200]) if r.get("update_required") else ""))
+                stop.wait(self.NOT_READY_WAIT)
+                continue
             if not job:
                 self._no_job(name, r, w, say, status)
                 stop.wait(self.POLL_IDLE)
                 continue
+            if hold_rec is not None and str(job.get("id")) != str(hold_rec.get("job")):
+                # Job treo vừa kết thúc trên web giữa lúc hỏi và lúc xin việc → web giao đơn MỚI trong khi game còn ở tài khoản của khách cũ:
+                # đăng xuất TRƯỚC (bước kết thúc); không được thì KHÔNG làm đơn mới — báo «thất bại» (chắc chắn chưa đụng gì của đơn đó).
+                self._held_gone(name, w, hold_rec, "web giao đơn mới — đơn treo đã kết thúc")
+                if not self._finish(nav, steps, say, status, strict=True):
+                    out = Outcome("failed", "Máy chưa đăng xuất được tài khoản của đơn treo trước — chưa làm gì cho đơn này", fault=True, session="unknown")
+                    if self.journal:
+                        self.journal.set(name, job=job["id"], ref=job.get("ref") or job["id"], run=run_of(job.get("run")), phase="finished",
+                                         outcome=out.to_dict(), delivered=False, hold=None)
+                    self._deliver(gw, name, job["id"], job.get("ref") or job["id"], out, say, run=run_of(job.get("run")))
+                    return halt("đơn treo %s đã kết thúc nhưng bước kết thúc đơn (đăng xuất) lỗi — kiểm tra máy rồi bấm Chạy lại"
+                                % (hold_rec.get("ref") or hold_rec.get("job")), hold=True)
+                hold_rec = None
             w["wallet_short"] = None
             wl = job.get("wallet") if isinstance(job.get("wallet"), dict) else None
             if wl:
@@ -1124,6 +1258,8 @@ class Runner:
             outcome = self._handle_job(name, w, gw, nav, job, bool(r.get("resumed")), pool, steps, opts, abort, say, status,
                                        features=features_of(r))
             w["job_id"] = w["job_ref"] = None
+            if not outcome.held:
+                w["login_hold"] = None
             if outcome.result:
                 w["counts"][outcome.result] = w["counts"].get(outcome.result, 0) + 1
                 w["last_ok"] = outcome.result == "done"
@@ -1143,7 +1279,26 @@ class Runner:
                 # kết quả chưa ghi sổ, chưa gửi (máy dừng giữ ngay dưới) — không để «kết quả gần nhất» còn mang chữ của đơn trước
                 w["last_ok"] = False
                 w["last_msg"] = "%s: %s" % (job.get("ref") or job["id"], UNLOGGED_LABEL)
+            elif outcome.held:
+                w["last_ok"] = None
+                w["last_msg"] = "%s: %s" % (job.get("ref") or job["id"], HELD_LABEL)
+            elif outcome.ended:
+                w["last_ok"] = None
+                w["last_msg"] = "%s: %s (%s)" % (job.get("ref") or job["id"], HOLD_ENDED_LABEL, outcome.ended)
             w["iter"] += 1
+
+            if outcome.held:
+                # Đơn TREO «kẹt sau đăng nhập» mà người vận hành bấm Dừng: KHÔNG đăng xuất, không báo kết quả — job vẫn treo trên web, sổ đơn vẫn
+                # «holding». Máy GIỮ (AI / dòng lệnh / kịch bản khác không điều khiển được — game ở tài khoản của khách). Không báo admin từ tool:
+                # web đã nhắc quản trị qua Telegram cho mỗi đơn treo. «Chạy lại» kịch bản nhận đơn → nhận lại job treo, tiếp tục chờ lệnh.
+                text = ("đơn %s đang TREO «kẹt sau đăng nhập» (bước «%s») chờ quản trị — máy dừng, giữ tài khoản khách; bấm Chạy lại kịch bản "
+                        "nhận đơn để máy tiếp tục chờ lệnh" % (job.get("ref") or job["id"], outcome.held))
+                status("DỪNG: " + text)
+                w["hold"] = text
+                if isinstance(w.get("login_hold"), dict):
+                    w["login_hold"] = dict(w["login_hold"], can_resume=False)
+                say("Máy dừng: " + text, "warn")
+                return
 
             # Đơn cần đối soát: DỪNG và giữ nguyên màn hình cho người kiểm tra (không tự đăng xuất).
             # Lần «Chạy lại» sau đó sẽ tự đăng xuất + kiểm game sạch trước khi nhận đơn mới (kịch bản đổi tài khoản ở bước Đăng nhập thì
@@ -1172,15 +1327,76 @@ class Runner:
             # Bộ đếm đơn lỗi LIÊN TIẾP: lỗi máy → +1; đơn có kết quả bình thường → về 0. Tạm dừng chờ khách / lần chạy bị bỏ vì «stale_run» không
             # phải bằng chứng máy đã ổn lại → giữ NGUYÊN bộ đếm (không xoá các lỗi máy trước đó). Lần chạy bỏ mà mang lỗi máy (kết quả «thất bại
             # do lỗi máy» bị đổi thành «stale» ở _do_job) vẫn tính là lỗi máy.
+            # Đơn treo «kẹt sau đăng nhập» mà quản trị đã xử lý trên web (ended): không phải lỗi máy mà cũng không chứng minh máy đã ổn → giữ
+            # NGUYÊN bộ đếm (treo không tính vào «lỗi liên tiếp»).
             if outcome.fault:
                 faults += 1
-            elif not (outcome.paused or outcome.stale):
+            elif not (outcome.paused or outcome.stale or outcome.ended):
                 faults = 0
             if faults >= self.MAX_FAULTS:
                 return halt("%d đơn liên tiếp lỗi do máy/tool — kiểm tra máy và cấu hình bước" % faults, hold=True)
 
         status("đã dừng")
         say("Đã dừng nhận đơn")
+
+    # ---------- «kẹt sau đăng nhập — treo chờ quản trị» (FARM-TOOL.md §4.3) ----------
+    def _held_record(self, name):
+        """Bản ghi đơn TREO của máy trong sổ đơn (phase «holding»), None nếu không có. Luôn có job / ref / run."""
+        try:
+            st = self.journal.get(name) if self.journal else None
+        except Exception:
+            return None
+        if not (isinstance(st, dict) and st.get("phase") == "holding" and st.get("job")):
+            return None
+        h = dict(st.get("hold")) if isinstance(st.get("hold"), dict) else {}
+        h.update(job=str(st.get("job")), ref=str(h.get("ref") or st.get("ref") or st.get("job")), run=st.get("run"))
+        return h
+
+    def _held_check(self, name, w, gw, nav, steps, rec, say, status):
+        """Máy có đơn TREO trong sổ (Chạy lại / mở lại app giữa lúc treo): hỏi web trạng thái job TRƯỚC khi xin việc. Trả "claim" (job vẫn
+        giao cho máy ở đúng lần chạy đó → xin việc để nhận lại nó) | "done" (job đã kết thúc trên web → đã chạy bước kết thúc + ghi sổ) | "wait"
+        (không hỏi được web — thử lại, không đụng máy) | lời dừng máy (bước kết thúc lỗi)."""
+        jid, ref = rec["job"], rec.get("ref") or rec["job"]
+        w["job_id"], w["job_ref"] = jid, ref             # nhịp tim: máy BẬN với job này (job treo trong `active`)
+        try:
+            cur = call_retry(lambda: gw.job(jid), tries=2)
+        except GatewayError as e:
+            if e.status in (403, 404) or e.error == "job_other_install":
+                cur = None
+            else:
+                status("%s — đơn %s; chưa hỏi được web nạp (%s), thử lại" % (jobflow.HOLD_WAITING, ref, e.vi()))
+                return "wait"
+        st = str((cur or {}).get("status") or "") if cur is not None else "gone"
+        if cur is not None and (run_of(cur.get("run")) or 1) == (run_of(rec.get("run")) or 1) and st not in jobflow.JobFlow.JOB_ENDED:
+            status("%s — nhận lại đơn %s đang treo" % (jobflow.HOLD_WAITING, ref))
+            return "claim"
+        say("Đơn %s (sổ đơn ghi đang TREO) đã kết thúc trên web (%s) — chạy bước kết thúc (đăng xuất tài khoản khách) rồi mới nhận đơn mới"
+            % (ref, st or "?"), "warn")
+        if not self._finish(nav, steps, say, status, strict=True):
+            w["job_id"] = w["job_ref"] = None
+            return ("đơn %s đã được quản trị xử lý trên web nhưng bước kết thúc đơn bị lỗi — game có thể còn ở tài khoản của khách; kiểm tra "
+                    "rồi bấm Chạy lại" % ref)
+        self._held_gone(name, w, rec, st or "gone")
+        return "done"
+
+    def _held_gone(self, name, w, rec, st):
+        """Đơn TREO trong sổ đã kết thúc trên web: ghi sổ «finished» (không kết quả để báo), bỏ đơn treo khỏi app."""
+        ref = rec.get("ref") or rec.get("job")
+        out = Outcome(None, "Đơn treo «kẹt sau đăng nhập» đã kết thúc trên web (%s) — không báo kết quả" % st, session="in", ended=str(st)[:40])
+        if self.journal:
+            self.journal.set(name, phase="finished", outcome=out.to_dict(), delivered=True, hold=None)
+            self.journal.record(device=name, job=rec.get("job"), ref=ref, run=rec.get("run"), **out.to_dict())
+        w["job_id"] = w["job_ref"] = None
+        w["login_hold"] = None
+        w["last_ok"], w["last_msg"] = None, "%s: %s (%s)" % (ref, HOLD_ENDED_LABEL, st)
+
+    def _hold_view(self, rec, running=True):
+        """Đơn treo cho app (_snap «login_hold»): nhãn bước của kịch bản + lời máy — không chữ màn hình / dữ liệu khách."""
+        if not isinstance(rec, dict):
+            return None
+        return {"job": rec.get("job"), "ref": rec.get("ref"), "step": rec.get("step"), "steps": list(rec.get("steps") or []),
+                "since": rec.get("since"), "message": rec.get("message"), "state": rec.get("state"),
+                "can_resume": bool(running and rec.get("state") == "waiting")}
 
     def _ensure_logged_out(self, nav, steps, pool, wait, say, abort=None, allow_rules=True) -> str:
         """Game đã sẵn sàng cho đơn kế tiếp chưa: "out" | "in" | "unknown".
@@ -1302,7 +1518,8 @@ class Runner:
                 # biết web đã nhận tạm dừng hay chưa — máy giữ) / «unlogged» (sổ đơn không ghi được → kết quả CHƯA gửi web nạp, máy giữ, cần
                 # đối soát) / None (web đã đóng đơn)
                 res = "error" if out is None else (out.result or ("paused" if out.paused else "stale" if out.stale
-                                                                  else "pause_unsure" if out.unsure else "unlogged" if out.unlogged else None))
+                                                                  else "pause_unsure" if out.unsure else "unlogged" if out.unlogged
+                                                                  else "held" if out.held else "hold_ended" if out.ended else None))
                 tr.order_end(res, (out.message if out is not None else "bộ chạy dừng giữa chừng vì lỗi"))
 
     def _do_job(self, name, w, gw, nav, job, resumed, pool, steps, opts, abort, say, status, features=frozenset()):
@@ -1333,6 +1550,21 @@ class Runner:
             self._deliver(gw, name, jid, ref, out, say, run=run)
             return out
 
+        if job.get("pool") and pool.get("code") and job["pool"] != pool["code"] and (
+                isinstance(job.get("hold"), dict) or (st and st.get("job") == jid and st.get("phase") == "holding")):
+            # job TREO «kẹt sau đăng nhập» của POOL KHÁC (máy vừa chạy kịch bản nhận đơn của pool khác): KHÔNG báo đối soát (= bằng chứng mua → web
+            # hết treo) — máy dừng GIỮ, job vẫn treo; chạy lại đúng kịch bản nhận đơn của pool đó để tiếp tục chờ quản trị
+            web_hold = job.get("hold") if isinstance(job.get("hold"), dict) else {}
+            if j and not (st and st.get("job") == jid and st.get("phase") == "holding"):
+                try:
+                    j.set(name, job=jid, ref=ref, run=run, phase="holding", outcome=None, delivered=False,
+                          hold={"job": str(jid), "ref": str(ref), "step": str(web_hold.get("step") or ""),
+                                "steps": [str(x) for x in web_hold.get("steps") or []], "state": "waiting"})
+                except Exception as e:
+                    return unlogged(e, "lúc nhận lại đơn đang treo của pool khác", None)
+            step = str(web_hold.get("step") or ((st or {}).get("hold") or {}).get("step") or "?")
+            say("Đơn %s đang TREO thuộc pool «%s» nhưng kịch bản đang chạy là của pool «%s» — không đụng tới, máy dừng giữ" % (ref, job["pool"], pool["code"]), "bad")
+            return Outcome(None, "Máy đang giữ đơn TREO của pool «%s» — chạy kịch bản nhận đơn của pool đó" % job["pool"], session="in", held=step)
         if job.get("pool") and pool.get("code") and job["pool"] != pool["code"]:
             # máy đang giữ đơn của POOL KHÁC (máy vừa bị chuyển nhóm giữa chừng) → các bước/luật đang có không
             # phải của đơn này; không được chạy bằng cấu hình sai.
@@ -1357,11 +1589,26 @@ class Runner:
             # web không bao giờ cho chạy lại job như vậy — gặp thì không chạy (có thể mua trùng), báo đối soát.
             return refuse_touched(touched, True)
 
+        hold_rec = None                 # «kẹt sau đăng nhập»: nhận LẠI job đang treo (xem bên dưới)
         if resumed:
             # «đơn này của máy» = CÙNG job VÀ cùng lần chạy (sổ đơn cũ không ghi lần chạy = lần 1): lần chạy trước của job (vd tạm dừng chờ
             # khách) không phải ghi chép của lần chạy này
             mine = bool(st and st.get("job") == jid and (run_of(st.get("run")) or 1) == run_n)
-            if mine and st.get("phase") == "claimed":
+            web_hold = job.get("hold") if isinstance(job.get("hold"), dict) else None
+            if (mine and st.get("phase") == "holding") or web_hold is not None:
+                # Job đang TREO «kẹt sau đăng nhập» (sổ đơn ghi máy đang treo job này, hoặc web trả job kèm `hold`): game vẫn ở tài khoản của
+                # khách — KHÔNG làm lại từ đầu (đăng nhập lại = tốn lượt chuyển dữ liệu / OTP của khách), KHÔNG báo đối soát (= bằng chứng mua,
+                # web hết treo): JobFlow vào thẳng vòng chờ lệnh. Không có ghi chép trong sổ → dựng từ `job.hold` của web.
+                hold_rec = dict(st.get("hold")) if (mine and isinstance(st.get("hold"), dict)) else {}
+                if not hold_rec.get("steps") and web_hold is not None:
+                    hold_rec.update(step=str(web_hold.get("step") or ""), steps=[str(x) for x in web_hold.get("steps") or []])
+                hold_rec.update(job=str(jid), ref=str(ref))
+                if j:
+                    try:
+                        j.set(name, job=jid, ref=ref, run=run, phase="holding", hold=hold_rec, outcome=None, delivered=False)
+                    except Exception as e:
+                        return unlogged(e, "lúc nhận lại đơn đang treo (chưa chạy bước nào)", None)
+            elif mine and st.get("phase") == "claimed":
                 # tool tắt TRƯỚC khi chạm luồng mua → làm lại từ đầu là an toàn
                 # (game đã được kiểm «chưa đăng nhập» ngay trước khi xin đơn)
                 say("Tiếp tục đơn %s (lần trước dừng trước khi mua) — làm lại từ đầu" % ref)
@@ -1392,7 +1639,7 @@ class Runner:
         else:
             if j:
                 try:
-                    j.set(name, job=jid, ref=ref, run=run, phase="claimed", outcome=None, delivered=False)
+                    j.set(name, job=jid, ref=ref, run=run, phase="claimed", outcome=None, delivered=False, hold=None)
                 except Exception as e:
                     return unlogged(e, "lúc nhận đơn (chưa chạy bước nào)", None)
             items = ", ".join("%s×%s" % (it.get("name") or it.get("code"), it.get("qty", 1)) for it in job.get("items") or [])
@@ -1402,13 +1649,37 @@ class Runner:
             if j:
                 j.mark_purchasing(name, job=jid)     # phase=purchasing + ghi job vào «đã chạm bước mua» (một chiều) — TRƯỚC khi bấm mua
 
+        def on_hold(rec):
+            """(JobFlow) lưu / xoá bản ghi đơn TREO: sổ đơn (phase «holding» — bền qua lần khởi động lại; xoá → về «claimed»: vẫn chắc chưa
+            chạm bước mua) + hiện ở app. Không bao giờ ghi đè phase «purchasing»."""
+            if j:
+                cur = j.get(name) or {}
+                if cur.get("phase") != "purchasing":
+                    if rec is None:
+                        j.set(name, phase="claimed", hold=None)
+                    else:
+                        # kèm nhóm / kịch bản nhận đơn đang giữ job: mở lại app thì «Chạy lại» đúng kịch bản đó được (Runner.status)
+                        j.set(name, job=jid, ref=ref, run=run, phase="holding",
+                              hold=dict(rec, group_id=w.get("group_id"), script_id=w.get("script_id"), group_name=w.get("group_name"),
+                                        script_name=w.get("script_name")))
+            w["login_hold"] = self._hold_view(rec) if rec is not None else None
+
         import wallets
         flow = jobflow.JobFlow(nav, gw, job, pool, steps, opts=opts,
                                status=lambda t: status("%s · %s" % (ref, t)), log=say,
                                abort=abort.is_set, on_purchase_start=on_buy,
                                apple=wallets.apple(name),        # {{apple.account}} / {{apple.password}} cho bảng mua của App Store
-                               device=name, features=features)
+                               device=name, features=features,
+                               hold_resume=hold_rec, on_hold=on_hold, hold_request=w.get("hold_req"),
+                               hold_stop=lambda: w["stop"].is_set())
         out = flow.run()
+        if out.held:
+            # job VẪN TREO trên web, máy dừng (người vận hành bấm Dừng): không kết quả, không ảnh lỗi; sổ đơn GIỮ phase «holding» (on_hold)
+            # — lần chạy sau nhận lại job treo. Chỉ ghi một dòng lịch sử.
+            if j:
+                j.record(device=name, job=jid, ref=ref, run=run, **out.to_dict())
+            say("Đơn %s: %s" % (ref, out.message), "warn")
+            return out
         if out.result in ("failed", "review"):
             try:
                 flow._upload("error")       # ảnh màn hình lúc lỗi → người đối soát nhìn được
@@ -1422,7 +1693,7 @@ class Runner:
                         (" (lần %s)" % e) if str(e) else "", run or "?", out.message)
         if j:
             try:
-                j.set(name, run=run, phase="finished", outcome=out.to_dict(), delivered=False)
+                j.set(name, run=run, phase="finished", outcome=out.to_dict(), delivered=False, hold=None)
             except Exception as e:
                 # Sổ đơn KHÔNG ghi được kết quả sau khi đơn đã chạy — có thể đã mua. Không gửi kết quả (xem unlogged); sổ vẫn còn
                 # phase=purchasing (nếu đã chạm bước mua) → lần sau gặp lại đơn này là đối soát.
