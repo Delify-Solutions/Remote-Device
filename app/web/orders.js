@@ -192,6 +192,7 @@ function normApi(a) {
                 check_keyboard: a.check_keyboard !== false, gw_steps_copied: a.gw_steps_copied === true };
   // «dùng lại phiên đăng nhập khi đơn sau cùng tài khoản» (jobflow — mặc định TẮT): chỉ giữ khi kịch bản đã ghi rõ bật / tắt
   if (typeof a.reuse_login === "boolean") out.reuse_login = a.reuse_login;
+  if (typeof a.hold_relaunch === "boolean") out.hold_relaunch = a.hold_relaunch;
   return out;
 }
 

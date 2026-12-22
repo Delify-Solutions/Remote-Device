@@ -41,8 +41,8 @@
   - `risky` chỉ bật từ mốc: bước trước mốc ném lỗi khi lệnh đã ra cổng KHÔNG còn thành đối soát (web không treo → «thất bại» thường, trước đây là
     đối soát). Đã vào mốc mà ghi sổ / bấm lỗi → như sau mốc.
   - Bảng mua App Store đang mở lúc treo: KHÔNG tắt game, KHÔNG tự đóng bảng; lời treo + trạng thái máy ghi «BẢNG MUA App Store ĐANG MỞ» / «CÓ THỂ…»
-    (`SHEET_NOTE`, câu cố định, đứng đầu để không bị cắt ở 300 ký tự). Người vận hành phải tự đóng bảng (trên iPhone, hoặc khung
-    «Xử lý tay» của app) — quản trị chỉ có Telegram / web thì không gỡ được ca này (chỉ «đã nạp tay» / «huỷ + hoàn»).
+    (`SHEET_NOTE`, câu cố định, đứng đầu để không bị cắt ở 300 ký tự). Người vận hành phải tự đóng bảng TRÊN IPHONE (khung
+    «Xử lý tay» từ chối thao tác khi có bảng mua) — quản trị chỉ có Telegram / web thì không gỡ được ca này (chỉ «đã nạp tay» / «huỷ + hoàn»).
   - Trước khi chạy tiếp từ BẤT CỨ bước nào (`_sheet_gate` — kể cả bước «Vào gói», vì bước toạ độ / đóng banner / AI có thể trúng nút «Purchase» khi
     đơn còn tính là chưa chạm tiền): bảng còn mở → treo lại, không gửi lệnh nào xuống máy. Bước «Vào gói» cần hai dấu (chữ «App Store» / nút /
     tấm sáng) để màn chính iPhone, trang nền trắng không chặn nhầm; chặng mua, hoặc lần treo trước đã thấy bảng: một dấu là đủ.
@@ -52,9 +52,26 @@
     chặn, phân biệt theo NGUỒN: chỉ cửa sổ app (`WEBDEV is None`); AI / MCP / `farm` đi `control.AppHost.acquire / eyes` — không đổi, vẫn chặn cả
     bấm lẫn xem. `Runner.manual_begin` chỉ cho máy đang đứng ở vòng chờ (`login_hold.can_resume`) hoặc đã dừng mà sổ đơn còn «holding»; ON HOLD
     đối soát → chặn mọi nguồn như cũ. Thử bước / Chạy / Setup / Con trỏ trên máy treo vẫn bị chặn. `HoldRequests.open/close/enter/leave`: lệnh tiếp
-    tục tới lúc đang thao tác dở thì đơn chờ thao tác xong mới chạy. Mỗi thao tác một dòng nhật ký (không chữ đã gõ); lúc đó tắt AI cứu bước, lịch
-    sử bước, ảnh bằng chứng. RỦI RO: tool KHÔNG chặn người vận hành bấm «Purchase» trong khung này (chỉ có dòng nhắc đỏ) — mua tay rồi mà bấm «Tiếp
-    tục» thì máy mua lần nữa: phải chọn «Đã nạp tay» trên web. Chưa thử trên máy thật / qua Remio.
+    tục tới lúc đang thao tác dở thì đơn chờ thao tác xong mới chạy. Nhật ký chỉ ghi LOẠI thao tác (không chữ, phím, toạ độ); lúc đó tắt AI cứu
+    bước, lịch sử bước, ảnh bằng chứng. Có thêm «Mở game» (mở app thường, KHÔNG `fresh`); không cho «về màn chính» tuỳ ý (chỉ dẫn ra app khác của
+    máy, không cần cho việc gỡ kẹt). Chưa thử trên máy thật / qua Remio.
+  - CHỐNG MUA HAI LẦN khi có tay người (kiểm độc lập W1, 2026-12-23):
+    - màn hình đang có bảng mua App Store (hai dấu: chữ «App Store», nút «Purchase», tấm sáng) / hộp mật khẩu Apple → app từ chối MỌI thao tác tay
+      (`jobflow.manual_blocked`, cú bấm còn nhìn lại lúc con trỏ tới nơi) → đóng bảng phải làm trực tiếp trên iPhone;
+    - cờ `manual` trong bản ghi treo (sổ đơn, ghi TRƯỚC khi thao tác): có thao tác tay qua app, hoặc máy đã «Tạm dừng» trong lần treo → lệnh tiếp tục
+      từ web / Telegram KHÔNG được xác nhận, không chạy (app hiện «có lệnh tiếp tục từ xa đang chờ…», lệnh tự hết hạn); chỉ người ở app tích
+      «CHƯA tự mua gói bằng tay» mới chạy tiếp — đòi ở MỌI bước, vì lối nào cũng đi tới chặng mua;
+    - CÒN HỞ: mua tay trên chính iPhone mà KHÔNG bấm «Tạm dừng» / «Xử lý tay» thì tool không biết → lệnh từ xa vẫn chạy và mua lần nữa. Quy trình:
+      cầm iPhone thì bấm «Tạm dừng» trước; đã mua tay → web «Đã nạp tay → hoàn tất». Ý chưa làm: so số coin trên màn trước / sau khi treo — cần chữ
+      và chỗ số coin đo trên máy thật.
+  - Chỉ lỗi JSON đúng mã (`404 job_not_found` / `403 job_other_install` — `jobflow.job_gone`) mới là «job không còn của máy»; trang HTML của nginx / WAF,
+    403 / 404 lạ = mất mạng → vẫn treo. 409 `holding` (`JobHolding`) không bao giờ dẫn tới bước kết thúc: máy quay lại vòng treo.
+  - Sổ đơn không ghi được lúc treo → giữ treo trong bộ nhớ (`w["hold_mem"]`), báo một lần; tắt app lúc đó thì web trả lại job kèm `hold` (coi như ĐÃ có
+    thao tác tay).
+  - Bản ghi treo có iPhone (UDID, chỉ ở sổ đơn trên máy) + cổng board: app mở lại / máy đổi tên vẫn bị nhận ra (`Runner.customers` → mọi chặn).
+  - Lối «Mở lại game (không đăng nhập lại)» đứng đầu danh sách «tiếp tục từ bước» — SAU cờ dữ liệu `orders.hold_relaunch`, mặc định TẮT: CHƯA ĐO game
+    mở lại (không `fresh`) có còn ở tài khoản của khách không. Đo được thì đặt `"hold_relaunch": true` trong khối `orders` của kịch bản (chưa có
+    nút trên giao diện). Kịch bản phải có bước mở app + chờ màn tiêu đề ở đầu chặng Đăng nhập.
   - Apple ID của máy không trả được mà báo TRƯỚC mốc: nay treo (trước đây thất bại + máy dừng). Quản trị kết thúc đơn treo đó rồi thì máy nhận đơn
     mới ngay — nhớ nạp tiền Apple ID trước.
   - Đơn treo nhận lại sau khởi động lại: kiểm cấu hình (`_check_config`: ví Apple, luật pool, mốc tiền) trước khi vào chặng mua; thiếu → treo lại.

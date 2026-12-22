@@ -26,6 +26,8 @@ function loginHoldHtml(name, st) {
   const pick = steps.includes(HOLD_PICK[name]) ? HOLD_PICK[name] : (lh.step || steps[0] || "");
   const tip = `Đơn ${lh.ref || lh.job || ""} kẹt sau đăng nhập ở bước «${lh.step || "?"}» — máy GIỮ tài khoản khách, không nhận đơn khác, chờ quản trị (web / Telegram) hoặc bạn chọn bước để chạy tiếp.${lh.message ? "\n" + lh.message : ""}`;
   let h = `<span class="pill bad" title="${esc(tip)}">⚠ Kẹt sau đăng nhập — chờ quản trị</span>`;
+  if (lh.manual) h += `<span class="pill warn" title="Người vận hành đã thao tác tay / tạm dừng máy trong lần treo này: lệnh tiếp tục từ web / Telegram không tự chạy, phải xác nhận «chưa mua tay» ở đây">đã có thao tác tay</span>`;
+  if (lh.remote) h += `<span class="pill warn" title="Bước: ${esc(lh.remote)}">có lệnh tiếp tục từ xa đang chờ — người vận hành xác nhận tại app</span>`;
   if (lh.can_resume && steps.length) {
     h += `<select class="form-select form-select-sm d-inline-block w-auto" data-holdpick="${esc(name)}" title="Tiếp tục từ bước… (đưa màn hình iPhone về đúng màn của bước này trước)">`
        + steps.map(s => `<option value="${esc(s)}"${s === pick ? " selected" : ""}>${esc(s)}</option>`).join("") + `</select>
@@ -92,6 +94,8 @@ function openManual(name) {
   MANUAL.name = name; MANUAL.screen = MANUAL.from = null;
   $("#manual-title").textContent = `Xử lý tay — ${name}`;
   $("#manual-hold").checked = false;
+  $("#manual-open").hidden = !((RUN_STATUS[name] || {}).login_hold || {}).app;
+  $("#manual-open").onclick = () => manualDo({ type: "open_game" });
   const img = $("#manual-img");
   img.hidden = true;
   img.onpointerdown = (e) => { if (e.button) return; e.preventDefault(); MANUAL.from = { x: e.clientX, y: e.clientY }; try { img.setPointerCapture(e.pointerId); } catch (_) { /* vẫn dùng được trong phạm vi ảnh */ } };
@@ -109,9 +113,15 @@ function openManual(name) {
 }
 async function holdResume(name, step) {
   if (!step) return;
-  if (!confirmBox(`Máy ${name}: chạy tiếp đơn đang TREO từ bước\n«${step}»?\n\nĐưa màn hình iPhone về đúng màn của bước đó trước. Máy báo web nạp rồi mới chạy (chưa chạm bước mua). Lỗi lại thì máy treo lại.`)) return;
+  const st = RUN_STATUS[name] || {}, must = !!((st.login_hold && st.login_hold.manual) || st.parked || st.pause_requested);
+  const f = await askForm(`Máy ${name}: tiếp tục từ «${step}»`,
+    "Bạn đã tự MUA gói bằng tay chưa? Nếu đã mua → KHÔNG tiếp tục (máy sẽ mua lần nữa): vào web bấm «Đã nạp tay → hoàn tất». "
+    + "Chưa mua thì đưa màn hình iPhone về đúng màn của bước này trước; máy chạy tiếp rồi TỰ MUA gói cho khách.",
+    must ? [{ key: "ok", type: "check", label: "Tôi xác nhận CHƯA tự mua gói bằng tay (qua app hoặc trên iPhone)" }] : []);
+  if (!f) return;
+  if (must && f.ok !== true) { toast("Chưa tích xác nhận «chưa tự mua gói bằng tay» — không tiếp tục", "warn"); return; }
   try {
-    const r = await API().machine_hold_resume(name, step);
+    const r = await API().machine_hold_resume(name, step, must ? true : false);
     if (r && r.ok) { log(`▶ ${name}: tiếp tục đơn treo từ bước «${step}»`); toast(r.message || "Đã gửi", "ok"); delete HOLD_PICK[name]; }
     else toast((r && r.error) || "Không tiếp tục được", "warn");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
@@ -264,7 +274,7 @@ async function pollStatus(force = true) {
   });
   // Chỉ vẽ lại khi trạng thái chạy THẬT SỰ đổi: vẽ lại mỗi 2,5 giây làm mất con trỏ / nuốt cú bấm đang dở
   const sig = JSON.stringify(Object.keys(RUN_STATUS).sort().map(n => { const x = RUN_STATUS[n]; return [n, x.running, x.paused, x.pause_requested, x.stopping, x.group_id, x.script_id, x.status, x.last_msg, x.hold, x.parked, x.counts,
-                                                                                         x.login_hold ? [x.login_hold.step, x.login_hold.state, x.login_hold.can_resume, x.login_hold.steps] : null]; }));
+                                                                                         x.login_hold ? [x.login_hold.step, x.login_hold.state, x.login_hold.can_resume, x.login_hold.steps, x.login_hold.manual, x.login_hold.remote] : null]; }));
   const changed = sig !== RUN_SIG || force;
   RUN_SIG = sig;
   if (active && active.id === "view-flows") paintProgress();     // tiến độ từng bước: mỗi nhịp, chỉ đổi lớp CSS / dải tiến độ (không vẽ lại lộ trình)

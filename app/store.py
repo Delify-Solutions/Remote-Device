@@ -443,6 +443,10 @@ def api_defaults(api=None):
     # MẶC ĐỊNH TẮT — chỉ bật (true) khi đã chạy thật A→B→A trên máy thật. Không phải true / false → bỏ (coi như tắt)
     if not isinstance(api.get("reuse_login"), bool):
         api.pop("reuse_login", None)
+    # lối «Mở lại game (không đăng nhập lại)» khi đơn TREO sau đăng nhập (jobflow._reopen_steps): MẶC ĐỊNH TẮT — chỉ bật khi đã đo trên máy thật
+    # rằng mở lại app thường (không `fresh`) vẫn còn ở tài khoản của khách
+    if not isinstance(api.get("hold_relaunch"), bool):
+        api.pop("hold_relaunch", None)
     api["gw_steps_copied"] = api.get("gw_steps_copied") is True
     filled = api.get("gw_copied_phases")
     api["gw_copied_phases"] = [ph for ph in API_PHASES if isinstance(filled, list) and ph in filled]

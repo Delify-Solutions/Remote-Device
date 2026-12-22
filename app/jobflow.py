@@ -91,6 +91,17 @@ class StaleRun(JobGone):
     không gọi thêm gì cho job đó (mọi lời báo sau cũng sẽ bị từ chối). `str(e)` = lần chạy hiện tại của web (nếu web cho biết)."""
 
 
+class JobHolding(Exception):
+    """Web trả 409 `holding`: job đang TREO «kẹt sau đăng nhập» — chỉ quản trị kết thúc được. KHÔNG phải «đơn đã đóng»: máy phải quay lại vòng treo,
+    không bao giờ chạy bước kết thúc (đăng xuất tài khoản khách)."""
+
+
+def job_gone(e) -> bool:
+    """Lỗi web nạp CHẮC CHẮN nghĩa là «job không còn do máy này giữ»: phản hồi JSON của web với ĐÚNG mã (FarmApiController: 404 `job_not_found`,
+    403 `job_other_install`). Trang lỗi HTML của nginx / WAF, 403 / 404 lạ, 5xx, mất mạng → False (= chưa biết, hỏi lại)."""
+    return isinstance(e, GatewayError) and ((e.status, e.error) in ((404, "job_not_found"), (403, "job_other_install")))
+
+
 def gone_error(e) -> None:
     """Lỗi web nạp nghĩa là «đơn không còn là của lần chạy / của máy này» → ném StaleRun / JobGone; lỗi khác thì không làm gì (nơi gọi xử lý).
     MỘT chỗ quyết định cho mọi lời báo theo job (tiến độ, xin / đọc OTP, ảnh, tạm dừng)."""
@@ -98,6 +109,8 @@ def gone_error(e) -> None:
         return
     if e.error == "stale_run":
         raise StaleRun(str(e.body.get("run") or ""))
+    if e.error == "holding":
+        raise JobHolding(str(e.error))
     if e.status in (404, 409) or e.error == "job_other_install":     # 403: đơn của bản tool khác → dừng, không mua
         raise JobGone(e.body.get("status") or e.error)
 
@@ -113,6 +126,7 @@ LOGIN_HOLD = "login_hold"           # tính năng web nạp báo (features)
 HOLD_STEPS_MAX = 40                 # web nhận 1..40 tên bước (FarmJobRepository::HOLD_STEPS_MAX)
 HOLD_LABEL_MAX = 120                # tên bước ≤ 120 ký tự
 HOLD_PREFIX = {"nav": "Vào gói", "purchase": "Mua"}
+HOLD_REOPEN = "Mở lại game (không đăng nhập lại)"        # lối vào đặc biệt trước chặng vào gói (JobFlow._reopen_steps)
 HOLD_WAITING = "Kẹt sau đăng nhập — chờ quản trị"       # trạng thái máy (app + `farm status`) trong lúc job treo
 
 
@@ -129,6 +143,8 @@ def hold_label(phase: str, idx: int, step: dict) -> str:
     """NHÃN của một bước gửi web khi treo (hiện ở trang quản trị + tin Telegram): «<chặng> <số thứ tự>. <mô tả bước>». Mô tả lấy từ CHÍNH bước
     của kịch bản, KHÔNG thế biến nào ({{…}} giữ nguyên tên; bước gõ chữ trực tiếp chỉ nói số ký tự — stepexec.observed_what) → không bao giờ chứa
     chữ đọc từ màn hình, email / tài khoản / User ID / OTP của khách. Số thứ tự đứng đầu → các nhãn không trùng nhau kể cả khi bị cắt."""
+    if phase == "reopen":
+        return HOLD_REOPEN
     try:
         desc = stepexec.observed_what(step if isinstance(step, dict) else {}, {})
     except Exception:
@@ -144,6 +160,35 @@ PREMARK_KIND = {"failed": "game báo lỗi mua khi chưa tới nút mua (chưa t
 SHEET_NOTE = {"open": "BẢNG MUA App Store ĐANG MỞ trên máy: đóng bảng bằng tay (KHÔNG bấm «Purchase») rồi mới tiếp tục.",
               "maybe": "CÓ THỂ bảng mua App Store đang mở trên máy: xem iPhone, đóng bảng bằng tay (KHÔNG bấm «Purchase») rồi mới tiếp tục."}
 HOLD_MSG_MAX = 300
+
+
+def sheet_signs(img, lines, st) -> tuple:
+    """(chữ bảng «App Store» nguyên dòng, nút «Purchase» nguyên dòng, tấm sáng nửa phải màn) của bảng mua `st` {sheet, text} trên một ảnh."""
+    return (bool(stepexec.sheet_open(lines, dict(st, text=st.get("sheet")), {})),
+            bool(stepexec.sheet_open(lines, dict(st, sheet=st.get("text")), {})), bool(stepexec.sheet_panel(img)))
+
+
+# màn hình mà app KHÔNG cho thao tác tay (người vận hành không mua qua app): bảng mua App Store / hộp mật khẩu Apple. Kịch bản có bước bảng mua
+# khai chữ khác thì chữ đó dùng THÊM (bản ghi treo, `guard`)
+MANUAL_GUARD = {"sheet": "App Store", "text": "Purchase", "confirm": "Sign in with Apple ID|Enter the password for"}
+
+
+def manual_blocked(nav, guard=None, img=None) -> str:
+    """Lý do KHÔNG được thao tác tay lên màn hình hiện tại ("" = được). Không đọc được màn hình → không cho."""
+    try:
+        img = nav.e.screenshot() if img is None else img
+        lines = nav.e.text_lines(img) or []
+    except Exception as e:
+        return "không đọc được màn hình (%s) — không thao tác" % e.__class__.__name__
+    txt = norm_text(" ".join(str(ln.get("text") or "") for ln in lines))
+    for g in (MANUAL_GUARD, guard):
+        if not isinstance(g, dict):
+            continue
+        if sum(sheet_signs(img, lines, g)) >= 2:
+            return "màn hình đang có BẢNG MUA App Store — không mua / thao tác qua app; đóng bảng trực tiếp trên iPhone"
+        if any(text_has(txt, a) for a in stepexec.alternatives(str(g.get("confirm") or ""))):
+            return "màn hình đang có hộp mật khẩu Apple — không mua / thao tác qua app; huỷ hộp trực tiếp trên iPhone"
+    return ""
 
 
 def hold_message(msg: str, sheet) -> str:
@@ -685,6 +730,7 @@ class JobFlow:
         self.login_wait = float(opts.get("login_wait", 45))
         self.purchase_wait = float(opts.get("purchase_wait", 60))
         self.otp_wait = int(opts.get("otp_wait", 20))
+        self.hold_relaunch = opts.get("hold_relaunch") is True    # lối vào «Mở lại game» khi treo (kịch bản bật; mặc định TẮT — chưa đo có giữ phiên)
         self.reuse_login = bool(opts.get("reuse_login"))      # dùng lại phiên khi đơn sau cùng tài khoản game (kịch bản bật; mặc định TẮT)
         self.reused = False           # đơn này DÙNG LẠI phiên (không Data Transfer / OTP)
         self._reuse_uid = ""          # User ID đã đọc khi quyết dùng lại phiên
@@ -1264,6 +1310,8 @@ class JobFlow:
         như sau khi vào xong danh sách gói: kiểm hộp đè / gói «1 lần» rồi mua — mốc tiền vẫn do luồng mua đặt như thường). Không liệt kê các bước
         mua sau đó: vào giữa chặng mua là bỏ qua các chốt trước cú bấm ô gói (không có bảng mua mở sẵn, chữ kết quả cũ…)."""
         pts = [("nav", i) for i in range(len(self.steps.get("nav") or []))]
+        if pts and self._reopen_steps():
+            pts.insert(0, ("reopen", 0))
         if self.steps.get("purchase"):
             pts.append(("purchase", 0))
         return pts
@@ -1275,12 +1323,47 @@ class JobFlow:
             k = pts.index(at) if at in pts else 0
             lo = max(0, min(k - HOLD_STEPS_MAX // 2, len(pts) - HOLD_STEPS_MAX))
             pts = pts[lo:lo + HOLD_STEPS_MAX]
-        return pts, [hold_label(ph, i, self.steps[ph][i]) for ph, i in pts]
+        return pts, [hold_label(ph, i, self.steps[ph][i] if ph in self.steps else None) for ph, i in pts]
+
+    def _launch_app(self) -> str:
+        """Tên app của bước mở game trong «đoạn mở game» của Đăng nhập ("" nếu không có)."""
+        return next((str(st.get("app")).strip() for st in open_prefix(self.steps.get("login") or [])
+                     if st.get("type") == "launch" and str(st.get("app") or "").strip()), "")
+
+    def _reopen_steps(self) -> list:
+        """Lối vào «Mở lại game (không đăng nhập lại)» cho game văng / máy ra màn chính lúc treo: mở app KHÔNG `fresh` rồi làm nốt các bước chờ / dọn
+        hộp thoại của chính «đoạn mở game» tới bước chờ MÀN TIÊU ĐỀ; xong thì chạy chặng vào gói từ đầu. [] khi kịch bản không bật
+        (`orders.hold_relaunch` — mặc định TẮT: CHƯA ĐO game mở lại có còn ở tài khoản của khách không) hoặc không đủ dữ liệu (thiếu tên app / bước
+        chờ màn tiêu đề / đoạn đó có bước khác loại)."""
+        pre, title = open_prefix(self.steps.get("login") or []), self._title_text()
+        if not (self.hold_relaunch and self._launch_app() and title):
+            return []
+        k = next(i for i, st in enumerate(pre) if st.get("type") == "launch" and str(st.get("app") or "").strip())
+        end = next((i for i, st in enumerate(pre) if i > k and st.get("type") in ("wait_text", "assert_text") and str(st.get("text") or "") == title), None)
+        if end is None or any(st.get("type") not in ("tap_if", "wait", "wait_text", "assert_text") for st in pre[k + 1:end + 1]):
+            return []
+        return [{"type": "launch", "app": self._launch_app()}] + [dict(st) for st in pre[k + 1:end + 1]]
+
+    def _reopen_stage(self, vars):
+        """Chạy _reopen_steps. None = đang ở màn tiêu đề; Outcome = hỏng (treo lại)."""
+        steps = self._reopen_steps()
+        stepexec.watch_phase(self.nav, HOLD_REOPEN, len(steps))
+        ok, why, _, _ = stepexec.run_steps(self.nav, steps, vars, self.abort)
+        if ok:
+            return None
+        out = self._finalize("Không mở lại được game: " + why, fault=True)
+        out.hold_at = ("reopen", 0)
+        return out
+
+    @staticmethod
+    def _first_pt(pts):
+        return next((p for p in pts if p[0] != "reopen"), pts[0])
 
     def _hold_sig(self) -> str:
         """Dấu NỘI DUNG các bước tiếp tục được (chặng vào gói + chặng mua): kịch bản bị sửa trong lúc treo → dấu khác → không chạy bước cũ."""
         import hashlib
-        body = json.dumps([self.steps.get("nav") or [], self.steps.get("purchase") or []], ensure_ascii=False, sort_keys=True)
+        body = json.dumps([self.steps.get("nav") or [], self.steps.get("purchase") or []] + ([self._reopen_steps()] if self._reopen_steps() else []),
+                          ensure_ascii=False, sort_keys=True)
         return hashlib.sha1(body.encode("utf-8")).hexdigest()[:16]
 
     def _hold_save(self, rec):
@@ -1353,15 +1436,25 @@ class JobFlow:
                 continue
             err = None
             try:
-                if start[0] == "nav":
+                out = self._reopen_stage(vars) if start[0] == "reopen" else None
+                if out is None and start[0] != "purchase":
+                    self._at = ("nav", start[1])
                     out = self._nav_stage(vars, start[1])
-                    if out is None:
-                        self._at = ("purchase", 0)
-                        out = self._buy_stage(vars)
-                else:
+                if out is None:
+                    self._at = ("purchase", 0)
                     out = self._buy_stage(vars)
             except (stepexec.Aborted, JobGone, ReuseLost, StaleSession):
                 raise
+            except JobHolding:
+                # web nói job ĐANG treo trong khi máy tưởng đang chạy tiếp → quay lại vòng treo (không bao giờ coi là «đơn đã đóng»)
+                if self.money_touched():
+                    raise
+                go = self._hold_rejoin(self._hold_rec or {"at": list(self._at)})
+                if isinstance(go, Outcome):
+                    return go
+                start, resumed = go, True
+                self._reset_buy()
+                continue
             except Exception as e:                       # lỗi bất ngờ giữa chặng (rớt cổng serial, lỗi cấu hình bước, web nạp lỗi…)
                 if not self._can_hold():
                     raise
@@ -1402,14 +1495,11 @@ class JobFlow:
             try:
                 img = self.nav.e.screenshot()
                 lines = self.nav.e.text_lines(img) or []
-                anchor = stepexec.sheet_open(lines, dict(st, text=st.get("sheet")), {})
-                button = stepexec.sheet_open(lines, dict(st, sheet=st.get("text")), {})
-                panel = stepexec.sheet_panel(img)
+                signs = sum(sheet_signs(img, lines, st))
             except Exception:
                 if strict:
                     continue
                 return "maybe"
-            signs = bool(anchor) + bool(button) + bool(panel)
             if signs >= 2:
                 return "open"
             if signs and not strict:
@@ -1420,7 +1510,7 @@ class JobFlow:
         """Trước khi chạy TIẾP đơn treo từ `start`: bảng mua mở sẵn thì KHÔNG chạy — cú bấm nào (ô gói, toạ độ, đóng banner, AI cứu bước) cũng có
         thể rơi vào nút «Purchase» của bảng khi đơn còn được coi là chưa chạm tiền. Vào chặng mua, hoặc lần treo vừa rồi đã thấy bảng: một dấu
         là đủ; vào một bước «Vào gói» khác: cần hai dấu (xem _sheet_seen)."""
-        return self._sheet_seen(strict=start[0] == "nav" and not (self._hold_rec or {}).get("sheet"))
+        return self._sheet_seen(strict=start[0] != "purchase" and not (self._hold_rec or {}).get("sheet"))
 
     @_manual_door
     def _hold(self, at, why: str, kind: str, sheet: str | None = None):
@@ -1430,7 +1520,7 @@ class JobFlow:
         bảng (phải giữ phiên đăng nhập của khách)."""
         pts, labels = self._hold_list(at)
         if at not in pts:
-            at = ("purchase", 0) if ("purchase", 0) in pts and at[0] == "purchase" else pts[0] if pts else at
+            at = ("purchase", 0) if ("purchase", 0) in pts and at[0] == "purchase" else self._first_pt(pts) if pts else at
         if not pts:
             return None
         step = labels[pts.index(at)]
@@ -1438,12 +1528,13 @@ class JobFlow:
         self._say("Lỗi sau đăng nhập, CHƯA chạm bước mua (%s) → TREO đơn chờ quản trị xử lý (không huỷ, giữ tài khoản khách)" % why, "warn")
         self._flush_shots()                              # ảnh bằng chứng còn chờ (vd «login» / «game»)
         if sheet is None:
-            sheet = self._sheet_seen(strict=at[0] == "nav")
+            sheet = self._sheet_seen(strict=at[0] != "purchase")
         if sheet:
             self._say(SHEET_NOTE[sheet], "bad")
         rec = {"job": str(self.jid), "ref": str(self.job.get("ref") or self.jid), "run": self.run_no, "at": list(at), "step": step,
                "steps": labels, "points": [list(p) for p in pts], "sig": self._hold_sig(), "seq": self.seq, "since": time.time(),
-               "message": hold_message(msg, sheet), "base": msg, "sheet": sheet, "state": "sending", "ack": None, "resumed": None}
+               "message": hold_message(msg, sheet), "base": msg, "sheet": sheet, "app": self._launch_app(), "guard": self._guard(), "manual": False,
+               "remote": "", "state": "sending", "ack": None, "resumed": None}
         self._hold_save(rec)                             # sổ đơn TRƯỚC khi gửi (tool tắt giữa chừng → lần sau biết job có thể đang treo)
         r = self._hold_send(rec)
         if r == "refused" or isinstance(r, Outcome):
@@ -1463,6 +1554,23 @@ class JobFlow:
         self._hold_save(rec)
         return self._hold_wait(rec)
 
+    def _guard(self):
+        """Chữ của bảng mua / hộp mật khẩu theo kịch bản — app không cho thao tác tay khi màn hình có chúng (manual_blocked)."""
+        st = next((x for x in self.steps.get("purchase") or [] if stepexec.is_sheet(x)), None)
+        return {k: str(st.get(k) or "") for k in ("sheet", "text", "confirm")} if st else None
+
+    def _door(self, what):
+        getattr(self.hold_request, what, lambda: None)()
+
+    def _hands(self, rec) -> bool:
+        """Người vận hành ĐÃ (có thể) đụng tay vào máy trong lần treo này: thao tác qua app, hoặc máy đang / vừa «Tạm dừng» (cầm iPhone xử lý). Họ có
+        thể đã TỰ MUA gói cho khách → chỉ chạy tiếp khi có NGƯỜI ở app xác nhận «chưa mua tay»; lệnh từ xa (web / Telegram) không đủ. Cờ nằm trong
+        bản ghi treo (bền qua khởi động lại)."""
+        hr = self.hold_request
+        if getattr(hr, "hands", False) or getattr(hr, "is_paused", lambda: False)():
+            rec["manual"] = True
+        return bool(rec.get("manual"))
+
     def _hold_send(self, rec):
         """POST hold. Trả "holding" (web đã treo) | "unknown" (lỗi tạm / mất phản hồi — vòng chờ hỏi lại trạng thái job rồi gửi lại) |
         "refused" (web từ chối rõ: làm như cũ) | Outcome (đối soát: web nói job đã tới bước mua). stale_run → StaleRun; job không còn của máy →
@@ -1475,7 +1583,7 @@ class JobFlow:
         except GatewayError as e:
             if e.error == "stale_run":
                 raise StaleRun(str(e.body.get("run") or ""))
-            if e.error in ("conflict", "job_other_install") or e.status == 403 or (e.status == 404 and e.error == "job_not_found"):
+            if e.error == "conflict" or job_gone(e):
                 raise JobGone(e.body.get("status") or e.error)
             if e.error in ("purchase_touched", "touched"):
                 self._say("Web nạp không cho treo: %s → đơn chuyển ĐỐI SOÁT, máy giữ" % e.vi(), "bad")
@@ -1488,7 +1596,8 @@ class JobFlow:
                 self._hold_status(rec)
                 self._hold_save(rec)
                 return "holding"
-            if e.retryable:
+            if e.retryable or e.status in (401, 403) or e.error in ("http_error", "bad_response", "redirect", "holding"):
+                # (kể cả trang lỗi HTML của nginx / WAF: không phải câu trả lời của web nạp)
                 self._say("Gửi treo chưa có trả lời rõ (%s) — giữ treo, hỏi lại web nạp" % e.vi(), "warn")
                 return "unknown"
             self._say("Web nạp không nhận treo (%s) — làm như cũ" % e.vi(), "warn")
@@ -1517,7 +1626,8 @@ class JobFlow:
         rec["run"] = self.run_no
         # sau khi khởi động lại KHÔNG tự chạy tiếp: mã lệnh đã gửi dở (tool tắt ngay sau khi xác nhận) bỏ — job hết treo thì treo LẠI, quản trị ra
         # lệnh lại (màn hình có thể đã khác sau lần tắt)
-        rec["state"], rec["ack"] = "rejoin", None
+        rec["state"], rec["ack"], rec["remote"] = "rejoin", None, ""
+        rec["app"], rec["guard"] = self._launch_app(), self._guard()
         self._say("Nhận lại đơn đang TREO «kẹt sau đăng nhập» (bước «%s») — không đăng nhập lại, không đăng xuất; chờ quản trị" % (rec.get("step") or "?"), "warn")
         self._hold_save(rec)
         return self._hold_wait(rec)
@@ -1573,14 +1683,16 @@ class JobFlow:
                 return self._hold_held(rec)
             req = self.hold_request() if self.hold_request is not None else None
             if req:
-                go = self._hold_operator(rec, req)
+                self._door("close")                      # (chờ thao tác tay đang dở xong; từ đây không nhận thao tác tay mới)
+                go = self._hold_operator(rec, req, bool(getattr(self.hold_request, "confirmed", False)))
                 if go is not None:
                     return go
+                self._door("open")
                 continue
             try:
                 j = self.gw.job(self.jid)
             except GatewayError as e:
-                if e.error == "job_other_install" or e.status in (403, 404):
+                if job_gone(e):
                     return self._hold_ended(rec, "không còn do máy này giữ (%s)" % e.error)
                 lost += 1
                 self._hold_status(rec, "mất kết nối web nạp (%s) — vẫn treo, thử lại" % e.vi()[:80])
@@ -1612,24 +1724,45 @@ class JobFlow:
                 cmd = h.get("command") if isinstance(h.get("command"), dict) else None
                 tok = str((cmd or {}).get("token") or "")
                 if cmd and tok and tok not in tried:
-                    go = self._hold_ack(rec, tok, str(cmd.get("step") or ""), tried)
-                    if go is not None:
-                        return go
-                    continue
+                    self._door("close")                  # rồi mới xét «đã có thao tác tay»: không thao tác nào lọt vào giữa lúc xét và lúc chạy tiếp
+                    if not self._hands(rec):
+                        go = self._hold_ack(rec, tok, str(cmd.get("step") or ""), tried)
+                        if go is not None:
+                            return go
+                        self._door("open")
+                        continue
+                    self._door("open")
+                self._hold_remote(rec, str(cmd.get("step") or "?") if (cmd and tok and tok not in tried) else "")
             else:
                 # job còn giao cho máy ở lần chạy này mà KHÔNG treo
+                self._door("close")
+                if rec.get("ack") and self._hands(rec):
+                    rec["ack"] = None                    # đã xác nhận lệnh từ xa nhưng sau đó có thao tác tay → treo lại, người ở app xác nhận
                 if rec.get("ack"):
                     go = self._hold_ack(rec, rec["ack"], "", tried)          # xác nhận lại ĐÚNG mã đã gửi (mất phản hồi / tool tắt ngay sau đó)
                     if go is not None:
                         return go
+                    self._door("open")
                     continue
                 why = {"sending": "", "rejoin": "tool khởi động lại khi đơn đang chạy tiếp sau lần treo trước"}.get(
                     rec.get("state"), "web nạp báo đơn không còn treo")
                 again = self._hold_again(rec, why)
                 if again is not None:
                     return again
+                self._door("open")
                 continue
             self._hold_nap(self.HOLD_POLL)
+
+    def _hold_remote(self, rec, step: str):
+        """Lệnh «tiếp tục» TỪ XA đang chờ mà máy không nhận (đã có thao tác tay / đang Tạm dừng — _hands): không ack, không chạy; ghi nhật ký MỘT lần
+        + hiện ở app. `step` = "" → không (còn) lệnh nào chờ."""
+        if rec.get("remote", "") == step:
+            return
+        rec["remote"] = step
+        if step:
+            self._say("Có lệnh tiếp tục TỪ XA (bước «%s») đang chờ nhưng máy đã có thao tác tay / đang Tạm dừng → KHÔNG tự chạy: người vận hành xác nhận "
+                      "tại app («Tiếp tục từ bước…»); không xác nhận thì lệnh tự hết hạn" % step, "warn")
+        self._hold_save(rec)
 
     def _hold_again(self, rec, why: str = ""):
         """Job còn giao cho máy mà web không treo (lời treo chưa tới / đã xác nhận lệnh rồi tool tắt / kịch bản đổi): gửi lại lời treo theo kịch
@@ -1639,7 +1772,7 @@ class JobFlow:
         if not pts:
             return self._finalize("Kẹt sau đăng nhập nhưng kịch bản không còn bước nào để tiếp tục — %s" % (rec.get("message") or ""), fault=True)
         if at not in pts:
-            at = pts[0]
+            at = self._first_pt(pts)
         changed = bool(rec.get("sig")) and rec["sig"] != self._hold_sig()
         step = labels[pts.index(at)]
         msg = rec.get("base") or rec.get("message") or ("Kẹt sau đăng nhập ở bước «%s»" % step)
@@ -1649,7 +1782,7 @@ class JobFlow:
         elif why:
             msg = "Treo lại (%s). %s" % (why, msg)
         rec.update(at=list(at), step=step, steps=labels, points=[list(p) for p in pts], sig=self._hold_sig(), message=hold_message(msg, rec.get("sheet")),
-                   state="sending", ack=None, resumed=None)
+                   state="sending", ack=None, resumed=None, remote="")
         self._hold_save(rec)
         r = self._hold_send(rec)
         if r == "refused":
@@ -1686,13 +1819,16 @@ class JobFlow:
         self._say("Nhận lệnh của quản trị: tiếp tục từ bước «%s»%s" % (label, " (xác nhận lại — lần trước mất phản hồi)" if (r or {}).get("replayed") else ""), "ok")
         return self._hold_go(rec, label, "lệnh của quản trị")
 
-    def _hold_operator(self, rec, label: str):
+    def _hold_operator(self, rec, label: str, confirmed: bool = False):
         """Người vận hành bấm «Tiếp tục từ bước…» trên app: báo web (hold/resume) TRƯỚC khi chạy. Trả (chặng, chỉ số) | None (vẫn treo)."""
         if label not in (rec.get("steps") or []):
             self._say("Không tiếp tục: bước «%s» không có trong danh sách đã báo lúc treo" % label, "warn")
             return None
         if rec.get("state") != "waiting":
             self._say("Chưa tiếp tục được: web nạp chưa xác nhận đơn đang treo — chờ một nhịp rồi bấm lại", "warn")
+            return None
+        if self._hands(rec) and not confirmed:
+            self._say("Chưa tiếp tục: máy đã có thao tác tay — phải xác nhận «chưa tự mua gói bằng tay» ở app", "warn")
             return None
         pt, why = self._hold_target(rec, label)
         if pt is None and why != "changed":
@@ -1723,7 +1859,9 @@ class JobFlow:
             if again is not None:
                 return again
             return None
-        rec.update(state="running", ack=None, resumed=label)
+        rec.update(state="running", ack=None, resumed=label, remote="")
+        if self.hold_request is not None and hasattr(self.hold_request, "hands"):
+            self.hold_request.hands = False              # (người ở app đã xác nhận, hoặc chưa hề có thao tác tay) — lần treo sau tính lại từ đầu
         self._hold_save(rec)                             # sổ đơn vẫn «đang treo»: tool tắt giữa lúc chạy tiếp → lần sau treo lại, không tự chạy
         self._status("Tiếp tục từ bước «%s» (%s)" % (label, who))
         return tuple(pt)

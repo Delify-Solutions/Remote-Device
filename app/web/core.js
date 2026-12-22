@@ -203,6 +203,8 @@ function askForm(title, msg, fields) {
       } else if (f.type === "textarea") {                 // ô nhiều dòng (Enter = xuống dòng, không phải «Xác nhận»)
         wrap.innerHTML = `<label>${esc(f.label)}</label>
           <textarea data-k="${esc(f.key)}" class="modal-select modal-area" rows="${f.rows || 4}" spellcheck="false" placeholder="${esc(f.placeholder ?? "")}">${esc(f.value ?? "")}</textarea>`;
+      } else if (f.type === "check") {                    // ô tích (kết quả true / false)
+        wrap.innerHTML = `<label class="d-flex gap-2 align-items-start"><input type="checkbox" class="form-check-input flex-shrink-0" data-k="${esc(f.key)}"><span>${esc(f.label)}</span></label>`;
       } else {
         wrap.innerHTML = `<label>${esc(f.label)}</label>
           <input type="${f.type === "password" ? "password" : "text"}" autocomplete="off" data-k="${esc(f.key)}" value="${esc(f.value ?? "")}" placeholder="${esc(f.placeholder ?? "")}">`;
@@ -224,7 +226,7 @@ function askForm(title, msg, fields) {
     };
     const collect = () => {
       const out = {};
-      $$("#modal-fields input, #modal-fields select, #modal-fields textarea").forEach(inp => out[inp.dataset.k] = inp.value);
+      $$("#modal-fields input, #modal-fields select, #modal-fields textarea").forEach(inp => out[inp.dataset.k] = inp.type === "checkbox" ? inp.checked : inp.value);
       return out;
     };
     $("#modal-ok").onclick = () => close(collect());

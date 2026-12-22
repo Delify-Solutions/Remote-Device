@@ -108,6 +108,7 @@ out.push(JSON.stringify(devRunState({running: 1, hold: null, parked: 1, paused: 
 // đơn TREO «kẹt sau đăng nhập»: máy đang chờ lệnh (ô chọn + nút, bước lỗi chọn sẵn, nhãn lạ được vô hiệu hoá) / máy đã dừng (chỉ nhãn)
 const LH = {ref: "T-48", step: "Vào gói 2. Chờ chữ «Shop»", steps: ["Vào gói 1. Tap chữ «Cửa hàng»", "Vào gói 2. Chờ chữ «Shop»", 'Mua 1. "><img src=x>'], can_resume: true};
 out.push(runControlsHtml("M1", {running: true, mode: "api", login_hold: LH}));
+out.push(runControlsHtml("M1", {running: true, mode: "api", login_hold: Object.assign({}, LH, {manual: true, remote: '"><img src=x>'})}));
 out.push(runControlsHtml("M1", {running: false, hold: "đơn T-48 đang TREO", login_hold: Object.assign({}, LH, {can_resume: false})}));
 process.stdout.write(JSON.stringify(out));
 """ % (esc_line, funcs, json.dumps(states, ensure_ascii=False))
@@ -146,10 +147,12 @@ process.stdout.write(JSON.stringify(out));
     ok(json.loads(html[len(states) + 2]) == {"running": True, "hold": None, "parked": True, "paused": 0, "pause_requested": 1, "stopping": 0, "mode": "api",
                                               "login_hold": None},
        "trạng thái lấy từ danh sách thiết bị (devRunState) mang đủ các cờ, kể cả «đang dừng» / đơn treo", html[len(states) + 2])
-    lh_wait, lh_stop = html[len(states) + 3], html[len(states) + 4]
+    lh_wait, lh_hand, lh_stop = html[len(states) + 3:len(states) + 6]
     ok("Kẹt sau đăng nhập" in lh_wait and has(lh_wait, "holdpick") and has(lh_wait, "holdgo") and has(lh_wait, "mstop")
        and 'selected>Vào gói 2. Chờ chữ «Shop»</option>' in lh_wait and "<img" not in lh_wait,
        "máy có đơn TREO đang chờ lệnh → nhãn «Kẹt sau đăng nhập» + ô «Tiếp tục từ bước…» (bước lỗi chọn sẵn, nhãn lạ vô hiệu hoá) + nút Dừng", lh_wait[:300])
+    ok("đã có thao tác tay" not in lh_wait and "đã có thao tác tay" in lh_hand and "có lệnh tiếp tục từ xa đang chờ" in lh_hand and "<img" not in lh_hand,
+       "đơn treo đã có thao tác tay + lệnh từ xa đang chờ → hiện cả hai nhãn", lh_hand[:400])
     ok(has(lh_wait, "manual") and has(lh_stop, "manual") and not any(has(h, "manual") for h in html[:len(states)]),
        "nút «Xử lý tay» chỉ có ở máy đang treo sau đăng nhập — máy ON HOLD đối soát / đang chạy / nghỉ thì không")
     man = nodejs.run([node, "-e", function_source(ui_source(), "manualAction") + """

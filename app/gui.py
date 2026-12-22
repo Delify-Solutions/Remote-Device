@@ -658,10 +658,10 @@ class _ManualHold:
 MANUAL_KEYS = ("enter", "back", "tab", "space", "esc")
 
 
-def _manual_step(act):
+def _manual_step(act, app=""):
     """Thao tác tay từ giao diện → (bước cho stepexec, lời ghi nhật ký). DANH SÁCH CHO PHÉP: bấm, bấm giữ, vuốt, phím, gõ chữ — chỉ lấy đúng các
-    trường cần (không `shot`, không {{biến}}); về màn chính / mở app / tổ hợp phím / mọi loại bước khác → ValueError. Lời nhật ký không có chữ
-    đã gõ (có thể là thông tin khách)."""
+    trường cần (không `shot`, không {{biến}}), và «mở app game» (`app` = tên app của kịch bản; KHÔNG `fresh` nên không tắt game). Về màn chính tuỳ ý /
+    mở app khác / tổ hợp phím / mọi loại bước khác → ValueError. Lời nhật ký chỉ có LOẠI thao tác (không chữ, không phím, không toạ độ)."""
     act = act if isinstance(act, dict) else {}
     t = act.get("type")
 
@@ -671,22 +671,24 @@ def _manual_step(act):
             raise ValueError("toạ độ không hợp lệ")
         return int(v)
     if t == "tap":
-        x, y = num("x"), num("y")
-        return {"type": "tap", "x": x, "y": y}, "bấm (%d, %d)" % (x, y)
+        return {"type": "tap", "x": num("x"), "y": num("y")}, "bấm"
     if t == "hold":
-        x, y = num("x"), num("y")
-        return {"type": "hold", "x": x, "y": y, "seconds": 1.2}, "bấm giữ (%d, %d)" % (x, y)
+        return {"type": "hold", "x": num("x"), "y": num("y"), "seconds": 1.2}, "bấm giữ"
     if t == "swipe":
         p = [num(k) for k in ("x1", "y1", "x2", "y2")]
-        return dict(zip(("type", "x1", "y1", "x2", "y2"), ["swipe"] + p)), "vuốt (%d, %d) → (%d, %d)" % tuple(p)
+        return dict(zip(("type", "x1", "y1", "x2", "y2"), ["swipe"] + p)), "vuốt"
     if t == "key" and act.get("name") in MANUAL_KEYS:
-        return {"type": "key", "name": act["name"]}, "phím «%s»" % act["name"]
+        return {"type": "key", "name": act["name"]}, "nhấn phím"
     if t == "type":
         text = act.get("text")
         if not isinstance(text, str) or not text or len(text) > 200 or "{{" in text:
             raise ValueError("chữ cần gõ trống, quá 200 ký tự, hoặc có {{…}}")
-        return {"type": "type", "text": text}, "gõ %d ký tự" % len(text)
-    raise ValueError("thao tác tay chỉ gồm: bấm, bấm giữ, vuốt, phím (%s), gõ chữ" % ", ".join(MANUAL_KEYS))
+        return {"type": "type", "text": text}, "gõ chữ"
+    if t == "open_game":
+        if not app:
+            raise ValueError("kịch bản không có bước mở app game — không biết mở app nào")
+        return {"type": "launch", "app": app}, "mở app game"
+    raise ValueError("thao tác tay chỉ gồm: bấm, bấm giữ, vuốt, phím (%s), gõ chữ, mở app game" % ", ".join(MANUAL_KEYS))
 
 
 _RELOAD_N = iter(range(1, 1 << 62))                 # bộ đếm cho _reload_url — đồng hồ Windows thô, hai lần bấm liền có thể cùng giờ
@@ -1645,21 +1647,22 @@ class Api:
                                           "(tiếp tục từ bước… / đã nạp tay / huỷ + hoàn), hoặc Chạy lại kịch bản nhận đơn rồi «Tiếp tục từ bước…»." % name}
         return {"ok": ok}
 
-    def machine_hold_resume(self, name, step):
+    def machine_hold_resume(self, name, step, not_bought=False):
         """«Tiếp tục từ bước…» cho máy có đơn TREO «kẹt sau đăng nhập» (FARM-TOOL.md §4.3): máy báo web (hold/resume) rồi chạy tiếp từ bước đó.
         Lời của NGƯỜI vận hành — chỉ nhận ở app dạng CỬA SỔ (trang web có thể đang do AI điều khiển; AI / MCP / dòng lệnh không có lệnh này)."""
         if WEBDEV is not None:
             return {"ok": False, "error": "«Tiếp tục từ bước…» của máy đang giữ đơn khách chỉ làm được ở app dạng cửa sổ (chạy `python app/gui.py` "
                                           "không kèm --web) — hoặc quản trị bấm trên trang đơn của web nạp / Telegram."}
-        ok, msg = RUNNER.hold_resume(str(name), str(step or ""))
+        ok, msg = RUNNER.hold_resume(str(name), str(step or ""), not_bought is True)
         return {"ok": ok, ("message" if ok else "error"): msg}
 
     def machine_manual(self, name, action):
         """MỘT thao tác tay của NGƯỜI VẬN HÀNH lên máy có đơn TREO «kẹt sau đăng nhập» (khung «Xử lý tay»: bấm / kéo trên ảnh, phím, gõ chữ) để tự
         gỡ rồi bấm «Tiếp tục từ bước…». Chỉ app cửa sổ (_ManualHold). Không đổi trạng thái treo, không gọi web; mỗi thao tác một dòng nhật ký."""
         name = str(name)
+        guard, app = RUNNER.hold_guard(name)
         try:
-            step, said = _manual_step(action)
+            step, said = _manual_step(action, app)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         hold = _ManualHold(name)
@@ -1667,7 +1670,16 @@ class Api:
             if why:
                 return {"ok": False, "error": why}
             try:
-                ok, msg, _ = stepexec.exec_step(hold.session(), step, {})
+                nav = hold.session()
+                # không mua qua app: màn hình đang có bảng mua App Store / hộp mật khẩu Apple → từ chối (cú bấm còn nhìn lại lúc con trỏ tới nơi)
+                with stepexec.careful_ocr(nav):
+                    stop = jobflow.manual_blocked(nav, guard)
+                    if stop:
+                        ok, msg = False, stop
+                    elif step["type"] == "tap":
+                        ok, msg, _ = stepexec._tap(nav, step["x"], step["y"], verify=lambda im: not jobflow.manual_blocked(nav, guard, im))
+                    else:
+                        ok, msg, _ = stepexec.exec_step(nav, step, {})
             except Exception as e:
                 ok, msg = False, "lỗi %s: %s" % (e.__class__.__name__, e)
             RUNNER._log(name, "Thao tác tay (đơn đang treo): %s%s" % (said, "" if ok else " — không được"), "" if ok else "warn")
