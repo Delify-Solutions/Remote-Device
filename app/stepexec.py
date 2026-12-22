@@ -560,11 +560,43 @@ def card_opts(tmpl: dict, vars: dict):
         n = int(tmpl.get("scrolls") if tmpl.get("scrolls") not in (None, "") else 8)
     except (TypeError, ValueError):
         raise ConfigError("bước «Bấm vào chữ»: số lần lướt phải là số")
-    near_alts = alternatives(subst(near_raw, vars)) if near_raw.strip() else []
+    near_alts = near_targets(near_raw, vars) if near_raw.strip() else []
     if near_raw.strip() and not near_alts:
         raise ConfigError("bước «Bấm vào chữ»: chữ đi kèm trong ô đang để trống")
-    return {"near_alts": near_alts, "near_label": show(near_raw, vars), "dir": d, "scroll": scroll or None,
+    label = show(near_raw, vars)
+    prices = [a for a in near_alts if not isinstance(a, str)]
+    if prices:
+        label += " (so theo số tiền: %s)" % " / ".join(str(p) for p in prices)
+    return {"near_alts": near_alts, "near_label": label, "dir": d, "scroll": scroll or None,
             "scrolls": max(0, min(n, SCROLLS_MAX)), "label": None}
+
+
+PRICE_VAR = "package.price_text"
+
+
+def price_of(vars: dict):
+    """GIÁ của gói đang mua theo SỐ TIỀN + LOẠI TIỀN (money.Price) — khi web nạp gửi `price` (×100) + `currency` của gói (máy có ví); None
+    khi không có / sai dạng (máy chưa khai ví): bên gọi giữ cách so CHỮ giá như cũ."""
+    import money
+    return money.Price.of((vars or {}).get("package.price"), (vars or {}).get("package.currency"),
+                          str((vars or {}).get(PRICE_VAR) or ""))
+
+
+def near_targets(near_raw: str, vars: dict) -> list:
+    """Các cách viết của «chữ đi kèm trong cùng ô». Cách viết ĐÚNG BẰNG {{package.price_text}} mà gói có giá theo số tiền (price_of) → một
+    money.Price (dòng khớp khi CẢ DÒNG là giá có cùng số tiền + loại tiền — «$0.89» = «0,89 US$»; số không có loại tiền KHÔNG khớp); còn lại
+    → chữ như cũ (thế biến rồi tách «|»)."""
+    out = []
+    price = None
+    for raw in str(near_raw or "").split("|"):
+        m = PLACEHOLDER.fullmatch(raw.strip())
+        if m and m.group(1) == PRICE_VAR:
+            price = price if price is not None else price_of(vars)
+            if price is not None:
+                out.append(price)
+                continue
+        out += alternatives(subst(raw, vars))
+    return out
 
 
 def _flat(s) -> str:
@@ -576,11 +608,15 @@ def _line_hits(lines: list, alts: list, size=None) -> list:
     «500» không khớp «1,500», «100» không khớp «Paid: 100», giá «26.000đ» không khớp «126.000đ». Bỏ dòng CHẠM MÉP màn hình (ô bị cắt dở:
     «1,500» bị cắt còn «500» sẽ thành khớp nhầm). Đọc chữ ra khác đi (vd «1.000» thay vì «1,000») thì khai thêm cách viết bằng «|»."""
     import ocr as _ocr
-    want = [_flat(a) for a in alts if _flat(a)]
+    want = [_flat(a) for a in alts if isinstance(a, str) and _flat(a)]
+    # GIÁ theo số tiền (money.Price — xem near_targets): cả dòng phải là một giá đúng số tiền + loại tiền
+    prices = [a for a in alts if not isinstance(a, str)]
     W = size[0] if size else None
     out = []
     for ln in lines:
-        if not any(_ocr.whole_line(_flat(ln.get("text")), w) for w in want):
+        by_text = any(_ocr.whole_line(_flat(ln.get("text")), w) for w in want)
+        by_price = not by_text and any(p.matches(ln.get("text")) for p in prices)
+        if not (by_text or by_price):
             continue
         if W:
             half = float(ln.get("w") or 0) / 2.0
@@ -588,8 +624,31 @@ def _line_hits(lines: list, alts: list, size=None) -> list:
                 continue
         if _number_piece(ln, lines):
             continue
+        if by_price and _price_piece(ln, lines):
+            continue
         out.append(ln)
     return out
+
+
+def _price_piece(ln: dict, lines: list) -> bool:
+    """Dòng giá này có thể chỉ là MẢNH của một giá dài hơn: bộ đọc chữ tách «14,29 US$» thành «1» + «4,29 US$» (hay «4,» + «29 US$») — mảnh
+    vẫn là một «giá» đọc được nhưng SAI số tiền. Mảnh = có một dòng khác CÙNG HÀNG, nằm SÁT (khe hở không quá một chiều cao chữ) mà phía giáp
+    dòng giá là chữ số / dấu phân cách. Không chắc thì không nhận (chính xác hơn nhạy)."""
+    x, y, w, h = float(ln["x"]), float(ln["y"]), float(ln.get("w") or 0), float(ln.get("h") or 0)
+    for o in lines:
+        if o is ln:
+            continue
+        t = str(o.get("text") or "").strip()
+        if not t:
+            continue
+        ox, oy, ow, oh = float(o["x"]), float(o["y"]), float(o.get("w") or 0), float(o.get("h") or 0)
+        hh = max(h, oh, 1.0)
+        if abs(oy - y) > 0.5 * hh or abs(ox - x) - (w + ow) / 2.0 > hh:
+            continue
+        edge = t[-1] if ox < x else t[0]                 # ký tự của dòng kia ở phía giáp dòng giá
+        if edge.isdigit() or edge in ".,'":
+            return True
+    return False
 
 
 _NUMERIC = re.compile(r"^[0-9][0-9.,' ]*$|^[.,'][0-9][0-9.,' ]*$|^[0-9.,' ]*[0-9][.,']$")
@@ -682,7 +741,9 @@ def once_left_in_card(lines: list, pos, left_flat: list, size, price_alts=None) 
         # chuẩn hoá cũng thành số thuần nhưng KHÔNG phải số coin của ô khác
         peers = [ln for ln in lines if _NUMERIC.match(str(ln.get("text") or "").strip())]
         if price_alts:
-            # dòng đúng bằng GIÁ của gói, nằm NGAY DƯỚI chữ của gói trong khung ô = giá của chính ô này (không phải số coin ô khác)
+            # dòng đúng bằng GIÁ của gói, nằm NGAY DƯỚI chữ của gói trong khung ô = giá của chính ô này (không phải số coin ô khác). Giá theo
+            # SỐ TIỀN (money.Price) KHÔNG nhận dòng số trần («120» của «¥120» đọc mất ký hiệu) — bên gọi phải đưa vào ĐÚNG lần đọc màn hình đã
+            # chọn ô (lần đọc có dòng giá khớp — jobflow._once_left dùng card["found_look"]), không đọc lại.
             own = [q for q in _line_hits(lines, price_alts, size) if q is not a
                    and abs(float(q["x"]) - float(a["x"])) <= 0.15 * W and 0 < float(q["y"]) - float(a["y"]) <= 0.35 * H]
             peers = [p for p in peers if not any(p is q for q in own)]
@@ -792,6 +853,54 @@ def _decide(lines, size, alts, card):
     return old, ""
 
 
+def loose_price_card(lines, size, alts, card) -> str:
+    """Bước tìm gói so giá theo SỐ TIỀN (money.Price trong card["near_alts"]): trên màn này có chữ của gói mà NGAY DƯỚI (trong khung ô, như
+    pick_card) là một dòng TRÔNG như giá của gói nhưng không đọc chắc được (Price.loose: «120» thay «¥120», «S0.89»)? Trả chữ dòng đó, "" nếu
+    không. Chỉ để KHÔNG kết luận «không có gói» (jobflow._once_left) — không bao giờ dùng để bấm."""
+    prices = [p for p in (card or {}).get("near_alts") or [] if not isinstance(p, str)]
+    if not prices or str((card or {}).get("dir") or "below") != "below" or not lines:
+        return ""
+    W, H = size
+    A = _line_hits(lines, alts, size)
+    for b in lines:
+        t = b.get("text")
+        if any(p.matches(t) for p in prices) or not any(p.loose(t) for p in prices):
+            continue
+        for a in A:
+            if a is not b and abs(float(b["x"]) - float(a["x"])) <= 0.15 * W and 0 < float(b["y"]) - float(a["y"]) <= 0.35 * H:
+                return str(t)
+    return ""
+
+
+def text_card_seen(lines, size, alts, card) -> str:
+    """Trên màn này có CHỮ của gói (khớp nguyên dòng, không chạm mép) — có nhận diện gói thì trong một ô có đủ chữ phụ `need`, không có chữ
+    cấm `deny` — dù giá không khớp? Trả chữ dòng đó, "" nếu không. Gói «1 lần» KHÔNG được coi là «đã mua» khi ô cùng chữ gói vẫn còn trên màn
+    (đơn thử 69: giá khai lệch cũng trông như «không thấy ô») — đó là lệch dữ liệu / đọc sai, không phải gói đã mua."""
+    hits = _line_hits(lines, alts, size)
+    # ô cùng chữ mà là của GÓI KHÁC trong pool (chữ + giá khớp đúng gói đó — vd ô thường «500 · CHF 3.80» cạnh ô sale «500 · CHF 2.30» đã
+    # mua): đã giải thích được, không phải lệch dữ liệu (card["explain"] — jobflow._explainer)
+    explain = (card or {}).get("explain")
+    if hits and callable(explain):
+        try:
+            known = explain(lines, size)
+        except Exception:
+            known = set()
+        hits = [h for h in hits if (int(float(h["x"])), int(float(h["y"]))) not in known]
+    if not hits:
+        return ""
+    ident = (card or {}).get("ident") or {}
+    if ident.get("marker") and (ident.get("need") or ident.get("deny")):
+        import cards
+        for c in cards.group_cards(lines, size, ident["marker"]):
+            if not any(h in c["lines"] for h in hits):
+                continue
+            if any(not cards.card_has(c, x) for x in ident.get("need") or ()) or any(cards.card_has(c, x) for x in ident.get("deny") or ()):
+                continue
+            return str(next(h for h in hits if h in c["lines"]).get("text"))
+        return ""
+    return str(hits[0].get("text"))
+
+
 def _doubt_shot(nav, img, why):
     """Lưu ảnh lúc nhận diện ô KHÔNG CHẮC (để dò lại) — app/data/debug/ident; lỗi thì bỏ qua."""
     try:
@@ -818,6 +927,16 @@ def _card_look(nav, alts, card, img=None):
             return (int(pos[0]), int(pos[1])), "", ""
     lines, size, seen = _look_lines(nav, img)
     pos, doubt = _decide(lines, size, alts, card)
+    card["look_lines"] = (lines, size)                   # dòng chữ của lần nhìn này (đầu danh sách — edge_more; ô đã chọn — found_look)
+    card["look_img"] = img
+    card.setdefault("looks", []).append((lines, size))   # mọi lần nhìn của lần tìm này (jobflow._once_left: cửa hàng / danh mục gói đã thấy)
+    del card["looks"][:-400]
+    if not pos and not card.get("loose_seen"):
+        card["loose_seen"] = loose_price_card(lines, size, alts, card)
+    if not pos and not card.get("text_seen"):
+        card["text_seen"] = text_card_seen(lines, size, alts, card)
+    if any(not c["partial"] for c in card.get("last_cards") or []):
+        card["shop_seen"] = True                         # có TRỌN một ô gói (gom theo dòng mốc của pool) — đang ở danh sách gói thật
     if doubt:
         shot = _doubt_shot(nav, img, doubt)
         if shot:
@@ -852,6 +971,13 @@ def _find_card(nav, alts, card, wait: float, abort=None):
     card.pop("doubt", None)
     card.pop("partial_seen", None)
     card.pop("matched", None)
+    card.pop("loose_seen", None)
+    card.pop("text_seen", None)
+    card.pop("swept", None)
+    card.pop("shop_seen", None)
+    card.pop("found_look", None)
+    card.pop("look_lines", None)
+    card.pop("looks", None)
 
     def doubt(why, acted):
         card["doubt"] = why
@@ -875,6 +1001,8 @@ def _find_card(nav, alts, card, wait: float, abort=None):
     def found(p, acted):
         if len(hit_ids) > 1:
             return doubt("hai ô khác nhau cùng khớp gói khi lướt danh sách", acted)
+        # ĐÚNG lần đọc màn hình đã chọn ô này (bước kiểm «còn 1 lượt» xét trên chính lần đọc đó — jobflow._once_left)
+        card["found_look"] = (card.get("look_img"), ) + tuple(card.get("look_lines") or ((), (1, 1)))
         return p, "", acted
 
     def not_found(msg, acted):
@@ -937,9 +1065,17 @@ def _find_card(nav, alts, card, wait: float, abort=None):
     # phải «không chắc»: gói sale hết hạn không được làm máy dừng chờ đối soát). Chỉ cú lướt hỏng GIỮA CHỪNG (không rõ đã nhả nút chưa —
     # có thể thành một cú bấm) mới là «đã chạm».
     acted, swipes, ends = False, 0, 0
-    for direction, limit in ((card["scroll"], card["scrolls"]), (back, 2 * card["scrolls"])):
+    moved = False                                        # có cú lướt nào THẬT SỰ đổi màn hình chưa (lướt không ăn / hộp thoại che ≠ hết danh sách)
+    # card["prove"] (jobflow._once_left): lần tìm này phải CHỨNG MINH được «ô không có» nếu không thấy — xem _sweep_proof. Thêm một lượt lướt
+    # NGƯỢC LẠI về đầu kia, mỗi đầu phải được xác nhận bằng END_CONFIRM cú lướt nữa vẫn không đổi.
+    prove = bool(card.get("prove"))
+    need = 2 + (END_CONFIRM if prove else 0)
+    plan = [(card["scroll"], card["scrolls"]), (back, 2 * card["scrolls"])] + ([(card["scroll"], 2 * card["scrolls"])] if prove else [])
+    passes = []                                          # mỗi lượt: (hướng, các màn KHÁC NHAU theo thứ tự thấy, đã tới đầu?, dòng chữ màn cuối)
+    for direction, limit in plan:
         same = 0
-        for _ in range(limit + 1):
+        keys, ended = [seen], False
+        for _ in range(limit + need - 1):
             ok, why, a = _card_swipe(nav, direction)
             if not ok:
                 # lướt hỏng: chưa tìm hết danh sách → không kết luận «không có gói» (với gói «1 lần» đó là báo khách «đã mua» sai)
@@ -960,18 +1096,74 @@ def _find_card(nav, alts, card, wait: float, abort=None):
                 continue
             if now == seen:
                 same += 1
-                if same >= 2:                           # HAI lần lướt liên tiếp mà màn hình không đổi = hết danh sách theo hướng này
+                if same >= need:                        # HAI lần lướt liên tiếp mà màn hình không đổi = hết danh sách theo hướng này
                     ends += 1                           # (một lần lướt có thể bị nuốt — coi là hết thì bỏ sót phần sau của danh sách)
+                    ended = True
                     break
                 continue
-            same, seen = 0, now
-    if ends < 2:
+            same, seen, moved = 0, now, True
+            keys.append(now)
+        passes.append((direction, keys, ended, card.get("look_lines")))
+    if ends < len(plan):
         # hết lượt lướt mà chưa tới được cả hai đầu danh sách: chưa tìm hết → không kết luận «không có gói» (với gói «1 lần» đó là báo khách
         # «đã mua» sai) — bên gọi coi là lỗi máy
         card["doubt"] = "chưa lướt hết danh sách"
         return None, "lướt %d lần chưa tới cả hai đầu danh sách, chưa thấy ô %s — chưa tìm hết (tăng «số lần lướt» của bước nếu danh sách dài)" % (
             swipes, what), acted
+    card["swept"] = prove and moved and _sweep_proof(passes, card["scroll"], card.get("start_mark") or (), card.get("end_mark") or ())
     return not_found("lướt hết danh sách (%d lần) không thấy ô %s" % (swipes, what), acted)
+
+
+END_CONFIRM = 2         # tìm có CHỨNG MINH (card["prove"]): tới «đầu danh sách» (2 lần lướt không đổi) rồi lướt thêm chừng này lần nữa vẫn không đổi
+_EDGE_OF = {"left": "right", "right": "left", "up": "bottom", "down": "top"}     # lướt theo hướng ngón tay → mép phía danh sách còn tiếp
+
+
+def edge_more(look_lines, direction) -> bool:
+    """Màn `look_lines` = (dòng chữ, (W, H)) còn chữ CHẠM mép phía danh sách tiếp diễn theo hướng lướt `direction` (ô bị cắt ở mép = còn nội
+    dung phía đó) → CHƯA phải đầu danh sách. Không có dòng chữ → coi như còn (không chứng minh được)."""
+    if not look_lines:
+        return True
+    lines, size = look_lines
+    if not lines:
+        return True
+    W, H = size
+    side = _EDGE_OF[direction]
+    for ln in lines:
+        x, y, w, h = float(ln["x"]), float(ln["y"]), float(ln.get("w") or 0), float(ln.get("h") or 0)
+        if (side == "right" and x + w / 2 >= W - 3) or (side == "left" and x - w / 2 <= 3) or \
+                (side == "bottom" and y + h / 2 >= H - 3) or (side == "top" and y - h / 2 <= 3):
+            return True
+    return False
+
+
+def has_mark(look_lines, marks) -> bool:
+    """Màn `look_lines` = (dòng chữ, cỡ) có MỘT DÒNG đúng bằng chữ mốc (một trong các cách viết `marks`, khớp NGUYÊN DÒNG sau chuẩn hoá — như
+    neo chữ gói, _line_hits; không khớp chuỗi con trên chữ cả màn: «COIN SHOP TOP» không được khớp nhờ «… COIN SHOP TOP SALE …»)."""
+    if not look_lines or not marks:
+        return False
+    lines, size = look_lines
+    return bool(_line_hits(lines or [], [m for m in marks if str(m).strip()], size))
+
+
+def _sweep_proof(passes, fwd=None, start_mark=(), end_mark=()) -> bool:
+    """Ba lượt lướt (tới / lui / tới lại) có CHỨNG MINH được đã đi hết danh sách không. «Lướt mà màn hình không đổi» chỉ là tín hiệu ÂM (cú lướt
+    bị nuốt / banner che / bị chặn cũng y như vậy) — cần tín hiệu DƯƠNG:
+      • mỗi ĐẦU «lui» (về đầu danh sách) phải có một dòng đúng bằng CHỮ MỐC ĐẦU DANH SÁCH (`start_mark` — luật pool «list_start»: chữ chỉ có ở
+        màn đầu danh sách), mỗi đầu «tới» một dòng đúng bằng CHỮ MỐC CUỐI (`end_mark` — luật «list_end»); pool thiếu một trong hai → KHÔNG chứng
+        minh (đầu tới chỉ dựa danh mục gói thường thì sai khi đuôi danh sách toàn gói «1 lần»). Bên gọi kiểm thêm danh mục gói
+        (jobflow._once_left: mọi gói thường của pool đều đã thấy nguyên ô);
+      • (lớp thêm) mọi lượt đều tới đầu (đã xác nhận bằng END_CONFIRM lần lướt thêm), mép phía danh sách tiếp diễn ở mỗi đầu KHÔNG có ô bị cắt
+        (edge_more), lượt tới lại cho ra ĐÚNG dãy màn của lượt lui theo thứ tự ngược, mọi màn thấy ở lượt đầu đều có trong lượt lui.
+    Thiếu một điều → không chứng minh (bên gọi: lỗi máy — không hoàn, không mua)."""
+    if len(passes) < 3 or not all(p[2] for p in passes) or not start_mark or not end_mark:
+        return False
+    for direction, _keys, _e, look in passes:
+        if not has_mark(look, end_mark if direction == fwd else start_mark):
+            return False
+    if any(edge_more(look, direction) for direction, _keys, _e, look in passes):
+        return False
+    a, b, c = passes[0][1], passes[1][1], passes[2][1]
+    return len(b) >= 2 and c == list(reversed(b)) and all(k in b for k in a)
 
 
 SCAN_SETTLE = 3.0       # quét cả danh sách: chờ màn đứng yên tối đa bao lâu (danh sách eFootball tự trượt về trang sau cú lướt, lâu hơn LOOK_SETTLE)
@@ -998,22 +1190,29 @@ def _look_cards(nav, marker, abort=None):
     return lines, size, txt
 
 
-def sweep(look, swipe, direction, limit, on_screen=None, key=None):
+def sweep(look, swipe, direction, limit, on_screen=None, key=None, need=2, info=None):
     """Lướt theo `direction` tới HẾT danh sách. Hết = hai lần lướt LIÊN TIẾP mà màn hình không đổi — một lần lướt có thể bị nuốt (máy chậm,
     con trỏ hụt), coi một lần không đổi là hết thì bỏ sót phần sau của danh sách (sót một ô trùng = tưởng gói chỉ có một ô).
     on_screen(lines, size) được gọi cho mỗi màn MỚI (kể cả màn đang đứng). `key(lines, size, txt)` = cái để so hai màn (mặc định cả chữ màn
     hình; danh sách gói nên so theo các ô — dòng đếm ngược đổi theo giờ, dòng đầu trang hay bị đọc lệch). Trả (True, None) khi tới hết;
-    (False, lý do) khi lướt lỗi / quá `limit` lần lướt."""
+    (False, lý do) khi lướt lỗi / quá `limit` lần lướt. `need`: số lần lướt LIÊN TIẾP không đổi mới coi là hết (tìm có chứng minh: thêm
+    END_CONFIRM lần xác nhận). `info` (dict) nhận: keys = các màn KHÁC NHAU theo thứ tự thấy, last = (dòng chữ, cỡ) của màn cuối."""
     prev, same = None, 0
-    for _ in range(limit + 2):
+    keys = []
+    for _ in range(limit + need):
         lines, size, txt = look()
         txt = key(lines, size, txt) if key else txt
+        if info is not None:
+            info["last"] = (lines, size)
         if prev is not None and txt == prev:
             same += 1
-            if same >= 2:
+            if same >= need:
+                if info is not None:
+                    info["keys"] = keys
                 return True, None
         else:
             same, prev = 0, txt
+            keys.append(txt)
             if on_screen is not None:
                 on_screen(lines, size)
         ok, why = swipe(direction)
@@ -1032,7 +1231,10 @@ def _scan_all(nav, alts, card, what, doubt, abort=None):
     acted = False
 
     def look():
-        return _look_cards(nav, ident["marker"], abort)
+        r = _look_cards(nav, ident["marker"], abort)
+        card.setdefault("looks", []).append((r[0], r[1]))     # mọi màn đã nhìn (jobflow._once_left: danh mục gói đã thấy)
+        del card["looks"][:-400]
+        return r
 
     def swipe(direction):
         nonlocal acted
@@ -1043,22 +1245,33 @@ def _scan_all(nav, alts, card, what, doubt, abort=None):
 
     def key(lines, size, txt):                           # màn hình «không đổi» = cùng các ô (chữ đếm ngược / dòng đầu trang đọc lệch không tính)
         return tuple((c["fp"], c["partial"]) for c in cards.group_cards(lines, size, ident["marker"])) or txt
-    ended, why = sweep(look, swipe, back, limit, key=key)  # 1) về đầu danh sách
+    prove = bool(card.get("prove"))
+    need = 2 + (END_CONFIRM if prove else 0)
+    info1, info2 = {}, {}
+    ended, why = sweep(look, swipe, back, limit, key=key, need=need, info=info1)  # 1) về đầu danh sách
     if not ended:
         return doubt("không về được đầu danh sách: %s" % why, acted)
     book, hits, unproven = cards.CardBook(), set(), []
+    screens = [0]
 
     def record(lines, size):                             # 2) lướt tới cuối, ghi mọi ô
+        screens[0] += 1
         cs = cards.group_cards(lines, size, ident["marker"])
         for c, k in zip(cs, book.add_screen(cs)):
             if k is not None and cards.matches(c, alts, card["near_alts"], size, card["dir"], ident.get("need") or (), ident.get("deny") or ()):
                 hits.add(k)
         # cách cũ thấy «chữ gói + giá» ở chỗ KHÔNG thuộc ô đủ nào (dòng mốc không đọc được / ô bị mép cắt): chưa xét được ô đó
         old = pick_card(lines, alts, card["near_alts"], size, card["dir"])
+        if not card.get("loose_seen"):
+            card["loose_seen"] = loose_price_card(lines, size, alts, card)
+        if not card.get("text_seen"):
+            card["text_seen"] = text_card_seen(lines, size, alts, card)
+        if any(not c["partial"] for c in cs):
+            card["shop_seen"] = True
         oc = cards.card_at(cs, old) if old else None
         if old and (oc is None or oc["partial"]):
             unproven.append("ô bị mép màn hình cắt" if oc is not None else "dòng mốc «%s» không đọc được ở ô đó" % ident["marker"][0])
-    ended, why = sweep(look, swipe, fwd, limit, record, key=key)
+    ended, why = sweep(look, swipe, fwd, limit, record, key=key, need=need, info=info2)
     if not ended:
         return doubt("không xác định được cuối danh sách: %s" % why, acted)
     if len(hits) > 1:
@@ -1067,6 +1280,13 @@ def _scan_all(nav, alts, card, what, doubt, abort=None):
         if unproven:
             # không kết luận «không có gói» (với gói «1 lần» đó là báo khách «đã mua» sai)
             return doubt("quét hết không thấy ô đủ nào khớp gói, nhưng thấy «chữ gói + giá» ở chỗ chưa xét được (%s)" % unproven[0], acted)
+        if prove:
+            # bằng chứng «ô không có»: lướt NGƯỢC lại về đầu, dãy màn phải đúng là dãy lúc quét theo thứ tự ngược (xem _sweep_proof)
+            info3 = {}
+            ended3, _why3 = sweep(look, swipe, back, limit, key=key, need=need, info=info3)
+            card["swept"] = bool(ended3) and screens[0] >= 2 and _sweep_proof([
+                (back, info1.get("keys") or [], True, info1.get("last")), (fwd, info2.get("keys") or [], True, info2.get("last")),
+                (back, info3.get("keys") or [], True, info3.get("last"))], fwd, card.get("start_mark") or (), card.get("end_mark") or ())
         return None, "quét hết danh sách không thấy ô %s" % what, acted
     target = book.cards[hits.pop()]
     ident["fp"] = list(target["fp"])                     # các bước sau (kiểm «còn 1 lượt», bấm mua) chỉ nhận đúng ô này
@@ -1086,6 +1306,7 @@ def _scan_all(nav, alts, card, what, doubt, abort=None):
             pos = cards.matches(c, alts, card["near_alts"], size, card["dir"], ident.get("need") or (), ident.get("deny") or ())
             if pos:
                 card["matched"] = c
+                card["found_look"] = (None, lines, size)     # đúng lần đọc đã chọn ô (jobflow._once_left xét «còn 1 lượt» trên đó)
                 return pos, "", acted
         ok, why = swipe(back)
         if not ok:
@@ -1258,7 +1479,9 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
     nav._seen_at = None                               # ảnh «đã thấy đứng yên» chỉ dùng trong chính bước này (xem _remember)
     t = tmpl.get("type")
     if t == "tap":
-        return _tap(nav, *_coords(tmpl, "Bấm tại toạ độ"), abort=abort)
+        xy = _coords(tmpl, "Bấm tại toạ độ")
+        evidence(nav, tmpl)
+        return _tap(nav, *xy, abort=abort)
 
     if t in ("tap_text", "wait_text", "assert_text"):
         raw = str(tmpl.get("text") or "")
@@ -1286,7 +1509,9 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             if not pos:
                 return False, why, acted
             if t == "assert_text":
+                evidence(nav, tmpl)
                 return True, "", acted
+            evidence(nav, tmpl)
             ok, why2, acted2 = _tap(nav, pos[0], pos[1], verify=_card_still_there(nav, alts, card, pos), abort=abort)
             return ok, why2, acted or acted2
         if t == "tap_text":
@@ -1296,10 +1521,13 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 return False, _not_still(label), False
             if not pos:
                 return False, _not_seen(label, wait), False
+            evidence(nav, tmpl)
             return _tap(nav, pos[0], pos[1], verify=_still_there(nav, alts, pos), abort=abort)
         if t == "assert_text":
             txt = _screen_text(nav)
             ok = any(text_has(txt, a) for a in alts)
+            if ok:
+                evidence(nav, tmpl)
             return ok, ("" if ok else "màn hình không có chữ «%s»" % label), False
         timeout = _seconds(tmpl, "timeout", WAIT_TEXT_TIMEOUT, "Chờ thấy chữ")
         end = time.time() + timeout
@@ -1309,6 +1537,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         while True:
             txt = _screen_text(nav)
             if any(text_has(txt, a) for a in alts):
+                evidence(nav, tmpl)
                 return True, "", False
             if time.time() >= end:
                 return False, "chờ %ds không thấy chữ «%s»" % (int(timeout), label), False
@@ -1341,6 +1570,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         if not pos:
             return False, "%s vùng ảnh cần bấm trên màn hình (chỗ giống nhất %d%%, cần %d%%)" % (
                 ("chờ %gs không thấy" % wait) if wait else "không thấy", int(best * 100), int(round(need * 100))), False
+        evidence(nav, tmpl)
         return _tap(nav, pos[0], pos[1], verify=_image_still_there(nav, pic, need, pos), abort=abort)
 
     if t == "tap_if":
@@ -1519,6 +1749,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     hits[k] -= 1
                     flips += 1
                     continue
+            if hits[k] == 1:
+                evidence(nav, tmpl, c, img)           # ảnh bằng chứng của trường hợp này (chụp NGAY trước khi xử lý — chỉ lần đầu)
             if use_key:
                 ok, why, acted = _keyed(hid(nav, "key " + use_key), abort)
             elif c["at"]:
@@ -1579,11 +1811,13 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         name = str(tmpl.get("name") or "").strip().lower()
         if name not in KEYS:
             raise ConfigError("phím «%s» không hỗ trợ (chỉ: %s)" % (name, ", ".join(KEYS)))
+        evidence(nav, tmpl)
         return _keyed(hid(nav, "key " + name), abort)
 
     if t == "combo":
         if not str(tmpl.get("keys") or "").strip():
             raise ConfigError("bước «Tổ hợp phím» đang để trống")
+        evidence(nav, tmpl)
         return _keyed(hid(nav, "combo " + combo_keys(tmpl.get("keys"))), abort)
 
     if t == "home":
@@ -1652,6 +1886,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
     if t == "hold":
         x, y = _coords(tmpl, "Bấm giữ")
         sec = max(0.2, min(_seconds(tmpl, "seconds", 1.0, "Bấm giữ"), 10.0))
+        evidence(nav, tmpl)
         return gesture(nav, "bấm giữ", lambda: nav.hold_at(x, y, sec))
 
     if t == "hold_text":
@@ -1666,6 +1901,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             return False, _not_still(show(raw, vars)), False
         if not pos:
             return False, _not_seen(show(raw, vars), wait), False
+        evidence(nav, tmpl)
         return gesture(nav, "bấm giữ", lambda: nav.hold_at(pos[0], pos[1], sec, verify=_still_there(nav, alts, pos)))
 
     raise ConfigError("loại bước lạ: %s" % t)
@@ -1751,8 +1987,132 @@ def if_cases(tmpl: dict, vars: dict) -> list:
         tap_label = show(tap_raw, vars)
         act = ("nhấn phím %s" % key) if key else ("bấm tại (%d, %d)" % at) if at else "bấm «%s»" % tap_label
         out.append({"alts": alts, "tap_alts": alternatives(subst(tap_raw, vars)) or alts, "label": show(raw, vars), "tap_label": tap_label,
-                    "key": key, "at": at, "act": act, "then_key": then_key})
+                    "key": key, "at": at, "act": act, "then_key": then_key, "shot": c.get("shot"), "text": raw, "tap": str(c.get("tap") or "")})
     return out
+
+
+# ====================== ảnh bằng chứng của bước (`shot`) ======================
+# Trường `shot: "<loại>"` của một bước (hay của MỘT trường hợp của bước «nếu thấy chữ … thì bấm»): chụp màn hình NGAY TRƯỚC khi bước bấm /
+# nhấn phím (bước chờ / kiểm chữ: lúc thấy chữ) và giao cho bộ chạy đơn (nav.evidence — JobFlow gắn trong lúc chạy đơn thật) làm ảnh của đơn
+# loại đó («login», «game», «store»…). Không bao giờ thêm thao tác nào tới máy, không bao giờ làm hỏng bước: không có bộ nhận / lỗi → bỏ qua.
+# Khách xem được MỌI ảnh của đơn → KHÔNG cho chụp ở bước gõ chữ, và ở bước / trường hợp có tài khoản Apple / mật khẩu (bảng «Sign in with
+# Apple ID», «Enter the password for», ô «Password», nút «Sign In»): màn đó lộ Apple ID của shop (lỗi cấu hình — xem check_shots).
+SHOT_KIND = re.compile(r"[a-z][a-z0-9_]{0,19}")
+# (so trên chữ đã chuẩn hoá — chữ thường, bỏ dấu: «ID Apple» → «id apple», «Tài khoản Apple» → «tai khoan apple»)
+SHOT_SECRET = ("apple id", "id apple", "apple account", "tai khoan apple", "password", "mat khau", "sign in", "dang nhap bang apple",
+               "touch id", "face id", "{{apple", "{{password", "{{username", "{{otp")
+# thêm ở giai đoạn mua / sau khi mua: mọi màn «đăng nhập» ở đó là của Apple (bảng mua của App Store)
+SHOT_SECRET_BUY = ("dang nhap", "log in", "login")
+
+
+def _shot_kind(d) -> str:
+    return str((d or {}).get("shot") or "").strip().lower() if isinstance(d, dict) else ""
+
+
+SHOT_ANCHORED = ("tap_text", "wait_text", "assert_text", "tap_if", "hold_text")    # bước «neo theo chữ» (biết màn hình là màn gì)
+
+
+# giai đoạn mua: chữ (đã chuẩn hoá) của màn mua THÀNH CÔNG — chỉ ở đó mới được chụp ảnh bằng chứng
+SHOT_BUY_OK = ("you're all set", "youre all set", "your purchase was successful", "purchase successful", "ban da hoan tat",
+               "giao dich mua cua ban da thanh cong")
+SHOT_BUY_KINDS = ("store", "bill")
+SHOT_CLEAR = ("tap_text", "wait_text", "assert_text")     # bước neo CHỮ: thấy chữ (không thuộc chữ cấm) = đã sang màn khác sau khi gõ
+
+
+def success_anchor(text) -> bool:
+    """Mọi cách viết («|») của `text` đều là chữ của màn mua THÀNH CÔNG (SHOT_BUY_OK)."""
+    alts = alternatives(str(text or ""))
+    return bool(alts) and all(any(p in norm_text(a) for p in SHOT_BUY_OK) for a in alts)
+
+
+def shot_problem(step: dict, phase: str = "") -> str:
+    """Lý do bước `step` KHÔNG được mang `shot` (ở bước hay ở một trường hợp); "" nếu được / không có `shot`. Giai đoạn mua / sau khi mua
+    (`phase` purchase / after — nơi hiện bảng Apple ID): chỉ bước NEO THEO CHỮ mới được chụp (bước bấm toạ độ / phím / ảnh không biết màn hình
+    đang là màn gì — có thể đúng bảng Apple ID)."""
+    if not isinstance(step, dict):
+        return ""
+    cases = step.get("cases") if step.get("type") == "tap_if" and isinstance(step.get("cases"), list) and step.get("cases") else None
+    kinds = [_shot_kind(step)] + [_shot_kind(c) for c in cases or []]
+    if not any(kinds):
+        return ""
+    for k in kinds:
+        if k and not SHOT_KIND.fullmatch(k):
+            return "loại ảnh «%s» không hợp lệ (chữ thường không dấu, vd login / game / store)" % k[:30]
+    if step.get("type") == "type":
+        return "bước «Gõ chữ» không được chụp ảnh bằng chứng (lộ chữ đang gõ)"
+    if phase in ("purchase", "after") and step.get("type") not in SHOT_ANCHORED:
+        return "ở giai đoạn mua chỉ bước tìm / chờ CHỮ mới được chụp ảnh bằng chứng (bước toạ độ / phím / ảnh có thể đúng bảng Apple ID)"
+    if phase in ("purchase", "after"):
+        # giai đoạn mua: danh sách CHO PHÉP — chỉ chụp ở màn mua THÀNH CÔNG (bảng xác nhận mua của iOS — Mua / Xác nhận / Confirm / Double Click
+        # to Pay / iCloud — hiện Apple ID của shop)
+        for k in [k for k in kinds if k]:
+            if k not in SHOT_BUY_KINDS:
+                return "ở giai đoạn mua chỉ được chụp ảnh loại %s (không phải «%s»)" % (" / ".join(SHOT_BUY_KINDS), k)
+        anchors = []
+        if _shot_kind(step):
+            anchors += [str(step.get("text") or "")] if not cases else [str(c.get("text") or "") for c in cases if isinstance(c, dict)]
+        anchors += [str(c.get("text") or "") for c in cases or [] if isinstance(c, dict) and _shot_kind(c)]
+        bad = next((a for a in anchors if not success_anchor(a)), None)
+        if bad is not None:
+            return ("ở giai đoạn mua chỉ được chụp ảnh ở bước neo vào chữ màn mua THÀNH CÔNG (%s) — «%s» không phải (bảng xác nhận mua của "
+                    "iOS hiện Apple ID)" % (", ".join("«%s»" % p for p in SHOT_BUY_OK[:3]), bad[:40]))
+
+    words = SHOT_SECRET + (SHOT_SECRET_BUY if phase in ("purchase", "after") else ())
+
+    def secret(d):
+        f = " ".join(str(d.get(k) or "") for k in ("text", "tap", "until", "near") if isinstance(d, dict))
+        n = norm_text(f)
+        return next((w for w in words if w in n or w in f.lower()), "")
+    if _shot_kind(step):
+        w = secret(step) or next((secret(c) for c in cases or [] if secret(c)), "")
+        if w:
+            return "bước có «%s» (màn tài khoản Apple / mật khẩu) không được chụp ảnh bằng chứng — khách xem được mọi ảnh của đơn" % w
+    for c in cases or []:
+        if _shot_kind(c) and (secret(c) or secret({"until": step.get("until")})):
+            return "trường hợp «%s» có chữ của màn tài khoản Apple / mật khẩu — không được chụp ảnh bằng chứng" % str(c.get("text") or "")[:40]
+    return ""
+
+
+def check_shots(steps, phase: str = "") -> None:
+    """Ném ConfigError nếu bước nào mang `shot` ở chỗ không được (xem shot_problem) — bộ chạy gọi trước khi XIN ĐƠN, JobFlow trước khi đăng
+    nhập tài khoản khách."""
+    # Từ NGAY SAU bước GÕ CHỮ cho tới khi có một bước neo CHỮ (SHOT_CLEAR) mà chữ không thuộc chữ cấm (đã thấy màn khác): màn hình có thể còn
+    # hiện chữ vừa gõ (email, mã OTP, mật khẩu chưa che kịp) → không chụp. Ngoại lệ duy nhất: ảnh neo vào chữ màn mua THÀNH CÔNG (success_anchor
+    # — tự nó chứng minh màn hình là màn khác). Mỗi giai đoạn xét riêng (giữa hai giai đoạn bộ chạy đơn chờ màn kết quả).
+    tainted = False
+    words = SHOT_SECRET + (SHOT_SECRET_BUY if phase in ("purchase", "after") else ())
+    for st in steps or []:
+        why = shot_problem(st, phase)
+        if not isinstance(st, dict):
+            continue
+        cases = [c for c in (st.get("cases") or []) if isinstance(c, dict)] if st.get("type") == "tap_if" else []
+        shots = ([(str(st.get("text") or ""), _shot_kind(st))] if _shot_kind(st) and not cases else []) + \
+            [(str(c.get("text") or ""), _shot_kind(c) or _shot_kind(st)) for c in cases if _shot_kind(c) or _shot_kind(st)]
+        if not why and tainted and any(not success_anchor(t) for t, _k in shots):
+            why = "bước sau bước «Gõ chữ» (chưa có bước chờ / bấm CHỮ nào cho thấy đã sang màn khác) không được chụp ảnh bằng chứng — màn hình có thể còn hiện chữ vừa gõ"
+        if why:
+            raise ConfigError("%s: %s" % (describe(st, {}), why))
+        if st.get("type") == "type":
+            tainted = True
+        elif tainted and st.get("type") in SHOT_CLEAR:
+            n = norm_text(str(st.get("text") or ""))
+            if n and not any(w in n for w in words):
+                tainted = False
+
+
+def evidence(nav, tmpl: dict, case: dict | None = None, img=None) -> None:
+    """Bước (hoặc trường hợp `case` của bước «nếu thấy chữ…») có `shot` → giao ảnh màn hình (`img`, không có thì chụp) cho nav.evidence.
+    Chỉ đọc màn hình, KHÔNG thao tác gì tới máy; mọi lỗi bị bỏ qua (bằng chứng không bao giờ làm hỏng bước)."""
+    try:
+        cb = getattr(nav, "evidence", None)
+        kind = _shot_kind(case) or _shot_kind(tmpl)
+        if cb is None or not kind or shot_problem(tmpl):
+            return
+        cb(kind, img)
+    except Aborted:
+        raise
+    except Exception:
+        pass
 
 
 def typable(raw: str, vars: dict) -> str:

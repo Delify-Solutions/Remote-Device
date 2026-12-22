@@ -188,8 +188,11 @@ function normApi(a) {
   a = a || {};
   const steps = {};
   API_PHASES.forEach(([k]) => { steps[k] = Array.isArray((a.steps || {})[k]) ? a.steps[k] : []; });
-  return { pool: a.pool || "", steps, login_wait: a.login_wait || 45, purchase_wait: a.purchase_wait || 60,
-           check_keyboard: a.check_keyboard !== false, gw_steps_copied: a.gw_steps_copied === true };
+  const out = { pool: a.pool || "", steps, login_wait: a.login_wait || 45, purchase_wait: a.purchase_wait || 60,
+                check_keyboard: a.check_keyboard !== false, gw_steps_copied: a.gw_steps_copied === true };
+  // «dùng lại phiên đăng nhập khi đơn sau cùng tài khoản» (jobflow — mặc định TẮT): chỉ giữ khi kịch bản đã ghi rõ bật / tắt
+  if (typeof a.reuse_login === "boolean") out.reuse_login = a.reuse_login;
+  return out;
 }
 
 function setGwState() {

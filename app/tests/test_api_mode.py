@@ -96,6 +96,10 @@ SCREENS = {
     "launch_broken": "Đang tải dữ liệu cập nhật…",            # behavior launch_break_after_otp: đã từng tới trang nhập mã thì lần mở game sau kẹt ở màn tải
     # behavior refuse="login" | "otp": game TỪ CHỐI đăng nhập vì lý do khách không tự sửa được (hết lượt Data Transfer của tháng)
     "refused": "Data transfer failed. You have reached your data transfer limit for this month. OK",
+    # behavior transferred: đăng nhập xong hiện hộp «Data Transferred» (như eFootball) — «To Title Screen» về màn tiêu đề (có User ID)
+    "transferred": "Data Transferred You can transfer your data 3 more times. This number is reset monthly. To Title Screen",
+    # behavior store_alert: App Store báo mua xong («You're all set») TRƯỚC thông báo của game
+    "store_ok": "You're all set. Your purchase was successful. OK",
 }
 
 
@@ -156,6 +160,9 @@ class FakeGame:
         if self.behavior.get("konami") and self.screen in ("otp", "otp_error"):
             return (self._status_bar() + " " + self._konami_text()).strip()
         t = SCREENS[self.screen]
+        uids = self.behavior.get("uids")                 # behavior uids={email: User ID}: màn tiêu đề hiện User ID của tài khoản game đang có
+        if self.screen == "title" and uids and self.user and uids.get(self.user):
+            t += " User ID: " + uids[self.user]
         if self.screen == "result_ok" and self.behavior.get("sticky_result"):
             # hộp thoại kẹt nằm ĐÈ lên cửa hàng: chữ của cửa hàng và nút mua phía sau vẫn đọc được, vẫn «bấm» được
             t = SCREENS["result_ok"] + " " + SCREENS["shop"] + " Mua ngay"
@@ -380,7 +387,7 @@ class FakeGame:
                 if codes:
                     acc["otp"] = codes[min(self.otp_shown, len(codes)) - 1]
             else:
-                self.user, self.screen, self.focus = u, "main", None
+                self.user, self.screen, self.focus = u, ("transferred" if self.behavior.get("transferred") else "main"), None
         elif self.screen in ("otp", "otp_error", "otp_busy"):
             if self.behavior.get("otp_need6") and len(self.typed["otp"]) < 6:
                 return                                   # mã chưa đủ 6 số: trang KHÔNG nhận, cũng không báo gì (như ô «mỗi số một ô»)
@@ -413,6 +420,12 @@ class FakeGame:
         s = self.screen
         if s in ("login", "login_error") and "dangnhap" in label:
             self.screen, self.focus = "login", "user"
+        elif s == "store_ok" and label == "ok":
+            self.screen = "result_ok"
+        elif s == "transferred" and "totitlescreen" in label:
+            self.screen = "title"
+        elif s == "title" and "nhandebatdau" in label and self.user:
+            self.screen = "main"                             # vào game bằng tài khoản game đang có trên máy
         elif s == "title" and "datatransfer" in label:
             self.screen, self.focus = "login", None
         elif self.behavior.get("konami") and s in ("otp", "otp_error") and label == "obox":
@@ -453,6 +466,8 @@ class FakeGame:
                 self.screen = "result_ok"
                 if self.behavior.get("slow_result"):                  # kết quả hiện ra CHẬM (game còn «Đang xử lý»)
                     self.screen, self._slow = "frozen", int(self.behavior["slow_result"])
+                elif self.behavior.get("store_alert"):
+                    self.screen = "store_ok"
                 if self.on_purchase:
                     self.on_purchase()
         elif s in ("result_ok", "result_fail", "owned") and "dong" in label:
@@ -535,9 +550,20 @@ class FakeEyes:
         g = self.g
         if g.screen == "shop":
             box = lambda t, x, y: {"text": t, "x": x, "y": y, "w": 8, "h": 4}
+            if getattr(g, "shop_page", 0) == 1:            # behavior scroll_shop: trang 2 của danh sách (một ô gói KHÔNG có trong pool)
+                out = [box("3,000", 33, 20), box("990.000", 33, 40), box("Cuối danh sách", 22, 70)]   # chữ chỉ có ở màn CUỐI («list_end»)
+                for ln in out:
+                    g.targets[(int(ln["x"]), int(ln["y"]))] = norm_text(ln["text"]).replace(" ", "")
+                return out
             out = [box("1,050", 33, 20), box("249.000", 33, 40)]
+            if g.behavior.get("scroll_shop"):
+                out.append(box("Đầu danh sách", 22, 70))        # chữ chỉ có ở màn ĐẦU danh sách (luật pool «list_start»)
             if not (g.user and "starter" in (g.accounts.get(g.user) or {}).get("owned", set())):
-                out += [box("Khởi đầu", 12, 20), box("25.000", 12, 40), box("Remaining: 1", 12, 12)]
+                # behavior starter_price: ô gói khởi đầu ghi giá KHÁC giá web khai (lệch dữ liệu — đơn thử 69)
+                out += [box("Khởi đầu", 12, 20), box(g.behavior.get("starter_price", "25.000"), 12, 40), box("Remaining: 1", 12, 12)]
+            # bấm vào chỗ của một dòng (bước tìm theo ô bấm vào toạ độ của dòng chữ) → game nhận ra nhãn đó (như find_text)
+            for ln in out:
+                g.targets[(int(ln["x"]), int(ln["y"]))] = norm_text(ln["text"]).replace(" ", "")
             return out
         if g.behavior.get("ocr_no_lines") and g.screen in ("otp", "otp_error"):
             raise RuntimeError("bộ đọc chữ không cho vị trí dòng (máy giả)")
@@ -606,6 +632,8 @@ class FakeNav:
         if self.g.behavior.get("pointer_fail"):
             return False
         self.g.gestures.append(("swipe", x1, y1, x2, y2))
+        if self.g.behavior.get("scroll_shop") and self.g.screen == "shop":     # danh sách gói 2 trang: kéo sang trái = trang sau
+            self.g.shop_page = max(0, min(1, getattr(self.g, "shop_page", 0) + (1 if x2 < x1 else -1)))
         return True
 
     def hold_at(self, x, y, seconds=1.0, verify=None):
@@ -2896,12 +2924,12 @@ def run_all(shop, rigs):
 
     cur_phase, banner_runs, real_run_steps = [None], [], stepexec.run_steps
 
-    def spy_phase(self, phase, vars):
+    def spy_phase(self, phase, vars, on_step=None):
         # mỗi giai đoạn chạy khi máy có đang ở chế độ «luồng tiền» (stepexec.money: nav.buying hoặc careful_ocr) không
         phase_money.append((phase, stepexec.money(self.nav)))
         cur_phase[0] = phase
         try:
-            return real_phase(self, phase, vars)
+            return real_phase(self, phase, vars, on_step)
         finally:
             cur_phase[0] = None
 
@@ -5433,6 +5461,10 @@ def run_all(shop, rigs):
     shop.features = BASE_FEATURES
 
     otp_page_tests(shop, rig)
+    once_refund_tests(shop, rig)
+    evidence_tests(shop, rig)
+    reuse_tests(shop, rig)
+    usb_heal_tests(shop, rig)
 
     if OLD_SHOP:
         print("\n== 41. «Chờ khách» — BỎ QUA (chạy với web nạp chưa có «chờ khách», --old-shop) ==")
@@ -5449,6 +5481,534 @@ def run_all(shop, rigs):
        "mô tả bước chỉ ghi TÊN biến bí mật, riêng thông tin gói thì hiện giá trị", shown)
     jl = open(os.path.join(rigs[0].jdir, "api_journal.jsonl"), encoding="utf-8").read()
     ok("T-001" in jl and "PassA#1" not in jl, "sổ lịch sử đơn có ghi đơn, không chứa mật khẩu")
+
+
+def once_refund_tests(shop, rig):
+    """Web nạp có «unavailable_refund» (chủ dự án chốt 2026-12-21: «mua phần còn, hoàn gói Sale»): gói «1 lần» tài khoản đã mua trước đó được
+    BỎ QUA (kết quả gói unavailable — web hoàn gói đó), các gói còn lại mua như thường; chỉ khi CHỨNG MINH được ô gói không có."""
+    print("\n== 43. Gói «1 lần» đã mua + web «unavailable_refund»: bỏ qua gói đó, mua phần còn; không chắc → lỗi máy, không mua gì ==")
+    marks = [{"when": "list_start", "value": "Đầu danh sách"}, {"when": "list_end", "value": "Cuối danh sách"}]
+    shop.add_game("game-once", "Game gói 1 lần", RULES + marks, OTP_CFG, packages=[
+        COIN, {"code": "starter", "name": "Gói Khởi đầu", "ocr_text": "Khởi đầu", "price_text": "25.000", "limit_type": "once"}])
+    # bước bấm gói TÌM THEO Ô + LƯỚT danh sách (như kịch bản eFootball): lướt tới cả hai đầu mà không thấy = chứng minh ô gói không có
+    scroll_buy = {"purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}", "near": "{{package.price_text}}", "scroll": "left", "scrolls": 2},
+                               {"type": "tap_text", "text": "Mua ngay"}]}
+    new_web = tuple(BASE_FEATURES) + (fake_shop.UNAVAILABLE_REFUND,)
+
+    def run(ref, items, features, steps=scroll_buy, owned=True, pool="game-once", **beh):
+        # mỗi ca một tài khoản game riêng (web nạp giả nhớ gói «1 lần» đã đặt theo tài khoản — ca sau không được dùng lại tài khoản ca trước)
+        shop.features = features
+        try:
+            user = ref.lower() + "@test.vn"
+            accs = accounts()
+            accs[user] = {"password": "PassX#1", "otp": None, "owned": {"starter"} if owned else set()}
+            g = FakeGame(accs, **beh)
+            g.case_user = user
+            r = rig(g, local_steps=steps, pool=pool)
+            h = shop.create_order(ref, user, "PassX#1", items, pool=pool)
+            r.start()
+            job = shop.wait_job(h, ("done", "failed", "review"), 60)
+            r.stop()
+            return g, r, job, h
+        finally:
+            shop.features = BASE_FEATURES
+    res = lambda job: [(x["code"], x["qty_done"], x["status"]) for x in (job.get("result") or [])]
+    # (a) gói 1 lần đã mua đứng TRƯỚC gói thường
+    g, r, job, h = run("T-043a", [{"code": "starter", "qty": 1}, {"code": "coin_1050", "qty": 2}], new_web, scroll_shop=True)
+    ok(job["status"] == "done" and g.purchases == [(g.case_user, "coin_1050")] * 2 and res(job) == [("starter", 0, "unavailable"), ("coin_1050", 2, "done")],
+       "gói «1 lần» đã mua đứng TRƯỚC gói thường → bỏ qua gói đó, mua đủ gói thường → done (gói 1 lần: unavailable)", (job["status"], job["message"], res(job), g.purchases))
+    ok("bỏ 1 gói" in (job["message"] or "") and "BỎ QUA" in r.text(), "lời kết quả + nhật ký máy ghi rõ gói bị bỏ qua", (job["message"], r.text()[-300:]))
+    # (b) đứng SAU gói thường
+    g, r, job, h = run("T-043b", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}], new_web, scroll_shop=True)
+    ok(job["status"] == "done" and g.purchases == [(g.case_user, "coin_1050")] and res(job) == [("coin_1050", 1, "done"), ("starter", 0, "unavailable")],
+       "gói «1 lần» đã mua đứng SAU gói thường → kiểm TRƯỚC khi mua gì, bỏ qua nó, mua gói thường → done", (job["status"], job["message"], res(job)))
+    # (c) mọi gói đều là gói 1 lần đã mua → thất bại kèm lý do «unavailable» → web huỷ + hoàn; không mua gì
+    g, r, job, h = run("T-043c", [{"code": "starter", "qty": 1}], new_web, scroll_shop=True)
+    row = shop.job_row(h)
+    ok(job["status"] == "failed" and row["end_reason"] == "unavailable" and shop.order_status(h) == "cancelled" and shop.refunded(h) == 1 and g.purchases == [],
+       "mọi gói đều đã mua → failed + lý do unavailable → web huỷ + hoàn ĐÚNG một lần; không mua gì", (job["status"], row.get("end_reason"), job["message"]))
+    # (c2) lướt mà màn hình KHÔNG đổi (cú lướt không ăn / hộp thoại che — danh sách tĩnh) → không chứng minh được đã lướt hết → lỗi máy
+    g, r, job, h = run("T-043c2", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}], new_web)
+    ok(job["status"] == "failed" and g.purchases == [] and "không chứng minh" in (job["message"] or "") and not shop.job_row(h)["end_reason"]
+       and shop.refunded(h) == 0 and any(x[0] == "swipe" for x in g.gestures),
+       "lướt mà danh sách không trượt (màn hình không đổi) → KHÔNG coi là đã lướt hết: lỗi máy, không mua gì, không hoàn", (job["status"], job["message"]))
+    # (c3) pool CHƯA khai đủ chữ mốc đầu + cuối danh sách (eFootball hiện tại) → KHÔNG thể chứng minh → web có tính năng mà vẫn chạy Y NHƯ WEB CŨ
+    #      (không kiểm trước, mua gói thường, tới gói 1 lần hết thì dừng như trước) — không lỗi máy, máy không tự dừng vì đếm lỗi máy
+    def fault_of(r, ref):
+        try:
+            rows = [json.loads(x) for x in open(os.path.join(r.jdir, "api_journal.jsonl"), encoding="utf-8") if x.strip()]
+        except OSError:
+            return None
+        hit = [x for x in rows if x.get("ref") == ref and "fault" in x]
+        return hit[-1]["fault"] if hit else None
+    shop.add_game("game-once-nomark", "Game gói 1 lần (chưa khai mốc)", RULES, OTP_CFG, packages=[
+        COIN, {"code": "starter", "name": "Gói Khởi đầu", "ocr_text": "Khởi đầu", "price_text": "25.000", "limit_type": "once"}])
+    shop.add_game("game-once-start", "Game gói 1 lần (chỉ khai mốc đầu)", RULES + marks[:1], OTP_CFG, packages=[
+        COIN, {"code": "starter", "name": "Gói Khởi đầu", "ocr_text": "Khởi đầu", "price_text": "25.000", "limit_type": "once"}])
+    for ref, pool in (("T-043c3", "game-once-nomark"), ("T-043c5", "game-once-start")):
+        g, r, job, h = run(ref, [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}], new_web, pool=pool, scroll_shop=True)
+        ok(job["status"] == "review" and "1/2" in (job["message"] or "") and g.purchases == [(g.case_user, "coin_1050")]
+           and res(job) == [("coin_1050", 1, "done"), ("starter", 0, "unavailable")] and shop.refunded(h) == 0 and fault_of(r, ref) is False,
+           "[%s] web có «unavailable_refund» nhưng pool chưa khai đủ mốc đầu + cuối danh sách → Y NHƯ web cũ (mua gói thường, gói 1 lần hết → "
+           "1/2 đối soát), KHÔNG lỗi máy, không hoàn" % pool, (job["status"], job["message"], res(job), fault_of(r, ref)))
+    g, r, job, h = run("T-043c6", [{"code": "starter", "qty": 1}], new_web, pool="game-once-nomark", scroll_shop=True)
+    ok(job["status"] == "failed" and res(job) == [("starter", 0, "unavailable")] and fault_of(r, "T-043c6") is False and shop.refunded(h) == 0
+       and not shop.job_row(h)["end_reason"],
+       "…đơn chỉ có gói 1 lần đã mua (pool chưa khai mốc) → như web cũ: failed «gói đã mua», không lỗi máy, không hoàn tự động",
+       (job["status"], job["message"], fault_of(r, "T-043c6")))
+    # (c4) danh mục: pool có một gói THƯỜNG mà lần lướt không hề thấy (lướt dừng sớm / danh mục lệch) → không chứng minh
+    shop.add_game("game-once-gap", "Game gói 1 lần (danh mục có gói chưa thấy)", RULES + marks, OTP_CFG,
+                  packages=[COIN, {"code": "starter", "name": "Gói Khởi đầu", "ocr_text": "Khởi đầu", "price_text": "25.000", "limit_type": "once"},
+                            {"code": "c5000", "name": "5000 Coins", "ocr_text": "5,000|5000", "price_text": "1.190.000", "limit_type": "multi"}])
+    g, r, job, h = run("T-043c4", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}], new_web, pool="game-once-gap", scroll_shop=True)
+    ok(job["status"] == "failed" and g.purchases == [] and "không chứng minh" in (job["message"] or "") and shop.refunded(h) == 0,
+       "pool có gói thường «5,000» chưa từng thấy nguyên ô trong lần lướt → không chứng minh: lỗi máy, không mua gì, không hoàn",
+       (job["status"], job["message"]))
+    # (d) gói 1 lần CÒN mua được (tài khoản chưa mua) + gói thường → mua cả hai như thường
+    g, r, job, h = run("T-043d", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}], new_web, owned=False)
+    ok(job["status"] == "done" and g.purchases == [(g.case_user, "coin_1050"), (g.case_user, "starter")] and res(job) == [("coin_1050", 1, "done"), ("starter", 1, "done")],
+       "gói 1 lần còn «Remaining: 1» → mua đủ cả hai gói", (job["status"], job["message"], res(job)))
+    # (e) web CŨ (không có tính năng) → hành vi cũ: mua gói thường, tới gói 1 lần thì dừng cả đơn → nạp 1/2 → đối soát
+    g, r, job, h = run("T-043e", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}], BASE_FEATURES)
+    ok(job["status"] == "review" and "1/2" in (job["message"] or "") and g.purchases == [(g.case_user, "coin_1050")]
+       and res(job) == [("coin_1050", 1, "done"), ("starter", 0, "unavailable")],
+       "web chưa có «unavailable_refund» → như cũ: mua gói thường, gặp gói 1 lần hết thì dừng (1/2 → đối soát)", (job["status"], job["message"], res(job)))
+    # (f) bước bấm gói KHÔNG lướt danh sách → không chứng minh được ô gói không có → lỗi máy, không mua gì (kể cả gói thường)
+    g, r, job, h = run("T-043f", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}], new_web, steps=None)
+    ok(job["status"] == "failed" and g.purchases == [] and "không chứng minh" in (job["message"] or "") and not shop.job_row(h)["end_reason"]
+       and shop.refunded(h) == 0,
+       "không lướt được hết danh sách → KHÔNG kết luận gói đã mua: lỗi máy, không mua gì, không hoàn", (job["status"], job["message"]))
+    # (g) đơn thử 69: ô CÙNG CHỮ gói còn trên màn mà giá khác giá web khai → lệch dữ liệu, không phải «đã mua» → lỗi máy, không mua, không hoàn
+    g, r, job, h = run("T-043g", [{"code": "coin_1050", "qty": 1}, {"code": "starter", "qty": 1}], new_web, owned=False,
+                       starter_price="26.000")
+    ok(job["status"] == "failed" and g.purchases == [] and "lệch dữ liệu" in (job["message"] or "") and not shop.job_row(h)["end_reason"]
+       and shop.refunded(h) == 0,
+       "ô «Khởi đầu» còn trên màn mà giá khác web khai → không coi là đã mua: lỗi máy, không mua gì, không hoàn", (job["status"], job["message"]))
+    g, r, job, h = run("T-043h", [{"code": "starter", "qty": 1}], BASE_FEATURES, owned=False, starter_price="26.000")
+    ok(job["status"] == "failed" and g.purchases == [] and "lệch dữ liệu" in (job["message"] or ""),
+       "…cả với web cũ: ô cùng chữ gói còn trên màn → KHÔNG báo «gói đã mua»", (job["status"], job["message"], res(job)))
+
+
+def evidence_tests(shop, rig):
+    """Ảnh bằng chứng của đơn (trường `shot` của bước): chụp NGAY trước khi bước bấm, GỬI sau (sau chặng / sau khi có kết luận mua); lỗi gửi
+    không làm hỏng đơn; không cho chụp ở bước gõ / màn Apple ID; không vượt số ảnh tối đa của web."""
+    print("\n== 44. Ảnh bằng chứng của đơn (`shot`): đăng nhập / vào game / App Store xác nhận / hoá đơn ==")
+    shot_steps = {
+        "nav": [{"type": "tap_if", "text": "Trang chủ", "tap": "Cửa hàng", "timeout": 2, "shot": "login"},
+                {"type": "wait_text", "text": "eFootball Coins", "timeout": 3, "shot": "game"}],
+        "purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}"}, {"type": "tap_text", "text": "Mua ngay"},
+                     {"type": "tap_if", "cases": [{"text": "You're all set", "tap": "OK", "shot": "store"}], "timeout": 3}]}
+    events = []
+
+    def recorder(game, fail_kinds=()):
+        class RecGW(Gateway):
+            def upload_image(self, job_id, seq, kind, data, **kw):
+                events.append((kind, len(game.purchases), seq))
+                if kind in fail_kinds:
+                    raise GatewayError(503, "busy", "web nạp bận (giả lập)")
+                return super().upload_image(job_id, seq, kind, data, **kw)
+        return RecGW
+    g = FakeGame(accounts(), store_alert=True)
+    r = rig(g, local_steps=shot_steps, gateway_cls=recorder(g))
+    h = shop.create_order("T-044a", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 2}])
+    r.start()
+    job = shop.wait_job(h, ("done", "failed", "review"))
+    r.stop()
+    kinds = [im["kind"] for im in job["images"]]
+    ev = (lambda k: "error" if OLD_SHOP else k)          # web bản cũ chưa biết loại ảnh mới → «error» (vô hại)
+    ok(job["status"] == "done" and kinds == [ev("login"), ev("game"), ev("store"), "bill", ev("store"), "bill"] and len(g.purchases) == 2,
+       "đơn 2 lần mua: ảnh đăng nhập → vào game → (xác nhận App Store → hoá đơn) × 2, đúng thứ tự", (job["status"], kinds))
+    st = [(k, p) for k, p, _s in events if k == "store"]
+    ok(st == [("store", 1), ("store", 2)], "ảnh «store» chụp TRƯỚC khi bấm nhưng chỉ GỬI sau khi lần mua đó đã có kết luận (không gửi giữa bước mua)", events)
+    ok("Bỏ ảnh" not in r.text(), "không bỏ ảnh nào khi còn chỗ")
+    # lỗi gửi ảnh bằng chứng → đơn vẫn xong, bill vẫn gửi
+    del events[:]
+    g2 = FakeGame(accounts(), store_alert=True)
+    r2 = rig(g2, local_steps=shot_steps, gateway_cls=recorder(g2, fail_kinds=("login", "game", "store")))
+    h2 = shop.create_order("T-044b", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    r2.start()
+    job = shop.wait_job(h2, ("done", "failed", "review"))
+    r2.stop()
+    ok(job["status"] == "done" and [im["kind"] for im in job["images"]] == ["bill"] and len(g2.purchases) == 1,
+       "web nạp lỗi khi nhận ảnh bằng chứng → đơn vẫn hoàn tất, hoá đơn vẫn gửi (mỗi ảnh bằng chứng thử MỘT lần)", (job["status"], job["images"], events))
+    # `shot` ở chỗ không được → từ chối cấu hình TRƯỚC khi đăng nhập (không gõ gì của khách)
+    bad = [({"type": "type", "text": "{{password}}", "shot": "login"}, "Gõ chữ"),
+           ({"type": "tap_text", "text": "Sign In", "shot": "store"}, "sign in"),
+           ({"type": "wait_text", "text": "Sign in with Apple ID|Enter the password for", "shot": "store"}, "apple id"),
+           ({"type": "tap_text", "text": "Password", "shot": "x"}, "password"),
+           ({"type": "tap_if", "cases": [{"text": "Require password for", "tap": "Always Require", "shot": "store"}]}, "password"),
+           ({"type": "tap", "x": 1, "y": 2, "shot": "Bill!"}, "không hợp lệ"),
+           ({"type": "tap", "x": 1, "y": 2, "shot": "store", "_phase": "purchase"}, "giai đoạn mua"),
+           ({"type": "key", "name": "enter", "shot": "store", "_phase": "after"}, "giai đoạn mua"),
+           ({"type": "tap_if", "cases": [{"text": "Apple Account", "tap": "Hủy", "shot": "store"}], "_phase": "purchase"}, "thành công"),
+           ({"type": "tap_if", "cases": [{"text": "Touch ID", "tap": "Hủy", "shot": "store"}], "_phase": "purchase"}, "thành công"),
+           ({"type": "tap_if", "cases": [{"text": "Đăng nhập", "tap": "Hủy", "shot": "store"}], "_phase": "purchase"}, "thành công"),
+           ({"type": "tap_if", "cases": [{"text": "Touch ID", "tap": "Hủy", "shot": "x"}], "_phase": "nav"}, "touch id"),
+           ({"type": "wait_text", "text": "Confirm", "shot": "store", "_phase": "purchase"}, "thành công"),
+           ({"type": "tap_text", "text": "Buy|Mua", "shot": "store", "_phase": "purchase"}, "thành công"),
+           ({"type": "tap_if", "cases": [{"text": "Double Click to Pay", "tap": "x", "shot": "store"}], "_phase": "purchase"}, "thành công"),
+           ({"type": "tap_if", "cases": [{"text": "You're all set|Xác nhận", "tap": "OK", "shot": "store"}], "_phase": "purchase"}, "thành công"),
+           ({"type": "wait_text", "text": "Purchase Successful", "shot": "game", "_phase": "purchase"}, "store / bill"),
+           ({"type": "tap_if", "text": "Đăng nhập bằng ID Apple", "shot": "login", "_phase": "nav"}, "id apple"),
+           ({"type": "wait_text", "text": "TÀI KHOẢN APPLE", "shot": "game", "_phase": "nav"}, "apple"),
+           ({"type": "tap_text", "text": "{{apple.account}}", "shot": "store", "_phase": "purchase"}, "thành công")]
+    errs = []
+    for st_, want in bad:
+        try:
+            stepexec.check_shots([st_], st_.get("_phase", ""))
+            errs.append(("không từ chối", st_))
+        except stepexec.ConfigError as e:
+            if want.lower() not in str(e).lower():
+                errs.append((str(e), want))
+    good = [{"type": "tap", "x": 665, "y": 645, "shot": "game"}, {"type": "tap_if", "text": "To Title Screen", "shot": "login"},
+            {"type": "tap_if", "cases": [{"text": "Require password for", "tap": "Always Require"},
+                                         {"text": "You're all set|Bạn Đã Hoàn Tất", "tap": "OK", "shot": "store"}], "until": "Purchase Successful"}]
+    try:
+        stepexec.check_shots(good)
+        stepexec.check_shots([good[2]], "purchase")
+        stepexec.check_shots([{"type": "wait_text", "text": "Purchase Successful", "shot": "bill"}], "after")
+        # (sau khi gõ) chỉ hết «còn hiện chữ vừa gõ» khi có bước neo CHỮ không thuộc chữ cấm; ảnh neo vào màn mua THÀNH CÔNG luôn được
+        stepexec.check_shots([{"type": "type", "text": "abc"}, {"type": "wait_text", "text": "Welcome"}, {"type": "tap", "x": 1, "y": 2, "shot": "game"}], "nav")
+        stepexec.check_shots([{"type": "type", "text": "{{apple.password}}"}, {"type": "tap_text", "text": "Sign In"}, good[2]], "purchase")
+    except stepexec.ConfigError as e:
+        errs.append(("từ chối nhầm", str(e)))
+    # ngay sau bước GÕ CHỮ (ở MỌI chặng): bấm / nhấn phím sau khi gõ — màn hình còn hiện email / mã vừa gõ
+    for ph, seq_ in (("otp", [{"type": "type", "text": "{{otp}}"}, {"type": "key", "name": "enter", "shot": "otp"}]),
+                     ("login", [{"type": "type", "text": "{{username}}"}, {"type": "tap_text", "text": "Next", "shot": "login"}]),
+                     ("nav", [{"type": "type", "text": "abc"}, {"type": "tap_if", "cases": [{"text": "OK", "shot": "game"}]}]),
+                     ("nav", [{"type": "type", "text": "abc"}, {"type": "tap", "x": 1, "y": 1}, {"type": "key", "name": "enter"},
+                              {"type": "tap", "x": 5, "y": 5, "shot": "game"}]),
+                     ("login", [{"type": "type", "text": "{{password}}"}, {"type": "wait_text", "text": "Password"},
+                                {"type": "tap_text", "text": "Next", "shot": "login"}])):
+        try:
+            stepexec.check_shots(seq_, ph)
+            errs.append(("không từ chối (ngay sau bước gõ)", ph))
+        except stepexec.ConfigError as e:
+            if "Gõ chữ" not in str(e):
+                errs.append((str(e), ph))
+    ok(not errs, "`shot` trên bước gõ / màn Apple ID / mật khẩu / loại ảnh lạ → lỗi cấu hình; ca hợp lệ (kịch bản eFootball mặc định) → nhận", errs)
+    g3 = FakeGame(accounts())
+    r3 = rig(g3, local_steps={"login": BASE_STEPS["login"][:5] + [{"type": "type", "text": "{{password}}", "shot": "login"}] + BASE_STEPS["login"][6:]})
+    h3 = shop.create_order("T-044c", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+    r3.start()
+    stopped = wait_until(lambda: not r3.running(), 10)
+    ok(stopped and r3.status().get("status", "").startswith("DỪNG") and "Gõ chữ" in r3.status().get("status", "") and shop.job(h3)["status"] == "queued"
+       and not any(k in ("a@test.vn", "PassA#1") for k in g3.keylog),
+       "kịch bản có `shot` ở bước gõ mật khẩu → máy dừng TRƯỚC khi xin đơn (không đốt đơn của khách), chưa gõ gì", (r3.status(), shop.job(h3)["status"]))
+    shop.move_to_manual(h3)
+    fl3 = jobflow.JobFlow(None, None, {"id": "J3", "login": {}, "items": []}, {"rules": RULES}, {"login": BASE_STEPS["login"], "purchase": [
+        {"type": "tap_text", "text": "x"}], "finish": [{"type": "tap", "x": 1, "y": 1, "shot": "game"}], "nav": [], "otp": [], "after": []})
+    fl3.steps["login"] = BASE_STEPS["login"][:5] + [{"type": "type", "text": "{{password}}", "shot": "login"}] + BASE_STEPS["login"][6:]
+    raised = None
+    try:
+        fl3._flow()
+    except stepexec.ConfigError as e:
+        raised = str(e)
+    ok(raised and "Gõ chữ" in raised, "…và JobFlow tự kiểm lại trước khi đăng nhập (đơn đã nhận vẫn không gõ gì)", raised)
+    # giữ chỗ cho ảnh hoá đơn: web nhận tối đa 30 ảnh / lần chạy
+    fl = jobflow.JobFlow(None, None, {"id": "J", "items": [{"code": "c", "qty": 14}]}, {}, {})
+    fl.seq = 2
+    fits = 0
+    while fl._room() and fits < 50:
+        fl._shots.append(("store", b""))
+        fits += 1
+    ok(fits == 30 - 2 - 14 - 1, "đơn 14 lần mua: ảnh bằng chứng chỉ chiếm phần còn lại sau khi giữ 14 chỗ hoá đơn + 1 ảnh lỗi (%d ảnh)" % fits, fits)
+
+    import types
+
+    reads = []
+
+    class TNav:
+        buying = False
+        def __init__(self, text):
+            self.e = types.SimpleNamespace(careful=False, read_text=lambda img=None: reads.append(1) or text,
+                                           screenshot=lambda: np.zeros((8, 8, 3), np.uint8))
+    fl2 = jobflow.JobFlow(TNav("Data Transferred You can transfer your data 7 more times. This number is reset monthly. To Title Screen"), None,
+                          {"id": "J2", "items": [{"code": "c", "qty": 1}]}, {}, {})
+    fl2._on_shot("login", np.zeros((8, 8, 3), np.uint8))
+    fl2._on_shot("login", np.zeros((8, 8, 3), np.uint8))
+    ok(fl2.transfers_left is None and not reads and len(fl2._shots) == 1,
+       "ảnh «login»: trong bước chỉ CHỤP (không đọc chữ — không làm chậm cú bấm «To Title Screen»); mỗi loại ảnh một lần mỗi đơn", (reads, len(fl2._shots)))
+    fl2._flush_shots()
+    ok(fl2.transfers_left == 7, "…đọc «còn 7 lượt chuyển dữ liệu» lúc gửi ảnh (sau bước)", fl2.transfers_left)
+
+
+TRANSFER_RULES = [r for r in RULES if r["when"] != "login_success"] + [{"when": "login_success", "value": "Trang chủ|Data Transferred"}]
+UID_A, UID_B = "QWER-111-222-333", "ZXCV-444-555-666"          # User ID GIẢ (đúng dạng chặt)
+
+
+def reuse_tests(shop, rig):
+    """Dùng lại phiên đăng nhập khi đơn sau CÙNG tài khoản game trên CÙNG iPhone (không tốn lượt Data Transfer) — chỉ khi CHẮC (User ID trên
+    màn tiêu đề khớp ghi nhớ, đọc hai lần); mọi nghi ngờ → đăng nhập bình thường. Tuỳ chọn của kịch bản, MẶC ĐỊNH TẮT."""
+    import gamesessions, store
+    print("\n== 45. Dùng lại phiên đăng nhập (cùng tài khoản game, cùng iPhone) — User ID trên màn tiêu đề ==")
+    ok(jobflow.read_user_id("eFootball User ID: %s Ver. 5" % UID_A) == UID_A and jobflow.read_user_id("user id:%s" % UID_A) == UID_A
+       and jobflow.read_user_id("User ID: qwer-111-222-333") == "" and jobflow.read_user_id("User ID: QWER-11-222-333") == ""
+       and jobflow.read_user_id("User ID: QWER-111-222-3334") == "" and jobflow.read_user_id("User ID: Q0ER-111-222-333") == ""
+       and jobflow.read_user_id("User ID: %s User ID: %s" % (UID_A, UID_B)) == "" and jobflow.read_user_id(UID_A) == "",
+       "User ID: chỉ nhận dạng CHẶT «4 chữ hoa-3 số-3 số-3 số» đi sau nhãn «User ID», đúng MỘT mã")
+    real = store.DATA_DIR
+    store.DATA_DIR = tempfile.mkdtemp(prefix="api-sessions-")
+    try:
+        ka, kb = gamesessions.account_key("p", "A@Test.vn "), gamesessions.account_key("p", "b@test.vn")
+        ok(ka == gamesessions.account_key("p", "a@test.vn") and ka != kb and "a@test" not in open(gamesessions._path(), encoding="utf-8").read(),
+           "băm tên đăng nhập có muối (chuẩn hoá hoa thường / khoảng trắng), tệp ghi nhớ không chứa tên đăng nhập trần")
+        U = "FAKE-UDID-1"
+        ok(not gamesessions.remember("dev0", ka, UID_A)[0] and gamesessions.get("dev0") is None, "không biết UDID iPhone → không ghi nhớ")
+        okA, _ = gamesessions.remember("dev1", ka, UID_A, udid=U)
+        okB, whyB = gamesessions.remember("dev2", kb, UID_A, udid=U)
+        ok(okA and not okB and gamesessions.get("dev1") is None and gamesessions.get("dev2") is None and "KHÁC" in whyB,
+           "một User ID dưới HAI băm tên đăng nhập → xoá cả hai ghi nhớ, không ghi", whyB)
+        gamesessions.remember("dev1", ka, UID_A, udid=U)
+        gamesessions.remember("dev2", ka, UID_A, udid=U)
+        ok(gamesessions.get("dev1") is None and gamesessions.get("dev2")["uid"] == UID_A, "tài khoản đăng nhập ở máy khác → ghi nhớ ở máy cũ hết hiệu lực")
+        ok(gamesessions.check("dev2", ka, UID_A, U)[0] and not gamesessions.check("dev2", ka, UID_B, U)[0] and not gamesessions.check("dev2", kb, UID_A, U)[0]
+           and not gamesessions.check("dev2", ka, "", U)[0] and not gamesessions.check("dev2", ka, UID_A, "")[0],
+           "kiểm: đúng máy + đúng iPhone + đúng băm + đúng User ID mới «chắc»; khác / thiếu bất kỳ điều nào → không")
+        gamesessions.remember("dev3", ka, UID_B, udid="UDID-1")
+        ok(gamesessions.check("dev3", ka, UID_B, "UDID-1")[0] and not gamesessions.check("dev3", ka, UID_B, "UDID-2")[0],
+           "ghi nhớ gắn với iPhone THẬT (UDID, băm): board gán lại sang iPhone khác → không «chắc»")
+        # MỘT iPhone: A ghi nhớ User ID X → B đăng nhập (xoá ghi nhớ của máy) mà màn tiêu đề VẪN hiện X → X đang gắn với A ≠ B → xoá hết, không ghi
+        gamesessions.remember("dev4", ka, UID_A, udid=U)
+        gamesessions.forget("dev4")
+        okB2, whyB2 = gamesessions.remember("dev4", kb, UID_A, udid=U)
+        ok(not okB2 and gamesessions.get("dev4") is None and not gamesessions.check("dev4", ka, UID_A, U)[0] and not gamesessions.check("dev4", kb, UID_A, U)[0],
+           "cùng MỘT iPhone: User ID của A hiện ra sau khi B đăng nhập → không ghi cho B, không còn ghi nhớ nào dùng lại được", whyB2)
+        open(gamesessions._path(), "w", encoding="utf-8").write("{hỏng")
+        ok(gamesessions.get("dev2") is None and not gamesessions.check("dev2", ka, UID_A, U)[0], "tệp ghi nhớ hỏng → coi như không nhớ gì")
+    finally:
+        shutil.rmtree(store.DATA_DIR, ignore_errors=True)
+        store.DATA_DIR = real
+
+    shop.add_game("game-transfer", "Game đổi tài khoản bằng Data Transfer", TRANSFER_RULES, OTP_CFG, packages=[COIN])
+    steps = {"login": [{"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Nhấn để bắt đầu", "timeout": 3},
+                       {"type": "tap_text", "text": "Data Transfer"}, {"type": "wait_text", "text": "Konami ID", "timeout": 3},
+                       {"type": "tap_text", "text": "Đăng nhập"}, {"type": "type", "text": "{{username}}"}, {"type": "key", "name": "tab"},
+                       {"type": "type", "text": "{{password}}"}, {"type": "key", "name": "enter"}],
+             "nav": [{"type": "tap_if", "text": "To Title Screen", "timeout": 1, "shot": "login"},
+                     {"type": "wait_text", "text": "Nhấn để bắt đầu", "timeout": 3},
+                     {"type": "tap_text", "text": "Nhấn để bắt đầu", "shot": "game"}, {"type": "tap_text", "text": "Cửa hàng"}],
+             "finish": [{"type": "tap_text", "text": "Đóng", "optional": True}, {"type": "home"}]}
+    accs = accounts()
+    accs["b@test.vn"] = {"password": "PassB#9", "otp": None, "owned": set()}
+    g = FakeGame(accs, transfer=True, transferred=True, uids={"a@test.vn": UID_A, "otp@test.vn": UID_B, "b@test.vn": UID_B})
+    r = rig(g, local_steps=steps, pool="game-transfer")
+    r.nav.e.udid = "FAKE-UDID-45"
+    r.script["orders"]["reuse_login"] = True
+    real = store.DATA_DIR
+    store.DATA_DIR = tempfile.mkdtemp(prefix="api-sessions-")
+    try:
+        r.start()
+
+        def order(ref, user, pw):
+            n0 = sum(1 for k in g.keylog if k == user)
+            h = shop.create_order(ref, user, pw, [{"code": "coin_1050", "qty": 1}], pool="game-transfer")
+            job = shop.wait_job(h, ("done", "failed", "review"), 60)
+            return job, sum(1 for k in g.keylog if k == user) - n0
+        job, typed = order("T-045a", "a@test.vn", "PassA#1")
+        rec = gamesessions.get(r.name)
+        ok(job["status"] == "done" and typed == 1 and rec and rec["uid"] == UID_A and rec["acct"] == gamesessions.account_key("game-transfer", "a@test.vn"),
+           "đơn 1 (tài khoản A, đăng nhập bằng Data Transfer) → ghi nhớ: máy đang ở tài khoản A, User ID đọc trên màn tiêu đề", (job["status"], typed, rec))
+        ok([im["kind"] for im in job["images"]][:2] == (["error", "error"] if OLD_SHOP else ["login", "game"]), "ảnh «đăng nhập» (Data Transferred) + «vào game» (màn tiêu đề có User ID)", job["images"])
+        job, typed = order("T-045b", "a@test.vn", "PassA#1")
+        ok(job["status"] == "done" and typed == 0 and g.purchases[-1] == ("a@test.vn", "coin_1050") and "dùng lại phiên" in r.text(),
+           "đơn 2 CÙNG tài khoản A → dùng lại phiên: KHÔNG Data Transfer, không gõ tài khoản, vẫn mua đúng tài khoản A", (job["status"], typed, r.text()[-300:]))
+        job, typed = order("T-045c", "b@test.vn", "PassB#9")
+        rec = gamesessions.get(r.name)
+        ok(job["status"] == "done" and typed == 1 and g.purchases[-1] == ("b@test.vn", "coin_1050") and rec["uid"] == UID_B,
+           "đơn 3 tài khoản KHÁC (B) → đăng nhập bình thường, ghi nhớ đổi sang B", (job["status"], typed, rec))
+        job, typed = order("T-045d", "a@test.vn", "PassA#1")
+        ok(job["status"] == "done" and typed == 1 and g.purchases[-1] == ("a@test.vn", "coin_1050"),
+           "đơn 4 lại tài khoản A (máy đang ở B) → không dùng lại phiên, đăng nhập bình thường", (job["status"], typed))
+        g.behavior["uids"]["a@test.vn"] = "QWER-111-222-33"          # màn tiêu đề đọc ra mã sai dạng (bộ đọc hụt một số)
+        job, typed = order("T-045e", "a@test.vn", "PassA#1")
+        ok(job["status"] == "done" and typed == 1 and gamesessions.get(r.name) is None and "không đọc chắc User ID" in r.text(),
+           "User ID đọc không chắc → đăng nhập bình thường, KHÔNG ghi nhớ", (job["status"], typed, gamesessions.get(r.name)))
+        g.behavior["uids"]["a@test.vn"] = UID_A
+        job, typed = order("T-045f", "a@test.vn", "PassA#1")                       # ghi nhớ lại A
+        gamesessions.remember(r.name, gamesessions.account_key("game-transfer", "a@test.vn"), "TYUI-777-888-999", udid="FAKE-UDID-45")   # ghi nhớ lệch User ID
+        job, typed = order("T-045g", "a@test.vn", "PassA#1")
+        ok(job["status"] == "done" and typed == 1 and "KHÁC User ID" in r.text(),
+           "ghi nhớ A nhưng màn tiêu đề hiện User ID KHÁC → đăng nhập bình thường", (job["status"], typed))
+        # B đăng nhập mà màn tiêu đề vẫn hiện User ID của A (dữ liệu game không đổi?) → không ghi cho B; đơn sau của B / A đăng nhập bình thường
+        job, typed = order("T-045i", "a@test.vn", "PassA#1")                       # ghi nhớ A (User ID A)
+        g.behavior["uids"]["b@test.vn"] = UID_A
+        job, typed = order("T-045j", "b@test.vn", "PassB#9")
+        ok(job["status"] == "done" and typed == 1 and gamesessions.get(r.name) is None, "B đăng nhập mà màn tiêu đề hiện User ID đã gắn với A → KHÔNG ghi nhớ",
+           (job["status"], gamesessions.get(r.name)))
+        job, typed = order("T-045k", "b@test.vn", "PassB#9")
+        ok(job["status"] == "done" and typed == 1, "…đơn sau của B → đăng nhập bình thường (không dùng lại phiên mơ hồ)", (job["status"], typed))
+        # dùng lại phiên (User ID khớp ở màn tiêu đề lúc đăng nhập) mà tới màn tiêu đề ở chặng vào gói User ID ĐỔI → dừng TRƯỚC khi mua (ReuseLost),
+        # xoá ghi nhớ của máy + tài khoản; lời báo / nhật ký chỉ có User ID ĐÃ CHE
+        g.behavior["uids"]["b@test.vn"] = UID_B
+        job, typed = order("T-045l", "a@test.vn", "PassA#1")       # User ID A đang gắn với B (ca trên) → xoá, không ghi
+        job, typed = order("T-045l2", "a@test.vn", "PassA#1")      # ghi nhớ A
+        ok(gamesessions.get(r.name) and gamesessions.get(r.name)["uid"] == UID_A, "(chuẩn bị) máy ghi nhớ lại tài khoản A", gamesessions.get(r.name))
+        real_try = jobflow.JobFlow._try_reuse
+
+        def flip(self):
+            r_ = real_try(self)
+            if r_:
+                g.behavior["uids"]["a@test.vn"] = "MNBV-111-222-987"          # tài khoản game trên máy đổi giữa hai lần kiểm
+            return r_
+        jobflow.JobFlow._try_reuse = flip
+        try:
+            n_buy = len(g.purchases)
+            job, typed = order("T-045m", "a@test.vn", "PassA#1")
+        finally:
+            jobflow.JobFlow._try_reuse = real_try
+            g.behavior["uids"]["a@test.vn"] = UID_A
+        ok(job["status"] == "failed" and typed == 0 and len(g.purchases) == n_buy and "không còn khớp" in (job["message"] or "")
+           and gamesessions.get(r.name) is None,
+           "dùng lại phiên mà User ID ở màn tiêu đề (chặng vào gói) không còn khớp → dừng trước khi mua, không mua gì, xoá ghi nhớ", (job["status"], job["message"]))
+        ok("MNBV-111-222-987" not in (job["message"] or "") + r.text() and "MNBV-***-***-987" in (job["message"] or "") and UID_A not in r.text(),
+           "User ID trong lời báo / nhật ký đã che («MNBV-***-***-987»), không lộ mã trần", job["message"])
+    finally:
+        r.stop()
+        shutil.rmtree(store.DATA_DIR, ignore_errors=True)
+        store.DATA_DIR = real
+    # tuỳ chọn MẶC ĐỊNH TẮT: có ghi nhớ đúng mà kịch bản không bật → luôn Data Transfer
+    g2 = FakeGame(accs, transfer=True, transferred=True, uids={"a@test.vn": UID_A})
+    r2 = rig(g2, local_steps=steps, pool="game-transfer")
+    r2.nav.e.udid = "FAKE-UDID-46"
+    store.DATA_DIR = tempfile.mkdtemp(prefix="api-sessions-")
+    try:
+        gamesessions.remember(r2.name, gamesessions.account_key("game-transfer", "a@test.vn"), UID_A, udid="FAKE-UDID-46")
+        g2.user = "a@test.vn"
+        r2.start()
+        h = shop.create_order("T-045h", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}], pool="game-transfer")
+        job = shop.wait_job(h, ("done", "failed", "review"), 60)
+        ok(job["status"] == "done" and "a@test.vn" in g2.keylog and gamesessions.get(r2.name) is None,
+           "kịch bản KHÔNG bật «dùng lại phiên» (mặc định) → đăng nhập bằng Data Transfer như cũ, ghi nhớ cũ bị xoá", (job["status"], g2.keylog))
+    finally:
+        r2.stop()
+        shutil.rmtree(store.DATA_DIR, ignore_errors=True)
+        store.DATA_DIR = real
+    # bật «dùng lại phiên» mà chặng vào gói không có bước chờ màn tiêu đề (chỗ kiểm User ID lần 2) → lỗi cấu hình, máy dừng TRƯỚC khi xin đơn
+    no_title = dict(steps, nav=[st for st in steps["nav"] if st.get("type") != "wait_text"])
+    ok(jobflow.reuse_problem(steps) == "" and "màn tiêu đề" in jobflow.reuse_problem(no_title) and "Data Transfer" in jobflow.reuse_problem(BASE_STEPS),
+       "kiểm cấu hình «dùng lại phiên»: cần Data Transfer + chờ màn tiêu đề ở cả Đăng nhập lẫn Vào danh sách gói", jobflow.reuse_problem(no_title))
+    g3 = FakeGame(accs, transfer=True, transferred=True, uids={"a@test.vn": UID_A})
+    r3 = rig(g3, local_steps=no_title, pool="game-transfer")
+    r3.nav.e.udid = "FAKE-UDID-47"
+    r3.script["orders"]["reuse_login"] = True
+    h3 = shop.create_order("T-045o", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}], pool="game-transfer")
+    r3.start()
+    ok(wait_until(lambda: not r3.running(), 10) and "màn tiêu đề" in r3.status().get("status", "") and shop.job(h3)["status"] == "queued",
+       "…kịch bản bật «dùng lại phiên» mà thiếu bước đó → máy dừng trước khi xin đơn (không im lặng bỏ qua kiểm lần 2)", (r3.status(), shop.job(h3)["status"]))
+    shop.move_to_manual(h3)
+    ok(store.api_defaults({}).get("reuse_login") is None and store.api_defaults({"reuse_login": True})["reuse_login"] is True
+       and "reuse_login" not in store.api_defaults({"reuse_login": "yes"}), "tuỳ chọn kịch bản: chỉ true / false, thiếu = tắt")
+
+
+def usb_heal_tests(shop, rig):
+    """Windows: board còn nối mà iPhone mất khỏi USB («Apple Devices» mất iPhone) → khởi động lại ĐÚNG tiến trình nhận iPhone của Apple (tối đa
+    một lần mỗi 10 phút, chỉ khi không máy nào khác đang làm đơn), vẫn mất thì báo bước quản trị. Mọi lệnh hệ thống đều giả."""
+    import usbheal, runner as runner_mod
+    print("\n== 46. Tự gỡ «Apple Devices mất iPhone» (Windows) ==")
+    real_win = usbheal.windows
+    usbheal.windows = lambda: True
+    try:
+        calls, seen = [], {"n": 0}
+
+        class P:                                         # subprocess.run giả
+            def __init__(self, rc):
+                self.returncode, self.stdout, self.stderr = rc, "", ""
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return P(0)
+        clock = [1000.0]
+        tick = lambda: clock[0]
+        sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+        present_after = lambda n: (lambda u: calls and len(calls) >= n)
+        logs = []
+        usbheal._last[0] = 0.0
+        res = usbheal.heal("U1", logs.append, present=present_after(1), run=run, port_up=lambda: True, installed=lambda: "store", clock=tick, sleep=sleep)
+        ok(res[0] == "healed" and calls == [["taskkill", "/F", "/IM", "AppleMobileDeviceProcess.exe"]],
+           "iPhone mất (hai lần nhìn) → dừng ĐÚNG «AppleMobileDeviceProcess.exe» (taskkill /IM, không tiến trình nào khác) → iPhone hiện lại", (res, calls))
+        res = usbheal.heal("U1", logs.append, present=lambda u: False, run=run, port_up=lambda: True, installed=lambda: "store", clock=tick, sleep=sleep)
+        ok(res[0] == "skipped" and len(calls) == 1 and "vừa thử" in res[1], "lần thứ hai trong 10 phút → không làm gì", res)
+        clock[0] += usbheal.HEAL_EVERY + 1
+        res = usbheal.heal("U1", logs.append, present=lambda u: False, run=run, port_up=lambda: True, installed=lambda: "store", clock=tick, sleep=sleep)
+        ok(res[0] == "failed" and "pnputil /restart-device" in res[1] and "QUẢN TRỊ" in res[1] and len(calls) == 2,
+           "đã khởi động lại mà iPhone vẫn mất → báo bước quản trị (pnputil — KHÔNG tự chạy)", res)
+        clock[0] += usbheal.HEAL_EVERY + 1
+        res = usbheal.heal("U1", logs.append, busy=lambda: True, present=lambda u: False, run=run, port_up=lambda: True, installed=lambda: "store",
+                           clock=tick, sleep=sleep)
+        ok(res[0] == "skipped" and len(calls) == 2 and "máy khác" in res[1], "máy khác đang làm đơn → không dừng phần nhận iPhone dùng chung", res)
+        res = usbheal.heal("U1", logs.append, present=lambda u: True, run=run, port_up=lambda: True, installed=lambda: "store", clock=tick, sleep=sleep)
+        ok(res[0] == "skipped" and len(calls) == 2, "iPhone vẫn thấy qua USB → không làm gì", res)
+        res = usbheal.heal("U1", logs.append, present=lambda u: False, run=run, port_up=lambda: True, installed=lambda: "service", clock=tick, sleep=sleep)
+        ok(res[0] == "skipped" and len(calls) == 2 and "pnputil" in res[1], "bản iTunes (dịch vụ Windows, cần quyền quản trị) → không tự làm, chỉ báo", res)
+        started = []
+        res = usbheal.heal("U1", logs.append, present=present_after(3), run=run, port_up=lambda: False, installed=lambda: "store",
+                           start=lambda: started.append(1) or {"ok": True, "log": "đã bật"}, clock=tick, sleep=sleep)
+        ok(res[0] == "healed" and started == [1], "phần nhận iPhone không tự chạy lại → tool gọi lại nó (như nút «Cài» ở trang Hệ thống)", (res, started))
+        usbheal.windows = lambda: False
+        n = len(calls)
+        res = usbheal.heal("U1", logs.append, present=lambda u: False, run=run, port_up=lambda: True, installed=lambda: "store", clock=tick, sleep=sleep)
+        ok(res[0] == "skipped" and len(calls) == n, "không phải Windows → không làm gì", res)
+    finally:
+        usbheal.windows = real_win
+    # bộ chạy: máy RẢNH không chụp được màn hình (board + Bluetooth tốt) → thử gỡ; máy khác đang làm đơn → «bận»; trong lúc gỡ không ai xin đơn
+    real_heal, real_win = usbheal.heal, usbheal.windows
+    got = []
+
+    def fake_heal(udid, log, busy=lambda: False, **kw):
+        b = busy()
+        got.append((udid, b))
+        return ("skipped", "máy khác đang làm đơn") if b else ("failed", "Vẫn mất iPhone. " + usbheal.ADMIN_HINT)
+    usbheal.heal, usbheal.windows = fake_heal, (lambda: True)
+    try:
+        g = FakeGame(accounts())
+        g.can_shot = False
+        r = rig(g)
+        r.nav.e.udid = "FAKE-UDID-0001"
+        alerts = []
+        r.runner.alert = lambda ev, name, lines, photo=None: alerts.append((ev, name, lines))
+        r.start()
+        ok(wait_until(lambda: len(got) >= 2, 10) and got[0] == ("FAKE-UDID-0001", False),
+           "máy rảnh, board tốt mà không chụp được màn hình → bộ chạy thử gỡ «mất iPhone» (không máy nào khác bận)", got)
+        ok(sum(1 for e in r.logs if "pnputil" in e["text"]) == 1 and sum(1 for a in alerts if "pnputil" in str(a[2])) == 1,
+           "vẫn mất → báo người vận hành bước quản trị MỘT lần (không lặp mỗi vòng)", [e["text"] for e in r.logs if "pnputil" in e["text"]])
+        ok(not r.runner.usb_healing, "xong lần thử thì thôi chặn xin đơn")
+        with r.runner.lock:
+            other = {"thread": threading.current_thread(), "mode": "api", "in_order": True, "job_id": None}
+            r.runner.workers["other-machine"] = other
+        n = len(got)
+        ok(wait_until(lambda: len(got) > n, 10) and got[-1][1] is True, "máy khác đang vào đơn → «bận»: không khởi động lại phần nhận iPhone dùng chung", got[-3:])
+        with r.runner.lock:
+            r.runner.workers.pop("other-machine", None)
+        # một máy KHÁC đang RẢNH chờ đơn (xin đơn liên tục, không có đơn) → KHÔNG tính là bận
+        shop.add_game("game-idle", "Game không có đơn", RULES, OTP_CFG, packages=[COIN])
+        g_idle = FakeGame(accounts())
+        navs = {r.name: r.nav, "idle-02": FakeNav(g_idle)}
+        r.runner._session = lambda n: navs[n]
+        idle_script = order_script("game-idle")
+        r.runner.start_machine("idle-02", {"id": "g-idle", "name": "Nhóm rảnh", "devices": ["idle-02"]}, idle_script)
+        ok(wait_until(lambda: r.runner.status().get("idle-02", {}).get("status") == "Chờ đơn", 10), "máy thứ hai đang «Chờ đơn»",
+           r.runner.status().get("idle-02"))
+        n = len(got)
+        ok(wait_until(lambda: any(b is False for _u, b in got[n:]), 10),
+           "máy khác chỉ đang RẢNH chờ đơn → không bận: vẫn được thử gỡ (dấu «đang vào đơn» bỏ ngay khi không có đơn)", got[n:][-5:])
+        r.runner.stop_machine("idle-02", True)
+        wait_until(lambda: not r.runner.is_running("idle-02"), 10)
+        r.stop()
+        g2 = FakeGame(accounts())
+        r2 = rig(g2)
+        r2.runner.usb_healing = True
+        r2.start()
+        h = shop.create_order("T-046", "a@test.vn", "PassA#1", [{"code": "coin_1050", "qty": 1}])
+        time.sleep(1.0)
+        ok(shop.job(h)["status"] == "queued" and "phần nhận iPhone" in r2.status().get("status", ""),
+           "đang khởi động lại phần nhận iPhone (dùng chung) → máy KHÔNG xin đơn mới", (shop.job(h)["status"], r2.status().get("status")))
+        r2.runner.usb_healing = False
+        job = shop.wait_job(h, ("done", "failed", "review"))
+        ok(job["status"] == "done", "gỡ xong → nhận đơn bình thường", job["status"])
+        r2.stop()
+    finally:
+        usbheal.heal, usbheal.windows = real_heal, real_win
 
 
 # Luật pool eFootball trên web thật: «cần mã» chỉ khớp TIÊU ĐỀ trang (khuất khi trang cuộn), «mã sai» khớp lời báo sát các ô.

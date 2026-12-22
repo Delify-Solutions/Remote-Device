@@ -67,7 +67,7 @@ function imageSrc(b64) {
 function stepSentence(s) {
   const dim = (t) => ` <span class="flow-dim">${esc(t)}</span>`;
   switch (s.type) {
-    case "tap": return `Bấm tại ${stepVal(`(${s.x}, ${s.y})`)}`;
+    case "tap": return `Bấm tại ${stepVal(`(${s.x}, ${s.y})`)}` + (shotNote(s.shot) ? dim(shotNote(s.shot).slice(3)) : "");
     case "tap_text": return `Bấm vào chữ ${stepVal(`«${s.text}»`)}${cardText(s)}${Number(s.timeout) > 0 ? dim(`chờ tối đa ${Number(s.timeout)} giây`) : ""}`;
     case "tap_image": {                                                // hình cần bấm hiện ngay trong câu
       const src = imageSrc(s.image);
@@ -77,7 +77,8 @@ function stepSentence(s) {
     case "tap_if":                                                     // mỗi trường hợp một dòng: «Nếu thấy chữ A thì bấm B»
       return ifCases(s).map(k => `Nếu thấy chữ ${stepVal(`«${k.text}»`)} thì ` + (ifKey(k) ? `nhấn phím ${stepVal(ifKey(k))}`
         : ifAt(k) ? `bấm tại ${stepVal(`(${ifAt(k)[0]}, ${ifAt(k)[1]})`)}` : `bấm ${stepVal(`«${k.tap || k.text}»`)}`)
-        + (ifThenKey(k) ? ` (bấm không ăn thì nhấn phím ${stepVal(ifThenKey(k))})` : "")).join("<br>")
+        + (ifThenKey(k) ? ` (bấm không ăn thì nhấn phím ${stepVal(ifThenKey(k))})` : "")
+        + (shotNote(k.shot || s.shot) ? dim(shotNote(k.shot || s.shot).slice(3)) : "")).join("<br>")
         + dim((ifCases(s).length > 1 ? "không thấy gì thì bỏ qua · " : "") + (Number(s.timeout) > 0 ? `chờ tối đa ${s.timeout} giây` : "xem một lần")
               + (s.until ? ` · xong khi thấy «${s.until}»` : "") + (s.until && Number(s.ai_after) > 0 ? ` · chờ quá ${Number(s.ai_after)} giây thì hỏi AI` : ""));
     case "type": return (isOn(s.clear) ? "Xoá ô rồi gõ " : "Gõ ") + stepVal(`«${s.text}»`) + (Number(s.gap) > 0 ? dim(`từng ký tự, cách nhau ${Number(s.gap)} giây`) : "");   // có ngoặc: thấy được cả chữ rỗng / khoảng trắng ở đầu, cuối
@@ -98,7 +99,7 @@ function stepSentence(s) {
 // Bước «nếu thấy chữ … thì bấm …»: danh sách trường hợp [{text, tap}] — bước ghi `cases` (nhiều) hoặc `text` / `tap` (một).
 function ifCases(s) {
   const cs = Array.isArray(s.cases) ? s.cases.filter(k => k && typeof k === "object") : [];
-  return cs.length ? cs : [{ text: s.text, tap: s.tap, key: s.key, at: s.at, then_key: s.then_key }];
+  return cs.length ? cs : [{ text: s.text, tap: s.tap, key: s.key, at: s.at, then_key: s.then_key, shot: s.shot }];
 }
 // phím dùng được ở trường hợp «thì nhấn phím» (hộp thoại không nhận cú bấm của con trỏ)
 const IF_KEYS = ["esc", "enter", "tab", "back", "space"];
@@ -132,6 +133,21 @@ function parseIfCases(text) {
     out.push(one);
   });
   return out.slice(0, 12);
+}
+// Sửa bước «nếu thấy chữ … thì bấm» bằng ô chữ (parseIfCases) không có chỗ cho ẢNH BẰNG CHỨNG (`shot` — tool chụp màn hình trước khi bấm, làm
+// ảnh của đơn): trường hợp mới cùng chữ «thấy» với một trường hợp cũ giữ lại `shot` của nó — sửa dòng khác không làm mất ảnh của đơn.
+function keepCaseShots(cases, old) {
+  const shots = {};
+  (Array.isArray(old) ? old : []).forEach(k => {
+    const v = k && typeof k.shot === "string" ? k.shot.trim().toLowerCase() : "";
+    if (k && k.text && /^[a-z][a-z0-9_]{0,19}$/.test(v) && !(String(k.text) in shots)) shots[String(k.text)] = v;
+  });
+  (cases || []).forEach(k => { if (Object.hasOwn(shots, k.text)) k.shot = shots[k.text]; });
+  return cases;
+}
+function shotNote(v) {                   // «· chụp ảnh «login»» trong câu mô tả bước; dữ liệu lạ không được in ra
+  const t = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return /^[a-z][a-z0-9_]{0,19}$/.test(t) ? ` · chụp ảnh «${t}» cho đơn` : "";
 }
 function ifAt(k) {                       // toạ độ hợp lệ của trường hợp «bấm tại», hoặc null
   const a = k && k.at;

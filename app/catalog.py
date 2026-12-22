@@ -69,7 +69,11 @@ def match(found: list, packages: list, currency: str | None) -> dict:
         if not disp:
             out[code] = {"count": None, "name": p.get("name") or code, "why": "chưa có giá %s" % (currency or "?")}
             continue
-        alts, near = stepexec.alternatives(str(p.get("ocr_text") or "")), stepexec.alternatives(disp)
+        alts = stepexec.alternatives(str(p.get("ocr_text") or ""))
+        # giá có SỐ TIỀN (×100) → so theo số tiền + loại tiền như bước mua (money.Price: «$0.89» = «0,89 US$»); không có thì so chữ như cũ
+        import money
+        price = money.Price.of((prices.get(currency) or {}).get("amount"), currency, disp)
+        near = [price] if price is not None else stepexec.alternatives(disp)
         need = [x for x in (p.get("need") or []) if str(x).strip()]
         deny = [x for x in (p.get("deny") or []) if str(x).strip()]
         hits = [i for i, c in enumerate(found)

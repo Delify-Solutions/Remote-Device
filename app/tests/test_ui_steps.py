@@ -258,6 +258,27 @@ out.missNoGw = ordersMissing(OS);
 out.copiedFlag = [normApi({}).gw_steps_copied, normApi({ gw_steps_copied: true }).gw_steps_copied, normApi({ gw_steps_copied: "true" }).gw_steps_copied, normApi({ gw_steps_copied: 1 }).gw_steps_copied,
                   normApi(JSON.parse(JSON.stringify(normApi({ gw_steps_copied: true })))).gw_steps_copied];
 out.adoptText = [adoptedText({ after: 1, finish: 4 }), adoptedText({ finish: 2, login: 7, la: 9, nav: "3", otp: 0, purchase: -1 }), adoptedText({}), adoptedText(null), adoptedText({ login: X })];
+// ảnh bằng chứng (`shot`) giữ nguyên khi chủ dự án mở bước ra sửa rồi lưu (ô chữ không có chỗ cho `shot`)
+const P7 = { type: "tap_if", timeout: 40, until: "Purchase Successful", cases: [{ text: "Require password for", tap: "Always Require" },
+            { text: "You're all set|Bạn Đã Hoàn Tất", tap: "OK", shot: "store", note: "n" }] };
+const s7 = JSON.parse(JSON.stringify(P7));
+setIfCases(s7, P7, ifCases(P7).map(ifCaseLine).join("\n"));                       // mở ra, không sửa gì, lưu
+const s7b = JSON.parse(JSON.stringify(P7));
+setIfCases(s7b, P7, ifCases(P7).map(ifCaseLine).join("\n") + "\nConfirmation => Buy");  // sửa: thêm một dòng
+const s7c = JSON.parse(JSON.stringify(P7));
+setIfCases(s7c, P7, "You're all set|Bạn Đã Hoàn Tất => OK");                      // bỏ bớt còn một trường hợp
+const T1 = { type: "tap_if", text: "To Title Screen", timeout: 4, shot: "login" };
+const t1 = JSON.parse(JSON.stringify(T1));
+setIfCases(t1, T1, ifCases(T1).map(ifCaseLine).join("\n"));
+const t1b = JSON.parse(JSON.stringify(T1));
+setIfCases(t1b, T1, "To Title Screen\nKhác => Đóng");
+const odd = { type: "tap_if", cases: [{ text: "A", shot: "<b>x</b>" }, { text: "B" }] };
+const so = JSON.parse(JSON.stringify(odd));
+setIfCases(so, odd, "A\nB");
+out.shotKeep = [s7.cases, s7b.cases, s7c, t1, t1b, so.cases];
+out.shotSentence = [stepSentence(P7), stepSentence(T1), stepSentence({ type: "tap", x: 1, y: 2, shot: "game" }), stepSentence(odd)];
+out.reuseApi = [normApi({}).reuse_login, normApi({ reuse_login: true }).reuse_login, normApi({ reuse_login: false }).reuse_login,
+                normApi({ reuse_login: "yes" }).reuse_login, normApi(JSON.parse(JSON.stringify(normApi({ reuse_login: true })))).reuse_login];
 console.log(JSON.stringify(out));
 """
 
@@ -275,7 +296,8 @@ def main():
     parts += [function_source(src, n) for n in ("ifCases", "parseIfCases", "stepText", "stepKind", "isOn", "stepVal", "stepSentence", "normApi", "scriptStepCount", "setScriptMode", "addPicked",
                                                 "orderVars", "varChips", "insertAtCursor", "textWaitField", "setTextWait", "imageSrc", "dragRegion",
                                                 "ifKey", "ifThenKey", "ifAt", "ifCaseLine", "canRerunHeld", "parseImageMin", "flatPixels",
-                                                "cardText", "setCard", "cardFields", "flowLists", "ordersMissing", "adoptedText")]
+                                                "cardText", "setCard", "cardFields", "flowLists", "ordersMissing", "adoptedText",
+                                                "keepCaseShots", "shotNote", "setIfCases")]
     stubs = ("let FLOW = { steps: [] }; let PICK_TO = null; let ORDERS = null; let RENDERS = 0; const TOASTS = []; let CFG = null; let GW_POOL = null; let GW = { url: \"\", has_key: false };\n"
              "function scriptOrders() { return ORDERS; }\nfunction ordersCfg() { return CFG; }\nfunction renderSteps() { RENDERS++; }\nfunction toast(m) { TOASTS.push(m); }\n")
     r = nodejs.run([node, "-e", stubs + "\n".join(parts) + HARNESS], capture_output=True, text=True, timeout=60)
@@ -461,6 +483,17 @@ def main():
     ok(o["missNone"] == [], "giai đoạn bắt buộc nào cũng có bước → không còn lời nhắc về giai đoạn", o["missNone"])
     ok(o["missNoPoolCfg"] == ["chưa có bước cho giai đoạn <b>«Đăng nhập»</b>"] and o["missNoGw"] == ["chưa nối web nạp", "chưa có bước cho giai đoạn <b>«Đăng nhập»</b>"],
        "chưa đọc được pool / chưa nối gateway: giai đoạn bắt buộc đang trống vẫn được nhắc (không còn chờ xem gateway có bước hay không)", [o["missNoPoolCfg"], o["missNoGw"]])
+    sk = o["shotKeep"]
+    ok(sk[0][1].get("shot") == "store" and "shot" not in sk[0][0] and sk[1][1].get("shot") == "store" and sk[1][2] == {"text": "Confirmation", "tap": "Buy"}
+       and sk[2].get("shot") == "store" and "cases" not in sk[2] and sk[3].get("shot") == "login" and sk[3].get("text") == "To Title Screen"
+       and "shot" not in sk[4] and sk[4]["cases"][0].get("shot") == "login" and "shot" not in sk[4]["cases"][1] and all("shot" not in k for k in sk[5]),
+       "sửa bước «nếu thấy chữ … thì bấm» rồi lưu: `shot` của trường hợp cùng chữ được GIỮ (thêm / bớt dòng, một ↔ nhiều trường hợp); loại ảnh lạ bị bỏ",
+       sk)
+    ss = o["shotSentence"]
+    ok("chụp ảnh «store»" in ss[0] and ss[0].count("chụp ảnh") == 1 and "chụp ảnh «login»" in ss[1] and "chụp ảnh «game»" in ss[2]
+       and "<b>x" not in ss[3] and "chụp ảnh" not in ss[3], "câu mô tả bước ghi «chụp ảnh «…» cho đơn»; loại ảnh lạ không in ra", ss)
+    ok(o["reuseApi"] == [None, True, False, None, True], "tuỳ chọn «dùng lại phiên» (reuse_login) của kịch bản: chỉ true / false, giữ qua nạp → lưu → nạp",
+       o["reuseApi"])
     ok(o["copiedFlag"] == [False, True, False, False, True],
        "dấu «đã chép bước đời cũ» (gw_steps_copied): mặc định chưa; chỉ đúng `true` mới tính; giữ nguyên qua nạp → lưu → nạp", o["copiedFlag"])
     at = o["adoptText"]

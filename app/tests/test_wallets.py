@@ -167,7 +167,7 @@ def main():
         steps = {"purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}", "near": "{{package.price_text}}", "timeout": 0}]}
         pv = {"package.ocr_text": "500", "package.price_text": "CHF 2.30", "package.name": "Coin Sale 500", "package.code": "sale_500"}
         item = {"code": "sale_500", "name": "Coin Sale 500", "limit_type": "once"}
-        pkgs = [{"code": "coin_500", "ocr_text": "500"}, {"code": "sale_500", "ocr_text": "500"}]
+        pkgs = [{"code": "coin_500", "ocr_text": "500", "price_text": "CHF 3.80"}, {"code": "sale_500", "ocr_text": "500"}]
         mk = lambda lines, rules=None: jobflow.JobFlow(Nv(lines), None, {"id": "J1", "items": [item]}, {"rules": rules or [], "packages": pkgs}, steps)
         f1 = mk(sale)
         ok(f1._once_left(item, pv) == (True, "") and not [c for c in f1.nav.h.sent if c != "home"],
@@ -175,6 +175,11 @@ def main():
         f2 = mk([L("500", 800, 300), L("CHF 3.80", 800, 420)])
         r2 = f2._once_left(item, pv)
         ok(r2[0] is False and "đã mua" in r2[1], "ô sale 500 không còn trên cửa hàng (chỉ còn ô thường 500 · CHF 3.80) → «đã mua rồi», không mua nhầm gói thường", r2)
+        f2b = jobflow.JobFlow(Nv([L("500", 800, 300), L("CHF 3.80", 800, 420)]), None, {"id": "J1", "items": [item]},
+                              {"rules": [], "packages": [{"code": "coin_500", "ocr_text": "500"}, {"code": "sale_500", "ocr_text": "500"}]}, steps)
+        r2b = f2b._once_left(item, pv)
+        ok(r2b[0] is None and "lệch dữ liệu" in r2b[1], "…nhưng gói thường 500 không có giá trong pool (không giải thích được ô «500» còn trên màn) → KHÔNG "
+           "kết luận «đã mua» (lỗi máy, không mua)", r2b)
         f3 = mk([L("500", 200, 300), L("CHF 2.30", 200, 420)])
         r3 = f3._once_left(item, pv)
         ok(r3[0] is False and "Remaining: 1" in r3[1], "ô gói còn nhưng không có «Remaining: 1» → coi như đã mua / hết lượt, không bấm", r3)
@@ -267,7 +272,7 @@ def main():
         r6 = f6._once_left(item, pv)
         ok(r6[0] is None and "màn hình khác" in r6[1], "không thấy cửa hàng (máy ở màn hình khác) → lỗi máy, KHÔNG báo khách «đã mua»", r6)
         f7 = mk([L("500", 800, 300), L("CHF 3.80", 800, 420)])
-        f7.pool = {"rules": [], "packages": [{"code": "coin_500", "ocr_text": "500"}, {"code": "sale_500", "ocr_text": "500"}]}
+        f7.pool = {"rules": [], "packages": [{"code": "coin_500", "ocr_text": "500", "price_text": "CHF 3.80"}, {"code": "sale_500", "ocr_text": "500"}]}
         ok(f7._once_left(item, pv)[0] is False, "đang ở cửa hàng (thấy ô gói khác) mà không có ô sale 500 → «đã mua rồi»")
         st8 = {"purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}"}, {"type": "type", "text": "{{apple.password}}"}], "login": [], "finish": []}
         f8 = jobflow.JobFlow(Nv([]), None, {"id": "J8", "items": [item], "login": {"username": "k@example.com", "apple.password": "cua-khach"}}, {"rules": []}, st8)

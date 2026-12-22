@@ -297,6 +297,8 @@ def main():
         it3 = dict(it2, need=["Casillas"])
         f, r = flow(it3, 0)
         ok(r[0] is False and "đã mua" in r[1], "chữ phụ không khớp ô nào (đang ở cửa hàng) → gói không còn trên cửa hàng", r)
+        ok(not f.once_proven, "…nhưng KHÔNG «chứng minh» (không bỏ qua + hoàn): pool không khai chữ mốc đầu danh sách («list_start») và gói "
+           "thường không có giá để đối chiếu danh mục — «lướt không đổi» thôi chưa đủ", f.once_proven)
         real_has = cards.card_has
         cards.card_has = lambda c, x: False if "Remaining" in str(x) else real_has(c, x)
         try:
@@ -621,8 +623,408 @@ def main():
         stepexec.settle, stepexec.park, stepexec._card_swipe, stepexec._sleep, stepexec._doubt_shot = real
         stepexec.settle_still = real_still
 
+    money_tests(shots)
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     return 1 if FAIL else 0
+
+
+class _ReadNav:
+    """Máy giả cho jobflow._once_left: lần đọc màn hình ĐẦU ra `first`, các lần sau ra `later` (bộ đọc chữ lúc đọc được «¥», lúc không)."""
+    def __init__(self, first, later):
+        import numpy as np
+        outer = self
+
+        class E:
+            careful = True
+            udid = "FAKE"
+            def screenshot(self):
+                return np.zeros((750, 1334, 3), np.uint8)
+            def text_lines(self, img=None):
+                outer.reads += 1
+                return [dict(x) for x in (first if outer.reads == 1 else later)]
+            def read_text(self, img=None, **kw):
+                return " ".join(x["text"] for x in later)
+        self.reads, self.e, self.h = 0, E(), types.SimpleNamespace(send=lambda *a, **k: "OK")
+        self.card_ident = None
+
+
+def once_read_tests(L, S, yen):
+    """W1 (kiểm độc lập 2026-12-21): kiểm «còn 1 lượt» phải bám ĐÚNG lần đọc màn hình đã chọn ô ở bước tìm gói — không đọc lại (lần đọc sau
+    ra «120» thay «¥120» → dòng giá của chính ô thành «số coin ô khác» → «hết lượt» sai → với web «unavailable_refund» là HOÀN TIỀN sai)."""
+    import jobflow
+    first = [L("1,500", 300, 200), L("¥120", 300, 260), L("Remaining: 1", 300, 300, 140), L("3,000", 800, 200), L("¥240", 800, 260)]
+    later = [L("1,500", 300, 200), L("120", 300, 260), L("Remaining: 1", 300, 300, 140), L("3,000", 800, 200), L("¥240", 800, 260)]
+    steps = {"purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}", "near": "{{package.price_text}}", "timeout": 0}], "login": [], "finish": []}
+    item = {"code": "sale_1500", "name": "Sale 1500", "ocr_text": "1,500|1500", "price_text": "¥120", "price": 12000, "currency": "JPY", "limit_type": "once"}
+    real = (stepexec.park, stepexec.settle, stepexec._sleep)
+    stepexec.park, stepexec.settle, stepexec._sleep = (lambda nav: None), (lambda nav, abort=None, cap=None: None), (lambda *a, **k: None)
+    try:
+        nav = _ReadNav(first, later)
+        f = jobflow.JobFlow(nav, None, {"id": "J", "items": [item]}, {"rules": [], "packages": [{"code": "c3000", "ocr_text": "3,000|3000"}]}, steps)
+        r = f._once_left(item, f._pkg_vars(item))
+        ok(r == (True, "") and nav.reads >= 2, "gói «1 lần» chọn ô ở lần đọc có «¥120»; lần đọc sau ra «120» → vẫn xét «còn 1 lượt» trên ĐÚNG lần "
+           "đọc đã chọn ô → CÒN lượt (không «hết lượt» oan)", (r, nav.reads))
+    finally:
+        stepexec.park, stepexec.settle, stepexec._sleep = real
+
+
+def sweep_proof_tests():
+    """C1 (kiểm độc lập 2026-12-21): «không còn ô gói» phải được CHỨNG MINH — cú lướt bị nuốt / banner che giữa chừng không bao giờ được coi
+    là tới đầu danh sách (trước đây: hai cú lướt bị nuốt ở trang 2 → «đã lướt hết» → gói 1 lần bị báo hết → web HOÀN TIỀN dù gói còn)."""
+    import numpy as np
+    print("== 10. Chứng minh «đã lướt hết danh sách» (gói 1 lần) ==")
+    mid_edge = ("e", 1316, 200)                         # mẩu chữ của ô kế bị mép phải cắt (như ảnh thật giữa danh sách)
+    mark = ("Đầu danh sách", 667, 120)                  # chữ chỉ có ở màn ĐẦU danh sách (luật pool «list_start»)
+    endm = ("Cuối danh sách", 667, 120)                 # chữ chỉ có ở màn CUỐI danh sách (luật pool «list_end»)
+    present = [[("1,050", 300, 200), ("249.000", 300, 300), mid_edge, mark], [("3,000", 300, 200), ("990.000", 300, 300), mid_edge],
+               [("Sale", 300, 200), ("25.000", 300, 300), ("Remaining: 1", 300, 340), endm]]
+    absent = present[:2] + [[("5,000", 300, 200), ("4.000", 300, 300), endm]]
+    four = present[:2] + [[("8,000", 300, 200), ("7.000", 300, 300), mid_edge], [("5,000", 300, 200), ("4.000", 300, 300), endm]]
+
+    class E:
+        careful = True
+        def __init__(s, pages, banner=0):
+            s.pages, s.page, s.banner = pages, 0, banner
+        def screenshot(s):
+            return np.zeros((750, 1334, 3), np.uint8)
+        def text_lines(s, img=None):
+            out = [{"text": t, "x": x, "y": y, "w": 60, "h": 20} for t, x, y in s.pages[s.page]]
+            if s.page == 1 and s.banner > 0:          # banner «Limited Draw» che giữa danh sách vài lần nhìn
+                s.banner -= 1
+                out.append({"text": "Limited Draw", "x": 667, "y": 400, "w": 200, "h": 30})
+            return out
+
+    class Nav:
+        def __init__(s, pages, swallow=0, block=False, banner=0):
+            s.e, s.swallow, s.block = E(pages, banner), swallow, block
+        def swipe(s, x1, y1, x2, y2):
+            fwd = x2 < x1
+            if fwd and s.e.page == 1 and (s.block or s.swallow > 0):
+                s.swallow -= 1                           # cú lướt tới bị nuốt (banner che / lướt không ăn)
+                return True
+            if fwd and s.e.page == 1 and s.e.banner > 0:
+                return True                              # banner đang che: lướt không ăn
+            s.e.page = max(0, min(len(s.e.pages) - 1, s.e.page + (1 if fwd else -1)))
+            return True
+    real = (stepexec.park, stepexec.settle, stepexec.settle_still, stepexec._sleep, stepexec.gesture)
+    stepexec.park = lambda nav: None
+    stepexec.settle = lambda nav, abort=None, cap=None: None
+    stepexec.settle_still = lambda nav, abort=None, cap=None: (None, True)
+    stepexec._sleep = lambda *a, **k: None
+    stepexec.gesture = lambda nav, what, fn: (bool(fn()), "", True)
+    try:
+        def find(pages, start_mark=("Đầu danh sách",), end_mark=("Cuối danh sách",), **kw):
+            nav = Nav(pages, **kw)
+            card = {"near_alts": ["25.000"], "near_label": "25.000", "dir": "below", "scroll": "left", "scrolls": 4, "label": "Sale", "ident": None,
+                    "prove": True, "start_mark": list(start_mark), "end_mark": list(end_mark)}
+            pos, why, _a = stepexec._find_card(nav, ["Sale"], card, 0.0)
+            return pos, bool(card.get("swept")), card.get("doubt")
+        res = {k: find(present, **kw) for k, kw in (("thường", {}), ("nuốt 1", {"swallow": 1}), ("nuốt 2 liền", {"swallow": 2}),
+                                                    ("nuốt 4 liền", {"swallow": 4}), ("banner", {"banner": 3}))}
+        ok(all(p is not None for p, _s, _d in res.values()), "gói CÒN ở trang 3: lướt bị nuốt 1 / 2 / 4 lần liền giữa chừng, banner che giữa chừng "
+           "→ vẫn tìm thấy ô (lướt xác nhận đầu danh sách + lượt lướt lại)", res)
+        ok(find(present, block=True)[0] is None and not find(present, block=True)[1],
+           "trang 2 lướt mãi không qua được (bị chặn) → không thấy ô nhưng KHÔNG chứng minh được đã lướt hết (mép phải còn ô bị cắt)", find(present, block=True))
+        ok(find(absent) == (None, True, None) and find(four) == (None, True, None),
+           "gói KHÔNG có (3 / 4 trang, lướt bình thường) → chứng minh được đã lướt hết", (find(absent), find(four)))
+        bad = {k: find(absent, **kw) for k, kw in (("nuốt 4 liền", {"swallow": 4}), ("chặn", {"block": True}), ("banner", {"banner": 3}))}
+        ok(all(not s for _p, s, _d in bad.values()), "gói không có mà lướt bị nuốt / bị chặn / banner che giữa chừng → KHÔNG chứng minh (bên gọi: lỗi "
+           "máy — không hoàn, không mua)", bad)
+        flat = [[("1,050", 300, 200), ("249.000", 300, 300), mark, endm]]
+        ok(find(flat) == (None, False, None), "danh sách một màn (lướt không đổi gì) → không chứng minh (có thể là lướt không ăn)", find(flat))
+        ok(find(absent, start_mark=()) == (None, False, None) and find(absent, end_mark=()) == (None, False, None),
+           "pool không khai chữ mốc đầu («list_start») HAY cuối («list_end») danh sách → KHÔNG BAO GIỜ chứng minh (thiếu tín hiệu dương)",
+           (find(absent, start_mark=()), find(absent, end_mark=())))
+        sz = (1334, 750)
+        ok(stepexec.has_mark(([{"text": "Cuối danh sách", "x": 667, "y": 120, "w": 200, "h": 20}], sz), ["Cuối danh sách"])
+           and not stepexec.has_mark(([{"text": "Ưu đãi Cuối danh sách tuần", "x": 667, "y": 120, "w": 300, "h": 20}], sz), ["Cuối danh sách"])
+           and not stepexec.has_mark(([{"text": "Cuối", "x": 600, "y": 120, "w": 60, "h": 20}, {"text": "danh sách", "x": 700, "y": 300, "w": 90, "h": 20}], sz),
+                                     ["Cuối danh sách"]),
+           "chữ mốc khớp NGUYÊN DÒNG (không khớp chuỗi con trong dòng dài hơn / ghép từ nhiều dòng)")
+    finally:
+        stepexec.park, stepexec.settle, stepexec.settle_still, stepexec._sleep, stepexec.gesture = real
+
+
+def once_proof_fuzz():
+    """C1' (kiểm độc lập lần 2, t_swept2 / t_swept3): «lướt không đổi» chỉ là tín hiệu ÂM. Chạy jobflow._once_left (đường đi thật của kiểm gói
+    «1 lần») trên danh sách 3–5 trang với cú lướt bị nuốt ngẫu nhiên / thành khối ở mọi vị trí / bắt đầu ở CUỐI danh sách / bị chặn ỔN ĐỊNH ở
+    một màn không có ô bị mép cắt — gói CÒN thì KHÔNG BAO GIỜ được «chứng minh không có» (không bao giờ bỏ qua + hoàn). Cần tín hiệu dương: chữ
+    mốc đầu danh sách (luật «list_start») + mọi gói thường của pool đã thấy nguyên ô."""
+    import random
+    import numpy as np
+    import jobflow
+    print("== 11. Gói «1 lần»: chứng minh «không còn» chịu được lướt bị nuốt / bị chặn (đường jobflow._once_left) ==")
+    W, H = 1334, 750
+    MARK, END = "Đầu danh sách", "Cuối danh sách"
+
+    def page(i, target, n, sale_tail=False):
+        rows = [("%d,%03d" % (i + 1, 50 * i), 300, 200), ("%d49.000" % (i + 1), 300, 300), ("%d,500" % (i + 5), 900, 200), ("%d99.000" % (i + 1), 900, 300)]
+        if i == target:
+            rows = [("Sale", 300, 200), ("25.000", 300, 300), ("Remaining: 1", 300, 340), ("9,000", 900, 200), ("2.000.000", 900, 300)]
+        if sale_tail and i == n - 1:                     # (t_swept4) đuôi danh sách TOÀN gói «1 lần» — không gói thường nào để đối chiếu
+            rows = [("Sale", 300, 200), ("25.000", 300, 300), ("Remaining: 1", 300, 340)] if i == target else [("Event", 300, 200), ("77.000", 300, 300)]
+        if i == 0:
+            rows.append((MARK, 667, 120))
+        if i == n - 1:
+            rows.append((END, 667, 120))
+        return rows
+
+    class Sim:
+        def __init__(s, n, target, swallow=(), start=0, block_at=None, cut=False, sale_tail=False):
+            s.n, s.target, s.swallow, s.p, s.k, s.block_at, s.cut, s.sale_tail = n, target, set(swallow), start, 0, block_at, cut, sale_tail
+
+        def swipe(s, x1, y1, x2, y2):
+            s.k += 1
+            fwd = x2 < x1
+            if s.k in s.swallow or (s.block_at is not None and fwd and s.p == s.block_at):
+                return True                              # cú lướt bị nuốt / bị chặn
+            s.p = max(0, min(s.n - 1, s.p + (1 if fwd else -1)))
+            return True
+
+    class E:
+        careful = True
+        udid = "FAKE"
+        def __init__(s, sim):
+            s.sim = sim
+        def screenshot(s):
+            return np.zeros((H, W, 3), np.uint8)
+        def text_lines(s, img=None):
+            sim = s.sim
+            out = [{"text": t, "x": x, "y": y, "w": 60, "h": 20} for t, x, y in page(sim.p, sim.target, sim.n, sim.sale_tail)]
+            if sim.cut and sim.p < sim.n - 1:
+                out.append({"text": "7,7", "x": W - 10, "y": 200, "w": 20, "h": 20})
+            return out
+
+    class Nav:
+        def __init__(s, sim):
+            s.sim, s.e, s.h, s.card_ident = sim, E(sim), types.SimpleNamespace(send=lambda *a, **k: "OK"), None
+        def swipe(s, *a):
+            return s.sim.swipe(*a)
+
+    def pool_of(n, target, start_rule=True, end_rule=True, sale_tail=False):
+        pk = [{"code": "once", "ocr_text": "Sale", "price_text": "25.000", "limit_type": "once"}]
+        seen = set()
+        for i in range(n):
+            rows = page(i, target, n, sale_tail)
+            for k in range(len(rows) - 1):                 # ô gói thường = dòng chữ gói + dòng giá ngay dưới (cùng cột)
+                (t1, x1, _y1), (t2, x2, _y2) = rows[k], rows[k + 1]
+                if x1 == x2 and t1 not in ("Sale", "Event", MARK, END) and t2 not in (MARK, END, "Remaining: 1") and t1 not in seen:
+                    seen.add(t1)
+                    pk.append({"code": "c-" + t1, "ocr_text": t1, "price_text": t2, "limit_type": "multi"})
+            if sale_tail and i == n - 1 and i != target:
+                pk.append({"code": "event", "ocr_text": "Event", "price_text": "77.000", "limit_type": "once"})
+        rules = ([{"when": "list_start", "value": MARK}] if start_rule else []) + ([{"when": "list_end", "value": END}] if end_rule else [])
+        return {"rules": rules, "packages": pk}
+    item = {"code": "once", "name": "Sale", "ocr_text": "Sale", "price_text": "25.000", "limit_type": "once"}
+    steps = {"purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}", "near": "{{package.price_text}}", "scroll": "left", "scrolls": 6, "timeout": 0}],
+             "login": [], "finish": []}
+    real = (stepexec.park, stepexec.settle, stepexec.settle_still, stepexec._sleep, stepexec.gesture, stepexec._doubt_shot)
+    stepexec.park = lambda nav: None
+    stepexec.settle = lambda nav, abort=None, cap=None: None
+    stepexec.settle_still = lambda nav, abort=None, cap=None: (None, True)
+    stepexec._sleep = lambda *a, **k: None
+    stepexec.gesture = lambda nav, what, fn: (bool(fn()), "", True)
+    stepexec._doubt_shot = lambda *a, **k: ""
+    try:
+        def trial(n, target, start_rule=True, end_rule=True, **kw):
+            sim = Sim(n, target, **kw)
+            f = jobflow.JobFlow(Nav(sim), None, {"id": "J", "items": [item]},
+                                pool_of(n, target, start_rule, end_rule, kw.get("sale_tail", False)), steps)
+            left, why = f._once_left(item, f._pkg_vars(item))
+            return left, f.once_proven
+        # (1) gói VẮNG, lướt bình thường → chứng minh được (bắt đầu ở đầu / giữa / cuối)
+        clean = [trial(n, -1, start=s) for n in (3, 4, 5) for s in range(n)]
+        ok(all(l is False and p for l, p in clean), "gói «1 lần» vắng, lướt bình thường (3–5 trang, bắt đầu ở mọi trang) → chứng minh được", clean)
+        ok(trial(4, -1, start_rule=False) == (False, False) and trial(4, -1, end_rule=False) == (False, False),
+           "pool chưa khai chữ mốc đầu HAY cuối danh sách → không chứng minh (không bao giờ «bỏ qua + hoàn»)")
+        wrong = []
+        # (2) MỘT khối 4 cú bị nuốt ở mọi vị trí, bắt đầu ở CUỐI danh sách (như gói 1 lần thứ hai sau _precheck_once), gói ở mọi trang trước
+        for n in (3, 4, 5):
+            for target in range(n - 1):
+                for a in range(1, 30):
+                    l, p = trial(n, target, swallow=range(a, a + 4), start=n - 1)
+                    if l is False and p:
+                        wrong.append(("khối từ cú %d, bắt đầu ở cuối" % a, n, target))
+        # (3) hai khối ≥ 4 ở cùng chỗ (lượt tới và lượt tới lại cùng dừng ở «đầu giả»)
+        for n in (3, 4, 5):
+            for target in range(1, n):
+                for a in range(1, 10):
+                    for b in range(a + 4, 34, 3):
+                        l, p = trial(n, target, swallow=set(range(a, a + 4)) | set(range(b, b + 4)))
+                        if l is False and p:
+                            wrong.append(("hai khối %d, %d" % (a, b), n, target))
+        # (4) bị chặn lướt tới ỔN ĐỊNH ở một màn (có / không có ô bị mép cắt)
+        for n in (3, 4, 5):
+            for target in range(1, n):
+                for blk in range(0, target):
+                    for cut in (False, True):
+                        l, p = trial(n, target, block_at=blk, cut=cut)
+                        if l is False and p:
+                            wrong.append(("chặn ổn định ở trang %d (cắt=%s)" % (blk + 1, cut), n, target))
+        # (5) nuốt ngẫu nhiên (xác suất 0,1–0,6 mỗi cú), bắt đầu ở mọi trang
+        rnd = random.Random(7)
+        for _ in range(1500):
+            n = rnd.choice((3, 4, 5))
+            target = rnd.randrange(n)
+            pr = rnd.choice((0.1, 0.25, 0.4, 0.6))
+            sw = {k for k in range(1, 90) if rnd.random() < pr}
+            l, p = trial(n, target, swallow=sw, start=rnd.randrange(n))
+            if l is False and p:
+                wrong.append(("ngẫu nhiên p=%.2f" % pr, n, target))
+        # (6) t_swept4: đuôi danh sách TOÀN gói «1 lần» (không gói thường nào để đối chiếu), bị chặn / nuốt / nuốt ngẫu nhiên — với list_start
+        #     + list_end: không ca nào sai
+        for n in (3, 4, 5):
+            for start in range(n):
+                for kw in ({"block_at": n - 2}, {"swallow": set(range(3, 40))}, {}):
+                    l, p = trial(n, n - 1, start=start, sale_tail=True, **kw)
+                    if l is False and p:
+                        wrong.append(("đuôi toàn gói 1 lần %s" % kw.keys(), n, n - 1))
+        rnd = random.Random(3)
+        for _ in range(1500):
+            n = rnd.choice((3, 4, 5))
+            target = rnd.randrange(n)
+            pr = rnd.choice((0.1, 0.2, 0.3, 0.5))
+            sw = {k for k in range(1, 90) if rnd.random() < pr}
+            blk = rnd.choice([None, None, rnd.randrange(n)])
+            l, p = trial(n, target, swallow=sw, block_at=blk, start=rnd.randrange(n), sale_tail=rnd.random() < 0.4)
+            if l is False and p:
+                wrong.append(("ngẫu nhiên (t_swept4) p=%.2f" % pr, n, target))
+        ok(not wrong, "gói CÒN: khối bị nuốt ở mọi vị trí / bắt đầu ở cuối / hai khối cùng chỗ / bị chặn ổn định / nuốt ngẫu nhiên / đuôi danh sách "
+           "toàn gói 1 lần → KHÔNG BAO GIỜ «chứng minh không có» (không bao giờ bỏ qua + hoàn)", wrong[:6])
+        absent_tail = [trial(n, -1, start=s, sale_tail=True) for n in (3, 5) for s in (0, n - 1)]
+        ok(all(l is False and p for l, p in absent_tail), "gói vắng, đuôi danh sách toàn gói 1 lần khác, lướt bình thường → vẫn chứng minh được",
+           absent_tail)
+    finally:
+        stepexec.park, stepexec.settle, stepexec.settle_still, stepexec._sleep, stepexec.gesture, stepexec._doubt_shot = real
+
+
+def money_tests(shots):
+    """Giá gói so theo SỐ TIỀN + LOẠI TIỀN (app/money.py) thay vì so nguyên chữ — sự cố thật 2026-12-21: web khai «0.89US$», game ghi «$0.89»."""
+    import money, catalog
+    print("== 9. Giá theo số tiền + loại tiền ==")
+    P = money.parse
+    good = {"$0.89": (89, {"USD"}), "0.89US$": (89, {"USD"}), "US$0.89": (89, {"USD"}), "4,29 US$": (429, {"USD"}), "0,89 US$": (89, {"USD"}),
+            "¥1,160": (116000, {"JPY"}), "JP¥1,160": (116000, {"JPY"}), "CHF 21.00": (2100, {"CHF"}), "21.00 CHF": (2100, {"CHF"}),
+            "1 234,56 €": (123456, {"EUR"}), "1\u202f234,56\u00a0€": (123456, {"EUR"}), "1'234.50 CHF": (123450, {"CHF"}), "€0,89": (89, {"EUR"}),
+            "1.234,56 €": (123456, {"EUR"}), "$1,500": (150000, {"USD"}), "¥120": (12000, {"JPY"}), "0,89 USD": (89, {"USD"})}
+    got = {t: P(t) for t in good}
+    ok(all(got[t] is not None and got[t][0] == v[0] and set(got[t][1]) == v[1] for t, v in good.items()),
+       "đọc đúng (số tiền ×100, loại tiền): «$0.89» «0.89US$» «4,29 US$» «¥1,160» «CHF 21.00» «1 234,56 €» «1'234.50 CHF»…", got)
+    bad = ["1,500", "100", "1500", "Paid: 97", "Free: 93", "23 day(s)", "27 day(s) 11 hr(s)", "Remaining: 1", "S0.89", "$0.8", "$ 0. 89",
+           "0,89 USS", "¥1,16", "1,234,56 €", "$012.50", "BUY 100", "$0.89 $", "x10 900", "100 $0.89", "0.89", "$0.899", "Shop"]
+    ok(all(P(t) is None for t in bad), "KHÔNG phải giá: số coin («1,500», «100»), «Paid: 97», đếm ngược, ký hiệu đọc lệch («S0.89», «USS»), "
+       "số viết sai luật, hai ký hiệu, có chữ khác trên dòng", {t: P(t) for t in bad if P(t) is not None})
+    usd = money.Price.of(89, "USD", "0.89US$")
+    ok(usd.matches("$0.89") and usd.matches("0,89 US$") and usd.matches("0.89US$") and not usd.matches("$8.49") and not usd.matches("€0.89")
+       and not usd.matches("¥89") and not usd.matches("0.89") and not usd.matches("89"),
+       "«$0.89» = «0,89 US$» = «0.89US$» (0,89 USD); «$8.49» / «€0.89» / «¥89» / số không loại tiền → không khớp")
+    ok(money.Price.of(116000, "¥").matches("¥1,160") and money.Price.of(116000, "JPY").matches("1.160 ¥") and money.Price.of(2100, "CHF").matches("CHF 21.00")
+       and money.Price.of(89, "kr") is not None and money.Price.of(89, "XYZ") is None and money.Price.of(None, "USD") is None
+       and money.Price.of(True, "USD") is None and money.Price.of(150, "JPY") is None and money.Price.of("89", "usd").matches("$0.89"),
+       "loại tiền của gói: mã ISO / nhãn ví («¥», «kr») nhận ra; loại tiền lạ / giá sai dạng / ¥ có phần lẻ → không dùng (giữ so chữ cũ)")
+
+    # biến của bước: có price + currency → Price; không có → chữ như cũ; cách viết khác trong cùng ô giữ nguyên
+    pv = {"package.price_text": "0.89US$", "package.price": "89", "package.currency": "USD"}
+    t1 = stepexec.near_targets("{{package.price_text}}", pv)
+    t2 = stepexec.near_targets("{{package.price_text}}", {"package.price_text": "0.89US$"})
+    t3 = stepexec.near_targets("{{package.price_text}}|Sale", pv)
+    t4 = stepexec.near_targets("{{package.price_text}}", dict(pv, **{"package.currency": "XYZ"}))
+    ok(len(t1) == 1 and isinstance(t1[0], money.Price) and t2 == ["0.89US$"] and isinstance(t3[0], money.Price) and t3[1:] == ["Sale"] and t4 == ["0.89US$"],
+       "bước «chữ đi kèm» {{package.price_text}}: gói có price + currency → so theo số tiền; không có / loại tiền lạ → so chữ như cũ", [t1, t2, t3, t4])
+    co = stepexec.card_opts({"near": "{{package.price_text}}", "scroll": "left"}, pv)
+    ok(isinstance(co["near_alts"][0], money.Price) and "0.89 USD" in co["near_label"], "card_opts dùng giá theo số tiền, lời báo ghi rõ", co["near_label"])
+
+    # màn dựng: ô 100 coin · giá  |  ô 500 coin · $8.49 (iPhone ngang 1334×750)
+    S = (1334, 750)
+    L = lambda t, x, y, w=60: {"text": t, "x": x, "y": y, "w": w, "h": 22}
+    for shown in ("$0.89", "0,89 US$", "0.89US$", "US$0.89"):
+        scr = [L("100", 300, 300), L(shown, 300, 446, 90), L("500", 890, 300), L("$8.49", 890, 446, 80)]
+        ok(stepexec.pick_card(scr, ["100"], [usd], S) == (300, 300) and stepexec.pick_card(scr, ["500"], [usd], S) is None
+           and stepexec.pick_card(scr, ["500"], [money.Price.of(849, "USD")], S) == (890, 300),
+           "ô «100» có «%s» → chọn đúng ô; ô «500» ($8.49) không khớp giá $0.89" % shown)
+    scr = [L("100", 300, 300), L("0.89", 300, 446), L("190", 890, 300), L("1,500", 890, 446)]
+    ok(stepexec.pick_card(scr, ["100"], [usd], S) is None and stepexec.pick_card(scr, ["190"], [money.Price.of(150000, "USD")], S) is None,
+       "giá đọc mất loại tiền («0.89») / số coin «1,500» → KHÔNG coi là giá (không bấm)")
+    scr = [L("100", 300, 300), L("€0.89", 300, 446)]
+    ok(stepexec.pick_card(scr, ["100"], [usd], S) is None, "khác loại tiền (€0.89 khi ví USD) → không khớp")
+    scr = [L("100", 300, 300), L("1", 262, 446, 14), L("4,29 US$", 312, 446, 80)]
+    ok(stepexec.pick_card(scr, ["100"], [money.Price.of(429, "USD")], S) is None,
+       "bộ đọc tách «14,29 US$» thành «1» + «4,29 US$» → mảnh giá không được nhận ($4.29)")
+    scr = [L("100", 1250, 300), L("0,89 US$", 1290, 446, 90)]
+    ok(stepexec.pick_card(scr, ["100"], [usd], S) is None, "dòng giá chạm mép màn hình (có thể bị cắt «10,89 US$» → «0,89 US$») → không nhận")
+    scr = [L("100", 300, 300), L("$0.89", 300, 446), L("190", 890, 300), L("$0.89", 890, 446), L("Paid: 97", 890, 200)]
+    ok(stepexec.pick_card(scr, ["100"], [usd], S) == (300, 300), "ô khuyến mãi «190» cùng giá $0.89 → chữ gói «100» vẫn chọn đúng ô 100")
+
+    ok(not usd.matches("$1,500") and not money.Price.of(150000, "USD").matches("$1,500") and money.Price.of(150000, "USD").matches("$1,500.00")
+       and not money.Price.of(116000, "JPY").matches("¥1,160.00") and not usd.matches("$00.89") and money.Price.of(429, "USD").matches("4,29 US$"),
+       "dấu phân cách phải hợp loại tiền: USD phải đúng 2 chữ số lẻ («$1,500» không phải 15,00 hay 1.500,00 USD); JPY không có phần lẻ")
+    yen = money.Price.of(12000, "JPY")
+    # dòng giá đọc THIẾU «¥» («120» — số thuần) nằm giữa chữ gói và «Remaining: 1»: chỉ khi biết đó là giá CỦA CHÍNH Ô thì «Remaining: 1» mới
+    # thuộc ô gói (không biết → dòng «120» bị coi là số coin của ô khác → «hết lượt» sai)
+    lt = [L("1,500", 300, 200), L("120", 300, 260), L("Remaining: 1", 300, 300, 140), L("3,000", 800, 200), L("¥240", 800, 260)]
+    left1 = [stepexec._flat("Remaining: 1")]
+    ok(stepexec.once_left_in_card(lt, (300, 200), left1, S, ["¥120"]) and not stepexec.once_left_in_card(lt, (300, 200), left1, S, None)
+       and not stepexec.once_left_in_card(lt, (300, 200), left1, S, [yen]),
+       "«còn 1 lượt»: dòng giá đọc mất «¥» chỉ được nhận là giá của ô khi so chữ; giá theo SỐ TIỀN không nhận dòng số trần (vì vậy phải xét trên "
+       "ĐÚNG lần đọc đã chọn ô — xem phần dưới)")
+    scr = [L("190", 300, 300), L("120", 300, 446), L("Remaining: 1", 300, 470, 140)]
+    ok(stepexec.pick_card(scr, ["190"], [yen], S) is None, "dòng giá đọc mất «¥» («120» — đo thật trên cửa hàng ¥) → KHÔNG khớp giá (thiếu loại tiền)")
+    card = {"near_alts": [yen], "dir": "below"}
+    ok(stepexec.loose_price_card(scr, S, ["190"], card) == "120" and stepexec.loose_price_card([L("190", 300, 300), L("S1.20", 300, 446)], S, ["190"],
+       {"near_alts": [money.Price.of(120, "USD")], "dir": "below"}) == "S1.20"
+       and stepexec.loose_price_card([L("190", 300, 300), L("¥120", 300, 446)], S, ["190"], card) == "",
+       "chữ gói + dòng TRÔNG như giá mà không đọc chắc («120», «S1.20») → báo «thấy mà không rõ» (không kết luận «không có gói»); giá đọc rõ → không")
+
+    once_read_tests(L, S, yen)
+    sweep_proof_tests()
+    once_proof_fuzz()
+
+    # ảnh cửa hàng THẬT (¥, 2026-12-17): bộ đọc chữ bỏ mất «¥» ở MỌI dòng giá («120», «590», «1,160»…) → theo luật chặt, so theo số tiền
+    # KHÔNG thấy gói nào (không bấm). Ghi lại để thấy ngay: máy ví JPY mà OCR vẫn bỏ «¥» thì không mua được (xem HANDOFF).
+    yen_of = lambda s: money.parse(s)[0]
+    raw_hits = []
+    for code, text, price, once in PACKAGES:
+        pr = money.Price.of(yen_of(price), "JPY", price)
+        for k, lines, size in shots:
+            b, why_b, _ = cards.pick_package_card(lines, size, stepexec.alternatives(text), [pr], "below", {"marker": MARKER})
+            if b:
+                raw_hits.append((code, k))
+    ok(not raw_hits, "ảnh thật đọc mất «¥» ở dòng giá → so theo số tiền không nhận ô nào (thiếu loại tiền = không khớp)", raw_hits)
+    # cùng ảnh, dòng giá có «¥» (bộ đọc đọc được ký hiệu): so theo số tiền chọn ĐÚNG ô như so chữ, ở mọi ảnh
+    price_of_line = {}
+    for _c, _t, pr, _o in PACKAGES:
+        price_of_line[pr.lstrip("¥")] = pr
+    def with_yen(lines):
+        out = []
+        for ln in lines:
+            t = str(ln["text"])
+            # dòng giá = dòng chỉ có số ở hàng giá của ô (ảnh 750 px: ~281 px hàng trên / ~550–567 px hàng dưới; số coin ở ~136 / ~406–422)
+            out.append(dict(ln, text="¥" + t) if t in price_of_line and (260 <= float(ln["y"]) <= 300 or 520 <= float(ln["y"]) <= 580) else dict(ln))
+        return out
+    shots = [(k, with_yen(lines), size) for k, lines, size in shots]
+    diff = []
+    for code, text, price, once in PACKAGES:
+        pr = money.Price.of(yen_of(price), "JPY", price)
+        for k, lines, size in shots:
+            a, why_a, _ = cards.pick_package_card(lines, size, stepexec.alternatives(text), stepexec.alternatives(price), "below", {"marker": MARKER})
+            b, why_b, _ = cards.pick_package_card(lines, size, stepexec.alternatives(text), [pr], "below", {"marker": MARKER})
+            if (a, bool(why_a)) != (b, bool(why_b)):
+                diff.append((code, k, a, b, why_a, why_b))
+    picked = sum(1 for code, text, price, once in PACKAGES for k, lines, size in shots
+                 if cards.pick_package_card(lines, size, stepexec.alternatives(text), [money.Price.of(yen_of(price), "JPY")], "below", {"marker": MARKER})[0])
+    ok(not diff and picked >= 15, "ảnh thật có «¥» ở dòng giá (7 ảnh × 15 gói): so theo số tiền chọn đúng như so chữ (%d lần chọn)" % picked, diff)
+    book = cards.CardBook()
+    found = []
+    for k, lines, size in shots:
+        cs = cards.group_cards(lines, size, MARKER)
+        for c in cs:
+            c["size"] = size
+        book.add_screen(cs)
+    found = [dict(s["card"], seen=list(s["seen"])) for s in book.cards]
+    pk = [{"code": c, "name": c, "ocr_text": x, "prices": {"JPY": {"amount": yen_of(pr), "display": "%s JPY" % pr}}} for c, x, pr, _o in PACKAGES]
+    m = catalog.match(found, pk, "JPY")["packages"]
+    ok(all(m[c]["count"] == 1 for c, _x, _p, _o in PACKAGES), "«Kiểm tra danh mục» với giá có số tiền (chữ hiển thị khác «¥120 JPY»): 15 gói mỗi gói đúng 1 ô",
+       {c: v["count"] for c, v in m.items()})
 
 
 if __name__ == "__main__":

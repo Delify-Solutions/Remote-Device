@@ -317,6 +317,11 @@ def _ios_udids(max_age=20.0):
 MAINT = set()
 
 
+# bộ chạy chỉ tự khởi động lại phần nhận iPhone DÙNG CHUNG của «Apple Devices» (usbheal) khi không có việc nào ngoài nó đang dùng iPhone:
+# điều khiển tay (AI / dòng lệnh / thao tác thử), bảo trì, cài / gỡ driver
+RUNNER.usb_busy = lambda: bool(CLAIMS.names()) or bool(MAINT) or bool(_driver_job())
+
+
 class _Maint:
     """with _Maint(port) / _Maint("*"): đánh dấu cổng (hoặc MỌI máy) đang bảo trì trong lúc làm."""
     def __init__(self, what):

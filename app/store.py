@@ -439,6 +439,10 @@ def api_defaults(api=None):
     api["login_wait"] = _num("login_wait", 45, 5, 600)
     api["purchase_wait"] = _num("purchase_wait", 60, 5, 600)
     api["check_keyboard"] = bool(api.get("check_keyboard", True))
+    # «dùng lại phiên đăng nhập khi đơn sau cùng tài khoản game trên cùng iPhone» (jobflow, chỉ kịch bản đổi tài khoản bằng Data Transfer):
+    # MẶC ĐỊNH TẮT — chỉ bật (true) khi đã chạy thật A→B→A trên máy thật. Không phải true / false → bỏ (coi như tắt)
+    if not isinstance(api.get("reuse_login"), bool):
+        api.pop("reuse_login", None)
     api["gw_steps_copied"] = api.get("gw_steps_copied") is True
     filled = api.get("gw_copied_phases")
     api["gw_copied_phases"] = [ph for ph in API_PHASES if isinstance(filled, list) and ph in filled]

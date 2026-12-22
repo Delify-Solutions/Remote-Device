@@ -162,7 +162,9 @@
        {
         "type": "tap_if",
         "text": "To Title Screen",
-        "timeout": 4
+        "timeout": 4,
+        "shot": "login",
+        "note": "hộp «Data Transferred — You can transfer your data N more times» sau khi đăng nhập: chụp làm ảnh «đăng nhập thành công» của đơn (tool đọc số lượt còn lại) rồi bấm"
        },
        {
         "type": "tap_if",
@@ -184,7 +186,9 @@
        {
         "type": "tap",
         "x": 665,
-        "y": 645
+        "y": 645,
+        "shot": "game",
+        "note": "nút tròn giữa màn tiêu đề (vào game): chụp màn tiêu đề (có User ID) làm ảnh «vào game» của đơn rồi bấm"
        },
        {
         "type": "tap_if",
@@ -325,8 +329,10 @@
           "note": "hộp xác nhận «tapping 'Buy'» (thấy ở tài liệu của chủ dự án, có tài khoản không hiện)"
          },
          {
-          "text": "You're all set",
-          "tap": "OK"
+          "text": "You're all set|Bạn Đã Hoàn Tất",
+          "tap": "OK",
+          "shot": "store",
+          "note": "hộp App Store «Your purchase was successful» (iOS tiếng Việt: «Giao dịch mua của bạn đã thành công»): chụp làm ảnh xác nhận mua của đơn rồi bấm OK"
          }
         ]
        }

@@ -250,7 +250,9 @@ class Gateway:
     def result(self, job_id: str, result: str, message: str | None = None, items: list | None = None,
                reason: str | None = None, run: int | None = None) -> dict:
         """Kết quả cuối. `reason` chỉ có nghĩa với `failed`: «login_refused» = game từ chối đăng nhập vì lý do khách không tự sửa được
-        (web nạp huỷ đơn + hoàn tiền nếu job chưa từng tới bước mua) — chỉ gửi khi web nạp báo tính năng «login_refused»."""
+        (web nạp huỷ đơn + hoàn tiền nếu job chưa từng tới bước mua) — chỉ gửi khi web nạp báo tính năng «login_refused»; «unavailable» = mọi
+        gói của đơn là gói «1 lần» tài khoản đã mua trước đó, chưa chạm bước mua (web huỷ + hoàn) — chỉ khi web báo tính năng «unavailable_refund».
+        Gói bỏ qua vì lý do đó trong một đơn còn mua được gói khác: kết quả gói `status: unavailable`, `qty_done: 0` (web hoàn gói đó)."""
         body = {"result": result}
         if message:
             body["message"] = message[:500]

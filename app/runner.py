@@ -86,6 +86,10 @@ class Runner:
         self._hb_wake = threading.Event()
         # (loại, tên máy, các dòng nội dung, ảnh JPEG | None) -> None: bắn thông báo cho admin (notify.Telegram.notify). None = không bắn.
         self.alert = None
+        # () -> bool: có việc NGOÀI bộ chạy đang dùng iPhone qua USB (điều khiển tay / AI / bảo trì — gui gắn) → không khởi động lại phần nhận
+        # iPhone dùng chung của «Apple Devices» (xem _usb_heal). None = không có gì ngoài bộ chạy.
+        self.usb_busy = None
+        self.usb_healing = False                # đang khởi động lại phần nhận iPhone (usbheal) → không máy nào được xin đơn mới
         if journal is not None and hasattr(journal, "on_corrupt"):
             # sổ đơn hỏng (đã cất sang tệp .corrupt-*, bắt đầu sổ mới — xem Journal._load_for_write): báo TO ở nhật ký máy + báo admin đối soát
             journal.on_corrupt = self._journal_corrupt
@@ -387,6 +391,48 @@ class Runner:
         if health and health["level"] in ("warn", "bad") and health.get("findings"):
             say("Board ESP32 %s: %s" % ("NẶNG" if health["level"] == "bad" else "cảnh báo", "; ".join(f["text"] for f in health["findings"])), "warn")
         return (True, "") if rec["ok"] else (False, "board ESP32 không dùng được (%s)" % ((health or {}).get("summary") or "không trả lời"))
+
+    def _usb_heal(self, name, nav, say, w):
+        """Máy RẢNH mà không chụp được màn hình (board + Bluetooth vẫn tốt): iPhone biến khỏi USB → usbheal.heal (Windows; nơi khác không làm gì).
+        Phần nhận iPhone của «Apple Devices» DÙNG CHUNG cho mọi iPhone: chỉ khởi động lại khi KHÔNG máy nào khác đang vào đơn / chạy kịch bản và
+        không có điều khiển tay (usb_busy); trong lúc gỡ không máy nào xin đơn mới (usb_healing). Vẫn mất → báo người vận hành bước quản trị
+        (một lần cho mỗi lần mất)."""
+        import usbheal
+        udid = getattr(getattr(nav, "e", None), "udid", None)
+        if not usbheal.windows() or not udid:
+            return
+        claimed = [False]
+
+        def busy():
+            with self.lock:
+                for n, x in self.workers.items():
+                    if n == name or not x["thread"].is_alive():
+                        continue
+                    if x.get("mode") != "api" or x.get("in_order") or x.get("job_id"):
+                        return True
+                try:
+                    if self.usb_busy is not None and self.usb_busy():
+                        return True
+                except Exception:
+                    return True                          # không biết → coi như bận (không dừng dịch vụ dùng chung)
+                self.usb_healing = claimed[0] = True
+                return False
+        try:
+            res, why = usbheal.heal(udid, lambda m: say(m, "warn"), busy=busy)
+        except Exception as e:
+            res, why = "skipped", "lỗi khi thử gỡ (%s)" % e.__class__.__name__
+        finally:
+            if claimed[0]:
+                with self.lock:
+                    self.usb_healing = False
+        if res == "healed":
+            say(why, "ok")
+            w["usb_heal"] = None
+        elif res == "failed" or (res == "skipped" and "pnputil" in why):
+            if w.get("usb_heal") != why:
+                w["usb_heal"] = why
+                say(why, "bad")
+                self._alert(name, "link", why, w)
 
     @staticmethod
     def canon_udid(udid):
@@ -817,9 +863,10 @@ class Runner:
         not_ready = 0             # số lần liền máy «chưa sẵn sàng» (xem NOT_READY_ALERT)
         faults = 0
         opts = {"login_wait": api["login_wait"], "purchase_wait": api["purchase_wait"], "otp_wait": self.OTP_WAIT,
-                "clear_wait": self.CLEAR_WAIT}
+                "clear_wait": self.CLEAR_WAIT, "reuse_login": api.get("reuse_login") is True}
 
         while not stop.is_set():
+            w["in_order"] = False                       # (đặt lại mỗi vòng — xem «máy trống → xin việc» và _usb_heal)
             # --- kết quả đơn trước còn nợ (tool chết giữa chừng / mất mạng lúc gửi) ---
             st = self.journal.get(name) if self.journal else None
             if st and st.get("phase") == "purchasing":
@@ -873,6 +920,15 @@ class Runner:
                     if stuck:
                         return halt(stuck)
                 steps = jobflow.order_steps(api["steps"])
+                try:
+                    # `shot` (ảnh bằng chứng) ở chỗ không được → dừng TRƯỚC khi xin đơn (không đốt đơn của khách: web chỉ giao tool một lần / đơn)
+                    for ph in jobflow.PHASES:
+                        stepexec.check_shots(steps.get(ph) or [], ph)
+                except stepexec.ConfigError as e:
+                    return halt("kịch bản nhận đơn: %s" % e)
+                why = jobflow.reuse_problem(steps) if api.get("reuse_login") is True else ""
+                if why:
+                    return halt("kịch bản nhận đơn: %s" % why)          # (trước khi xin đơn)
                 missing = jobflow.validate(pool, steps)
                 if missing:
                     return halt("chưa đủ cấu hình để máy tự chạy đơn của pool «%s»: %s — luật thì thêm ở tab «Tool nạp tự động» của game trên web nạp, "
@@ -895,9 +951,14 @@ class Runner:
                 if time.time() - board_checked > 60:        # có thể do board ESP32 đơ: thử cứu (đang rảnh, chưa nhận đơn nào)
                     board_checked = time.time()
                     self._board_check(nav, say)
+                if problem == jobflow.NO_SHOT:
+                    # board + Bluetooth vẫn tốt mà không chụp được màn hình: iPhone có thể đã biến khỏi USB («Apple Devices» mất iPhone) —
+                    # đang RẢNH (chưa nhận đơn): thử gỡ mức 1 (Windows)
+                    self._usb_heal(name, nav, say, w)
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             not_ready = 0
+            w["usb_heal"] = None
             if not lang_checked:
                 try:
                     # bấm «Dừng» (không chỉ «Dừng ngay») cũng ngắt được lúc đang chờ iPhone khởi động lại — chưa có đơn nào dở
@@ -1014,15 +1075,30 @@ class Runner:
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             w["apple_missing"] = None
+            # đang khởi động lại phần nhận iPhone DÙNG CHUNG (máy khác mất iPhone khỏi USB — _usb_heal) → chưa xin đơn; ngược lại đánh dấu
+            # «đang vào đơn» từ lúc xin đơn (cùng khoá với _usb_heal: không bao giờ vừa gỡ vừa nhận đơn). Không có đơn → bỏ dấu ngay.
+            with self.lock:
+                healing = self.usb_healing
+                if not healing:
+                    w["in_order"] = True
+            if healing:
+                status("Chờ — đang khởi động lại phần nhận iPhone của «Apple Devices» (máy khác mất iPhone khỏi USB)")
+                stop.wait(self.NOT_READY_WAIT)
+                continue
             try:
                 r = gw.claim(name, pool_code, wallets.claim_info(name))       # ví của máy (tool quản lý): gateway chỉ giao đơn vừa túi
             except GatewayError as e:
+                with self.lock:
+                    w["in_order"] = False
                 if e.status == 401:
                     return halt(e.vi())
                 self._claim_error(name, e, w, say, status)
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             w["owned_elsewhere"] = False
+            if r.get("paused") or not r.get("job"):
+                with self.lock:
+                    w["in_order"] = False
             if r.get("paused"):
                 status("Pool đang tạm dừng trên web nạp")
                 stop.wait(self.NOT_READY_WAIT)

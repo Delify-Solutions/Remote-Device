@@ -51,8 +51,13 @@ MONEY_MAX = 10 ** 12            # trần số tiền ×100 (FarmMoney::MAX — c
 RATE_MAX = 20                   # sai khoá chừng này lần (một IP) → 429
 LIMIT_TYPES = ("multi", "once", "daily", "weekly", "monthly")
 RULE_WHEN = ("logged_out", "login_success", "login_fail", "login_refused", "need_otp", "otp_wrong", "otp_expired", "purchase_success",
-             "purchase_fail", "package_unavailable", "once_left")
+             "purchase_fail", "package_unavailable", "once_left",
+             # (web đang làm, 2026-12-22) chữ mốc đầu / cuối danh sách gói — tool cần để CHỨNG MINH gói «1 lần» không còn (unavailable_refund)
+             "list_start", "list_end")
 FEATURES = ("pause", "run", "login_refused")          # FarmJobRepository::FEATURES
+# web đang làm song song (2026-12-21): gói «1 lần» tài khoản đã mua → tool bỏ qua gói đó, mua phần còn; `result` failed + `reason: unavailable`
+# (mọi gói đều đã mua, chưa chạm bước mua) → huỷ + hoàn. Bật riêng từng bài thử: shop.features = FEATURES + (UNAVAILABLE_REFUND,)
+UNAVAILABLE_REFUND = "unavailable_refund"
 CAP_RUN = "run"                                       # FarmTool::CAP_RUN
 WAIT_REASONS = ("otp_timeout", "otp_limit", "bad_login")
 WAIT_SECONDS = 7200
@@ -910,7 +915,7 @@ class FakeShop:
     def _late_evidence(self, j, report_run, what):
         """Bằng chứng mua tới job không nhận nữa (lateEvidenceLocked): ghi `late_report` + nhật ký đơn, một lần cho mỗi lời khác nhau."""
         state = {"done": "đơn đã hoàn thành ở lần chạy %d — có thể đã mua HAI lần" % j["run"], "review": "job đang chờ đối soát"}.get(
-            j["status"], "đơn đã huỷ + hoàn tiền" if j["end_reason"] in ("customer", "admin_cancel", "expired", "login_refused") else "đơn đã về nhân viên")
+            j["status"], "đơn đã huỷ + hoàn tiền" if j["end_reason"] in ("customer", "admin_cancel", "expired", "login_refused", "unavailable") else "đơn đã về nhân viên")
         late = ("Máy nạp gửi %s của lần chạy %d SAU KHI job đã kết thúc / không còn nhận (%s) — có thể đã mua gói, cần đối soát tay"
                 % (what, report_run, state))[:700]
         if late != (j["late_report"] or ""):
@@ -1024,7 +1029,10 @@ class FakeShop:
         lần chạy trước → stale_run như cũ."""
         if not 1 <= seq <= IMAGE_MAX_SEQ:
             raise ApiError(422, "invalid_seq", "seq phải trong 1..%d." % IMAGE_MAX_SEQ)
-        kind = kind if kind in ("bill", "screenshot", "error") else "error"
+        # web mới (2026-12-21) nhận thêm ảnh bằng chứng: login (Data Transferred) / game (màn tiêu đề) / store (App Store xác nhận mua);
+        # web bản cũ (features = ()) chưa biết các loại này → «error» như trước
+        known = ("bill", "screenshot", "error") + (("login", "game", "store") if self.features else ())
+        kind = kind if kind in known else "error"
         bill = kind == "bill"
         cls, img_run = self._run_class(j, run)
         if cls == "stale" or (cls == "previous" and not bill):
@@ -1074,6 +1082,9 @@ class FakeShop:
         cls, report_run = self._run_class(j, body.get("run"))
         # lý do kèm «failed»: chỉ «login_refused» có nghĩa (web chưa có tính năng này thì bỏ qua → failed thường)
         refused = res == "failed" and body.get("reason") == "login_refused" and self._has("login_refused")
+        # «mọi gói đều là gói 1 lần tài khoản đã mua» (tính năng unavailable_refund): xử lý như login_refused — huỷ + hoàn nếu chưa chạm bước mua
+        gone_all = res == "failed" and body.get("reason") == "unavailable" and self._has(UNAVAILABLE_REFUND)
+        refused = refused or gone_all
         msg = clean(body.get("message"), 500)
         items = []
         for it in (body.get("items") if isinstance(body.get("items"), list) else [])[:30]:
@@ -1107,7 +1118,7 @@ class FakeShop:
             if res != st or cls == "previous":
                 raise conflict
             out = {"ok": True, "status": st}
-            if st == "failed" and j["end_reason"] == "login_refused":
+            if st == "failed" and j["end_reason"] in ("login_refused", "unavailable"):
                 out["refunded"] = True                     # gửi lại lời «bị từ chối đăng nhập» đã huỷ + hoàn → đúng phản hồi cũ, không hoàn thêm
         elif st in ("skipped", "paused", "requeued"):      # paused / requeued: máy đã nhả job — lời báo không chốt được gì
             raise conflict
@@ -1137,7 +1148,10 @@ class FakeShop:
                 # game từ chối đăng nhập vì lý do khách không sửa được, job CHƯA từng tới bước mua → huỷ đơn + hoàn tiền (đúng một lần)
                 if items:
                     j["result"] = items
-                self._refund(j, "login_refused", "Game từ chối đăng nhập" + ((": " + msg) if msg else ""))
+                if gone_all:
+                    self._refund(j, "unavailable", "Mọi gói của đơn là gói 1 lần tài khoản đã mua" + ((": " + msg) if msg else ""))
+                else:
+                    self._refund(j, "login_refused", "Game từ chối đăng nhập" + ((": " + msg) if msg else ""))
                 out = {"ok": True, "status": "failed", "refunded": True}
             elif res == "failed":
                 j.update(base, status="failed", stage="failed", message=msg or None, finished_at=self.now())

@@ -806,6 +806,96 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
+- **Đợt 2026-12-21 tối (CHƯA commit, CHƯA thử máy thật): giá theo số tiền · ảnh bằng chứng · dùng lại phiên · tự gỡ «mất iPhone» · gói 1 lần
+  hoàn phần.**
+  - **Giá gói so theo SỐ TIỀN + LOẠI TIỀN** (`app/money.py`, `stepexec.near_targets` / `_line_hits` / `_price_piece`): bước có «chữ đi kèm»
+    `{{package.price_text}}` mà đơn có `price` (×100) + `currency` (máy có ví) → dòng khớp khi CẢ DÒNG là một giá có ký hiệu / mã tiền
+    tương thích, dấu phân cách hợp số chữ số lẻ (USD đúng 2 số lẻ: «$1,500» KHÔNG phải giá; JPY không có lẻ), chữ số = chữ số mong đợi
+    («$0.89» = «0,89 US$» = «0.89US$»). Không có price/currency → so chữ như cũ. Dòng giá là mảnh của số dài hơn / chạm mép → không nhận.
+    «Kiểm tra danh mục» (`catalog.match`) dùng cùng luật khi giá có `amount`.
+    **⚠ RỦI RO ĐÃ THẤY TRÊN DỮ LIỆU THẬT:** 7 ảnh cửa hàng ¥ thật (`tests/fixtures/efootball-shop-jpy`) đọc MỌI dòng giá MẤT «¥»
+    («120», «590», «1,160») → theo luật chặt (chủ dự án / điều phối chốt: thiếu loại tiền = không khớp) máy có ví JPY sẽ KHÔNG tìm thấy gói
+    nào (không mua — an toàn, nhưng không chạy được). CHƯA đo: OCR trên máy 04 (ví USD) có đọc được «$» / «US$» không — đo trước khi để máy
+    có ví nhận đơn bằng bản này (nếu không đọc được «$» thì mọi đơn của máy đó dừng ở «không thấy ô»). «Kiểm tra danh mục» của máy như vậy
+    cũng sẽ báo 0 ô / gói lên web (qua đồng bộ).
+  - **Ảnh bằng chứng** (trường `shot` của bước / của một trường hợp «nếu thấy chữ…»): chụp NGAY trước khi bấm (bước chờ chữ: lúc thấy), xếp
+    hàng, GỬI ở chỗ an toàn (sau chặng đăng nhập / OTP / vào gói, sau khi lần mua có kết luận — «store» gửi trước «bill», trong `_finalize`),
+    mỗi ảnh một lần thử 15 s, lỗi gửi không làm hỏng đơn; giữ đủ số thứ tự cho mọi ảnh bill + 1 ảnh lỗi (web: 30 ảnh / lần chạy). `shot`
+    trên bước gõ / bước NGAY SAU bước gõ (mọi chặng) / màn Apple ID / mật khẩu («Sign in», «Password», «Apple ID», «ID Apple», «Apple Account»,
+    «Tài khoản Apple», «Touch ID», «Face ID», {{apple…}}; ở giai đoạn mua cả «Đăng nhập» / «Log in»), hay trên bước KHÔNG neo theo chữ (toạ độ
+    / phím / ảnh) ở giai đoạn mua / sau khi mua → lỗi cấu hình. Sau kiểm lần 2: giai đoạn mua / sau mua dùng danh sách CHO PHÉP — chỉ ảnh
+    `store` / `bill` neo vào chữ màn mua THÀNH CÔNG («You're all set», «Your purchase was successful», «Purchase Successful», «Bạn Đã Hoàn
+    Tất», «Giao dịch mua của bạn đã thành công»); ở mọi chặng, từ sau bước gõ cho tới khi có bước chờ / bấm CHỮ không thuộc chữ cấm thì không
+    chụp (trừ ảnh neo vào màn mua thành công): bộ chạy dừng máy TRƯỚC khi xin đơn, JobFlow kiểm lại trước khi đăng nhập
+    (`stepexec.check_shots`). Kịch bản mặc định: «To Title Screen» → `login` (đọc «transfer your data N more times» → nhật ký + tiến độ
+    «còn N lượt chuyển dữ liệu» — chỉ CHỤP trong bước, đọc chữ lúc gửi ảnh sau bước để không làm chậm cú bấm), nút tròn (665, 645) → `game`, «You're all set|Bạn Đã Hoàn Tất» → `store`. Trình sửa bước giữ `shot` khi sửa
+    bước «nếu thấy chữ…». Máy phụ: `ops/may-phu/ipf_patch_data.py` (đã kiểm: áp lên `68ccb81:app/defaults/groups.json` ra đúng bản mặc định
+    mới, chạy lại không đổi gì). Web cũ chưa biết loại ảnh mới → «error» (vô hại). CHƯA đo: chữ tiếng Việt thật của hộp App Store; hộp
+    «Data Transferred» còn hiện lúc chặng vào gói bắt đầu không (§3 ghi có lần nó TỰ ĐÓNG trong lúc con trỏ đang tới nút) — nếu đã đóng thì
+    không có ảnh «login» và không đọc được số lượt còn lại (đơn vẫn chạy bình thường).
+  - **Dùng lại phiên đăng nhập** (`app/gamesessions.py`, `jobflow._try_reuse` / `_nav_step`; tuỳ chọn kịch bản `orders.reuse_login`, MẶC ĐỊNH
+    TẮT — chưa có nút trên giao diện, bật bằng dữ liệu kịch bản sau khi đã chạy thật A→B→A bằng tài khoản thử). Ở màn tiêu đề (hết «đoạn mở
+    game», trước khi bấm menu): máy ghi nhớ đúng tài khoản của đơn (băm có muối tên đăng nhập + pool) VÀ User ID trên màn hình (dạng chặt
+    `ABCD-123-456-789`, đọc 2 lần giống nhau) khớp, cùng iPhone (băm UDID; không biết UDID → không dùng / không ghi) → bỏ Data Transfer + OTP. Đăng nhập bình thường → xoá ghi nhớ của
+    máy ngay ở điểm chặn, ghi lại sau khi tới màn tiêu đề ở chặng vào gói; sổ «User ID → băm» KHÔNG bị xoá theo máy: một User ID dưới hai băm
+    (kể cả trên MỘT iPhone: B đăng nhập mà màn tiêu đề vẫn hiện User ID của A) → xoá hết, không ghi. Dùng lại mà tới màn tiêu đề User ID không còn khớp →
+    dừng trước khi mua (lỗi máy) và xoá ghi nhớ của máy + tài khoản đó. Bật mà chặng vào gói thiếu bước chờ màn tiêu đề (chỗ kiểm lần 2) →
+    lỗi cấu hình, máy dừng trước khi xin đơn (`jobflow.reuse_problem`). User ID trong mọi lời báo / nhật ký đã che («ABCD-***-***-789»), không
+    gửi mã trần lên web. Tệp `app/data/game_sessions.json`. TRƯỚC KHI BẬT phải thử thật thêm ca «A chuyển dữ liệu (Data Transfer) về máy của
+    mình rồi đặt đơn lại» — dữ liệu game trên iPhone của farm có còn hiện User ID của A dù A đã chuyển đi không. CHƯA đo: User ID có hiện / đọc được ở màn tiêu đề không, dạng thật có
+    đúng 4 chữ-3-3-3 không, game có giữ phiên sau khi đóng hẳn + mở lại không.
+  - **Tự gỡ «Apple Devices mất iPhone»** (`app/usbheal.py`, `runner._usb_heal`): máy RẢNH, board + Bluetooth tốt mà không chụp được màn hình,
+    iPhone vắng khỏi usbmux 2 lần → `taskkill /F /IM AppleMobileDeviceProcess.exe` (chỉ đúng tên đó; chỉ bản Store), chờ 127.0.0.1:27015
+    nghe lại (không thì `sysinfo.start_apple_service`), chờ iPhone hiện lại; tối đa 1 lần / 10 phút cho cả máy tính; chỉ khi không máy nào
+    khác đang vào đơn (từ lúc xin đơn tới hết đơn; máy rảnh «Chờ đơn» không tính) / chạy kịch bản / điều khiển tay; trong lúc gỡ không máy nào
+    xin đơn. Vẫn mất → báo (nhật ký + admin, một lần) bước
+    `pnputil /restart-device` bằng quyền quản trị (không tự chạy). CHƯA đo trên máy phụ: tiến trình có tự chạy lại không, có đủ để iPhone hiện lại không.
+  - **Gói «1 lần» đã mua → hoàn phần** (tính năng web `unavailable_refund`; web cũ: như trước): tới cửa hàng xong, TRƯỚC khi chạm luồng mua,
+    kiểm mọi gói 1 lần; chỉ coi là «đã mua» khi CHỨNG MINH được (danh sách THẬT SỰ trượt — màn hình đổi sau cú lướt — tới cả hai đầu / quét
+    hết mà không thấy, đang ở danh sách gói thật — trong lúc lướt thấy trọn một ô gom theo dòng mốc `card_marker`, hoặc màn cuối có trọn
+    một ô gói khác của pool (chữ + giá) — không màn nào có chữ của gói mà không giải thích được bằng một gói
+    khác của pool, không dòng nào trông như giá của gói) → gói đó
+    `unavailable`, mua phần còn → `done`; mọi gói đều vậy → `failed` + `reason: unavailable` (web huỷ + hoàn). Không chắc → lỗi máy, không
+    mua gì. Ô cùng chữ gói còn trên màn mà giá lệch (đơn thử 69) → lỗi máy, không bao giờ «đã mua» (cả web cũ).
+    **Sửa sau kiểm độc lập (FAIL C1):** trước đây «hai cú lướt liền không đổi» = tới đầu danh sách → cú lướt bị nuốt / banner che ở giữa danh
+    sách làm gói CÒN bị báo «đã mua» → web HOÀN TIỀN sai. Nay (`stepexec._sweep_proof`, chỉ khi tìm có chứng minh — `_once_left`): mỗi đầu
+    phải được xác nhận thêm `END_CONFIRM` (2) cú lướt vẫn không đổi, màn ở đầu đó KHÔNG có chữ chạm mép phía danh sách còn tiếp (ô bị cắt =
+    còn nội dung), và lướt ba lượt tới → lui → tới lại: lượt tới lại phải cho ĐÚNG dãy màn của lượt lui theo thứ tự ngược (quét hết: lui → tới
+    → lui). Lệch bất kỳ → không chứng minh → lỗi máy (không hoàn, không mua). Tốn thêm vài cú lướt CHỈ khi không thấy ô. Giới hạn còn lại: danh
+    sách bị chặn lướt Ở ĐÚNG chỗ mà màn đó tình cờ không có ô nào bị mép cắt thì vẫn có thể «chứng minh» sai — chưa thấy trên cửa hàng thật
+    (ảnh giữa danh sách eFootball luôn có ô bị mép phải cắt).
+    **Kiểm lần 2 (FAIL C1'):** lượt 3 bắt đầu từ chỗ lượt 2 dừng nên «c == ngược(b)» đúng cả khi lượt 2 dừng ở đầu GIẢ (một khối 4 cú bị nuốt
+    sau cú lui đầu tiên khi bắt đầu ở cuối danh sách là đủ; chặn ổn định ở màn không có ô cắt cũng vậy). «Lướt không đổi» chỉ là tín hiệu ÂM.
+    Nay CHỨNG MINH cần thêm hai tín hiệu DƯƠNG (thiếu dữ liệu → không chứng minh → lỗi máy, không hoàn, không mua): (a) đầu «lui» phải có
+    một DÒNG đúng bằng CHỮ MỐC ĐẦU DANH SÁCH — luật pool MỚI `list_start` — và đầu «tới» một dòng đúng bằng CHỮ MỐC CUỐI — `list_end` (kiểm
+    lần 3: chỉ có mốc đầu thì đầu «tới» dựa danh mục gói thường → sai khi đuôi danh sách toàn gói «1 lần»; mốc so NGUYÊN DÒNG); (b) MỌI gói THƯỜNG (không phải «1 lần», còn bán)
+    của pool có giá theo loại tiền của đơn đều đã thấy NGUYÊN Ô trong lần lướt (`JobFlow._catalog_seen`). Lớp cũ (xác nhận đầu, edge_more, ba
+    lượt) giữ nguyên. Test: `test_cards` phần 11 chạy đường thật `_once_left` trên ~2700 ca (khối nuốt mọi vị trí, bắt đầu ở cuối, hai khối
+    cùng chỗ, chặn ổn định có / không ô cắt, nuốt ngẫu nhiên p 0,1–0,6): 0 ca «chứng minh» sai khi gói còn (logic cũ: có ca sai).
+    **⚠ eFootball CHƯA có chữ mốc đầu danh sách hợp lệ:** «Terms of Use» (gợi ý của người kiểm) là đầu trang CỐ ĐỊNH — có ở CẢ 7 ảnh cửa hàng
+    thật (`tests/fixtures/efootball-shop-jpy` shop-00…06, y = 28) nên KHÔNG đánh dấu được đầu danh sách; mép trái các trang cũng như nhau (lề
+    ~116 px). ⇒ tới khi chủ dự án tìm được chữ chỉ có ở màn đầu danh sách và khai `list_start` cho pool trên web, gói «1 lần» đã mua luôn là lỗi
+    máy (không tự bỏ qua + hoàn) — an toàn, nhưng «hoàn phần» chưa chạy cho eFootball. Web cần nhận loại luật `list_start` / `list_end`.
+    **Kiểm lần 3 (web thật ĐÃ báo `unavailable_refund`):** pool chưa khai ĐỦ `list_start` + `list_end` (eFootball hiện tại) → tool KHÔNG kiểm
+    trước, KHÔNG dùng đường «bỏ qua + hoàn»: chạy Y NHƯ web cũ (mua lần lượt; tới gói 1 lần đã mua thì dừng đơn như bản trước T5 — đối soát nếu
+    đã mua gói khác, thất bại «gói đã mua» nếu chưa; KHÔNG tính lỗi máy, máy không tự dừng vì MAX_FAULTS). Hướng sau: lấy màn ĐẦU TIÊN khi vừa
+    vào danh sách coin làm mốc đầu — cần đo trên máy thật game có luôn mở danh sách ở đầu không, và tìm chữ chỉ có ở màn cuối.
+    (W1) «còn 1 lượt» xét trên ĐÚNG lần đọc màn hình đã chọn ô (`card["found_look"]`),
+    không đọc lại — lần đọc sau có thể ra «120» thay «¥120». CẦN CHỦ DỰ ÁN XÁC NHẬN: với
+    web có tính năng này, ô gói CÒN mà thiếu chữ «Remaining: 1» nay là lỗi máy (trước: «đã mua / hết lượt»); và gói 1 lần trùng chữ với gói
+    thường mà pool không khai giá gói thường (vd Starter «100» với Coin «100») → lỗi máy, không hoàn.
+  - Test mới: `test_cards` phần 9 (giá theo số tiền, ảnh cửa hàng ¥ thật), `test_api_mode` phần 43 (gói 1 lần hoàn phần), 44 (ảnh bằng
+    chứng), 45 (dùng lại phiên, User ID giả), 46 (tự gỡ mất iPhone, lệnh hệ thống giả), `test_ui_steps` (giữ `shot` khi sửa bước,
+    `reuse_login`), `test_wallets` (pool khai giá gói thường cùng chữ). Sau kiểm độc lập (C1/W1–W4): `test_cards` phần 10 (lướt
+    bị nuốt 1 / 2 / 4 lần, bị chặn, banner che, danh sách 3–4 trang; «còn 1 lượt» trên đúng lần đọc), `test_api_mode` 44–45 (chữ Apple / bước
+    ngay sau bước gõ, ReuseLost, che User ID, thiếu bước kiểm lần 2). Sau kiểm lần 2 (C1' + W3): `test_cards` phần 11 (đường `_once_left`, ~2700 ca
+    lướt bị nuốt / bị chặn), `test_api_mode` 43 (pool chưa khai mốc, danh mục có gói chưa thấy), 44 (danh sách cho phép ở giai đoạn mua, «sau
+    bước gõ» kéo dài tới bước neo chữ). Sau kiểm lần 3: `test_cards` 10–11 (cần CẢ mốc đầu + cuối, mốc nguyên dòng, t_swept4
+    — đuôi danh sách toàn gói 1 lần), `test_api_mode` 43 (pool chưa khai đủ mốc → y như web cũ, không lỗi máy). Kết quả (2026-12-22, cây cuối,
+    chạy tuần tự): test_api_mode 731/731, `--old-shop` 635/635, test_cards 112, test_ui_steps 176, test_iphonesetup 127, test_install 29, test_screencheck 39, test_mcp 207,
+    test_groups 189, test_aiscreen 103, test_ui_controls 15, test_wallets 102, test_nav 327, test_ocr 128, test_presence 123, test_notify 68,
+    và mọi tệp test_* khác (đạt hết).
+
 - **Banner gói sau khi đăng nhập thành công (chủ dự án yêu cầu 2026-12-21) — ĐÃ có cách CHUNG bằng code (tự đóng banner), cộng bản vá dữ liệu
   «Limited Draw» cũ (giữ nguyên):**
   đơn thật NG261221B1AE3 (job 14): khách nhập đúng mã OTP lần đầu, đăng nhập xong; bước 5 «chờ tới Shop» đã xong (thấy «Shop» ổn định 4 s)
@@ -866,7 +956,7 @@
   Đơn nhiều gói: tool đăng nhập MỘT lần rồi mua lần lượt từng gói × số lượng (chưa chạy thật với >1 lượt mua); nhiều ĐƠN riêng cùng tài
   khoản = mỗi đơn đăng nhập lại (tốn lượt Data Transfer — tool chưa dùng lại phiên). Gói 500 / 10.000 coin chưa khai giá USD.
 
-- **Giá gói so bằng CHỮ — cần sửa tool (chủ dự án xếp lịch, 2026-12-21):** đơn thử NG2612218A790 (đơn 69, job 15) đăng nhập + vào trang coin
+- **Giá gói so bằng CHỮ — cần sửa tool (chủ dự án xếp lịch, 2026-12-21) — ĐÃ LÀM ở tool (đầu §4, chưa commit / chưa đo máy thật):** đơn thử NG2612218A790 (đơn 69, job 15) đăng nhập + vào trang coin
   được nhưng không tìm ra gói «100 Coin»: web khai giá USD «0.89US$», game ghi «$0.89» → `cards.line_has` tách từ «0 89us» ≠ «0 89» → lướt
   hết 10 lần không thấy, dừng trước bước mua (không mua). Đã tạm sửa DỮ LIỆU web (giá USD của gói 241 = «$0.89»). Hướng sửa gốc ở tool: so
   giá theo SỐ TIỀN + loại tiền (đọc «$0.89» / «0.89US$» / «US$0.89» → 0,89 USD, so với `prices[cur].amount`) thay vì so nguyên chữ.
@@ -907,7 +997,7 @@
   chưa (chưa có bước tích); (2) xem dòng số đo `hover_park` trong trace của cú bấm «Login» ở đơn thật (lần thử 2026-12-21 qua được, chưa
   biết qua đường thường hay `hover_park`); (3) khai giá USD cho các gói eFootball khác ngoài «100 Coin» (form gói của game trên web) —
   không thì máy không nhận; (4) tool tự phát hiện + tự gỡ «Apple Devices mất iPhone» trên máy phụ (restart app → nếu vẫn mất thì
-  `pnputil /restart-device`, cần quyền quản trị) hoặc ít nhất báo admin; (5) luật `login_refused` (hết lượt Data Transfer, «Data transfer
+  `pnputil /restart-device`, cần quyền quản trị) hoặc ít nhất báo admin — mức 1 + báo ĐÃ LÀM (đầu §4); (5) luật `login_refused` (hết lượt Data Transfer, «Data transfer
   failed») chủ dự án khai ở cấu hình game trên web — chữ đang là đoán; (6) gán iPhone 8 thứ hai trên máy phụ cho board 05 (Probe/Setup).
 
 - **Board iPhoneFarm-06 trên laptop có lúc IM LẶNG hoàn toàn (2026-12-19, khoảng 10 phút, rồi tự chạy lại) — chưa rõ nguyên nhân.** Lúc im:

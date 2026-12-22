@@ -110,6 +110,57 @@ class StaleSession(Exception):
     (đơn trước đăng xuất hỏng) → dừng ngay, nếu làm tiếp sẽ nạp nhầm vào tài khoản khách trước."""
 
 
+class _Reuse(Exception):
+    """(nội bộ _login) Game ĐANG ở đúng tài khoản game của đơn này (User ID khớp ghi nhớ) → bỏ phần đăng nhập còn lại (xem _try_reuse)."""
+
+
+class ReuseLost(Exception):
+    """Đơn dùng lại phiên mà tới màn tiêu đề (chặng vào gói) User ID KHÔNG còn khớp — dừng TRƯỚC khi mua (lỗi máy)."""
+
+
+# User ID trên màn tiêu đề («User ID: ABCD-123-456-789») — xem gamesessions.UID_RE (dạng chặt). Nhãn không phân biệt hoa thường; mã thì có.
+USER_ID_RE = re.compile(r"(?i:user\s*id)\s*[:：]?\s*([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
+
+
+def mask_uid(uid) -> str:
+    """User ID che bớt cho lời báo / nhật ký (không bao giờ gửi User ID trần lên web): «ABCD-123-456-789» → «ABCD-***-***-789»."""
+    p = str(uid or "").split("-")
+    return "-".join([p[0]] + ["***"] * (len(p) - 2) + [p[-1]]) if len(p) >= 3 else "***"
+
+
+def reuse_problem(steps: dict) -> str:
+    """Kịch bản bật «dùng lại phiên» (reuse_login) mà không làm được an toàn → lý do (lỗi cấu hình); "" nếu được. Cần: đổi tài khoản bằng
+    «Data Transfer» (switch_login), «đoạn mở game» kết thúc bằng bước chờ / kiểm chữ MÀN TIÊU ĐỀ (chỗ đọc User ID lần 1), và chặng «Vào danh
+    sách gói» có lại đúng bước chờ chữ đó, theo sau bởi một bước nữa (chỗ đọc User ID lần 2 — xem JobFlow._nav_step) — thiếu thì phiên dùng
+    lại không được kiểm lần hai trước khi mua."""
+    login = (steps or {}).get("login") or []
+    if switch_login(login) is None:
+        return "«dùng lại phiên» chỉ dùng được với kịch bản đổi tài khoản bằng «Data Transfer»"
+    title = ""
+    for st in reversed(open_prefix(login)):
+        if st.get("type") in ("wait_text", "assert_text") and str(st.get("text") or "").strip():
+            title = str(st["text"])
+            break
+    if not title:
+        return "«dùng lại phiên»: đoạn mở game của «Đăng nhập» phải kết thúc bằng bước chờ chữ màn tiêu đề (để đọc User ID)"
+    nav = (steps or {}).get("nav") or []
+    if not any(isinstance(st, dict) and st.get("type") in ("wait_text", "assert_text") and str(st.get("text") or "") == title
+               for st in nav[:-1]):
+        return ("«dùng lại phiên»: chặng «Vào danh sách gói» phải có bước chờ chữ «%s» (màn tiêu đề) trước một bước khác — chỗ kiểm User ID lần "
+                "hai trước khi mua" % title)
+    return ""
+
+
+def read_user_id(text) -> str:
+    """User ID trên một lần đọc màn hình (chữ thô của bộ đọc): đúng MỘT nhãn «User ID» với mã đúng dạng chặt → mã; còn lại → ""."""
+    import gamesessions
+    found = {m.group(1) for m in USER_ID_RE.finditer(str(text or "").replace("\u2014", "-").replace("\u2013", "-"))}
+    if len(found) != 1:
+        return ""
+    uid = found.pop()
+    return uid if gamesessions.valid_uid(uid) else ""
+
+
 # ====================== bước: chuyển đổi + thế biến ======================
 def gw_step_to_engine(s: dict) -> dict:
     """Bước kiểu web nạp {type, value, note, optional} → bước của tool {type, text|x,y|…, optional}."""
@@ -291,6 +342,10 @@ def shot_jpeg(nav):
         return None
 
 
+# lý do của preflight khi board + Bluetooth tốt mà KHÔNG chụp được màn hình (iPhone có thể đã mất khỏi USB — runner thử gỡ: usbheal)
+NO_SHOT = "không chụp được màn hình (kiểm tra cáp USB / Developer Mode / DDI)"
+
+
 def preflight(nav):
     """Máy có sẵn sàng nhận đơn không? Trả None nếu ổn, hoặc lý do (chuỗi)."""
     ok, heard = False, False
@@ -309,7 +364,7 @@ def preflight(nav):
     try:
         nav.e.screenshot()
     except Exception:
-        return "không chụp được màn hình (kiểm tra cáp USB / Developer Mode / DDI)"
+        return NO_SHOT
     return None
 
 
@@ -502,6 +557,11 @@ class JobFlow:
         self.login_wait = float(opts.get("login_wait", 45))
         self.purchase_wait = float(opts.get("purchase_wait", 60))
         self.otp_wait = int(opts.get("otp_wait", 20))
+        self.reuse_login = bool(opts.get("reuse_login"))      # dùng lại phiên khi đơn sau cùng tài khoản game (kịch bản bật; mặc định TẮT)
+        self.reused = False           # đơn này DÙNG LẠI phiên (không Data Transfer / OTP)
+        self._reuse_uid = ""          # User ID đã đọc khi quyết dùng lại phiên
+        self._fresh_login = False     # đơn này đã qua điểm chặn của đăng nhập (sắp / đã gõ tài khoản) — đăng nhập bình thường
+        self._uid_checked = False
         self.status_cb, self.log_cb, self.abort = status, log, abort
         self.on_purchase_start = on_purchase_start
         self.jid = job["id"]
@@ -523,6 +583,12 @@ class JobFlow:
         self._otp_mark = None             # MỐC lời trên trang nhập mã ngay sau khi gõ mã (trước Enter) — xem _otp_here, _otp_phase
         self._otp_len = 0                 # mã DÀI nhất đã gõ vào trang nhập mã hiện tại (các ô có thể còn số tới chừng ấy ô) — xem _clear_otp
         self._otp_blank = None            # {cách đọc: chữ số} đọc được trên trang nhập mã hiện tại lúc các ô còn TRỐNG (in sẵn: «180 days»…) — xem _otp_clean
+        self._shots = []                  # ảnh bằng chứng (`shot` của bước) ĐÃ CHỤP, chờ gửi ở chỗ an toàn: [(loại, jpeg)] — xem _on_shot / _flush_shots
+        self._shot_keys = set()           # (phạm vi, loại) đã chụp — mỗi loại một lần mỗi đơn («store»: mỗi lần mua)
+        self._shot_scope = ""             # phạm vi hiện tại: "" (đăng nhập / vào gói) | "<mã gói>#<lần>" (từng lần mua)
+        self.transfers_left = None        # số lượt chuyển dữ liệu còn trong tháng đọc từ màn «Data Transferred» (ảnh «login»), None = chưa đọc
+        self.once_proven = False          # lần _once_left gần nhất CHỨNG MINH được ô gói không có (xem _once_left)
+        self._skip = set()                # id() các gói «1 lần» BỎ QUA vì tài khoản đã mua trước đó (_precheck_once — web «unavailable_refund»)
 
     # ---------- tiện ích ----------
     def _say(self, text, kind=""):
@@ -655,23 +721,123 @@ class JobFlow:
                        "kiểm tra đơn ở web nạp rồi bấm Chạy lại" % (label, last, ", người vận hành bấm Dừng" if stopped else ""),
                        halt=True, unsure=reason)
 
-    def _phase(self, phase, vars):
+    def _phase(self, phase, vars, on_step=None):
         steps = self.steps.get(phase) or []
         stepexec.watch_phase(self.nav, PHASE_LABEL[phase], len(steps))
         # (luật luôn bật KHÔNG bật ở đây — xem stepexec.rules_on.) Chặng «vào danh sách gói» (đã đăng nhập, CHƯA tới giai đoạn mua): bật «tự
         # đóng banner» — bước hỏng vì banner gói / sự kiện che (lúc có lúc không, chữ mỗi lần một khác) thì bấm nút X góc trên-phải / «Continue»
         # rồi làm lại bước (stepexec.close_banner). Không chặng nào khác được bật — nhất là giai đoạn mua.
         with stepexec.banners_on(self.nav) if phase == "nav" else contextlib.nullcontext():
-            ok, why, idx, touched = stepexec.run_steps(self.nav, steps, vars, self.abort)
+            ok, why, idx, touched = stepexec.run_steps(self.nav, steps, vars, self.abort, on_step=on_step)
         if not ok:
             self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL[phase], idx + 1, why), "bad")
         return ok, why, idx, touched
 
-    def _upload(self, kind, tries: int = 3, timeout: float = 45):
-        """Chụp màn hình rồi gửi web nạp làm ảnh của đơn; True khi gửi được. Ảnh «bill» gửi được thì đếm vào self.bills (xem _finalize)."""
-        if kind == "bill":                      # hộp thoại «nạp thành công» vừa hiện: chờ nó hiện hẳn rồi mới chụp bill
+    # ---------- dùng lại phiên đăng nhập (đơn sau CÙNG tài khoản game trên CÙNG iPhone) ----------
+    def _reuse_on(self) -> bool:
+        """Tuỳ chọn của kịch bản (MẶC ĐỊNH TẮT) + kịch bản đổi tài khoản bằng «Data Transfer» + biết tên máy + UDID iPhone + đơn có tên đăng nhập."""
+        login = self.steps.get("login") or []
+        return bool(self.reuse_login and self.device and self._udid() and switch_login(login) is not None and self._title_text()
+                    and str((self.job.get("login") or {}).get("username") or "").strip())
+
+    def _title_text(self) -> str:
+        """Chữ nhận ra MÀN TIÊU ĐỀ của game: bước chờ / kiểm chữ CUỐI trong «đoạn mở game» của Đăng nhập (eFootball: «Konami Digital
+        Entertainment»). "" nếu không có."""
+        for st in reversed(open_prefix(self.steps.get("login") or [])):
+            if st.get("type") in ("wait_text", "assert_text") and str(st.get("text") or "").strip():
+                return str(st["text"])
+        return ""
+
+    def _acct(self) -> str:
+        import gamesessions
+        return gamesessions.account_key(str(self.pool.get("code") or self.job.get("pool") or ""), (self.job.get("login") or {}).get("username"))
+
+    def _udid(self) -> str:
+        """UDID của iPhone đang điều khiển (ghi nhớ phiên gắn với iPhone thật, không chỉ tên board)."""
+        try:
+            return str(getattr(self.nav.e, "udid", "") or "")
+        except Exception:
+            return ""
+
+    def _read_uid(self) -> str:
+        """User ID trên màn tiêu đề: cất con trỏ (không che chữ), đọc HAI lần cách nhau một nhịp — cả hai phải ra CÙNG một mã đúng dạng."""
+        stepexec.park(self.nav)
+        reads = []
+        for k in range(2):
+            if k:
+                stepexec._sleep(0.8, self.abort)
+            try:
+                reads.append(read_user_id(self.nav.e.read_text(self.nav.e.screenshot())))
+            except stepexec.Aborted:
+                raise
+            except Exception:
+                reads.append("")
+        return reads[0] if reads[0] and reads[0] == reads[1] else ""
+
+    def _try_reuse(self) -> bool:
+        """Đang ở màn tiêu đề (trước khi bấm gì của đăng nhập): game có CHẮC đang ở đúng tài khoản game của đơn không — máy này ghi nhớ tài khoản
+        của đơn (băm tên đăng nhập) với User ID X sau một lần đăng nhập thành công, và màn hình hiện User ID X ở cả hai lần đọc. Mọi nghi ngờ →
+        False (đăng nhập bình thường)."""
+        import gamesessions
+        try:
+            acct = self._acct()
+            rec = gamesessions.get(self.device)
+            if not rec or rec.get("acct") != acct:
+                if rec:
+                    self._say("Máy đang ở tài khoản game của đơn khác → đăng nhập bằng Data Transfer như thường")
+                return False
+            uid = self._read_uid()
+            ok, why = gamesessions.check(self.device, acct, uid, self._udid()) if uid else (False, "không đọc chắc User ID trên màn tiêu đề")
+        except stepexec.Aborted:
+            raise
+        except Exception as e:
+            ok, why = False, "lỗi khi kiểm (%s)" % e.__class__.__name__
+        if not ok:
+            self._say("Không dùng lại phiên: %s → đăng nhập bằng Data Transfer như thường" % why)
+            return False
+        self._reuse_uid = uid
+        self._say("Game đang ở ĐÚNG tài khoản của đơn (User ID khớp ghi nhớ, đọc 2 lần) → dùng lại phiên: bỏ qua Data Transfer + mã OTP", "ok")
+        return True
+
+    def _nav_step(self, i, st):
+        """(on_step của chặng vào gói) Ngay sau bước chờ MÀN TIÊU ĐỀ (chữ _title_text) — trước khi bấm vào game: đọc User ID.
+        Đơn vừa đăng nhập BÌNH THƯỜNG thành công → ghi nhớ (máy, tài khoản, User ID). Đơn dùng lại phiên → User ID phải VẪN khớp, không thì dừng
+        trước khi mua (ReuseLost)."""
+        if self._uid_checked or i == 0 or not self._reuse_on():
+            return
+        prev = (self.steps.get("nav") or [])[i - 1]
+        if not (isinstance(prev, dict) and prev.get("type") in ("wait_text", "assert_text") and str(prev.get("text") or "") == self._title_text()):
+            return
+        self._uid_checked = True
+        import gamesessions
+        uid = self._read_uid()
+        if self.reused:
+            if uid != self._reuse_uid:
+                raise ReuseLost(("đọc được %s" % mask_uid(uid)) if uid else "không đọc được")
+            return
+        if not self._fresh_login:
+            return
+        if not uid:
+            self._say("Không đọc chắc User ID trên màn tiêu đề — không ghi nhớ phiên (đơn sau cùng tài khoản sẽ đăng nhập lại)", "warn")
+            return
+        try:
+            ok, why = gamesessions.remember(self.device, self._acct(), uid, str(self.pool.get("code") or ""), self._udid())
+        except Exception as e:
+            ok, why = False, "lỗi ghi tệp (%s)" % e.__class__.__name__
+        self._say(("Ghi nhớ phiên: máy %s đang ở tài khoản game của đơn này" % self.device) if ok else ("Không ghi nhớ phiên: %s" % why),
+                  "" if ok else "warn")
+
+    def _capture(self, kind):
+        """Chụp màn hình (JPEG) cho ảnh `kind`; «bill»: chờ hộp thoại «nạp thành công» hiện hẳn rồi mới chụp."""
+        if kind == "bill":
             stepexec._sleep(0.6, self.abort)
-        data = shot_jpeg(self.nav)
+        return shot_jpeg(self.nav)
+
+    def _upload(self, kind, tries: int = 3, timeout: float = 45, data=None):
+        """Chụp màn hình (hoặc dùng ảnh `data` đã chụp) rồi gửi web nạp làm ảnh của đơn; True khi gửi được. Ảnh «bill» gửi được thì đếm vào
+        self.bills (xem _finalize)."""
+        if data is None:
+            data = self._capture(kind)
         if not data:
             self._say("Không chụp được ảnh %s" % kind, "bad")
             return False
@@ -686,6 +852,65 @@ class JobFlow:
         if kind == "bill":
             self.bills += 1
         return True
+
+    # ---------- ảnh bằng chứng (`shot` của bước) ----------
+    IMAGE_SEQ_MAX = 30          # web nạp nhận số thứ tự ảnh 1..30 mỗi lần chạy (ToolConnector / fake_shop.IMAGE_MAX_SEQ)
+    TRANSFERS_RE = re.compile(r"transfer your data (\d{1,3}) more times?")
+
+    def _room(self, extra: int = 1) -> bool:
+        """Còn chỗ cho `extra` ảnh bằng chứng nữa mà vẫn giữ đủ số thứ tự cho ảnh BILL của mọi lần mua chưa gửi bill + một ảnh lỗi."""
+        total = sum(int(it.get("qty") or 1) for it in self.job.get("items") or [] if id(it) not in self._skip)
+        reserve = max(0, total - self.bills) + 1
+        return self.seq + len(self._shots) + extra + reserve <= self.IMAGE_SEQ_MAX
+
+    def _on_shot(self, kind, img=None):
+        """nav.evidence (stepexec.evidence): bước có `shot` sắp bấm → CHỤP NGAY (ảnh `img` của bước, không có thì chụp màn hình), xếp hàng chờ
+        gửi ở chỗ an toàn (_flush_shots — sau giai đoạn / sau khi có kết luận mua). Không gửi trong bước: gửi có thể chặn hàng chục giây (giữa
+        «You're all set» và «Purchase Successful» là hụt kết quả mua). Mỗi (phạm vi, loại) một ảnh; hết chỗ (giữ cho bill) thì bỏ. Không bao giờ
+        ném lỗi, không thao tác gì tới máy. Ảnh «login» (màn «Data Transferred»): đọc số lượt chuyển dữ liệu còn trong tháng."""
+        try:
+            kind = str(kind or "").strip().lower()
+            key = (self._shot_scope, kind)
+            if not kind or key in self._shot_keys:
+                return
+            if not self._room():
+                self._say("Bỏ ảnh «%s»: giữ chỗ cho ảnh hoá đơn (web nạp nhận tối đa %d ảnh mỗi lần chạy)" % (kind, self.IMAGE_SEQ_MAX), "warn")
+                return
+            if img is None:
+                img = self.nav.e.screenshot()
+            ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if not ok:
+                return
+            self._shot_keys.add(key)
+            self._shots.append((kind, buf.tobytes()))
+            if kind == "login" and not stepexec.money(self.nav):
+                self._login_img = img            # đọc số lượt còn lại SAU (lúc gửi ảnh — _flush_shots): không làm chậm cú bấm ngay sau đây
+        except Exception:
+            pass
+
+    def _transfers(self, img):
+        """Số lượt chuyển dữ liệu còn trong tháng trên màn «Data Transferred» («You can transfer your data N more times»), None nếu không đọc được."""
+        try:
+            m = self.TRANSFERS_RE.search(stepexec.norm_text(self.nav.e.read_text(img)))
+            return int(m.group(1)) if m else None
+        except Exception:
+            return None
+
+    def _flush_shots(self):
+        """Gửi các ảnh bằng chứng đang chờ (mỗi ảnh MỘT lần thử, chờ ngắn). Lỗi gửi (kể cả web báo đơn đã sang lần chạy khác) không làm hỏng
+        đơn — lời báo kế tiếp (tiến độ / kết quả) mới là nơi xử lý chuyện đó."""
+        img, self._login_img = getattr(self, "_login_img", None), None
+        if img is not None and self.transfers_left is None:
+            n = self._transfers(img)
+            if n is not None:
+                self.transfers_left = n
+                self._say("Đăng nhập thành công — tài khoản còn %d lượt chuyển dữ liệu trong tháng" % n, "ok")
+        q, self._shots = self._shots, []
+        for kind, data in q:
+            try:
+                self._upload(kind, tries=1, timeout=15, data=data)
+            except Exception:
+                pass
 
     def _items(self) -> list:
         done = {r["code"]: r for r in self.results}
@@ -705,17 +930,26 @@ class JobFlow:
             self.nav.card_ident = None                   # nhận diện gói chỉ dùng trong đơn này
         except Exception:
             pass
+        self._flush_shots()                              # ảnh bằng chứng còn chờ (vd lần mua không xác nhận được — người đối soát cần)
         items = self._items()
-        total = sum(int(it.get("qty") or 1) for it in self.job.get("items") or [])
+        # gói «1 lần» đã BỎ QUA vì tài khoản đã mua trước đó (_precheck_once — web hoàn gói đó): «đủ» tính trên các gói còn lại
+        skipped = [it for it in self.job.get("items") or [] if id(it) in self._skip]
+        total = sum(int(it.get("qty") or 1) for it in self.job.get("items") or [] if id(it) not in self._skip)
         done = sum(i["qty_done"] for i in items)
         if self.risky:
             return Outcome("review", reason or "Không xác nhận được kết quả mua", items)
+        if skipped and total == 0 and not self.bought:
+            # mọi gói của đơn đều là gói «1 lần» tài khoản đã mua (chưa chạm luồng mua): thất bại kèm lý do — web huỷ + hoàn (như login_refused)
+            out = Outcome("failed", reason or "Mọi gói của đơn là gói «1 lần» tài khoản đã mua trước đó — chưa mua gì", items)
+            out.reason = "unavailable"
+            return out
         if total > 0 and done >= total:
             if self.pool.get("require_image") and not self.bills:
                 # Pool BẮT BUỘC ảnh bill mà không ảnh bill nào gửi được. Web nạp chỉ kiểm «đơn có ảnh» — ảnh màn hình trang OTP cũng là ảnh —
                 # nên tool tự chuyển đối soát, không để một đơn không có bill thành «hoàn tất».
                 return Outcome("review", "Nạp đủ %d gói nhưng không gửi được ảnh bill nào — cần đối soát" % total, items)
-            return Outcome("done", "Nạp đủ %d gói" % total, items)
+            return Outcome("done", "Nạp đủ %d gói%s" % (total, ("; bỏ %d gói «1 lần» tài khoản đã mua trước đó (web hoàn)" % len(skipped))
+                                                         if skipped else ""), items)
         if done == 0:
             return Outcome("failed", reason or "Chưa nạp được gói nào", items, fault)
         return Outcome("review", "Nạp được %d/%d gói — %s" % (done, total, reason or "phần còn lại chưa nạp"), items)
@@ -723,10 +957,18 @@ class JobFlow:
     # ---------- luồng chính ----------
     def run(self) -> Outcome:
         try:
+            self.nav.evidence = self._on_shot            # bước có `shot` → ảnh bằng chứng của đơn (chỉ trong lúc chạy đơn thật)
+        except Exception:
+            pass
+        try:
             out = self._run()
         finally:
             try:
                 self.nav.card_ident = None               # nhận diện gói chỉ dùng trong đơn này (mọi lối ra, kể cả web nạp đóng đơn)
+            except Exception:
+                pass
+            try:
+                self.nav.evidence = None
             except Exception:
                 pass
         out.session = self.session
@@ -780,6 +1022,12 @@ class JobFlow:
         if miss:
             raise stepexec.ConfigError("bước mua dùng %s nhưng ví của máy chưa lưu (trang «Ví & Apple» của tool)" % ", ".join("{{%s}}" % k for k in miss))
         stepexec.check_typable([st for st in buy_steps if "{{apple." in str(st.get("text") or "").replace(" ", "")], vars)
+        for ph in PHASES:                                # `shot` ở chỗ không được (bước gõ / màn Apple ID) → từ chối TRƯỚC khi đăng nhập
+            stepexec.check_shots(self.steps.get(ph) or [], ph)
+        if self.reuse_login:
+            why = reuse_problem(self.steps)
+            if why:
+                raise stepexec.ConfigError(why)
         missing = validate(self.pool, self.steps)
         if missing:
             raise stepexec.ConfigError("pool chưa đủ cấu hình (%s)" % "; ".join(missing))
@@ -802,25 +1050,48 @@ class JobFlow:
             out = self._otp(vars)
             if out is not None:
                 return out
+        self._flush_shots()
 
         # 3) tới danh sách gói
         self.session = "in"
         self.reached_nav = True           # từ đây không bao giờ tạm dừng chờ khách (web cũng chỉ nhận tạm dừng ở bước đăng nhập / mã)
-        self._progress("logged_in", "Đăng nhập thành công")
-        ok, why, _, _ = self._phase("nav", vars)
+        self._progress("logged_in", "Đăng nhập thành công" + (" (dùng lại phiên — cùng tài khoản game với đơn trước trên máy này)" if self.reused else ""))
+        try:
+            ok, why, _, _ = self._phase("nav", vars, on_step=self._nav_step)
+        except ReuseLost as e:
+            # phiên dùng lại hoá ra KHÔNG còn chắc là tài khoản của đơn → xoá mọi ghi nhớ của máy + tài khoản này (đơn sau đăng nhập bình thường)
+            try:
+                import gamesessions
+                gamesessions.forget(self.device, self._acct())
+            except Exception as e2:
+                self._say("Không xoá được ghi nhớ phiên (%s)" % e2.__class__.__name__, "warn")
+            return self._finalize("Dùng lại phiên nhưng User ID trên màn tiêu đề không còn khớp (%s) — dừng trước khi mua, chưa mua gì" % e, fault=True)
         if not ok:
             return self._finalize("Lỗi đường vào danh sách gói: " + why, fault=True)
+        self._flush_shots()                              # ảnh «login» / «game» chụp trong chặng vào gói
+        if self.transfers_left is not None and not self.reused:
+            # số lượt chuyển dữ liệu còn trong tháng (đọc ở màn «Data Transferred») — báo kèm tiến độ; lỗi gửi không làm hỏng đơn
+            try:
+                self._progress("logged_in", "Đăng nhập thành công — tài khoản còn %d lượt chuyển dữ liệu trong tháng" % self.transfers_left)
+            except GatewayError as e:
+                gone_error(e)
+                self._say("Không báo được số lượt chuyển dữ liệu còn lại: %s" % e.vi(), "warn")
+
+        # 3b) web nạp có «unavailable_refund»: kiểm MỌI gói «1 lần» TRƯỚC khi chạm luồng mua — gói đã được tài khoản mua trước đó (CHỨNG MINH
+        #     được ô gói không có) thì bỏ qua gói đó (web hoàn gói đó), mua các gói còn lại; không chắc → lỗi máy, không mua gì
+        out = self._precheck_once(vars)
+        if out is not None:
+            return out
+        buy_items = [it for it in self.job.get("items") or [] if id(it) not in self._skip]
 
         # 4) mua từng gói
-        for item in self.job.get("items") or []:
+        for item in buy_items:
             qty = int(item.get("qty") or 1)
             res = {"code": item.get("code"), "qty_done": 0, "status": "done", "message": ""}
             self.results.append(res)
             name = item.get("name") or item.get("code")
             pv = dict(vars)                             # biến dùng trong bước mua: thêm thông tin gói
-            pv.update({"package.ocr_text": item.get("ocr_text") or item.get("name") or "",
-                       "package.price_text": item.get("price_text") or "",
-                       "package.name": item.get("name") or "", "package.code": item.get("code") or ""})
+            pv.update(self._pkg_vars(item))
             # nhận diện ô của gói (cards.py): dòng mốc của pool + chữ phụ / quét hết của gói — bước tìm ô gói (kiểm «còn 1 lượt», bấm mua) dùng
             self.nav.card_ident = self._ident(item)
             if str(item.get("limit_type") or "multi") == "once":
@@ -842,14 +1113,17 @@ class JobFlow:
                     self._marked = True
                     if self.on_purchase_start:
                         self.on_purchase_start()        # ghi sổ cục bộ TRƯỚC khi chạm vào luồng mua
+                self._shot_scope = "%s#%d" % (item.get("code"), n + 1)       # ảnh «store» mỗi lần mua một ảnh
                 with stepexec.careful_ocr(self.nav):        # giai đoạn MUA: chỉ đọc chữ bằng bộ đọc chính (không dùng đường nhanh)
                     verdict, why = self._buy_one(item, pv)
                 if verdict == "ok":
                     res["qty_done"] += 1
                     self.bought += 1
                     self._say("Đã mua %s (%d/%d)" % (name, n + 1, qty), "ok")
-                    self._upload("bill")
-                    last = item is (self.job.get("items") or [])[-1] and n == qty - 1
+                    bill = self._capture("bill")             # chụp «Purchase Successful» NGAY, rồi mới gửi ảnh chờ («store») và bill
+                    self._flush_shots()
+                    self._upload("bill", data=bill)
+                    last = item is buy_items[-1] and n == qty - 1
                     # «Sau khi mua» (đóng hộp «nạp thành công», quay lại danh sách gói — giữa hai lần mua khi qty > 1) vẫn nằm trong luồng TIỀN:
                     # như giai đoạn MUA — chỉ bộ đọc chính, không xét «nút chỉ đổi màu dưới con trỏ» (nav hover_park), không đưa lại con trỏ khi
                     # mất dấu, chờ / vuốt theo cách cũ (stepexec.money).
@@ -872,6 +1146,56 @@ class JobFlow:
                 return self._finalize("%s: %s" % (name, why), fault=verdict in ("failed_tool", "stale"))
         return self._finalize()
 
+    @staticmethod
+    def _pkg_vars(item: dict) -> dict:
+        """Biến của gói dùng trong bước mua. `package.price` (×100) + `package.currency`: web nạp gửi khi máy có ví — bước tìm gói có «chữ đi
+        kèm» {{package.price_text}} khi đó so giá theo SỐ TIỀN + LOẠI TIỀN (stepexec.near_targets), không so nguyên chữ."""
+        out = {"package.ocr_text": item.get("ocr_text") or item.get("name") or "",
+               "package.price_text": item.get("price_text") or "",
+               "package.name": item.get("name") or "", "package.code": item.get("code") or ""}
+        if item.get("price") is not None and not isinstance(item.get("price"), bool) and str(item.get("currency") or "").strip():
+            out["package.price"] = str(item.get("price"))
+            out["package.currency"] = str(item.get("currency"))
+        return out
+
+    def _precheck_once(self, vars: dict):
+        """Tính năng «unavailable_refund» của web nạp (chủ dự án chốt 2026-12-21: «mua phần còn, hoàn gói Sale»): ngay sau khi tới cửa hàng,
+        TRƯỚC khi chạm luồng mua gói nào, kiểm mọi gói «1 lần» theo đúng cách _once_left (chỉ bộ đọc chính). Gói mà ô của nó CHẮC CHẮN không có
+        (lướt tới cả hai đầu danh sách không thấy, không màn nào có chữ của gói, đang ở cửa hàng) → kết quả gói `unavailable` và BỎ QUA. Không
+        chắc (không ở cửa hàng, nhận diện không chắc, ô còn mà thiếu chữ «còn 1 lượt», chưa lướt hết) → lỗi máy, KHÔNG mua gì. Còn gói → mua như
+        thường. Web không có tính năng này → không làm gì (như cũ: kiểm từng gói ngay trước khi mua gói đó, hết thì dừng cả đơn)."""
+        self._skip = set()
+        if "unavailable_refund" not in self.features:
+            return None
+        if not self._can_prove():
+            # pool chưa khai đủ chữ mốc đầu + cuối danh sách → KHÔNG thể chứng minh gói «1 lần» đã mua → không dùng đường «bỏ qua + hoàn»: chạy
+            # y như web cũ (mua lần lượt; tới gói 1 lần không còn thì dừng đơn như trước — không phải lỗi máy)
+            if any(str(it.get("limit_type") or "multi") == "once" for it in self.job.get("items") or []):
+                self._say("Pool chưa khai chữ mốc đầu / cuối danh sách gói («list_start» / «list_end») — không kiểm trước gói «1 lần», chạy như cũ")
+            return None
+        for item in self.job.get("items") or []:
+            if str(item.get("limit_type") or "multi") != "once":
+                continue
+            name = item.get("name") or item.get("code")
+            pv = dict(vars)
+            pv.update(self._pkg_vars(item))
+            self.nav.card_ident = self._ident(item)
+            with stepexec.careful_ocr(self.nav):        # kiểm ô gói của đơn thật: chỉ bộ đọc chính (như giai đoạn mua)
+                left, why = self._once_left(item, pv)
+            proven = self.once_proven
+            if left:
+                continue
+            if left is False and proven:
+                self._skip.add(id(item))
+                self.results.append({"code": item.get("code"), "qty_done": 0, "status": "unavailable", "message": why})
+                self._say("%s: %s → BỎ QUA gói này (web nạp hoàn gói), mua các gói còn lại" % (name, why), "warn")
+                continue
+            res = {"code": item.get("code"), "qty_done": 0, "status": "failed",
+                   "message": why if left is None else "không chứng minh được gói đã mua (%s)" % why}
+            self.results.append(res)
+            return self._finalize("%s: %s — chưa mua gói nào" % (name, res["message"]), fault=True)
+        return None
+
     # ---------- nhận diện ô của gói ----------
     def _ident(self, item: dict) -> dict:
         """{marker, need, deny, scan} cho gói `item` (openspec package-identity-v2): `marker` = các cách viết của luật «card_marker» của pool
@@ -888,10 +1212,92 @@ class JobFlow:
     # ---------- gói «1 lần»: còn mua được không ----------
     ONCE_LEFT_DEFAULT = "Remaining: 1|Remaining:1|Remaining 1"
 
+    @staticmethod
+    def _size(img, lines) -> tuple:
+        """(W, H) của ảnh; máy giả không có ảnh thật → ước theo chữ."""
+        h, w = img.shape[:2] if hasattr(img, "shape") else (0, 0)
+        if not w and lines:
+            w = max(int(ln["x"]) + int(ln.get("w") or 0) for ln in lines) or 1
+            h = max(int(ln["y"]) + int(ln.get("h") or 0) for ln in lines) or 1
+        return (w or 1, h or 1)
+
+    def _other_packages(self, item: dict) -> list:
+        """[(các cách viết chữ gói, chữ / giá đi kèm)] của các gói KHÁC trong pool có giá (theo loại tiền của đơn nếu có, không thì chữ giá)."""
+        cur = str(item.get("currency") or "").strip()
+        out = []
+        for k in self.pool.get("packages") or []:
+            if not isinstance(k, dict) or str(k.get("code")) == str(item.get("code")):
+                continue
+            k_alts = stepexec.alternatives(str(k.get("ocr_text") or ""))
+            if not k_alts:
+                continue
+            p = (k.get("prices") or {}).get(cur) if isinstance(k.get("prices"), dict) and cur else None
+            kv = {stepexec.PRICE_VAR: str((p or {}).get("display") or k.get("price_text") or "")}
+            if p and p.get("amount") is not None:
+                kv.update({"package.price": str(p.get("amount")), "package.currency": cur})
+            targets = stepexec.near_targets("{{%s}}" % stepexec.PRICE_VAR, kv)
+            if targets:
+                out.append((k_alts, targets))
+        return out
+
+    def _marks(self, when: str) -> list:
+        return [a for r in self.rules if r.get("when") == when and str(r.get("value") or "").strip() for a in stepexec.alternatives(str(r.get("value")))]
+
+    def _can_prove(self) -> bool:
+        """Pool có đủ dữ liệu để CHỨNG MINH «ô gói không có» (gói «1 lần» đã mua): chữ mốc ĐẦU (`list_start`) VÀ CUỐI (`list_end`) danh sách."""
+        return bool(self._marks("list_start")) and bool(self._marks("list_end"))
+
+    def _catalog_seen(self, item: dict, screens) -> bool:
+        """Tín hiệu DƯƠNG «đã thấy HẾT danh sách»: MỌI gói THƯỜNG (không phải «1 lần», còn bán) của pool có giá theo loại tiền của đơn (máy không
+        ví: theo chữ giá) đều đã thấy NGUYÊN Ô (chữ + giá, không chạm mép) ở một màn của lần tìm. Pool không cho đủ danh mục để kiểm (không gói
+        thường nào có giá) → False. Còn gói nào chưa thấy → False (lần lướt đã dừng ở «đầu giả»)."""
+        cur = str(item.get("currency") or "").strip()
+        need = []
+        for k in self.pool.get("packages") or []:
+            if not isinstance(k, dict) or str(k.get("code")) == str(item.get("code")):
+                continue
+            if str(k.get("limit_type") or "multi") == "once" or k.get("sold_out") or k.get("active") is False:
+                continue
+            k_alts = stepexec.alternatives(str(k.get("ocr_text") or ""))
+            p = (k.get("prices") or {}).get(cur) if isinstance(k.get("prices"), dict) and cur else None
+            if cur and not p:
+                continue                  # gói không bán bằng loại tiền của máy này → không có trên cửa hàng của máy
+            kv = {stepexec.PRICE_VAR: str((p or {}).get("display") or ("" if cur else k.get("price_text")) or "")}
+            if p and p.get("amount") is not None:
+                kv.update({"package.price": str(p.get("amount")), "package.currency": cur})
+            targets = stepexec.near_targets("{{%s}}" % stepexec.PRICE_VAR, kv)
+            if not k_alts or not targets:
+                return False              # thiếu dữ liệu để kiểm gói này
+            need.append((k_alts, targets))
+        if not need:
+            return False
+        return all(any(stepexec.pick_card(ls, k_alts, targets, sz, "below") for ls, sz in screens) for k_alts, targets in need)
+
+    def _explainer(self, item: dict, alts: list):
+        """Hàm (dòng chữ, cỡ ảnh) → {(x, y)} chỗ của chữ gói thuộc ô của MỘT GÓI KHÁC trong pool (chữ + giá khớp đúng gói đó, giá theo loại tiền
+        của đơn) — để «ô cùng chữ gói còn trên màn» (stepexec.text_card_seen) không tính ô đã giải thích được. Gói khác không có giá → không giải
+        thích được gì (thà lỗi máy còn hơn kết luận «đã mua» sai)."""
+        mine = {stepexec._flat(a) for a in alts}
+        known = [(k_alts, targets) for k_alts, targets in self._other_packages(item) if mine & {stepexec._flat(a) for a in k_alts}]
+
+        def explain(lines, size):
+            out = set()
+            for k_alts, targets in known:
+                pos = stepexec.pick_card(lines, k_alts, targets, size, "below")
+                if pos:
+                    out.add((int(pos[0]), int(pos[1])))
+            return out
+        return explain
+
     def _once_left(self, item: dict, pv: dict):
         """(True, "") nếu ô của gói CÒN trên cửa hàng và trong CÙNG ô có chữ «còn 1 lượt» (luật «once_left» của pool; mặc định
-        «Remaining: 1»); (False, lý do) = gói đã mua / hết lượt; (None, lý do) = máy không ở cửa hàng (lỗi máy, không phải «đã mua»). Tìm ô theo đúng cách bước mua tìm (chữ của gói + chữ giá cùng ô, lướt nếu bước có lướt).
+        «Remaining: 1»); (False, lý do) = gói đã mua / hết lượt; (None, lý do) = máy không ở cửa hàng / không chắc (lỗi máy, không phải «đã
+        mua»). Tìm ô theo đúng cách bước mua tìm (chữ của gói + chữ giá cùng ô, lướt nếu bước có lướt).
+        self.once_proven (đặt lại mỗi lần gọi; chỉ có nghĩa với False) = CHẮC CHẮN ô gói không có: lần tìm đã lướt tới CẢ HAI đầu danh sách (hoặc quét hết) mà không thấy, không
+        màn nào có chữ của gói, và màn cuối thấy ô của gói khác. Ô còn mà thiếu chữ «còn 1 lượt», hay không lướt được hết danh sách → False
+        nhưng KHÔNG chứng minh (bỏ qua + hoàn gói — tính năng «unavailable_refund» — chỉ khi chứng minh được).
         Không bấm gì; lướt danh sách không tính là đã chạm luồng mua."""
+        self.once_proven = False
         vals = [str(r.get("value")) for r in self.rules if r.get("when") == "once_left" and str(r.get("value") or "").strip()]
         left_alts = [stepexec._flat(a) for a in stepexec.alternatives("|".join(vals) if vals else self.ONCE_LEFT_DEFAULT) if stepexec._flat(a)]
         tmpl = next((st for st in self.steps.get("purchase") or []
@@ -899,10 +1305,15 @@ class JobFlow:
         alts = stepexec.alternatives(stepexec.subst(str(tmpl.get("text")) if tmpl else "{{package.ocr_text}}", pv))
         card = stepexec.card_opts(tmpl, pv) if tmpl else None
         if card is None:
-            price = stepexec.alternatives(str(pv.get("package.price_text") or ""))
+            price = stepexec.near_targets("{{%s}}" % stepexec.PRICE_VAR, pv)     # giá theo số tiền khi gói có, không thì chữ giá như cũ
             card = {"near_alts": price, "near_label": str(pv.get("package.price_text") or ""), "dir": "below", "scroll": None, "scrolls": 0}
         card["label"] = item.get("name") or item.get("code")
         card["ident"] = getattr(self.nav, "card_ident", None)
+        card["explain"] = self._explainer(item, alts)
+        # pool có đủ mốc đầu + cuối danh sách → không thấy ô thì lần tìm phải CHỨNG MINH được đã lướt hết (stepexec._sweep_proof); không đủ →
+        # tìm như cũ (không tốn thêm cú lướt — đằng nào cũng không chứng minh được)
+        card["prove"] = self._can_prove()
+        card["start_mark"], card["end_mark"] = self._marks("list_start"), self._marks("list_end")
         name = item.get("name") or item.get("code")
         # lỗi của MÁY (board / cổng serial / đọc chữ) không bắt ở đây: lên tới run() thành «Lỗi tool» (lỗi máy, máy tự dừng nếu lặp lại) —
         # không được nói với khách là «đã mua»
@@ -913,23 +1324,48 @@ class JobFlow:
         img = self.nav.e.screenshot()
         lines = self.nav.e.text_lines(img)
         if not pos:
+            # Giá so theo SỐ TIỀN (money.Price) chặt hơn so chữ: dòng giá bị đọc thiếu / lạ ký hiệu («120» thay «¥120», «S0.89») làm ô CÒN đó
+            # mà không «thấy». Thấy chữ của gói với một dòng ngay dưới TRÔNG như giá của gói (Price.loose) → KHÔNG kết luận «đã mua» (lỗi máy,
+            # chưa mua gì) — kết luận sai ở đây là báo khách «đã mua» / hoàn gói còn mua được.
+            # (_find_card ghi card["loose_seen"] ở MỌI màn đã nhìn trong lúc tìm / lướt; nhìn thêm màn hiện tại cho chắc)
+            seen_loose = card.get("loose_seen") or stepexec.loose_price_card(lines, self._size(img, lines), alts, card)
+            if seen_loose:
+                return None, ("thấy ô của gói «%s» nhưng dòng giá đọc không rõ («%s») — không kết luận gói đã mua, chưa mua" % (name, seen_loose))
+            # Ô CÙNG CHỮ gói còn trên màn mà giá không khớp (đơn thử 69: giá khai lệch «0.89US$» ≠ «$0.89» cũng trông như «không thấy ô») →
+            # lệch dữ liệu / đọc sai, KHÔNG phải gói đã mua: lỗi máy, không mua, không hoàn
+            seen_text = card.get("text_seen") or stepexec.text_card_seen(lines, self._size(img, lines), alts, card)
+            if seen_text:
+                return None, ("thấy chữ của gói «%s» («%s») trên cửa hàng nhưng không khớp giá / chữ phụ của gói — lệch dữ liệu gói hoặc đọc sai, "
+                              "không kết luận gói đã mua, chưa mua" % (name, seen_text))
             # Không thấy ô của gói: chỉ kết luận «đã mua» khi ĐANG Ở cửa hàng (thấy ô của gói khác trong pool). Không thấy gói nào = máy đang
             # ở màn hình khác → lỗi máy, KHÔNG báo khách «đã mua».
             others = []
             for k in self.pool.get("packages") or []:
                 if str(k.get("code")) != str(item.get("code")):
                     others += stepexec.alternatives(str(k.get("ocr_text") or ""))
-            W0 = img.shape[1] if hasattr(img, "shape") else None
-            if others and stepexec._line_hits(lines, others, (W0, 0) if W0 else None):
+            # các màn đã nhìn trong LẦN TÌM này (lướt cả danh sách) + màn hiện tại: có ô của gói khác = đang ở cửa hàng
+            screens = [(lines, self._size(img, lines))] + list(card.get("looks") or [])
+            if others and any(stepexec._line_hits(ls, others, (sz[0], 0)) for ls, sz in screens):
+                # CHỨNG MINH «ô không có»: danh sách đã THẬT SỰ trượt tới cả hai đầu (hoặc quét hết) mà không thấy ô (stepexec._sweep_proof),
+                # VÀ đang ở danh sách gói thật — trong lúc lướt đã thấy TRỌN một ô gói gom theo dòng mốc của pool (card_marker), hoặc trọn một ô
+                # của gói khác (chữ + giá khớp đúng gói đó) — không phải hộp thoại / màn khác có chữ giống
+                pk = self._other_packages(item)
+                self.once_proven = bool(card.get("swept")) and (bool(card.get("shop_seen")) or any(
+                    stepexec.pick_card(ls, k_alts, targets, sz, "below") for ls, sz in screens for k_alts, targets in pk)) \
+                    and self._catalog_seen(item, screens)
                 return False, "gói «1 lần» «%s» không còn trên cửa hàng — tài khoản này đã mua gói này rồi" % name
             return None, "không thấy cửa hàng / ô gói nào trên màn hình khi kiểm gói «1 lần» «%s» (%s) — máy đang ở màn hình khác, chưa mua" % (name, why)
-        h, w = img.shape[:2] if hasattr(img, "shape") else (0, 0)
-        if not w and lines:
-            w = max(int(ln["x"]) + int(ln.get("w") or 0) for ln in lines) or 1
-            h = max(int(ln["y"]) + int(ln.get("h") or 0) for ln in lines) or 1
-        # giá của gói (bước mua tìm ô theo «chữ gói + giá NGAY DƯỚI») — để dòng giá bị đọc mất ký hiệu tiền không bị coi là số coin ô khác
-        # (bước mua tìm giá ở BÊN CẠNH chứ không phải ngay dưới thì không truyền: không biết dòng giá nằm đâu trong ô — giá bị đọc thành số
-        # thuần lúc đó vẫn có thể làm gói bị coi là «đã mua»: sai về phía an toàn, không mua nhầm)
+        # «còn 1 lượt» xét trên ĐÚNG lần đọc màn hình đã chọn ô ở bước tìm (stepexec._find_card → card["found_look"]) — không đọc lại: lần
+        # đọc sau có thể ra chữ khác (đo thật: «¥120» lúc này, «120» lúc khác) làm dòng giá của chính ô thành «số coin của ô khác»
+        if card.get("found_look"):
+            fimg, flines, fsize = card["found_look"]
+            if fimg is not None:
+                img = fimg
+            lines, (w, h) = list(flines), fsize
+        else:
+            w, h = self._size(img, lines)
+        # giá của gói (bước mua tìm ô theo «chữ gói + giá NGAY DƯỚI»): dòng giá CỦA CHÍNH Ô này không bị coi là số coin ô khác (bước mua tìm
+        # giá ở BÊN CẠNH chứ không phải ngay dưới thì không truyền: không biết dòng giá nằm đâu trong ô — sai về phía an toàn, không mua nhầm)
         price_alts = card.get("near_alts") if str(card.get("dir") or "below") == "below" else None
         old_left = stepexec.once_left_in_card(lines, pos, left_alts, (w or 1, h or 1), price_alts)
         matched = card.get("matched")
@@ -943,7 +1379,7 @@ class JobFlow:
                 return None, "kiểm «còn 1 lượt» của gói «%s» không chắc (hai cách nhận diện ô cho hai kết quả) — chưa mua" % name
         if old_left:
             return True, ""
-        # ô gói còn mà không có chữ «còn 1 lượt»
+        # ô gói còn mà không có chữ «còn 1 lượt» (có thể chỉ là đọc hụt dòng đó) — không chứng minh được ô gói không có
         return False, "ô gói «1 lần» «%s» không có chữ «%s» — gói đã mua / hết lượt" % (name, (vals[0] if vals else "Remaining: 1"))
 
     # ---------- mua 1 gói ----------
@@ -1122,7 +1558,12 @@ class JobFlow:
         # vẫn là phiên khách khác → dừng (StaleSession), không gõ.
         gate = credential_gate(login)
 
+        reuse_at = len(open_prefix(login)) if (not again and self._reuse_on()) else None
+
         def before_step(i, st):
+            # Màn tiêu đề (hết «đoạn mở game», chưa bấm gì của đăng nhập): game CHẮC đang ở đúng tài khoản game của đơn → dùng lại phiên
+            if reuse_at is not None and i == reuse_at and reuse_at < gate and self._try_reuse():
+                raise _Reuse()
             # CHỈ được gõ tài khoản của khách khi THẤY màn hình chưa đăng nhập. Thấy «đăng nhập thành công»
             # = phiên của khách TRƯỚC còn sót (đăng xuất hỏng) → làm tiếp là nạp nhầm tài khoản người khác.
             if i != gate:
@@ -1136,6 +1577,14 @@ class JobFlow:
             # Từ ĐÂY tool bắt đầu gõ tài khoản của khách. Nếu bị dừng ngang giữa các bước đăng nhập (Dừng ngay, lỗi…) thì không còn chắc
             # «chưa ai đăng nhập» nữa — game có thể đã vào tài khoản của khách. Đánh dấu ngay bây giờ, không đợi các bước đăng nhập chạy xong.
             self.session = "unknown"
+            # đăng nhập BÌNH THƯỜNG: game trên máy sắp đổi tài khoản → ghi nhớ phiên của máy hết hiệu lực NGAY (ghi lại sau khi đăng nhập xong)
+            self._fresh_login = True
+            if self.device:
+                try:
+                    import gamesessions
+                    gamesessions.forget(self.device)
+                except Exception as e:
+                    self._say("Không xoá được ghi nhớ phiên của máy (%s) — đơn sau vẫn kiểm User ID trước khi dùng lại" % e.__class__.__name__, "warn")
             self.nav.rules = None                 # «luật luôn bật» tắt từ đây: tool không tự bấm gì trên tài khoản của khách
 
         stepexec.check_typable(login, vars)        # tài khoản / mật khẩu không gõ được → từ chối ngay, khi phiên còn chắc chắn «chưa đăng nhập»
@@ -1147,6 +1596,9 @@ class JobFlow:
         except StaleSession:
             self.session = "in"
             raise
+        except _Reuse:
+            self.session, self.reused = "in", True
+            return "login_success", None, None
         except NotAtLogin:
             self.session = "unknown"
             return None, None, self._finalize("Không nhận ra màn hình đăng nhập trước khi gõ tài khoản "

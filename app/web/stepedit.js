@@ -117,6 +117,16 @@ function cardText(s) {                      // phần câu mô tả «có … ng
   if (SCROLL_LABEL[s.scroll] && s.scroll) out.push(`<span class="flow-dim">chưa thấy thì ${esc(SCROLL_LABEL[s.scroll].toLowerCase())}</span>`);
   return out.length ? " " + out.join(" ") : "";
 }
+// Ghi các trường hợp gõ ở ô chữ (`text`, mỗi dòng một trường hợp) vào bước «nếu thấy chữ … thì bấm» `s`; `cur` = bước cũ (null khi thêm mới).
+// Ảnh bằng chứng (`shot`) của trường hợp cũ CÙNG chữ «thấy» được giữ (`shot` ghi ở cả bước cũ = của mọi trường hợp của nó). Không có dòng nào → false.
+function setIfCases(s, cur, text) {
+  const cases = keepCaseShots(parseIfCases(text), cur ? ifCases(cur).map(k => Object.assign({}, k, { shot: k.shot || cur.shot })) : []);
+  if (!cases.length) return false;
+  delete s.text; delete s.tap; delete s.key; delete s.at; delete s.then_key; delete s.cases; delete s.shot;
+  if (cases.length === 1) Object.assign(s, cases[0]);        // một trường hợp: ghi gọn `text` / `tap`
+  else s.cases = cases;
+  return true;
+}
 // `list` = danh sách bước chứa nó (để biết đang ở giai đoạn nào của đơn → những dữ liệu nào của đơn dùng được).
 async function stepPrompt(type, cur, list) {
   const c = cur || {}, T = cur ? "Sửa bước: " : "Thêm bước: ";
@@ -166,13 +176,9 @@ async function stepPrompt(type, cur, list) {
       aiAfterField(c, " — chỉ có tác dụng khi đã ghi «Xong ngay khi thấy chữ»"),
     ]);
     if (!r) return null;
-    const cases = parseIfCases(r.cases);
     if (String(r.until || "").trim()) s.until = String(r.until).trim(); else delete s.until;
     setAiAfter(s, s.until ? r.ai_after : 0);                     // chỉ có nghĩa khi bước có «xong ngay khi thấy chữ»
-    if (!cases.length) { toast("Ghi ít nhất một dòng: thấy chữ gì => bấm chữ gì", "warn"); return null; }
-    delete s.text; delete s.tap; delete s.key; delete s.at; delete s.then_key; delete s.cases;
-    if (cases.length === 1) Object.assign(s, cases[0]);        // một trường hợp: ghi gọn `text` / `tap`
-    else s.cases = cases;
+    if (!setIfCases(s, cur ? c : null, r.cases)) { toast("Ghi ít nhất một dòng: thấy chữ gì => bấm chữ gì", "warn"); return null; }
     s.timeout = Math.min(120, Math.max(0, parseFloat(r.timeout) || 0));
   } else if (type === "tap") {
     const t = await askOne(T + "Bấm theo toạ độ", "Toạ độ x,y (pixel ảnh chụp)", cur ? `${c.x},${c.y}` : "", "375,820");
