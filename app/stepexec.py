@@ -2277,34 +2277,148 @@ def check_opts(d) -> tuple:
     return alts, max(0, min(n, CHECK_RETRY_CAP))
 
 
-def _tick(nav, line, tap_pos, retry: int, abort=None):
-    """Bấm Ô TÍCH nằm ngay bên trái dòng chữ `line` (cùng hàng, cách mép trái dòng chữ ~một chiều cao dòng), rồi NHÌN LẠI: chỉ coi là đã tích
-    khi màn hình KHÁC ảnh chụp TRƯỚC LẦN BẤM ĐẦU TIÊN quanh ô tích hoặc quanh nút sẽ bấm (`tap_pos` — nút đổi từ xám sang bấm được). So với ảnh
-    trước lần bấm ĐẦU (không phải lần bấm vừa rồi): tích rồi gỡ (hai cú bấm) thì quay về y như cũ → không tính là đã tích. Chưa đổi → chờ thêm
-    CHECK_LATE rồi nhìn lần nữa (dấu tích hiện chậm — bấm lại lúc đó là gỡ tích) → vẫn chưa thì bấm lại, thêm tối đa `retry` lần. Trả (đã
-    tích?, lời, đã chạm máy?)."""
+CHECKBOX_MIN, CHECKBOX_MAX = 0.55, 1.6      # cạnh ô tích so với chiều cao DÒNG chữ của bộ đọc (ảnh thật, RapidOCR: ô 42 px; dòng gộp ô 51 px → 0,82,
+                                            # dòng không gộp 45–46 px → 0,92; bộ đọc khung sát hơn (Vision, ~30 px) → 1,4)
+CHECKBOX_REACH = 3.0                        # tìm từ mép trái dòng − chừng này chiều cao dòng (ô + khoảng hở nằm TRƯỚC chữ; dòng khung sát vẫn tới)
+CHECKBOX_SIDE = 0.85                        # mỗi cạnh (60% giữa) phải có nét tối ở ≥ chừng này phần
+CHECKBOX_FILL = 0.82                        # diện tích trong đường viền / diện tích khung: ô bo góc thật 0,87; vòng tròn / chữ «O» «o» «Q» ≤ 0,79
+CHECKBOX_HOLLOW = 0.10                      # ruột ô (bỏ 30% mỗi phía) chưa tích: phần nét tối ≤ chừng này
+CHECKBOX_TICKED = 0.04                      # sau khi bấm: ≥ chừng này phần ruột ô đổi màu rõ (> CHECKBOX_DIFF) = đã có dấu tích
+CHECKBOX_DIFF = 50                          # mức đổi màu của một điểm ảnh (0–255, kênh lệch nhiều nhất) được tính là «đổi»
+
+
+def find_checkbox(img, line):
+    """Ô TÍCH (khung vuông viền tối trên nền sáng, ruột rỗng — chưa tích) ở ĐẦU dòng chữ `line`, tìm BẰNG HÌNH: vùng từ mép trái dòng
+    − CHECKBOX_REACH chiều cao dòng tới mép trái + 2 chiều cao dòng, cùng dải dọc với dòng. Không dựa vào chữ: bộ đọc chữ có lúc GỘP ô vào
+    dòng thành «O I consent…» (đo trên ảnh thật — mép trái dòng lúc đó nằm TRƯỚC ô). Một khung được nhận là ô khi: cạnh CHECKBOX_MIN–
+    CHECKBOX_MAX × chiều cao dòng, gần vuông (tỉ lệ 0,8–1,25), cả 4 cạnh có nét, VUÔNG chứ không tròn (diện tích trong đường viền ≥
+    CHECKBOX_FILL × khung — loại vòng tròn, chữ «O» / «o» / «Q»), ruột rỗng. Thấy đúng MỘT ô như thế VÀ ô là nét đầu tiên của hàng (bên trái
+    ô — trong 2 cạnh ô, cùng dải — không có nét nào; loại chữ nằm giữa dòng) → ((x, y) tâm ô, (x0, y0, x1, y1) khung ô). Không thì (None, lý do) — bên gọi
+    không bấm đoán."""
+    import cv2
+    import numpy as np
+    if not hasattr(img, "shape"):
+        return None, "không có ảnh màn hình để tìm ô tích"
+    H, W = img.shape[:2]
+    lh = max(float(line.get("h") or 0), 12.0)
+    left = float(line["x"]) - float(line.get("w") or 0) / 2
+    cy = float(line["y"])
+    x0, x1 = int(max(0, left - CHECKBOX_REACH * lh)), int(min(W, left + 2 * lh))
+    y0, y1 = int(max(0, cy - 0.9 * lh)), int(min(H, cy + 0.9 * lh))
+    if x1 - x0 < 10 or y1 - y0 < 10:
+        return None, "vùng đầu dòng quá nhỏ"
+    roi = img[y0:y1, x0:x1]
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY) if roi.ndim == 3 else roi
+    bg = float(np.percentile(gray, 75))
+    if bg < 150:
+        return None, "nền quanh đầu dòng không sáng (không phải hộp thoại sáng)"
+    mask = (gray < bg - 28).astype(np.uint8)
+    found = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    contours = found[0] if len(found) == 2 else found[1]
+    smin, smax = CHECKBOX_MIN * lh, CHECKBOX_MAX * lh
+    cands, filled = [], 0
+    for c in contours:
+        bx, by, bw, bh = cv2.boundingRect(c)
+        if not (smin <= bw <= smax and smin <= bh <= smax and 0.8 <= bw / float(bh) <= 1.25):
+            continue
+        if cv2.contourArea(c) < CHECKBOX_FILL * bw * bh:
+            continue
+        t = max(2, int(round(0.12 * min(bw, bh))))      # bề dày dải sát mép khung (viền + khử răng cưa)
+        mx0, mx1 = bx + int(0.2 * bw), bx + int(0.8 * bw)
+        my0, my1 = by + int(0.2 * bh), by + int(0.8 * bh)
+        sides = [mask[by:by + t, mx0:mx1].any(axis=0), mask[by + bh - t:by + bh, mx0:mx1].any(axis=0),
+                 mask[my0:my1, bx:bx + t].any(axis=1), mask[my0:my1, bx + bw - t:bx + bw].any(axis=1)]
+        if any(len(sd) == 0 or float(sd.mean()) < CHECKBOX_SIDE for sd in sides):
+            continue
+        inner = mask[by + int(0.3 * bh):by + int(0.7 * bh), bx + int(0.3 * bw):bx + int(0.7 * bw)]
+        if inner.size == 0:
+            continue
+        if float(inner.mean()) > CHECKBOX_HOLLOW:
+            filled += 1                                 # khung vuông nhưng ruột có nét: ô ĐÃ tích / ô tô đặc — không phải ô chưa tích
+            continue
+        cands.append((bx, by, bw, bh))
+    # đường viền trong / ngoài của CÙNG một khung → một ô
+    uniq = []
+    for c in sorted(cands, key=lambda q: -q[2] * q[3]):
+        cxc, cyc = c[0] + c[2] / 2, c[1] + c[3] / 2
+        if any(abs(cxc - (u[0] + u[2] / 2)) <= 0.3 * u[2] and abs(cyc - (u[1] + u[3] / 2)) <= 0.3 * u[3] for u in uniq):
+            continue
+        uniq.append(c)
+    if len(uniq) != 1:
+        if uniq:
+            return None, "thấy %d ô vuông — không biết bấm ô nào" % len(uniq)
+        return None, ("ô vuông ở đầu dòng không rỗng ruột (đã tích sẵn?) — không bấm (bấm là gỡ tích)" if filled else "không thấy ô vuông nào")
+    bx, by, bw, bh = uniq[0]
+    # cùng dải, bên trái ô (tới 2 cạnh ô — không chạm mép hộp thoại / nền game khi dòng cao): phải trống (ô là nét ĐẦU TIÊN của hàng)
+    before = mask[by:by + bh, max(0, bx - 2 * bw):bx]
+    if before.size and int((before.sum(axis=0) >= max(3, int(0.15 * bh))).sum()) > 0:
+        return None, "khung vuông tìm được không đứng đầu dòng (bên trái nó còn nét chữ / hình) — không bấm"
+    return (int(bx + x0 + bw / 2), int(by + y0 + bh / 2)), (bx + x0, by + y0, bx + x0 + bw, by + y0 + bh)
+
+
+def _box_changed(a, b, rect) -> bool:
+    """Ruột ô tích (bỏ 25% mỗi phía) đổi giữa hai ảnh — đã có dấu tích / đổi màu: ≥ CHECKBOX_TICKED phần điểm ảnh đổi màu rõ (dấu tích
+    mảnh vài điểm ảnh cũng đủ; nhiễu nén ảnh thì không)."""
+    import numpy as np
+    if not (hasattr(a, "shape") and hasattr(b, "shape")) or a.shape != b.shape:
+        return False
+    x0, y0, x1, y1 = rect
+    w, h = x1 - x0, y1 - y0
+    ia = a[y0 + h // 4:y1 - h // 4, x0 + w // 4:x1 - w // 4].astype(int)
+    ib = b[y0 + h // 4:y1 - h // 4, x0 + w // 4:x1 - w // 4].astype(int)
+    if ia.size == 0:
+        return False
+    d = np.abs(ia - ib)
+    d = d.max(axis=2) if d.ndim == 3 else d
+    return float((d > CHECKBOX_DIFF).mean()) >= CHECKBOX_TICKED
+
+
+_STRAY = {"o", "0", "d", "q", "□", "☐", "口"}
+
+
+def _strip_stray(t, raw: bool = False) -> str:
+    """Chữ dòng bỏ MỘT ký tự lẻ ở đầu mà bộ đọc hay đọc ra từ ô tích («O I consent…» → «I consent…»). `raw`: giữ nguyên chữ (để báo), không
+    thì trả dạng đã chuẩn hoá (để so)."""
+    s = " ".join(str(t or "").split())
+    parts = s.split(" ", 1)
+    if len(parts) == 2 and norm_text(parts[0]) in _STRAY:
+        s = parts[1]
+    return s if raw else norm_text(s)
+
+
+def _tick(nav, line, tap_pos, retry: int, abort=None, check_alts=None):
+    """Bấm Ô TÍCH ở đầu dòng chữ `line`: tìm ô BẰNG HÌNH (find_checkbox — khung vuông rỗng quanh đầu dòng); không thấy chắc đúng một ô → KHÔNG
+    bấm đoán (bước hỏng, lý do rõ). Bấm vào TÂM ô rồi NHÌN LẠI: chỉ coi là đã tích khi RUỘT Ô đổi so với ảnh chụp TRƯỚC LẦN BẤM ĐẦU TIÊN, hoặc
+    nút sẽ bấm (`tap_pos`) đổi từ xám sang bấm được. So với ảnh trước lần bấm ĐẦU: tích rồi gỡ (hai cú bấm) thì quay về y như cũ → không tính.
+    Chưa đổi → chờ thêm CHECK_LATE rồi nhìn lần nữa (dấu tích hiện chậm — bấm lại lúc đó là gỡ tích) → vẫn chưa thì bấm lại, thêm tối đa
+    `retry` lần. Trả (đã tích?, lời, đã chạm máy?)."""
     hgt = max(float(line.get("h") or 0), 12.0)
-    cx = int(max(5, float(line["x"]) - float(line.get("w") or 0) / 2 - 1.0 * hgt))
     cy = int(float(line["y"]))
     text = str(line.get("text") or "")
+    shown = _strip_stray(text, raw=True)
     r = int(max(20, 1.2 * hgt))
+    alts = [_strip_stray(a) for a in (check_alts or [])] or [_strip_stray(text)]
 
-    def still(im):                                       # dòng chữ của ô tích vẫn ở đúng hàng đó lúc con trỏ tới
-        return any(norm_text(str(ln.get("text") or "")) == norm_text(text) and abs(float(ln["y"]) - cy) <= 0.8 * hgt
+    def still(im):                                       # dòng chữ của ô tích vẫn ở đúng hàng đó lúc con trỏ tới (bỏ ký tự lẻ ở đầu, so lỏng)
+        return any(abs(float(ln["y"]) - cy) <= 0.8 * hgt and any(text_has(_strip_stray(ln.get("text")), a) for a in alts)
                    for ln in nav.e.text_lines(im) or [])
     acted = False
     park(nav)
     _sleep(0.3, abort)
     base = nav.e.screenshot()                            # ảnh TRƯỚC lần bấm đầu tiên (ô chưa tích, nút xám)
+    box, rect = find_checkbox(base, line)
+    if box is None:
+        return False, "không tìm thấy chắc chắn ô tích ở đầu dòng «%s» (%s) — không bấm đoán" % (shown, rect), False
+    cx, cy_box = box
 
     def changed():
         after = nav.e.screenshot()
-        return not _patch_same(base, after, (cx, cy), r) or not _patch_same(base, after, tap_pos, r)
+        return _box_changed(base, after, rect) or not _patch_same(base, after, tap_pos, r)
     for k in range(retry + 1):
-        ok, why, a = _tap(nav, cx, cy, verify=still, abort=abort)
+        ok, why, a = _tap(nav, cx, cy_box, verify=still, abort=abort)
         acted = acted or a
         if not ok:
-            return False, "bấm ô tích bên trái «%s» không được — %s" % (text, why), acted
+            return False, "bấm ô tích ở đầu dòng «%s» không được — %s" % (shown, why), acted
         park(nav)
         _sleep(CHECK_SETTLE, abort)
         hit = changed()
@@ -2312,8 +2426,8 @@ def _tick(nav, line, tap_pos, retry: int, abort=None):
             _sleep(CHECK_LATE, abort)
             hit = changed()
         if hit:
-            return True, "đã tích ô bên trái «%s»%s" % (text, (" (lần bấm thứ %d)" % (k + 1)) if k else ""), acted
-    return False, ("đã bấm ô tích bên trái «%s» %d lần mà màn hình không đổi (nút vẫn xám?) — không bấm nút" % (text, retry + 1)), acted
+            return True, "đã tích ô ở đầu dòng «%s»%s" % (shown, (" (lần bấm thứ %d)" % (k + 1)) if k else ""), acted
+    return False, ("đã bấm ô tích ở đầu dòng «%s» %d lần mà ô / nút không đổi (nút vẫn xám?) — không bấm nút" % (shown, retry + 1)), acted
 
 
 def scroll_tap(nav, anchor_alts, tap_alts, direction: str, limit: int, abort=None, check_alts=None, retry: int = CHECK_RETRY_DEFAULT):
@@ -2351,7 +2465,7 @@ def scroll_tap(nav, anchor_alts, tap_alts, direction: str, limit: int, abort=Non
 
     def check_line(ls):
         return next((ln for ln in ls if abs(float(ln["x"]) - ax) <= 0.4 * W and float(ln["y"]) > ay - 0.05 * H
-                     and any(text_has(norm_text(str(ln.get("text") or "")), a) for a in check_alts)), None)
+                     and any(text_has(_strip_stray(ln.get("text")), _strip_stray(a)) for a in check_alts)), None)
     acted = False
     for k in range(limit + 1):
         pos = button(lines)
@@ -2359,7 +2473,7 @@ def scroll_tap(nav, anchor_alts, tap_alts, direction: str, limit: int, abort=Non
         if pos and (cl is not None or not check_alts):
             ticked = ""
             if check_alts:
-                tok, twhy, ta = _tick(nav, cl, pos, retry, abort)
+                tok, twhy, ta = _tick(nav, cl, pos, retry, abort, check_alts)
                 acted = acted or ta
                 if not tok:
                     return False, twhy, acted

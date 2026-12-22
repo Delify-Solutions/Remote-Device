@@ -823,11 +823,10 @@
     display of personalized ads.», nút «Refusal» và «Consent» (XÁM tới khi tích). Trường dữ liệu MỚI của luật luôn bật và của trường hợp bước
     «nếu thấy chữ…»: `scroll` (up/down/left/right — hướng ngón tay) + `scroll_max` (≤ 20): nút chưa thấy → lướt TRONG hộp (cùng cột với dòng
     tiêu đề, từ dưới tiêu đề 12% tới 45% chiều cao màn hình — không vuốt ra nền game), mỗi lần nhìn lại; `check` (+ `tap_retry`, mặc định 3,
-    ≤ 5): tích ô ngay bên trái dòng chữ đó (cách mép trái dòng ~một chiều cao dòng), NHÌN LẠI — chỉ đi tiếp khi màn hình đổi quanh ô tích /
-    quanh nút; không đổi thì bấm lại tối đa `tap_retry` lần, vẫn không → bước hỏng, lý do rõ, KHÔNG bấm nút (`stepexec.scroll_tap` / `_tick`).
-    Kịch bản mặc định: hai trường hợp «Purpose…» ở chặng vào gói + luật luôn bật = `tap: Consent, scroll: up, scroll_max: 8, check: I consent to
-    the display of personalized, tap_retry: 3` — không bấm «Refusal». CHƯA đo: chỗ ô tích thật (giả định ~1 chiều cao dòng bên trái chữ), màn
-    hình có đổi đủ rõ quanh ô / nút sau khi tích không.
+    ≤ 5): tích ô ở ĐẦU dòng chữ đó (ô tìm BẰNG HÌNH — xem mục «Kiểm độc lập `e53ba20` FAIL ở ô tích» ngay dưới), NHÌN LẠI — chỉ đi tiếp khi
+    ruột ô đổi / nút hết xám; không đổi thì bấm lại tối đa `tap_retry` lần, vẫn không → bước hỏng, lý do rõ, KHÔNG bấm nút
+    (`stepexec.scroll_tap` / `_tick` / `find_checkbox`). Kịch bản mặc định: hai trường hợp «Purpose…» ở chặng vào gói + luật luôn bật =
+    `tap: Consent, scroll: up, scroll_max: 8, check: I consent to the display of personalized, tap_retry: 3` — không bấm «Refusal».
   - Hộp «Show Ad Rewards?» («Don't Show» / «Show») — chủ dự án chốt bấm «Show»: trường MỚI `exact: true` của trường hợp bước «nếu thấy chữ…»
     (chữ nút khớp NGUYÊN DÒNG — «Show» là chuỗi con của «Don't Show» và của tiêu đề); luật luôn bật vốn đã so nguyên dòng. Hộp hiện ĐÈ lên danh
     sách gói (chữ phía sau vẫn đọc được → bước chờ «Terms of Use» vẫn qua): trường MỚI `before_buy: true` của luật — JobFlow cho các luật đó chạy
@@ -838,9 +837,31 @@
     báo «xong»); (W2) xử lý hộp «trước khi mua» xong mà chữ hộp còn (nhìn 2 lần) → dừng đơn TRƯỚC khi kiểm / tìm ô gói (lỗi máy); từ đó tới hết
     đơn, bước tìm / bấm ô gói (cả lúc con trỏ tới nơi) thấy chữ của hộp thì KHÔNG chọn ô (`stepexec.card_blocked`); đầu mỗi lần mua nhìn 2 lần
     (cất con trỏ trước), đọc lỗi = không mua; (W4) test «dòng Show không đọc được» (exact → không bấm; đối chứng không exact → bấm nhầm);
-    (W5) «còn 1 lượt» cách cũ cũng khớp theo dãy từ («Remaining1»); «OK» của «Previous Match Abandoned» thêm `exact`. CÒN LẠI: (W3) hộp
-    Purpose phụ thuộc đọc được tiêu đề thành MỘT dòng + dòng «I consent…» + chữ «Consent» xám — cần ảnh thật trước khi tin; AI cứu bước (chỉ
+    (W5) «còn 1 lượt» cách cũ cũng khớp theo dãy từ («Remaining1»); «OK» của «Previous Match Abandoned» thêm `exact`. AI cứu bước (chỉ
     đoạn mở game của «Đăng nhập») không biết quyết định «bấm Consent» của chủ dự án.
+  - **Kiểm độc lập `e53ba20` FAIL ở ô tích (đã sửa ở commit sau):** trên ẢNH THẬT của hộp Purpose (chủ dự án chụp; KHÔNG đưa vào repo — có
+    User ID) RapidOCR GỘP ô vào dòng → «O I consent to the display of personalized», mép trái dòng x≈327 trong khi ô thật ở x 333–375 → cách cũ
+    (mép trái − 1 chiều cao dòng = x≈276) trượt 8/8. Nay `stepexec.find_checkbox` tìm Ô BẰNG HÌNH quanh đầu dòng (mép trái − 3 tới + 2 chiều
+    cao dòng, cùng dải dọc): khung viền tối trên nền sáng, cạnh 0,55–1,6 × chiều cao dòng (RapidOCR: dòng gộp ô 51 / không gộp 45–46, ô 42),
+    tỉ lệ 0,8–1,25, cả 4 cạnh có nét, VUÔNG (diện tích trong đường viền ≥ 0,82 × khung: ô bo góc thật 0,87; vòng tròn / chữ «O» «o» «Q» ≤ 0,79),
+    ruột rỗng, và là NÉT ĐẦU TIÊN của hàng (bên trái ô trống — loại chữ / khung nằm giữa dòng). Không đúng MỘT ô như thế → không bấm đoán, bước
+    hỏng (lý do riêng: không có ô / 2 ô / không đứng đầu dòng / ruột không rỗng = có vẻ đã tích sẵn). Bấm tâm ô; kiểm sau bấm = RUỘT ô đổi (≥ 4%
+    điểm ảnh đổi màu rõ so với ảnh trước lần bấm đầu — dấu tích mảnh 2 px cũng nhận, nhiễu JPEG 40 thì không) hoặc nút «Consent» hết xám.
+    So dòng ô tích: bỏ một ký tự lẻ đầu dòng («O», «0», «D», «Q», «□»…) ở cả chữ dòng lẫn chữ `check`, so lỏng (`text_has` — chịu dính chữ).
+    Tại chỗ trên ảnh thật + 11 biến thể (nội suy / JPEG 40–85 / lệch ±6 px / làm nét / làm mờ / thu nửa rồi phóng): 12/12 bấm (354, 274),
+    trong ô (kiểm độc lập: 1230/1230 điểm bấm trong ô với chiều cao dòng 28–68, 17 biến thể ảnh); ảnh thật đầu hộp + «Show Ad Rewards?» không
+    ra ô nào; chữ «O/D/0/Q/o/I» (Arial, Segoe, MS Gothic, nhiều cỡ) không bị nhận là ô ở chiều cao dòng kiểu RapidOCR (≥ ~1,7 × chữ hoa) —
+    chỉ «□» / «口» (vốn là hình ô vuông). Ảnh chụp THẲNG từ iPhone của đầu hộp (đơn 76): tiêu đề đọc thành MỘT dòng ở y 110 (thanh cố định);
+    chạy nguyên bước mặc định (nav 2 và nav 5) trên ảnh thật đầu hộp → cuối hộp: lướt 3 lần (664, 447) → (664, 200), trong hộp (x 145–1188,
+    y 145–612), tích ô, bấm «Consent». Test: máy giả vẽ đúng hình học ảnh thật (ô BO GÓC — diện tích trong viền ≈ 0,85 như ô thật 0,87 — +
+    chữ thật bên phải ô), các ca không «O» / khung sát / dính chữ / `check` ghi kèm «O» / chỉ ô đổi / chỉ nút đổi / dấu tích mảnh 2 px / không ô /
+    vòng tròn / hình vuông nhỏ cỡ chữ / 2 ô / khung sau chữ / đã tích sẵn; đột biến (bỏ kiểm vuông, nâng ngưỡng vuông lên 0,9, hạ cạnh tối thiểu,
+    nâng ngưỡng ruột đổi, bỏ kiểm ruột rỗng, bỏ kiểm ruột đổi, bỏ «nét đầu tiên», bỏ ký tự lẻ, cách cũ) đều làm test đỏ.
+    CÒN MỞ: chưa có ảnh thật lúc ô ĐÃ tích (dấu tích trông thế nào — ngưỡng ruột đổi mới đo trên dấu giả lập); ô đã tích sẵn lúc vào (lần
+    trước tích xong mà «Consent» hỏng) → bước hỏng mãi với lý do «đã tích sẵn?» (an toàn, nhưng là đường cụt — cần ảnh thật để quyết bấm
+    thẳng «Consent»); dấu tích hiện chậm hơn ~2 s thì cú bấm lại sẽ gỡ tích (bị chặn bởi kiểm «hộp phải đóng»); nhãn ô tích bắt đầu bằng chữ
+    «D» («Do not show again»…) mà bộ đọc cho khung dòng sát (Vision trên Mac) → chữ «D» cũng qua kiểm vuông → «thấy 2 ô» → bước hỏng, không
+    bấm (an toàn; nhãn mặc định «I consent…» không dính).
   - Trình sửa: `shot` / `scroll` / `scroll_max` / `check` / `tap_retry` / `exact` của trường hợp được giữ khi sửa bước; luật giữ mọi trường
     (hiện chú thích «lướt trong hộp / tích ô / trước khi mua»). `ops/may-phu/ipf_patch_data.py` thêm hết các mục trên (đã kiểm như trên).
 

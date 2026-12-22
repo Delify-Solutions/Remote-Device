@@ -2884,16 +2884,25 @@ def abandon_tests():
 
 
 class PurposeNav:
-    """Hộp «Purpose of Data Processing for Digital Advertising» (eFootball, màn ngang 1334×750, hộp ~ x 220–1105 · y 165–620): nội dung dài; ở
-    CUỐI có ô tích bên trái «I consent to the display of personalized ads.», nút «Refusal» và «Consent» (XÁM — chỉ ăn khi đã tích) — phải lướt
-    lên `need` lần trong hộp mới thấy. `eats`: ô tích ăn ở lần bấm thứ mấy (None = không bao giờ). Cú lướt ra ngoài hộp → không cuộn gì."""
-    BOX = (220, 165, 1105, 620)
-    CONSENT = "I consent to the display of personalized ads."
+    """Hộp «Purpose of Data Processing for Digital Advertising» dựng theo ĐÚNG hình học ảnh thật (chủ dự án chụp, đưa về 1334×750): hộp trắng
+    x 145–1190 · y 80–612, tiêu đề CỐ ĐỊNH ở đầu hộp (y 110); nội dung dài — phải lướt lên `need` lần trong hộp mới tới cuối: ô tích (khung
+    vuông viền xám ~40 px ở x 335–375 · y 257–295, nền trắng) + chữ «I consent to the display of personalized» VẼ thật từ x ≈ 392 (chữ hoa
+    ~26 px), nút «Refusal» / «Consent» (XÁM — chỉ ăn khi đã tích). Bộ đọc chữ giả đọc dòng ô tích như RapidOCR trên ảnh thật: GỘP ô vào dòng
+    → «O I consent…», mép trái dòng x ≈ 327, cao 51 (`prefix=False`: dòng không có «O», bắt đầu ở chữ; `lh`: chiều cao dòng khác — bộ đọc
+    khung sát; `stuck`: bộ đọc dính chữ «displayof»).
+    `eats`: ô ăn ở lần bấm thứ mấy (None = không bao giờ); `late`: dấu tích hiện chậm (ảnh chỉ đổi sau chừng này lần chụp); `consent_dead`:
+    bấm «Consent» không ăn; `nobox`: không có ô tích; `ring`: thay ô bằng một vòng bầu dục cỡ ô (chữ «O» to / nút tròn); `twobox`: thêm ô thứ
+    hai bên trái; `midbox`: (không có ô đầu dòng) một khung vuông nằm SAU chữ «I»; `prechecked`: ô đã tích sẵn lúc vào; `box_follows` /
+    `button_follows` = False: lúc đã tích, ruột ô / nút «Consent» KHÔNG đổi trên ảnh (chỉ cái còn lại đổi). Lướt ra ngoài hộp → không cuộn."""
+    BOX = (145, 145, 1190, 612)                  # vùng nội dung của hộp (dưới thanh tiêu đề)
+    CHECK = (335, 257, 375, 295)                 # ô tích (x0, y0, x1, y1)
 
-    def __init__(self, need=3, eats=1, late=0, consent_dead=False):
-        # late: dấu tích (và nút hết xám) hiện CHẬM — ảnh chụp chỉ đổi sau chừng này lần chụp kể từ cú bấm; consent_dead: bấm «Consent» không ăn
-        self.need, self.eats, self.scrolled, self.closed, self.checked = need, eats, 0, False, False
-        self.late, self.pending, self.shown, self.consent_dead = late, 0, False, consent_dead
+    def __init__(self, need=3, eats=1, late=0, consent_dead=False, prefix=True, nobox=False, ring=False, twobox=False, midbox=False,
+                 prechecked=False, box_follows=True, button_follows=True, lh=None, stuck=False, thin=False, smallsq=False):
+        self.need, self.eats, self.scrolled, self.closed, self.checked = need, eats, 0, False, prechecked
+        self.late, self.pending, self.shown, self.consent_dead = late, 0, prechecked, consent_dead
+        self.prefix, self.nobox, self.ring, self.twobox, self.midbox = prefix, nobox or ring or midbox, ring, twobox, midbox
+        self.box_follows, self.button_follows, self.lh, self.stuck, self.thin, self.smallsq = box_follows, button_follows, lh, stuck, thin, smallsq
         self.taps, self.swipes, self.outside, self.box_taps = [], [], [], 0
         self.pointer, self.buying = None, False
         nv = self
@@ -2911,59 +2920,86 @@ class PurposeNav:
             careful = False
 
             def screenshot(_s):
-                img = np.zeros((750, 1334, 3), dtype=np.uint8)
+                import cv2
+                img = np.full((750, 1334, 3), 60, dtype=np.uint8)            # nền game tối
                 if nv.pending > 0:                          # dấu tích hiện chậm: ảnh còn trạng thái cũ thêm vài lần chụp
                     nv.pending -= 1
                 else:
                     nv.shown = nv.checked
-                if nv.shown and not nv.closed:              # ô đã tích + nút «Consent» hết xám
-                    bx, by = nv.box()
-                    img[by - 12:by + 12, bx - 12:bx + 12] = 255
-                    img[545:575, 790:870] = 200
+                if nv.closed:
+                    return img
+                img[80:612, 145:1190] = 250                                     # hộp trắng
+                if nv.scrolled >= nv.need:
+                    x0, y0, x1, y1 = nv.CHECK
+                    gray, blue = (170, 170, 170), (230, 120, 20)
+                    if not nv.nobox:
+                        # khung ô tích viền xám BO GÓC như ô thật (diện tích trong đường viền / khung ≈ 0,87 — ảnh thật 0,867)
+                        rr = 15
+                        for (ex, ey, a0) in ((x0 + rr, y0 + rr, 180), (x1 - rr, y0 + rr, 270), (x1 - rr, y1 - rr, 0), (x0 + rr, y1 - rr, 90)):
+                            cv2.ellipse(img, (ex, ey), (rr, rr), 0, a0, a0 + 90, gray, 3, cv2.LINE_AA)
+                        for (a_, b_) in (((x0 + rr, y0), (x1 - rr, y0)), ((x0 + rr, y1), (x1 - rr, y1)), ((x0, y0 + rr), (x0, y1 - rr)),
+                                         ((x1, y0 + rr), (x1, y1 - rr))):
+                            cv2.line(img, a_, b_, gray, 3, cv2.LINE_AA)
+                        if nv.shown and nv.box_follows:
+                            if nv.thin:                                                  # đã tích: dấu tích MẢNH 2 px
+                                cv2.polylines(img, [np.array([[x0 + 10, y0 + 20], [x0 + 17, y0 + 28], [x0 + 30, y0 + 11]])], False, (40, 40, 40), 2)
+                            else:
+                                cv2.rectangle(img, (x0 + 4, y0 + 4), (x1 - 4, y1 - 4), blue, -1)    # đã tích: ruột xanh
+                    if nv.ring:
+                        cv2.ellipse(img, ((x0 + x1) // 2, (y0 + y1) // 2), (17, 20), 0, 0, 360, gray, 3)
+                    if nv.twobox:
+                        cv2.rectangle(img, (x0 - 55, y0), (x1 - 55, y1), gray, 3)
+                    if nv.midbox:
+                        cv2.rectangle(img, (410, y0), (450, y1), gray, 3)
+                    if nv.smallsq:                                                   # hình vuông NHỎ cỡ chữ (18 px) ở chỗ ô — không phải ô tích
+                        cv2.rectangle(img, (345, 267), (363, 285), gray, 2)
+                    cv2.putText(img, "I consent to the display of personalized" if not nv.midbox else "I        consent to the display",
+                                (392, 289), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (70, 70, 70), 2)
+                    img[515:553, 700:830] = blue if (nv.shown and nv.button_follows) else 210    # «Consent»: xám tới khi đã tích
                 return img
 
             def text_lines(_s, img=None):
-                return [{"text": t, "x": x, "y": y, "w": max(40, 11 * len(t)), "h": 26} for t, x, y in nv.lines()]
+                return [{"text": t, "x": x, "y": y, "w": w, "h": h} for t, x, y, w, h in nv.lines()]
 
             def read_text(_s, img=None, **kw):
-                return " ".join(t for t, _x, _y in nv.lines())
+                return " ".join(t for t, *_r in nv.lines())
 
             def find_text(_s, needle, img=None, **kw):
                 n = norm_text(needle).replace(" ", "")
-                for t, x, y in nv.lines():
+                for t, x, y, *_r in nv.lines():
                     if n and n in norm_text(t).replace(" ", ""):
                         return (x, y)
                 return None
         self.h, self.e = H(), E()
 
-    def box(self):                                               # tâm ô tích: bên trái dòng «I consent…», cách ~ một chiều cao dòng
-        w = max(40, 11 * len(self.CONSENT))
-        return int(662 - w / 2 - 26), 430
-
     def lines(self):
-        bg = [("©2026 Konami Digital Entertainment", 980, 685)]
+        bg = [("©2026 Konami Digital Entertainment", 980, 685, 340, 30)]
         if self.closed:
-            return bg + [("Tap to Start", 667, 600)]
-        body = []
-        if self.scrolled < 2:                                    # tiêu đề cuộn khuất sau 2 lần lướt
-            body.append(("Purpose of Data Processing for Digital Advertising", 662, 200 - 60 * self.scrolled))
-        body.append(("We process certain personal data to deliver digital ads, including: (part %d)" % self.scrolled, 662, 300))
-        if self.scrolled >= self.need:
-            body += [(self.CONSENT, 662, 430), ("If you do not consent, no ads will be displayed to you.", 662, 470),
-                     ("Refusal", 500, 560), ("Consent", 830, 560)]
+            return bg + [("Tap to Start", 667, 600, 160, 30)]
+        body = [("Purpose of Data Processing for Digital Advertising", 666, 110, 804, 44)]
+        if self.scrolled < self.need:
+            body.append(("We process certain personal data to deliver (part %d)" % self.scrolled, 661, 384, 734, 43))
+        else:
+            words = "I consent to the displayof personalized" if self.stuck else "I consent to the display of personalized"
+            if self.prefix:
+                body.append(("O " + words, 674, 276, 693, self.lh or 51))
+            else:
+                body.append((words, 702, 276, 630, self.lh or 46))
+            body += [("ads.", 421, 330, 70, 40), ("If you do not consent, no ads will be", 677, 384, 585, 41),
+                     ("Refusal", 571, 533, 123, 42), ("Consent", 765, 534, 131, 42)]
         return bg + body
 
     def click(self, x, y, label):
-        lab = norm_text(label).replace(" ", "")
-        bx, by = self.box()
-        if not label and abs(x - bx) <= 15 and abs(y - by) <= 15:
+        x0, y0, x1, y1 = self.CHECK
+        if not self.nobox and self.scrolled >= self.need and x0 <= x <= x1 and y0 <= y <= y1:
             self.box_taps += 1
             self.taps.append("box")
             if self.eats is not None and self.box_taps >= self.eats:
                 self.checked = not self.checked              # ô tích thật: bấm lần nữa là GỠ tích
                 self.pending = self.late
             return
-        self.taps.append(lab)
+        lab = norm_text(label).replace(" ", "")
+        self.taps.append(lab or "(%d,%d)" % (x, y))
         if lab == "consent" and self.checked and not self.consent_dead:
             self.closed = True
         elif lab == "refusal":
@@ -3027,6 +3063,44 @@ def purpose_tests():
         ok_, why, _ = stepexec.exec_step(nd, nav_steps[1], {})
         ok(not ok_ and nd.taps == ["box", "consent"] and not nd.closed and "vẫn còn" in why,
            "bấm «Consent» mà hộp không đóng → bước HỎNG, lý do rõ (không báo «xong» khi hộp còn)", (ok_, why, nd.taps))
+        # ô tích tìm BẰNG HÌNH (ảnh dựng theo hình học ảnh thật, có chữ thật bên phải ô): bộ đọc gộp ô vào dòng «O I consent…» (mép trái dòng
+        # TRƯỚC ô) / dòng không có «O» / dòng khung sát (cao 34) → điểm bấm vẫn nằm TRONG ô; các hình không phải ô → không trả chỗ bấm
+        def find(**kw):
+            sn = PurposeNav(0, **kw)
+            line = next(l for l in sn.e.text_lines() if "consent to the display" in l["text"])
+            return stepexec.find_checkbox(sn.e.screenshot(), line)
+        x0, y0, x1, y1 = PurposeNav.CHECK
+        pts = [(kw, find(**kw)) for kw in ({}, {"prefix": False}, {"lh": 34}, {"prefix": False, "lh": 34})]
+        ok(all(r[0] and x0 <= r[0][0] <= x1 and y0 <= r[0][1] <= y1 for _kw, r in pts),
+           "ô tích tìm bằng hình: dòng «O I consent…» (bộ đọc gộp ô — mép trái dòng x≈327, ô thật x 335–375), dòng không có «O», dòng khung sát "
+           "→ bấm TRONG ô", pts)
+        neg = {k: find(**kw) for k, kw in (("không có ô", {"nobox": True}), ("vòng bầu dục cỡ ô (chữ «O» to / nút tròn)", {"ring": True}),
+                                           ("hình vuông nhỏ cỡ chữ ở chỗ ô", {"nobox": True, "smallsq": True}),
+                                           ("hai ô", {"twobox": True}), ("khung vuông sau chữ «I»", {"prefix": False, "midbox": True}),
+                                           ("ô đã tích sẵn", {"prechecked": True}))}
+        ok(all(r[0] is None for r in neg.values()) and "2 ô" in neg["hai ô"][1] and "đầu dòng" in neg["khung vuông sau chữ «I»"][1]
+           and "tích sẵn" in neg["ô đã tích sẵn"][1],
+           "không có ô / chỉ có vòng tròn cỡ ô / hai ô / khung vuông không đứng đầu dòng / ô đã tích sẵn → KHÔNG trả chỗ bấm, lý do riêng", neg)
+        for kw, what in (({"nobox": True}, "không có ô"), ({"ring": True}, "chỉ có vòng tròn cỡ ô"), ({"prechecked": True}, "ô đã tích sẵn")):
+            nx = PurposeNav(3, **kw)
+            ok_, why, _ = stepexec.exec_step(nx, nav_steps[1], {})
+            ok(not ok_ and nx.taps == [] and "không tìm thấy chắc chắn ô tích" in why,
+               "%s → bước HỎNG, không bấm đoán, không bấm «Consent» / «Refusal»" % what, (why, nx.taps))
+        for kw, what in (({"prefix": False}, "dòng ô tích đọc KHÔNG có «O»"), ({"stuck": True}, "bộ đọc dính chữ («displayof»)"),
+                         ({"button_follows": False}, "đã tích mà nút «Consent» trên ảnh không đổi (chỉ ruột ô đổi)"),
+                         ({"box_follows": False}, "đã tích mà ruột ô trên ảnh không đổi (chỉ nút đổi)"),
+                         ({"button_follows": False, "thin": True}, "đã tích = dấu tích MẢNH 2 px, nút không đổi")):
+            nq = PurposeNav(3, **kw)
+            ok_, why, _ = stepexec.exec_step(nq, nav_steps[1], {})
+            ok(ok_ and nq.taps == ["box", "consent"] and nq.closed, "%s → tích đúng ô MỘT lần rồi bấm «Consent»" % what, (why, nq.taps))
+        st = json.loads(json.dumps(nav_steps[1]))                    # người soạn chép nguyên chữ bộ đọc ra («O I consent…») vào `check`
+        for c in st["cases"]:
+            if c.get("check"):
+                c["check"] = "O " + c["check"]
+        no = PurposeNav(3, prefix=False)
+        ok_, why, _ = stepexec.exec_step(no, st, {})
+        ok(ok_ and no.taps == ["box", "consent"], "chữ `check` ghi kèm ký tự lẻ «O» ở đầu, dòng đọc ra không có «O» → vẫn khớp, tích ô, bấm «Consent»",
+           (why, no.taps))
         rules = store.norm_rules(d["rules"])
         nr = PurposeNav(3)
         nr.rules = stepexec.compile_rules(rules)
