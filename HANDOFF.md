@@ -806,6 +806,62 @@
 
 ## 4. Việc đang dở / bước tiếp theo
 
+- **2026-12-22 (tối): bước «Purchase» của BẢNG MUA App Store làm lại + MỐC TIỀN là dữ liệu của bước — CHƯA push, CHƯA thử máy thật.**
+  - Đơn thật 78 («Starter Set: Luis Suárez» $0.99, máy 04, bản `043792b`) dừng đối soát: 20 s sau bước bấm «Purchase» bảng App Store VẪN mở,
+    nút vẫn xanh, không có hộp mật khẩu (ảnh lúc hỏng — có Apple ID của shop, KHÔNG vào repo). RapidOCR trên ảnh đó đọc được chữ dọc: «Purchase»
+    nguyên dòng (1263, 375) giữa nút, «App Store», «$0.99», «In-App Purchase», «Account: …»; «Purchase Details» của game đọc ra rác. Bước cũ
+    (`tap_text «Purchase»`): khớp NGUYÊN DÒNG trước, không có thì CHUỖI CON đầu tiên, trên CẢ màn, không kiểm bảng có đổi sau khi bấm (nút
+    đọc hụt → lùi về «In-App Purchase» = nhãn — đã thử bằng cách xoá chữ trên nút). CHƯA PHÂN ĐỊNH (cần nhật ký bước mua đơn 78 trên máy phụ +
+    ảnh trang chi tiết Starter Set KHÔNG có bảng, chủ dự án chụp tay): (A) ô Starter Set mở TRANG CHI TIẾT của game trước (nền ảnh lỗi là
+    trang chi tiết + vòng xoay của game; gói coin thường thì bảng hiện ngay — đơn 71, 2026-11-27) và bước cũ đã bấm NÚT MUA CỦA GAME → bảng hiện
+    nhưng không bước nào bấm nút của bảng; (B) bảng hiện ngay, bước cũ bấm đúng nút nhưng cú bấm không ăn (StoreKit còn tải — kiểu hộp «Require
+    password», đơn 70) / StoreKit chậm. Bước mới xử lý (B); nếu là (A) thì đơn Starter Set sẽ dừng ở «bảng mua không hiện sau 90 giây — chưa
+    bấm Purchase» (thất bại thường, không mất tiền — nhưng mỗi đơn như vậy vẫn tốn 1 lượt Data Transfer của khách) cho tới khi có bước bấm nút
+    mua của game (cần chữ / chỗ thật của nút đó).
+  - Bước mới (`stepexec.sheet_tap`, trường dữ liệu của bước «Bấm vào chữ»): `sheet` (chữ của bảng, «App Store»), `price`
+    («{{package.price_text}}» — so theo SỐ TIỀN + loại tiền), `sheet_wait` (chờ bảng, mặc định 90 s, ≤ 180), `settle` (1,5 s), `confirm` (chữ hộp
+    mật khẩu), `confirm_wait` (50 s; mỗi cú bấm còn ít nhất 15 s), `retry` (≤ 2), `retry_after` (≥ 5 s, mặc định 8), `money` (mốc tiền).
+    (1) Chờ bảng ĐỦ + ĐỨNG YÊN (hai lần nhìn giống nhau): «App Store» nguyên dòng + nút nguyên dòng CÙNG HƯỚNG CHỮ (bảng dọc — nút ngang của game
+    không tính) + đúng MỘT dòng giá trong vùng bảng khớp giá gói; giá lệch / hai dòng giá / hai nút (hai lần liền) → không bấm; chữ lỗi của game
+    (luật pool MỚI xuất hiện) → dừng ngay. (2) Mốc tiền (trước khi đưa con trỏ — con trỏ mất dấu sau mốc = đối soát) → bấm (lúc con trỏ tới nơi
+    nhìn lại: bảng y nguyên, chưa có hộp mật khẩu / chữ kết quả). (3) Chờ hộp mật khẩu; bảng y nguyên (chữ + giá + nút cùng chỗ + vùng ảnh quanh
+    nút giống ảnh trước cú bấm đầu) ở MỌI lần nhìn từ sau cú bấm — một lần thấy bảng vắng / khác là thôi hẳn, bảng hiện lại y hệt có thể là
+    yêu cầu thanh toán MỚI — và cả lần nhìn lúc con trỏ tới nơi, sau `retry_after` → bấm lại, tối đa 2 lần. Thời gian (máy giả 5 s / lần nhìn,
+    đưa con trỏ 3 s): từ cú bấm đầu tới lúc thôi (3 cú bấm không ăn) ~66 s; máy thật đưa con trỏ lâu hơn (8–14 s) → tới ~80–90 s. Đây là NGOẠI LỆ có chủ đích của «giai đoạn mua
+    không bấm lại», chỉ ở bước này: một bảng = MỘT yêu cầu thanh toán, bấm lại nút của cùng bảng không tạo giao dịch thứ hai; bảng đã nhận chạm
+    thì nút đổi / bảng đóng → không bấm lại; máy «Always Require» chưa gõ mật khẩu chưa trừ tiền; máy KHÔNG «Always Require» thì cú bấm ăn = mua
+    luôn, bảng đóng, game báo kết quả → không bấm lại (đọc kết quả); chữ «Purchase» ở chỗ khác («Purchase Successful», «Purchase Details»,
+    «In-App Purchase») không bao giờ là nút. Giá đọc trên bảng ghi vào lời của bước; tên gói đọc trên bảng CHỈ ở lời thành công (nhật ký máy) —
+    lời hỏng đi lên web không mang chữ đọc từ bảng ngoài giá (lọc dòng «Account: <Apple ID>» chỉ là phỏng đoán theo «@» / «account»).
+    Thêm: bảng mua đã mở SẴN trước khi bấm ô gói (bảng của lần trước) → không mua, chưa chạm gì.
+  - MỐC TIỀN (`money: true`, tối đa một bước, chỉ ở chặng mua, không «bỏ qua nếu lỗi», bước bảng mua không được đứng trước nó —
+    `jobflow.money_problems`; trước nó chỉ được bấm chữ / vùng ảnh, vuốt, chờ, kiểm chữ — sai thì máy không nhận đơn; chốt thứ hai trong
+    `_buy_one`: bước mốc xong mà chưa tới mốc thì dừng, không chạy các bước sau như chưa chạm tiền): «purchasing» + ghi sổ «bắt đầu mua» (fsync) dời tới ngay trước cú chạm có thể trừ tiền (bước bảng
+    mua: ngay trước cú bấm nút; bước khác: ngay trước bước). Lỗi TRƯỚC mốc (đã bấm ô gói) → «thất bại» thường (lỗi máy), web không nhận
+    «purchasing» (purchase_touched = 0) — trừ khi game đang báo chữ của luật pool (đọc kết quả như thường: thất bại / không mua được / Apple
+    chặn; «nạp thành công» = coi như đã chạm tiền). Từ mốc trở đi → như cũ (đối soát). Lệnh đã ra cổng mà bước ném lỗi → vẫn «không chắc» như
+    cũ, kể cả trước mốc. Kịch bản không khai `money` → y như cũ (mốc trước bước mua đầu tiên). VỊ TỪ DUY NHẤT «đơn đã chạm tiền chưa»:
+    `JobFlow.money_touched()` = `_marked` (đã qua mốc ở lượt nào đó) hoặc `risky` (lượt mua chưa xác nhận) hoặc `bought` — `_untouched()`
+    (tạm dừng chờ khách) và `_clear_before_buy` (hộp `before_buy`) dùng nó; tính năng «treo đơn sau đăng nhập» nên dùng đúng hàm này —
+    nhưng `money_touched()` False KHÔNG có nghĩa máy sạch: bảng App Store có thể còn mở (lỗi trước mốc) → treo / nhả máy thì tắt game trước. GIỮ NGUYÊN từ bước mua đầu tiên (bấm ô gói):
+    chỉ bộ đọc chính (careful_ocr), không luật luôn bật (nav.rules = None), không AI (bước mua gọi thẳng exec_step; AI cũng không bấm thay nút
+    bảng mua), không đóng banner, không đưa lại con trỏ; ngoại lệ duy nhất = bấm lại nút bảng mua ở trên. `nav.buying` vốn chỉ bật quanh
+    `screen_gate` (không bật lúc chạy bước mua) — các chốt dựa vào nó (giới hạn bấm lặp của «nếu thấy … thì bấm» ~stepexec:1633 — kịch bản
+    mặc định không đặt `repeat` nên hiện không khác; «đang mua: luôn đọc chữ lại» ở `_still_there` / `_find_wait`) không có tác dụng trong
+    bước mua — CHƯA sửa (đụng chặng mua), nên đổi sang `stepexec.money(nav)`.
+  - RỦI RO cần biết: (1) lỗi trước mốc để lại bảng App Store đang mở và máy đi tiếp đơn sau (không ON HOLD như trước) — dựa vào bước đăng
+    nhập của đơn sau (`home` + `launch fresh` tắt hẳn game → bảng đóng; CHƯA đo trên máy thật) + chốt «bảng đã mở sẵn» ở trên; (2) mốc đặt sai
+    (muộn hơn cú chạm trừ tiền thật) → lỗi bị báo «thất bại» thường trong khi Apple đã trừ → nhân viên nạp tay = nạp hai lần; `money_problems`
+    chặn các kiểu bước rõ ràng, không chặn được «bấm chữ» trỏ nhầm vào nút mua; (3) «Always Require» là điều kiện của máy nhận đơn mà tool không
+    tự kiểm được — nên đưa vào bước Setup.
+  - Kịch bản mặc định: bước 2 chặng mua = bước bảng mua + `money: true`; `ops/may-phu/ipf_patch_data.py` mục 6 (đã kiểm: áp lên defaults của
+    `68ccb81`, `043792b`, `e53ba20`, `11771d0` ra đúng bản mặc định mới, chạy lại không đổi). Trình sửa bước giữ các trường mới; câu mô tả bước
+    hiện điều kiện bảng mua + «MỐC TIỀN». Đo trên ảnh thật đơn 78 (tại chỗ): bước mới nhận đúng bảng + giá «$0.99» + nút (1263, 375), tên
+    «Starter Set: Luis Suärez»; giá gói $0.89 / ¥120 → không bấm; chỉ trang chi tiết game → không bấm; chốt «bảng đã mở sẵn» nhận ra bảng; đọc
+    bảng dọc ~5,6 s / lần trên laptop. Test: `test_api_mode` «Bảng mua App Store» (máy giả theo hình học ảnh thật, đồng hồ giả 5 s / lần nhìn)
+    + phần 48 «Mốc tiền».
+  - Đơn 76: hỏng vì hộp «Purpose…» (bản `043792b` chưa xử lý) — đã sửa ở `11771d0`, kiểm trên ảnh chụp thẳng của chính đơn 76.
+
 - **2026-12-22: sửa gấp sau 2 đơn thật hỏng trên máy phụ (bản `043792b`, máy 04 tự dừng sau 2 lỗi máy) — CHƯA push.**
   - Đơn 73 (190 Coin Sale $0.89; đơn thử 69 cũng vậy): bộ đọc chữ đọc ô thứ hai «Paid: 477» thành «Paid477» (mất «:» + khoảng trắng; «Free323»)
     → `cards.words` ra MỘT từ «paid477» → dòng mốc «Paid:» không nhận → cả màn một cột / một ô bị cắt → không chọn được ô 190. Sửa gốc:
@@ -857,9 +913,11 @@
     chữ thật bên phải ô), các ca không «O» / khung sát / dính chữ / `check` ghi kèm «O» / chỉ ô đổi / chỉ nút đổi / dấu tích mảnh 2 px / không ô /
     vòng tròn / hình vuông nhỏ cỡ chữ / 2 ô / khung sau chữ / đã tích sẵn; đột biến (bỏ kiểm vuông, nâng ngưỡng vuông lên 0,9, hạ cạnh tối thiểu,
     nâng ngưỡng ruột đổi, bỏ kiểm ruột rỗng, bỏ kiểm ruột đổi, bỏ «nét đầu tiên», bỏ ký tự lẻ, cách cũ) đều làm test đỏ.
-    CÒN MỞ: chưa có ảnh thật lúc ô ĐÃ tích (dấu tích trông thế nào — ngưỡng ruột đổi mới đo trên dấu giả lập); ô đã tích sẵn lúc vào (lần
-    trước tích xong mà «Consent» hỏng) → bước hỏng mãi với lý do «đã tích sẵn?» (an toàn, nhưng là đường cụt — cần ảnh thật để quyết bấm
-    thẳng «Consent»); dấu tích hiện chậm hơn ~2 s thì cú bấm lại sẽ gỡ tích (bị chặn bởi kiểm «hộp phải đóng»); nhãn ô tích bắt đầu bằng chữ
+    CÒN MỞ: chưa có ảnh thật lúc ô ĐÃ tích (dấu tích trông thế nào — ngưỡng ruột đổi mới đo trên dấu giả lập); (commit sau `11771d0`, điều
+    phối chốt) ô đã tích sẵn lúc vào (lần trước tích xong mà «Consent» hỏng — `stepexec.checkbox_state` → «ticked»: đúng MỘT khung vuông đầu
+    dòng, ruột có nét) → KHÔNG bấm ô (bấm là gỡ tích), bấm thẳng «Consent», hộp phải đóng — không đóng thì bước hỏng (ô nhận nhầm là «đã
+    tích» → «Consent» còn xám → hộp không đóng → hỏng, không gỡ gì); trên ảnh thật + dấu giả lập (tô xanh / dấu tích 2–3 px / dấu trắng trên
+    nền xanh) đều ra «ticked», ảnh thật chưa tích ra «empty»; dấu tích hiện chậm hơn ~2 s thì cú bấm lại sẽ gỡ tích (bị chặn bởi kiểm «hộp phải đóng»); nhãn ô tích bắt đầu bằng chữ
     «D» («Do not show again»…) mà bộ đọc cho khung dòng sát (Vision trên Mac) → chữ «D» cũng qua kiểm vuông → «thấy 2 ô» → bước hỏng, không
     bấm (an toàn; nhãn mặc định «I consent…» không dính).
   - Trình sửa: `shot` / `scroll` / `scroll_max` / `check` / `tap_retry` / `exact` của trường hợp được giữ khi sửa bước; luật giữ mọi trường

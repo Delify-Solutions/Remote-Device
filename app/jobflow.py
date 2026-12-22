@@ -376,6 +376,39 @@ def validate(pool: dict, steps: dict) -> list:
     for ph in REQUIRED_PHASES:
         if not steps.get(ph):
             out.append("chưa có bước «%s»" % PHASE_LABEL[ph])
+    return out + money_problems(steps)
+
+
+# Trước bước MỐC TIỀN (`money: true`) chỉ được các bước không thể xác nhận một khoản trả: bấm chữ / vùng ảnh (vd ô gói — mở bảng mua), vuốt,
+# chờ, kiểm chữ. Bước gõ (mật khẩu), phím / tổ hợp phím, «nếu thấy … thì bấm» (vd «Buy»), bấm toạ độ / bấm giữ → kịch bản sai, máy không nhận đơn:
+# lỗi trước mốc được báo «thất bại» thường (nhân viên nạp tay) — mốc đặt muộn hơn cú chạm trừ tiền thật là nạp hai lần.
+MONEY_PRE_TYPES = ("tap_text", "tap_image", "swipe", "wait", "wait_text", "assert_text")
+
+
+def money_problems(steps: dict) -> list:
+    """Lỗi khai MỐC TIỀN của kịch bản nhận đơn: chỉ ở chặng mua, tối đa MỘT bước, trước nó chỉ các bước MONEY_PRE_TYPES."""
+    out = []
+    for ph, lst in (steps or {}).items():
+        marks = [i for i, st in enumerate(lst or []) if isinstance(st, dict) and st.get("money") is True]
+        if not marks:
+            continue
+        if ph != "purchase":
+            out.append("bước «mốc tiền» chỉ dùng được ở chặng «%s» (đang ở «%s»)" % (PHASE_LABEL["purchase"], PHASE_LABEL.get(ph, ph)))
+        elif len(marks) > 1:
+            out.append("chặng «%s» có %d bước «mốc tiền» — chỉ được một" % (PHASE_LABEL["purchase"], len(marks)))
+        else:
+            m = marks[0]
+            bad = [st for st in lst[:m] if not isinstance(st, dict) or st.get("type") not in MONEY_PRE_TYPES]
+            if bad:
+                out.append("trước bước «mốc tiền» chỉ được bấm chữ / vùng ảnh, vuốt, chờ, kiểm chữ — đang có bước «%s»"
+                           % (stepexec.said(bad[0], {}) if isinstance(bad[0], dict) else "?"))
+            if lst[m].get("optional"):
+                # bước mốc «bỏ qua nếu lỗi»: hỏng trước mốc mà các bước sau vẫn chạy như CHƯA tới mốc → cú bấm trả tiền phía sau bị coi là «chưa
+                # chạm tiền» → lỗi báo «thất bại» thường
+                out.append("bước «mốc tiền» không được «bỏ qua nếu lỗi»")
+            if any(stepexec.is_sheet(st) for st in lst[:m]):
+                # bước bảng mua (bấm «Purchase» — có thể là cú mua) đứng TRƯỚC mốc thì cú bấm của nó không được tính là đã chạm tiền
+                out.append("bước bấm nút bảng mua (`sheet`) phải là bước «mốc tiền» hoặc đứng sau nó")
     return out
 
 
@@ -612,10 +645,18 @@ class JobFlow:
             raise
 
     # ---------- chờ khách (FARM-TOOL.md §4.1) ----------
+    def money_touched(self) -> bool:
+        """VỊ TỪ DUY NHẤT «đơn đã chạm tiền chưa» (dùng cho mọi quyết định «còn được coi là chưa mua gì không» — tạm dừng chờ khách, hộp
+        `before_buy`, treo đơn sau đăng nhập…): đã qua MỐC TIỀN ở lượt mua nào đó (`_marked` — đã báo «purchasing» + ghi sổ «bắt đầu mua»;
+        kịch bản khai bước `money: true` thì mốc là ngay trước cú chạm có thể trừ tiền, không khai thì là bước mua đầu tiên), HOẶC đang có lượt
+        mua chưa xác nhận kết quả (`risky` — kể cả lệnh đã ra cổng mà bước ném lỗi, trước mốc), HOẶC đã mua được gói nào (`bought`).
+        False = CHẮC CHẮN Apple chưa thể trừ tiền vì đơn này."""
+        return bool(self._marked or self.risky or self.bought)
+
     def _untouched(self) -> bool:
-        """CHẮC CHẮN chưa tới giai đoạn mua: chưa qua đăng nhập (chưa báo «logged_in» / vào danh sách gói), chưa ghi sổ «bắt đầu mua»
-        (on_purchase_start), không bước mua nào đã chạm (risky), chưa mua / chưa xét gói nào. Một điều không chắc → False (không tạm dừng)."""
-        return not (self.reached_nav or self._marked or self.risky or self.bought or self.results)
+        """CHẮC CHẮN chưa tới giai đoạn mua: chưa qua đăng nhập (chưa báo «logged_in» / vào danh sách gói), chưa chạm tiền (money_touched),
+        chưa xét gói nào. Một điều không chắc → False (không tạm dừng)."""
+        return not (self.reached_nav or self.money_touched() or self.results)
 
     # Gửi lại lời tạm dừng khi web nạp lỗi tạm / mất phản hồi: nghỉ chừng này giây trước mỗi lần gửi lại. Giới hạn theo SỐ LẦN (không theo
     # đồng hồ): 9 lần gửi, ~2,5 phút nghỉ (+ thời gian chờ của từng lần gửi). Hết lượt → hỏi trạng thái job rồi mới quyết.
@@ -966,6 +1007,8 @@ class JobFlow:
             try:
                 self.nav.card_ident = None               # nhận diện gói chỉ dùng trong đơn này (mọi lối ra, kể cả web nạp đóng đơn)
                 self.nav.card_blockers = None
+                self.nav.purchase_stops = None            # (bước mua — xem _buy_one)
+                self.nav.money_mark = None
             except Exception:
                 pass
             try:
@@ -1113,16 +1156,23 @@ class JobFlow:
                     res["status"], res["message"] = "unavailable", why_once
                     self._say("%s: %s" % (name, why_once), "bad")
                     return self._finalize("%s: %s" % (name, why_once))
+            # MỐC TIỀN (chủ dự án chốt 2026-12-22): kịch bản khai bước `money: true` (eFootball: nút «Purchase» của bảng App Store) → «purchasing»
+            # + ghi sổ «bắt đầu mua» dời tới NGAY TRƯỚC cú chạm có thể làm Apple trừ tiền; lỗi trước đó (bảng mua không hiện, giá bảng lệch…) là
+            # «thất bại» thường, không đối soát. Kịch bản không khai → như cũ: ngay trước bước mua đầu tiên (bấm ô gói).
+            lazy = stepexec.money_index(self.steps["purchase"]) is not None
             for n in range(qty):
-                # gateway còn coi đơn đang chạy thì mới được mua (409 → JobGone, dừng trước khi tốn tiền)
-                self._progress("purchasing", "Đang mua %s (%d/%d)" % (name, n + 1, qty))
-                if not self._marked:
-                    self._marked = True
-                    if self.on_purchase_start:
-                        self.on_purchase_start()        # ghi sổ cục bộ TRƯỚC khi chạm vào luồng mua
+                def mark(name=name, n=n, qty=qty):
+                    # gateway còn coi đơn đang chạy thì mới được mua (409 → JobGone, dừng trước khi tốn tiền)
+                    self._progress("purchasing", "Đang mua %s (%d/%d)" % (name, n + 1, qty))
+                    if not self._marked:
+                        self._marked = True
+                        if self.on_purchase_start:
+                            self.on_purchase_start()    # ghi sổ cục bộ (fsync) TRƯỚC khi chạm vào nút có thể trừ tiền
+                if not lazy:
+                    mark()
                 self._shot_scope = "%s#%d" % (item.get("code"), n + 1)       # ảnh «store» mỗi lần mua một ảnh
                 with stepexec.careful_ocr(self.nav):        # giai đoạn MUA: chỉ đọc chữ bằng bộ đọc chính (không dùng đường nhanh)
-                    verdict, why = self._buy_one(item, pv)
+                    verdict, why = self._buy_one(item, pv, mark if lazy else None)
                 if verdict == "ok":
                     res["qty_done"] += 1
                     self.bought += 1
@@ -1178,7 +1228,7 @@ class JobFlow:
         Không bao giờ chạy khi đơn đã chạm luồng mua (sau đó hộp mà còn thì _buy_one từ chối mua — không tự bấm gì). Xong mà chữ của hộp VẪN
         còn trên màn (nhìn hai lần) → Outcome lỗi máy (chưa mua gì) — không kiểm / tìm ô gói nào dưới hộp. Trả None khi sạch."""
         rules = self._buy_blockers()
-        if not rules or self._marked or self.bought or self.risky:
+        if not rules or self.money_touched():
             return None
         # từ đây tới hết đơn: thấy chữ của hộp thì bước tìm / bấm ô gói không chọn ô nào (stepexec.card_blocked)
         self.nav.card_blockers = [a for r in rules for a in r["alts"]]
@@ -1446,8 +1496,13 @@ class JobFlow:
         return False, "ô gói «1 lần» «%s» không có chữ «%s» — gói đã mua / hết lượt" % (name, (vals[0] if vals else "Remaining: 1"))
 
     # ---------- mua 1 gói ----------
-    def _buy_one(self, item: dict, pv: dict):
+    def _buy_one(self, item: dict, pv: dict, mark=None):
         """Mua 1 lần gói `item` (pv = biến đã gồm thông tin gói).
+        `mark`: kịch bản khai MỐC TIỀN (bước `money: true`) → hàm báo «purchasing» + ghi sổ, gọi NGAY TRƯỚC cú chạm có thể trừ tiền (bước bảng
+        mua gọi ngay trước cú bấm nút của bảng — stepexec.sheet_tap; bước khác — ngay trước bước). Bước TRƯỚC mốc đã bấm (vd ô gói) mà hỏng →
+        chưa thể trừ tiền → «lỗi tool» (thất bại thường), trừ khi game đang báo chữ của luật pool (đọc kết quả như thường). None = như cũ (mốc
+        trước bước mua đầu tiên — bên gọi đã báo). Các lớp an toàn của giai đoạn mua (chỉ bộ đọc chính, không luật / AI / đóng banner, không đưa
+        lại con trỏ, không bấm lại) vẫn áp từ bước mua ĐẦU TIÊN — mốc tiền chỉ đổi điều báo cho web + cách phân loại kết quả.
         Trả (verdict, lý do): ok | unavailable | failed | failed_tool | failed_pay | stale | uncertain."""
         # (1) Màn hình phải SẠCH chữ kết quả trước khi mua. Nếu chữ «nạp thành công» của lần trước còn đó
         #     (hộp thoại chưa đóng) thì sau khi bấm mua không thể biết nó là của lần nào → đếm nhầm
@@ -1496,58 +1551,120 @@ class JobFlow:
 
         # (2) chạy các bước mua
         plist = self.steps["purchase"]
+        mi = stepexec.money_index(plist) if mark is not None else None
+        state = {"marked": mark is None}                # cách cũ: đã qua mốc (bên gọi báo «purchasing» trước bước mua đầu tiên)
+
+        def at_mark():
+            # MỐC TIỀN của lần mua này: báo + ghi sổ (mark ném lỗi — web đóng đơn… — thì KHÔNG bấm gì nữa); từ đây chưa xác nhận → không báo failed
+            if not state["marked"]:
+                mark()
+                state["marked"] = True
+            self.risky = True
+        sheet_st = next((st for st in plist if stepexec.is_sheet(st)), None)
+        if sheet_st is not None:
+            # bảng mua của lần trước còn MỞ (vd lần trước hỏng trước mốc tiền): bấm ô gói lúc này có thể rơi vào bảng cũ → không mua, chưa chạm gì
+            try:
+                stale = stepexec.sheet_open(self.nav.e.text_lines(self.nav.e.screenshot()) or [], sheet_st, pv)
+            except stepexec.Aborted:
+                raise
+            except Exception as e:
+                return "failed_tool", "không đọc được màn hình trước khi mua (%s)" % e.__class__.__name__
+            if stale:
+                return "failed_tool", ("bảng mua «%s» đã mở sẵn trước khi bấm ô gói (bảng của lần trước?) — không mua, chưa chạm gì"
+                                       % stepexec.alternatives(str(sheet_st.get("sheet")))[0])
         stepexec.watch_phase(self.nav, PHASE_LABEL["purchase"], len(plist))
         fail_why = ""
         failed = False
         touched = False
-        for i, st in enumerate(plist):
-            # Kiểm màn hình trước bước mua (bước có ảnh mẫu): khác ảnh mẫu → không làm bước này. Chưa chạm gì → «lỗi tool»;
-            # đã chạm (risky) → đi tiếp xuống phần đọc kết quả như mọi lần mua dở (không chắc thì đối soát, không báo «chưa mua»).
-            # `buying`: bộ xử lý màn hình lạ không cho AI bấm trong giai đoạn mua. Đếm lệnh xuống board TỪ TRƯỚC bước kiểm: lệnh nào đi ra
-            # trong lúc kiểm (cất con trỏ, hay bất cứ cú bấm nào) cũng làm đơn thành «không chắc», không bao giờ thành «chắc chắn chưa mua».
-            sent0 = getattr(self.nav, "_hid_sent", 0)
-            try:
-                self.nav.buying = True
-            except Exception:
-                pass
-            try:
-                seen, gwhy = stepexec.screen_gate(self.nav, st, self.abort)
-            finally:
+        pre_acted = False                               # đã bấm / gõ gì đó TRƯỚC mốc tiền (vd ô gói) — chưa thể trừ tiền
+        # chữ kết quả MỚI của luật pool: bước bảng mua thấy thì dừng chờ / không bấm lại (stepexec.sheet_tap)
+        self.nav.purchase_stops = {"ok": self._rule_alts("purchase_success") if "purchase_success" in fresh else [],
+                                   "fail": [a for k in fresh if k != "purchase_success" for a in self._rule_alts(k)]}
+        try:
+            for i, st in enumerate(plist):
+                if i == mi and not stepexec.is_sheet(st):
+                    at_mark()                           # bước mốc thường: mốc ngay TRƯỚC bước (cả lúc bước còn chờ chữ — như cách cũ)
+                    touched = True
+                pre = not state["marked"]
+                # Kiểm màn hình trước bước mua (bước có ảnh mẫu): khác ảnh mẫu → không làm bước này. Chưa chạm gì → «lỗi tool»;
+                # đã chạm (risky) → đi tiếp xuống phần đọc kết quả như mọi lần mua dở (không chắc thì đối soát, không báo «chưa mua»).
+                # `buying`: bộ xử lý màn hình lạ không cho AI bấm trong giai đoạn mua. Đếm lệnh xuống board TỪ TRƯỚC bước kiểm: lệnh nào đi ra
+                # trong lúc kiểm (cất con trỏ, hay bất cứ cú bấm nào) cũng làm đơn thành «không chắc» — trừ TRƯỚC mốc tiền (chưa thể trừ tiền).
+                sent0 = getattr(self.nav, "_hid_sent", 0)
                 try:
-                    self.nav.buying = False
+                    self.nav.buying = True
                 except Exception:
                     pass
-            if getattr(self.nav, "_hid_sent", 0) != sent0:     # có lệnh bấm / gõ ra board trong lúc kiểm màn hình → coi như đã chạm
+                try:
+                    seen, gwhy = stepexec.screen_gate(self.nav, st, self.abort)
+                finally:
+                    try:
+                        self.nav.buying = False
+                    except Exception:
+                        pass
+                if getattr(self.nav, "_hid_sent", 0) != sent0:     # có lệnh bấm / gõ ra board trong lúc kiểm màn hình → coi như đã chạm
+                    if pre:
+                        pre_acted = True
+                    else:
+                        touched = True
+                        self.risky = True
+                if not seen:
+                    if st.get("optional"):
+                        continue
+                    failed, fail_why = True, "%s — %s" % (stepexec.said(st, pv), gwhy)
+                    break
+                if i == mi:
+                    self.nav.money_mark = at_mark       # bước bảng mua gọi mốc ngay trước cú bấm nút của bảng (stepexec.sheet_tap)
+                try:
+                    ok, why, acted = stepexec.exec_step(self.nav, st, pv, self.abort)
+                except Exception:
+                    # Bước ném lỗi giữa chừng (rớt cổng serial…): nếu lệnh bấm/gõ ĐÃ được ghi ra cổng thì iPhone có thể đã nhận → «không chắc»,
+                    # tuyệt đối không được báo «chưa mua» — kể cả TRƯỚC mốc tiền (như cũ).
+                    if getattr(self.nav, "_hid_sent", 0) != sent0:
+                        self.risky = True
+                    raise
+                finally:
+                    self.nav.money_mark = None
+                if i == mi and state["marked"]:
+                    touched = True                      # đã qua mốc tiền ở bước này (kể cả khi cú bấm sau mốc không thành)
+                if i == mi and not state["marked"]:
+                    # bước mốc xong mà CHƯA tới mốc (bảng mua không đủ / không hiện…): KHÔNG chạy tiếp các bước sau như thể chưa chạm tiền
+                    # (money_problems không cho bước mốc «bỏ qua nếu lỗi» — đây là chốt thứ hai)
+                    failed, fail_why = True, "%s — %s" % (stepexec.said(st, pv), stepexec.observed_why(st, why) if not ok else
+                                                          "bước «mốc tiền» xong mà chưa tới mốc")
+                    break
+                # bước có điều kiện xong theo hai kiểu — đã bấm (acted) hay không thấy nên bỏ qua (chưa đụng gì vào máy): chỉ kiểu đầu là «đã chạm»
+                if acted or (ok and st.get("type") in stepexec.INPUT_TYPES and st.get("type") != "tap_if"):
+                    if state["marked"]:
+                        touched = True
+                        self.risky = True               # từ đây: chưa xác nhận thì không được báo failed
+                    else:
+                        pre_acted = True
+                if not ok and not st.get("optional"):
+                    failed, fail_why = True, "%s — %s" % (stepexec.said(st, pv), stepexec.observed_why(st, why))
+                    break
+                stepexec._sleep(stepexec.STEP_GAP, self.abort)
+        finally:
+            self.nav.purchase_stops = None
+            self.nav.money_mark = None
+        if not touched:
+            # lỗi TRƯỚC mốc tiền / trước khi chạm vào gì (vd không thấy ô gói). Đã bấm gì đó (ô gói) mà game đang báo chữ của luật pool (lỗi mua /
+            # không mua được / Apple chặn / — chuyện lạ — nạp thành công) → đọc kết quả như mọi lần mua; không thì «lỗi tool» (chưa thể trừ tiền)
+            hit = self._fresh_on_screen(fresh) if pre_acted else None
+            if hit is None:
+                return "failed_tool", "không bắt đầu mua được (%s)%s" % (fail_why, "; chưa tới nút mua — chưa thể trừ tiền" if pre_acted else "")
+            if hit == "purchase_success":
+                self.risky = True                       # chữ «nạp thành công» khi chưa tới mốc tiền: coi như đã chạm tiền
                 touched = True
-                self.risky = True
-            if not seen:
-                if st.get("optional"):
-                    continue
-                failed, fail_why = True, "%s — %s" % (stepexec.said(st, pv), gwhy)
-                break
-            try:
-                ok, why, acted = stepexec.exec_step(self.nav, st, pv, self.abort)
-            except Exception:
-                # Bước ném lỗi giữa chừng (rớt cổng serial…): nếu lệnh bấm/gõ ĐÃ được ghi ra cổng thì
-                # iPhone có thể đã nhận → «không chắc», tuyệt đối không được báo «chưa mua».
-                if getattr(self.nav, "_hid_sent", 0) != sent0:
-                    self.risky = True
-                raise
-            # bước có điều kiện xong theo hai kiểu — đã bấm (acted) hay không thấy nên bỏ qua (chưa đụng gì vào máy): chỉ kiểu đầu mới là «đã chạm»
-            if acted or (ok and st.get("type") in stepexec.INPUT_TYPES and st.get("type") != "tap_if"):
-                touched = True
-                self.risky = True                       # từ đây: chưa xác nhận thì không được báo failed
-            if not ok and not st.get("optional"):
-                failed, fail_why = True, "%s — %s" % (stepexec.said(st, pv), stepexec.observed_why(st, why))
-                break
-            stepexec._sleep(stepexec.STEP_GAP, self.abort)
-        if not touched:                                  # lỗi trước khi chạm vào gì (vd không thấy ô gói)
-            return "failed_tool", "không bắt đầu mua được (%s)" % fail_why
+                at_mark()
 
         # (3) đọc kết quả: chỉ chữ MỚI xuất hiện sau khi bấm (cất con trỏ để nó không che chữ)
         stepexec.park(self.nav)
         w, rule = self._read_result(fresh)
         if w == "purchase_success":
+            if not state["marked"]:
+                self.risky = True                       # (chuyện lạ) đã mua mà chưa tới mốc: báo «purchasing» + ghi sổ trước khi tính là đã mua
+                at_mark()
             self.risky = False
             return "ok", ""
         if w == "purchase_fail":
@@ -1560,8 +1677,25 @@ class JobFlow:
             self.risky = False                       # Apple chưa cho mua (hộp thoại chặn trước khi trừ tiền)
             return "failed_pay", ("Apple ID của máy không trả được (hết số dư / thiếu phương thức thanh toán — màn «Insufficient Remaining Store "
                                   "Credit») — nạp tiền / thêm thanh toán cho Apple ID của máy, sửa số dư ví trên web cho khớp rồi bấm Chạy lại")
+        if not touched:                                  # trước mốc tiền: game báo chữ của luật nhưng chưa kết luận được — chưa thể trừ tiền
+            return "failed_tool", "không bắt đầu mua được (%s); game hiện chữ của luật nhưng không kết luận được — chưa tới nút mua" % fail_why
         return "uncertain", "Không xác nhận được kết quả mua «%s» sau %d giây%s" % (
             item.get("name") or item.get("code"), self.purchase_wait, (" (" + fail_why + ")") if failed else "")
+
+    def _rule_alts(self, when: str) -> list:
+        """Mọi cách viết của luật pool `when` (kể cả luật có sẵn của tool — BUILTIN_RULES)."""
+        extra = [{"when": when, "value": BUILTIN_RULES[when]}] if when in BUILTIN_RULES else []
+        return [a for r in list(self.rules) + extra if r.get("when") == when for a in stepexec.alternatives(str(r.get("value") or ""))]
+
+    def _fresh_on_screen(self, fresh: list):
+        """Luật kết quả MỚI (`fresh`) nào đang có chữ trên màn hình — một lần nhìn; None nếu không có / đọc lỗi."""
+        try:
+            txt = stepexec._screen_text(self.nav)
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return None
+        return next((k for k in fresh if match_rule(txt, self.rules, k)), None)
 
     PRE_LOOKS = 3           # số lần nhìn LIỀN NHAU phải sạch chữ «nạp thành công» trước khi được mua
     NEG_LOOKS = 2           # chữ «thất bại» / «không mua được» phải thấy ở bấy nhiêu lần nhìn LIỀN NHAU…

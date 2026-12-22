@@ -16,6 +16,10 @@ app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
   5. (2026-12-22) Hộp «Show Ad Rewards?» (nút «Don't Show» / «Show»): chủ dự án chốt bấm «Show» → các chỗ «Show Ad Rewards» → «Don't Show»
      của chặng vào gói đổi thành `tap: Show` + `exact: true` (khớp NGUYÊN DÒNG); thêm luật luôn bật cùng chữ có `before_buy: true` (hộp đè lên
      danh sách gói — tool xử lý MỘT lần ngay trước lần chạm mua đầu tiên của đơn).
+  6. (2026-12-22, đơn thật 78 — CẦN bản tool có stepexec.sheet_tap) Bước «Purchase» của chặng mua → bước BẢNG MUA: chờ bảng App Store tối
+     đa 90 giây, chỉ bấm khi bảng đủ + đứng yên + đúng giá gói, MỐC TIỀN ngay trước cú bấm (`money: true` — lỗi trước đó là thất bại thường),
+     chưa thấy hộp mật khẩu mà bảng y nguyên → bấm lại tối đa 2 lần. Bước đã có `sheet` thì thôi; kịch bản đã có bước `money` khác thì KHÔNG
+     thêm (báo cảnh báo — sửa tay).
 
     python ipf_patch_data.py <đường dẫn groups.json> [--dry]
 
@@ -48,6 +52,12 @@ CHECK = "I consent to the display of personalized"
 NOTE_PURPOSE = ("lướt lên trong hộp tới cuối, TÍCH ô bên trái «I consent to the display of personalized ads.» (nút «Consent» xám tới khi tích; "
                 "tích không ăn thì bấm lại tối đa `tap_retry` lần) rồi bấm «Consent» — chủ dự án chốt 2026-12-22; không bấm «Refusal»")
 PURPOSE_DO = {"tap": "Consent", "scroll": "up", "scroll_max": 8, "check": CHECK, "tap_retry": 3}
+NOTE_SHEET = ("nút xanh «Purchase» của bảng mua App Store (iPhone 8: bảng XOAY DỌC ở nửa phải màn hình). Chờ bảng tối đa 90 giây; chỉ bấm "
+              "khi bảng đủ («App Store» + nút nguyên dòng + đúng MỘT dòng giá = giá gói) và đứng yên; MỐC TIỀN ngay trước cú bấm (lỗi trước đó = "
+              "thất bại thường); bấm xong chưa thấy hộp mật khẩu mà bảng y nguyên sau 8 giây → bấm lại tối đa 2 lần (đơn thật 78, 2026-12-22)")
+SHEET_DO = {"type": "tap_text", "text": "Purchase", "sheet": "App Store", "price": "{{package.price_text}}", "sheet_wait": 90,
+            "confirm": "Sign in with Apple ID|Enter the password for", "confirm_wait": 50, "retry": 2, "retry_after": 8, "money": True,
+            "note": NOTE_SHEET}
 n = 0
 
 
@@ -139,7 +149,18 @@ for g in groups:
                 rules.append({"text": SAR, "tap": "Show", "before_buy": True})
                 n += 1
                 print("sua:", name, "| them luat «Show Ad Rewards» => Show (truoc khi mua)")
-        for k, st in enumerate(steps.get("purchase") or []):
+        buy = steps.get("purchase") or []
+        for k, st in enumerate(buy):
+            if isinstance(st, dict) and st.get("type") == "tap_text" and st.get("text") == "Purchase":
+                if st.get("sheet"):
+                    print("da co roi:", name, "| mua buoc", k + 1, "«Purchase» bang mua")
+                elif any(isinstance(o, dict) and o.get("money") is True for o in buy):
+                    print("CANH BAO:", name, "| mua buoc", k + 1, "«Purchase»: kich ban da co buoc «moc tien» khac — KHONG sua, sua tay")
+                else:
+                    st.clear()
+                    st.update(SHEET_DO)
+                    n += 1
+                    print("sua:", name, "| mua buoc", k + 1, "-> «Purchase» bang mua (cho bang, dung gia, moc tien, bam lai <= 2)")
             for c in (st.get("cases") or []) if st.get("type") == "tap_if" and isinstance(st.get("cases"), list) else []:
                 if not isinstance(c, dict) or str(c.get("text") or "").split("|")[0] != "You're all set":
                     continue

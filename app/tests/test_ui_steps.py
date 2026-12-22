@@ -177,6 +177,13 @@ const cs4 = { type: "tap_text", text: "A", near: "B", near_dir: "above" };      
 const f4 = cardFields(cs4, []).find(f => f.key === "near_dir");
 setCard(cs4, { near: "B", near_dir: f4.value, scroll: "" });
 out.legacyDir = [cs4, f4.options.some(o => o.value === "above"), stepSentence(cs4)];
+// ---- 9b. bước «Purchase» của BẢNG MUA (`sheet` …) + MỐC TIỀN (`money`) ----
+const SHEET = { type: "tap_text", text: "Purchase", sheet: "App Store", price: "{{package.price_text}}", sheet_wait: 90, confirm: "Sign in with Apple ID|Enter the password for",
+                confirm_wait: 50, retry: 2, retry_after: 8, money: true };
+const cs5 = JSON.parse(JSON.stringify(SHEET)); cs5.timeout = 20;
+setCard(cs5, { near: "", near_dir: "below", scroll: "" }); setTextWait(cs5, "0");
+out.sheet = [stepSentence(SHEET), stepSentence({ type: "tap_text", text: "Purchase", sheet: X, price: X, confirm: X, retry: 9, retry_after: 1, sheet_wait: 999, money: true }),
+             stepSentence({ type: "tap_text", text: "A", timeout: 5, money: "true" }), stepSentence({ type: "tap_text", text: "A", sheet: "S", retry: 2 }), cs5];
 
 // ---- 8. trang «Theo dõi» ----
 out.atParse = parseIfCases("Sign Players => @667,571\nA => @ 12 ; 34\nB => @-1,5\nC => @x,y");
@@ -310,7 +317,7 @@ def main():
                                                 "orderVars", "varChips", "insertAtCursor", "textWaitField", "setTextWait", "imageSrc", "dragRegion",
                                                 "ifKey", "ifThenKey", "ifAt", "ifCaseLine", "canRerunHeld", "parseImageMin", "flatPixels",
                                                 "cardText", "setCard", "cardFields", "flowLists", "ordersMissing", "adoptedText",
-                                                "keepCaseShots", "shotNote", "setIfCases", "scrollNote")]
+                                                "keepCaseShots", "shotNote", "setIfCases", "scrollNote", "stepSentenceBase", "sheetNote", "moneyNote")]
     stubs = ("let FLOW = { steps: [] }; let PICK_TO = null; let ORDERS = null; let RENDERS = 0; const TOASTS = []; let CFG = null; let GW_POOL = null; let GW = { url: \"\", has_key: false };\n"
              "function scriptOrders() { return ORDERS; }\nfunction ordersCfg() { return CFG; }\nfunction renderSteps() { RENDERS++; }\nfunction toast(m) { TOASTS.push(m); }\n")
     r = nodejs.run([node, "-e", stubs + "\n".join(parts) + HARNESS], capture_output=True, text=True, timeout=60)
@@ -424,6 +431,18 @@ def main():
     sc = o["setCard"]
     ok(sc[0] == {"type": "tap_text", "text": "A"} and sc[1] == {"type": "tap_text", "text": "A", "near": "CHF 2.30", "scroll": "left"} and sc[2] == {"type": "tap_text", "text": "A", "near": "B"},
        "lưu: để trống thì bỏ hẳn các tuỳ chọn (bước như cũ); «ngay dưới» là mặc định nên không ghi; giá trị lạ bị bỏ", sc)
+    sh = o["sheet"]
+    ok(sh[0].startswith('Bấm vào chữ <b>«Purchase»</b> <span class="flow-dim">chỉ bấm khi bảng «App Store» đủ (nút nguyên dòng + đúng giá «{{package.price_text}}») '
+                        'và đứng yên — chờ bảng tối đa 90 giây · bấm xong chờ «Sign in with Apple ID|Enter the password for» tối đa 50 giây; bảng vẫn y nguyên sau 8 giây thì '
+                        'bấm lại (tối đa 2 lần)</span> <span class="flow-dim">MỐC TIỀN:') and "chờ tối đa" not in sh[0],
+       "câu của bước bảng mua: điều kiện bấm + giá + chờ hộp mật khẩu + bấm lại + MỐC TIỀN", sh[0])
+    ok("&lt;img src=x onerror=alert(1)&gt;" in sh[1] and "<img" not in sh[1] and "tối đa 2 lần" in sh[1] and "sau 5 giây" in sh[1] and "tối đa 180 giây" in sh[1],
+       "chữ lạ trong các trường bảng mua được thoát; số ngoài giới hạn hiện đúng giới hạn tool dùng (bấm lại ≤ 2, không sớm hơn 5 s, chờ bảng ≤ 180 s)", sh[1])
+    ok("MỐC TIỀN" not in sh[2] and "bấm lại" not in sh[3] and "chờ «" not in sh[3],
+       "`money` phải đúng là true mới là mốc tiền; bước bảng mua không có chữ xác nhận thì không bấm lại", [sh[2], sh[3]])
+    ok(all(sh[4].get(k) == v for k, v in {"sheet": "App Store", "price": "{{package.price_text}}", "sheet_wait": 90, "confirm": "Sign in with Apple ID|Enter the password for",
+                                           "confirm_wait": 50, "retry": 2, "retry_after": 8, "money": True}.items()) and "timeout" not in sh[4],
+       "trình sửa bước «Bấm vào chữ» GIỮ nguyên các trường bảng mua + mốc tiền khi lưu lại (chỉ đổi ô / lướt / thời gian chờ chữ)", sh[4])
     lg = o["legacyDir"]
     ok(lg[0].get("near_dir") == "above" and lg[1] is True and "không còn dùng" in lg[2] and "ngay dưới" not in lg[2],
        "bước còn hướng CŨ («above»): mở ra lưu lại KHÔNG bị đổi lặng lẽ thành «ngay dưới» (đảo nghĩa) — giữ nguyên, câu của bước báo phải chọn lại", lg)

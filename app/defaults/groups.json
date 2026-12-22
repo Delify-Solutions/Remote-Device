@@ -312,8 +312,15 @@
        {
         "type": "tap_text",
         "text": "Purchase",
-        "timeout": 20,
-        "note": "nút xanh «Purchase» của bảng mua App Store — đo thật 2026-12-18 (iPhone 8, iOS 16, Apple ID vùng ¥): bảng mua App Store nằm XOAY DỌC ở nửa phải màn hình"
+        "sheet": "App Store",
+        "price": "{{package.price_text}}",
+        "sheet_wait": 90,
+        "confirm": "Sign in with Apple ID|Enter the password for",
+        "confirm_wait": 50,
+        "retry": 2,
+        "retry_after": 8,
+        "money": true,
+        "note": "nút xanh «Purchase» của bảng mua App Store (iPhone 8: bảng XOAY DỌC ở nửa phải màn hình). Chờ bảng tối đa 90 giây; chỉ bấm khi bảng đủ («App Store» + nút nguyên dòng + đúng MỘT dòng giá = giá gói) và đứng yên; MỐC TIỀN ngay trước cú bấm (lỗi trước đó = thất bại thường); bấm xong chưa thấy hộp mật khẩu mà bảng y nguyên sau 8 giây → bấm lại tối đa 2 lần (đơn thật 78, 2026-12-22)"
        },
        {
         "type": "wait_text",

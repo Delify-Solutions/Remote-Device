@@ -63,12 +63,17 @@ function parseImageMin(raw) {
 function imageSrc(b64) {
   return typeof b64 === "string" && b64.length <= 1200000 && /^[A-Za-z0-9+/]+={0,2}$/.test(b64) ? "data:image/png;base64," + b64 : "";
 }
-// Một bước viết thành MỘT CÂU đọc được: «Bấm vào chữ «Mua»», «Chờ thấy chữ «Shop» tối đa 15 giây».
+// Một bước viết thành MỘT CÂU đọc được: «Bấm vào chữ «Mua»», «Chờ thấy chữ «Shop» tối đa 15 giây». Bước MỐC TIỀN (`money: true`) có thêm chú thích.
 function stepSentence(s) {
+  const m = moneyNote(s);
+  return stepSentenceBase(s) + (m ? ` <span class="flow-dim">${esc(m.slice(3))}</span>` : "");
+}
+function stepSentenceBase(s) {
   const dim = (t) => ` <span class="flow-dim">${esc(t)}</span>`;
   switch (s.type) {
     case "tap": return `Bấm tại ${stepVal(`(${s.x}, ${s.y})`)}` + (shotNote(s.shot) ? dim(shotNote(s.shot).slice(3)) : "");
-    case "tap_text": return `Bấm vào chữ ${stepVal(`«${s.text}»`)}${cardText(s)}${Number(s.timeout) > 0 ? dim(`chờ tối đa ${Number(s.timeout)} giây`) : ""}`;
+    case "tap_text": return `Bấm vào chữ ${stepVal(`«${s.text}»`)}${cardText(s)}${Number(s.timeout) > 0 && !sheetNote(s) ? dim(`chờ tối đa ${Number(s.timeout)} giây`) : ""}`
+      + (sheetNote(s) ? dim(sheetNote(s).slice(3)) : "");
     case "tap_image": {                                                // hình cần bấm hiện ngay trong câu
       const src = imageSrc(s.image);
       return `Bấm vào hình ${src ? `<img class="flow-thumb" src="${src}" alt="vùng ảnh cần bấm">` : stepVal("(ảnh không đọc được)")}`
@@ -179,6 +184,21 @@ function scrollNote(k) {                 // «· lướt lên tìm nút (tối �
   const t = parseInt(k && k.tap_retry);
   const s2 = ck ? ` · tích ô bên trái «${ck}» trước (không ăn thì bấm lại tối đa ${Number.isFinite(t) ? Math.max(0, Math.min(5, t)) : 3} lần)` : "";
   return s1 + s2;
+}
+// Bước «bấm vào chữ» của BẢNG MUA hệ thống (`sheet` — xem stepexec.sheet_tap): «· chỉ bấm khi bảng «App Store» đủ … · chờ «…» … bấm lại …».
+// Số lạ / ngoài giới hạn hiện theo đúng giới hạn tool dùng; chữ lạ chỉ in đã thoát (bên gọi bọc dim()).
+function sheetNote(s) {
+  const a = s && typeof s.sheet === "string" ? s.sheet.trim() : "";
+  if (!a) return "";
+  const num = (v, d, lo, hi) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+  const p = typeof s.price === "string" && s.price.trim() ? ` + đúng giá «${s.price.trim()}»` : "";
+  const c = typeof s.confirm === "string" ? s.confirm.trim() : "";
+  const r = c ? Math.max(0, Math.min(2, parseInt(s.retry) || 0)) : 0;
+  return ` · chỉ bấm khi bảng «${a}» đủ (nút nguyên dòng${p}) và đứng yên — chờ bảng tối đa ${num(s.sheet_wait, 90, 0, 180)} giây`
+    + (c ? ` · bấm xong chờ «${c}» tối đa ${num(s.confirm_wait, 50, 0, 120)} giây` + (r ? `; bảng vẫn y nguyên sau ${num(s.retry_after, 8, 5, 600)} giây thì bấm lại (tối đa ${r} lần)` : "") : "");
+}
+function moneyNote(s) {                    // «· MỐC TIỀN …» — bước `money: true` (jobflow: báo «đang mua» + ghi sổ ngay trước cú chạm có thể trừ tiền)
+  return s && s.money === true ? " · MỐC TIỀN: ngay trước cú bấm này tool báo «đang mua»; lỗi trước đó là thất bại thường, từ đây lỗi là đối soát" : "";
 }
 function shotNote(v) {                   // «· chụp ảnh «login»» trong câu mô tả bước; dữ liệu lạ không được in ra
   const t = typeof v === "string" ? v.trim().toLowerCase() : "";

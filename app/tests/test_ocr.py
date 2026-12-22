@@ -693,7 +693,7 @@ def main():
         ok(ocr.quick_find(img, ["Settings"]) is None, "bộ đọc của Windows treo / lỗi → None (bên gọi dùng bộ đọc chính)")
     import re as _re
     src = open(os.path.join(APP, "jobflow.py"), encoding="utf-8").read()
-    for call in ("self._buy_one(item, pv)", "self._once_left(item, pv)"):
+    for call in ("self._buy_one(item, pv", "self._once_left(item, pv)"):        # (_buy_one nay thêm đối số mốc tiền)
         m = _re.search(r"with stepexec\.careful_ocr\(self\.nav\):[^\n]*\n\s+[^\n]*" + _re.escape(call), src)
         ok(m is not None, "jobflow: «%s» chạy trong careful_ocr (đơn thật: chỉ bộ đọc chính)" % call.split("(")[0])
 
