@@ -1201,12 +1201,19 @@ class JobFlow:
         return hashlib.sha1(body.encode("utf-8")).hexdigest()[:16]
 
     def _hold_save(self, rec):
-        """Lưu (rec) / xoá (None) bản ghi treo: sổ đơn của máy (bền qua lần khởi động lại) + hiện ở app. Lưu không được → ném lỗi lên."""
+        """Lưu (rec) / xoá (None) bản ghi treo: sổ đơn của máy (bền qua lần khởi động lại) + hiện ở app. Lưu không được → ném lỗi lên.
+        Bản ghi KHÔNG ở trạng thái chờ lệnh (đang gửi lời treo / vừa nhận lại job / đang chạy tiếp…) → app không nhận lời «tiếp tục» nữa; lời nào
+        còn đọng (bấm khi máy còn chờ lệnh ở lần treo TRƯỚC) bị bỏ NGAY SAU khi lưu — không bao giờ tự chạy tiếp ở lần treo sau."""
         self._hold_rec = rec
         if rec is not None:
             rec["seq"] = max(int(rec.get("seq") or 0), self.seq)     # ảnh đã gửi của lần chạy này: lần sau (khởi động lại) đếm tiếp, không ghi đè
         if self.on_hold is not None:
             self.on_hold(dict(rec) if rec is not None else None)
+        if (rec is None or rec.get("state") != "waiting") and self.hold_request is not None:
+            old = self.hold_request()
+            if old:
+                self._say("Bỏ lời «tiếp tục từ bước «%s»» bấm lúc máy đã thôi chờ lệnh (quản trị vừa xử lý / máy đang chạy tiếp) — bấm lại khi "
+                          "máy chờ lệnh nếu cần" % old, "warn")
 
     def _hold_status(self, rec, extra=""):
         self._status("%s (bước «%s»)%s" % (HOLD_WAITING, rec.get("step") or "?", (" — " + extra) if extra else ""))
@@ -1424,8 +1431,6 @@ class JobFlow:
         Trả (chặng, chỉ số) để chạy tiếp, hoặc Outcome."""
         tried = set()                                    # mã lệnh web đã từ chối (không gửi lại)
         lost = 0
-        if self.hold_request is not None:
-            self.hold_request()                          # lời «tiếp tục» cũ (bấm trước lần treo này) bỏ — chỉ lời bấm khi máy ĐANG chờ lệnh mới tính
         while True:
             if self._stopping():
                 return self._hold_held(rec)
