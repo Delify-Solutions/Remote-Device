@@ -1701,6 +1701,7 @@ class Runner:
         run = run_of(job.get("run"))
         run_n = run or 1
         w["job_id"], w["job_ref"] = jid, ref
+        w.setdefault("hold_req", HoldRequests())         # (start_machine đã đặt; gọi thẳng không qua bộ chạy thì chưa có)
         j = self.journal
         st = j.get(name) if j else None
 
