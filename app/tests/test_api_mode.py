@@ -7299,6 +7299,62 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         ok(not acks(h) and lh().get("manual") is True, "bỏ Tạm dừng rồi vẫn cần người ở app xác nhận (máy đã qua tay người)")
         ok(r.runner.hold_resume(r.name, first_label, not_bought=True)[0] is True and shop.wait_job(h, ("done", "failed", "review"), 30)["status"] == "done"
            and g.purchases.count(("a@test.vn", "coin_1050")) == 2, "người ở app xác nhận → chạy tiếp → hoàn tất, một lần mua", g.purchases)
+        # cờ thao tác tay gắn với ĐƠN: đơn A có thao tác tay, quản trị huỷ → đơn B treo mà chưa ai đụng → lệnh từ xa chạy bình thường
+        h = stuck("T-048kA")
+        ok(api.machine_manual(r.name, tap)["ok"] and lh().get("manual") is True, "(đơn A: có thao tác tay)")
+        shop.admin_hold_cancel(h)
+        ok(wait_until(lambda: g.user is None and r.status().get("status") == "Chờ đơn", 15), "(quản trị huỷ đơn A)")
+        n_buy = g.purchases.count(("a@test.vn", "coin_1050"))
+        h = stuck("T-048kB")
+        ok(lh().get("manual") is False and r.runner.workers[r.name]["hold_req"].hands is False, "đơn B treo, chưa ai đụng: KHÔNG mang cờ thao tác tay của đơn A", lh())
+        g.behavior["shop_locked"] = False
+        ok(shop.admin_hold_resume(h, first_label) is None and shop.wait_job(h, ("done", "failed", "review"), 30)["status"] == "done"
+           and g.purchases.count(("a@test.vn", "coin_1050")) == n_buy + 1, "…lệnh từ xa cho đơn B chạy như thường")
+        # «Tạm dừng» rơi đúng lúc chờ phản hồi hold/ack (từ xa) / hold/resume (app đã xác nhận) → không chạy, không mua, treo lại
+        for what in ("hold_ack", "hold_resume"):
+            h = stuck("T-048k-%s" % what)
+            g.behavior["shop_locked"] = False
+            taps0, n_buy, n_hold = g.shop_taps, len(g.purchases), len([c for c in calls(h, what="hold")])
+            real_call = getattr(r.client, what)
+
+            def slow(*a, real_call=real_call, **k):
+                out_ = real_call(*a, **k)                      # web ĐÃ nhận, phản hồi đang trên đường về
+                r.runner.pause_machine(r.name)
+                r.runner.resume_machine(r.name)                # (kể cả khi bấm Tiếp tục lại ngay)
+                return out_
+            setattr(r.client, what, slow)
+            try:
+                if what == "hold_ack":
+                    shop.admin_hold_resume(h, first_label)
+                else:
+                    r.runner.hold_resume(r.name, first_label, not_bought=True)
+                ok(wait_until(lambda: len(calls(h, what="hold")) > n_hold, 10) and waiting(r) and g.shop_taps == taps0 and len(g.purchases) == n_buy
+                   and lh().get("manual") is True and "coi như ĐÃ DÙNG" in r.text(), "Tạm dừng giữa lúc chờ phản hồi %s → KHÔNG chạy, treo lại, báo rõ" % what,
+                   (g.shop_taps, taps0, lh()))
+            finally:
+                setattr(r.client, what, real_call)
+            ok(r.runner.hold_resume(r.name, first_label, not_bought=True)[0] and shop.wait_job(h, ("done", "failed", "review"), 30)["status"] == "done"
+               and len(g.purchases) == n_buy + 1, "…người ở app xác nhận → chạy tiếp, mua một lần")
+        # …hoặc rơi vào khe giữa lúc quyết định chạy và bước đầu tiên (đang nhìn xem có bảng mua không)
+        h = stuck("T-048k-khe")
+        g.behavior["shop_locked"] = False
+        taps0, once_, real_gate = g.shop_taps, [1], jobflow.JobFlow._sheet_gate
+
+        def gate(self, start):
+            if once_:
+                once_.pop()
+                r.runner.pause_machine(r.name)
+            return real_gate(self, start)
+        jobflow.JobFlow._sheet_gate = gate
+        try:
+            shop.admin_hold_resume(h, first_label)
+            ok(wait_until(lambda: len(calls(h, what="hold")) >= 2, 10) and waiting(r) and g.shop_taps == taps0 and lh().get("manual") is True,
+               "Tạm dừng ngay trước bước đầu tiên → không chạy bước nào, treo lại", (g.shop_taps, taps0))
+        finally:
+            jobflow.JobFlow._sheet_gate = real_gate
+        ok(r.runner.hold_resume(r.name, first_label, not_bought=True)[0] and shop.wait_job(h, ("done", "failed", "review"), 30)["status"] == "done",
+           "máy vẫn đang Tạm dừng, người ở app xác nhận → đơn đang treo chạy tiếp (không treo lại vòng vòng)")
+        r.runner.resume_machine(r.name)
         # không mua qua app: bảng mua App Store / hộp mật khẩu Apple đang mở → từ chối mọi thao tác tay
         h = stuck("T-048k5")
         real_lines, line = r.nav.e.text_lines, lambda t, y: {"text": t, "x": 20, "y": y, "w": 20, "h": 6}
@@ -7321,6 +7377,13 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         ok(not any(at(734, 80, t)[0] for t in ("hold", "swipe", "key", "type", "launch")), "có bảng mua: bấm giữ / vuốt / phím / gõ / mở app → từ chối")
         nv.button = ""
         ok(at(734, 80)[0] is None and "chưa đọc ra nút" in at(734, 80)[1], "có bảng mua mà không đọc ra nút «Purchase» → không cho bấm đâu cả")
+        nv.lines = lambda: []
+        ok(at(734, 80)[0] is None and "Chụp lại" in at(734, 80)[1], "đọc hụt cả «App Store» lẫn «Purchase» mà ảnh có tấm sáng của bảng mua → không cho bấm đâu cả", at(734, 80)[1])
+        nv.lines = lambda: [("Password", 667, 330, 160, 30), ("Cancel", 580, 440, 100, 34), ("Sign In", 760, 440, 100, 34)]
+        ok(at(590, 432)[0] == {"type": "tap", "x": 580, "y": 440} and at(760, 440)[0] is None and at(667, 330)[0] is None, "hộp mật khẩu đọc hụt tiêu đề (chỉ còn Password + Sign In + Cancel) → vẫn chỉ cho «Cancel»")
+        nv.lines, nv.image = (lambda: [("Password", 667, 330, 160, 30), ("Login", 667, 440, 100, 34)]), (lambda: np.zeros((750, 1334, 3), dtype=np.uint8))
+        ok(at(667, 330)[0] is not None, "trang đăng nhập khác (Password + Login) không bị coi là hộp mật khẩu Apple")
+        del nv.lines, nv.image
         nv.button, nv.state, nv.ok_after = "Purchase", "pw", None
         ok(at(590, 432)[0] == {"type": "tap", "x": 580, "y": 440} and at(760, 440)[0] is None and at(734, 80)[0] is None and "Cancel" in at(760, 440)[1]
            and not any(at(580, 440, t)[0] for t in ("key", "type", "hold", "swipe")), "có hộp mật khẩu: chỉ bấm trúng «Cancel» (tool bấm đúng tâm chữ); «Sign In», ✕, gõ, phím → từ chối")
@@ -7388,6 +7451,29 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
                    and gui.Api().iphone_setup(n)["ok"] is False and gui.Api().machine_manual(n, tap)["ok"] is False,
                    "app mở lại, «%s» trỏ cùng %s với máy đang treo → AI, xin đơn, Setup đều bị chặn" % (n, "iPhone" if ids[n][0] else "board"))
             ok(bool(gui.Api()._port_guard("COM-48")) and gui.Api()._port_guard("COM-1") is None, "nạp / đổi tên board của máy đang treo → chặn; board khác thì không")
+            # board của máy đang giữ cắm sang cổng KHÁC: vẫn nhận ra theo TÊN board (đã quét / phải hỏi thẳng board); không đặt tên trùng cho board khác
+            real_probe, flashed_ = gui.esp.probe, []
+            real_flash_, gui.esp.flash = gui.esp.flash, lambda port, name: flashed_.append(name) or {"ok": True}
+            try:
+                gui.esp.probe = lambda port, *a: {"name": r.name if port == "COM-77" else None}
+                asked = bool(gui.Api()._port_guard("COM-77")) and gui.Api()._port_guard("COM-78") is None
+                gui.MGR.board_map = dict(gui.MGR.board_map, **{r.name: "COM-88"})
+                ok(asked and bool(gui.Api()._port_guard("COM-88")) and gui.Api().esp_flash("COM-88", "x-1")["ok"] is False and gui.Api().esp_flash("COM-1", r.name)["ok"] is False
+                   and flashed_ == [], "nạp / đổi tên board: chặn theo TÊN board của máy đang giữ dù board đã sang cổng khác")
+            finally:
+                gui.esp.probe, gui.esp.flash = real_probe, real_flash_
+            # «Apple Devices mất iPhone»: máy khác đã dừng mà còn giữ đơn treo → coi là bận, không khởi động lại phần nhận iPhone dùng chung
+            import usbheal
+            real_usb, busy_ = (usbheal.windows, usbheal.heal), []
+            usbheal.windows, usbheal.heal = (lambda: True), (lambda udid, log, busy=None, **k: (busy_.append(busy()), ("skipped", ""))[1])
+            try:
+                nav_ = types_ns(e=types_ns(udid="U-KHAC"))
+                fresh._usb_heal("khac", nav_, lambda *a: None, {})
+                empty = runner_mod.Runner(lambda n: None, journal=None)
+                empty._usb_heal("khac", nav_, lambda *a: None, {})
+            finally:
+                usbheal.windows, usbheal.heal = real_usb
+            ok(busy_ == [True, False], "usbheal: có máy đã dừng còn giữ đơn treo → bận; không có → không bận", busy_)
             ok(ai2.acquire("khac") is None and ai2.eyes("khac") == "MAT", "máy khác không bị chặn oan")
         finally:
             control.Eyes = real_eyes
@@ -7468,6 +7554,7 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         ok(kind is jobflow.JobHolding and not issubclass(kind, jobflow.JobGone), "409 `holding` ở mọi lời gọi khác ≠ «đơn đã đóng»", kind)
         # lỗi của MÁY (Apple ID không trả được) trước mốc tiền: đơn treo; quản trị kết thúc → đăng xuất rồi máy DỪNG; làm tiếp thành công → bỏ cờ
         real_buy, pay = jobflow.JobFlow._buy_one, [None]
+        holding_calls = lambda hh: [c for c in calls(hh, what="hold") if c["code"] == 200]
 
         def buy(self, item, pv, mark=None):
             return ("failed_pay" if pay[0] == "pay" else "failed", "giả") if pay[0] else real_buy(self, item, pv, mark)
@@ -7500,6 +7587,35 @@ def manual_hold_tests(shop, hrig, one, pool, holding, waiting, calls, first):
             gg.screen = "shop"
             ok(shop.admin_hold_resume(hh, "Mua 1. Tap chữ «{{package.ocr_text}}»") is None and shop.wait_job(hh, ends := ("done", "failed", "review"), 30)["status"] == "done"
                and wait_until(lambda: rr.status().get("status") == "Chờ đơn", 10), "nạp tiền Apple ID rồi tiếp tục thành công → bỏ cờ, máy nhận đơn tiếp", rr.status())
+            rr.stop()
+            gg, rr, hh = fresh_rig("pay")                # Apple ID không trả được → tiếp tục, hỏng vì lỗi KHÁC (đã qua chỗ đó) → cờ theo lỗi mới nhất
+            pay[0], gg.screen = "game", "shop"
+            shop.admin_hold_resume(hh, "Mua 1. Tap chữ «{{package.ocr_text}}»")
+            ok(wait_until(lambda: len(holding_calls(hh)) >= 2, 10) and waiting(rr), "(tiếp tục, game báo lỗi khác → treo lại)")
+            shop.admin_hold_cancel(hh)
+            ok(wait_until(lambda: gg.user is None and rr.status().get("status") == "Chờ đơn", 15) and rr.running(), "treo vì Apple ID rồi treo lại vì lỗi khác → quản trị kết thúc, máy KHÔNG dừng vì lỗi cũ",
+               rr.status())
+            rr.stop()
+            # báo «purchasing» mà web trả 409 `conflict` (đơn vừa bị đóng) — cả luồng: không bấm nút mua, không treo, không kết quả, chạy bước kết thúc
+            # (máy giả này đang kẹt ở hộp «Xác nhận mua» nên không đăng xuất được → máy dừng GIỮ, không nhận đơn khác khi còn ở tài khoản khách)
+            pay[0] = None
+            gg = FakeGame(accounts())
+            rr = hrig(gg, local_steps={"nav": [{"type": "tap_text", "text": "Cửa hàng"}], "purchase": lazy})
+            real_prog, hit_ = rr.client.progress, []
+
+            def prog(jid_, stage, *a, **k):
+                if stage == "purchasing" and not hit_:
+                    hit_.append(1)
+                    with shop.lock:                      # web đóng job ngay trước lời báo → chính web giả trả 409 `conflict`
+                        shop._job_of(int(hc)).update(status="failed", stage="failed")
+                return real_prog(jid_, stage, *a, **k)
+            rr.client.progress = prog
+            hc = shop.create_order("T-048h-conflict", "a@test.vn", "PassA#1", one, pool=pool)
+            rr.start()
+            ok(wait_until(lambda: hit_ and not rr.running(), 20) and "kết thúc đơn" in (rr.runner.hold_reason(rr.name) or "") and gg.purchases == [] and not any("muangay" in t for t in gg.tapped)
+               and not calls(hc, what="hold") and not calls(hc, what="result"), "«purchasing» gặp 409 conflict → KHÔNG bấm nút mua, không treo, không báo kết quả; chưa đăng xuất được thì máy dừng giữ",
+               (gg.purchases, [(c["what"], c["error"]) for c in calls(hc)]))
+            ok([c["error"] for c in calls(hc, what="progress")][-1:] == ["conflict"], "(web giả trả đúng 409 conflict)", calls(hc, what="progress"))
             rr.stop()
             gg, rr, hh = fresh_rig("game")
             shop.admin_hold_cancel(hh)

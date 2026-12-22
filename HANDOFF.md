@@ -61,6 +61,10 @@
       hết màn theo chiều dài chữ nút, rộng = chữ + 40 px mỗi bên — khung chữ + 40 px vẫn hở hai đầu nút thật) để bấm ✕; hộp mật khẩu Apple → chỉ cú
       bấm trúng «Cancel» (tool bấm tâm chữ); còn lại từ chối. `jobflow.manual_gate`, nhìn màn hình mới trước khi làm + lần nữa lúc con trỏ tới nơi.
       CHƯA đo máy thật: chỗ ✕ của bảng xoay dọc, bộ đọc có đọc được «Cancel» không;
+    - chỉ thấy tấm sáng của bảng mua mà không đọc ra chữ → từ chối mọi thao tác (trang nền TRẮNG phủ nửa phải màn, vd trang web KONAMI, cũng bị chặn —
+      khi đó xử lý trên iPhone); hộp mật khẩu đọc hụt tiêu đề vẫn nhận ra bằng «Password» + «Sign In» + «Cancel»;
+    - cờ gắn với đơn, xoá khi đơn kết thúc; xét dưới MỘT khoá (`HoldRequests.book`) với chỗ đặt cờ: lần cuối ngay trước bước đầu tiên (`_hold_go`,
+      `_start_gate`). Tạm dừng rơi vào lúc máy đang nhận lệnh → treo lại, lệnh coi như đã dùng. Tạm dừng SAU khi bước đầu đã chạy thì máy làm nốt đơn;
     - cờ `manual` trong bản ghi treo (sổ đơn, ghi TRƯỚC khi thao tác): có thao tác tay qua app, hoặc máy đã «Tạm dừng» trong lần treo → lệnh tiếp tục
       từ web / Telegram KHÔNG được xác nhận, không chạy (app hiện «có lệnh tiếp tục từ xa đang chờ…», lệnh tự hết hạn); chỉ người ở app tích
       «CHƯA tự mua gói bằng tay» mới chạy tiếp — đòi ở MỌI bước, vì lối nào cũng đi tới chặng mua;
@@ -77,7 +81,7 @@
     mở lại (không `fresh`) có còn ở tài khoản của khách không. Đo được thì đặt `"hold_relaunch": true` trong khối `orders` của kịch bản (chưa có
     nút trên giao diện). Kịch bản phải có bước mở app + chờ màn tiêu đề ở đầu chặng Đăng nhập.
   - Apple ID của máy không trả được mà báo TRƯỚC mốc: đơn treo (giữ phiên khách), nhưng quản trị kết thúc đơn đó rồi thì máy đăng xuất và DỪNG như bản cũ
-    (cờ `halt` trong bản ghi treo; tiếp tục mà mua được thì bỏ). Lỗi do game báo → nhận đơn mới bình thường.
+    (cờ `halt` trong bản ghi treo; tiếp tục mà mua được, hoặc qua được chỗ đó rồi hỏng vì lỗi khác, thì bỏ). Lỗi do game báo → nhận đơn mới bình thường.
   - Đơn treo nhận lại sau khởi động lại: kiểm cấu hình (`_check_config`: ví Apple, luật pool, mốc tiền) trước khi vào chặng mua; thiếu → treo lại.
   - CHƯA đo máy thật: treo / tiếp tục đơn thật; hộp / bảng nào làm `_sheet_seen` nhìn nhầm; đóng bảng bằng tay rồi tiếp tục «Mua 1»; game còn giữ
     phiên sau khi treo lâu. Test: `test_api_mode` «Bảng mua App Store × kẹt sau đăng nhập», phần 48 (treo), phần 49 (mốc tiền).

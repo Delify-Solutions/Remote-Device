@@ -1042,10 +1042,30 @@ class Api:
         threading.Thread(target=waiter, daemon=True).start()
         return initial
 
+    @staticmethod
+    def _held_board(port):
+        """Máy ĐANG GIỮ (đơn khách) mà board của nó đang ở cổng `port` — xét theo TÊN BOARD: cắm lại cáp thì board sang cổng khác với cổng ghi lúc giữ.
+        Tên lấy từ lượt quét; cổng chưa biết tên mà còn máy đang giữ chưa thấy board ở đâu → hỏi thẳng board."""
+        names = [n for n, p in list(MGR.board_map.items()) if p == port]
+        if not names:
+            if not any(c["hold"] and c["name"] not in MGR.board_map for c in RUNNER.customers()):
+                return None
+            try:
+                names = [str(esp.probe(port).get("name") or "")]
+            except Exception:
+                return None                          # board trống / không trả lời: không có tên nào để giữ
+        for n in names:
+            hit = RUNNER.conflict(n, MGR._udid(n), None) if n else None
+            if hit and RUNNER.hold_reason(hit):
+                return hit
+        return None
+
     def _port_guard(self, port):
         """Cổng này có đang do một máy ĐANG CÓ NGƯỜI DÙNG giữ không (đang chạy, hoặc AI / dòng lệnh / thao tác thử
         đang điều khiển) → trả câu báo lỗi, không thì None."""
         held = RUNNER.conflict(None, None, port)
+        if not (held and RUNNER.hold_reason(held)):
+            held = self._held_board(port) or held
         if held and RUNNER.hold_reason(held):       # nạp / xoá / đổi tên board của máy đang giữ sẽ làm mất dấu trạng thái giữ
             return f"Board này thuộc máy «{held}» đang DỪNG CHỜ NGƯỜI KIỂM TRA — kiểm tra máy, bấm «Đã kiểm tra xong» rồi mới thao tác với board."
         running = set(RUNNER.running_names())
@@ -1072,6 +1092,9 @@ class Api:
             name = fwimage.check_name(name)          # tên sai → từ chối NGAY, chưa đóng phiên / chưa bỏ ánh xạ của board nào
         except fwimage.ImageError as e:
             return {"ok": False, "log": "Lỗi: %s" % e}
+        hit = RUNNER.conflict(name, None, None)
+        if hit and RUNNER.hold_reason(hit):          # đặt tên một board KHÁC trùng máy đang giữ đơn khách → hai board một tên, mất dấu máy đang giữ
+            return {"ok": False, "log": "Tên «%s» đang là máy DỪNG CHỜ NGƯỜI KIỂM TRA / giữ đơn khách — xử lý xong rồi mới nạp board tên này." % name}
         with MGR.lock:
             # tên board đang nạp trên cổng này (để chuyển cấu hình khi đổi tên)
             old_name = next((n for n, p in MGR.board_map.items() if p == port), None)

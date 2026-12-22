@@ -154,6 +154,7 @@ PREMARK_KIND = {"failed": "game báo lỗi mua khi chưa tới nút mua (chưa t
 SHEET_NOTE = {"open": "BẢNG MUA App Store ĐANG MỞ trên máy: đóng bảng bằng tay (KHÔNG bấm «Purchase») rồi mới tiếp tục.",
               "maybe": "CÓ THỂ bảng mua App Store đang mở trên máy: xem iPhone, đóng bảng bằng tay (KHÔNG bấm «Purchase») rồi mới tiếp tục."}
 HOLD_MSG_MAX = 300
+HANDS_RACE = "người vận hành cầm máy đúng lúc máy nhận lệnh, lệnh đó coi như đã dùng; xác nhận lại ở app"
 
 
 def sheet_signs(img, lines, st) -> tuple:
@@ -168,6 +169,8 @@ MANUAL_GUARD = {"sheet": "App Store", "text": "Purchase", "confirm": "Sign in wi
 
 
 MANUAL_CANCEL = "Cancel|Huỷ|Hủy"
+# hộp mật khẩu Apple khi bộ đọc hụt dòng tiêu đề: cả ba chữ này cùng có, mỗi chữ nguyên một dòng
+MANUAL_PASSWORD = ("Password|Mật khẩu", "Sign In|Đăng nhập", MANUAL_CANCEL)
 MANUAL_LANE = 40             # px: lề quanh DẢI nút «Purchase» — bấm trong dải là từ chối
 
 
@@ -184,6 +187,7 @@ def manual_gate(nav, step: dict, guard=None, img=None):
     """Thao tác tay `step` có được làm trên màn hình HIỆN TẠI không (người vận hành không mua qua app). Trả (bước được làm | None, lý do từ chối):
       * hộp mật khẩu Apple → chỉ cú BẤM trúng dòng «Cancel» (nguyên dòng, đúng một dòng) — tool bấm vào TÂM dòng chữ, không theo toạ độ người bấm;
       * bảng mua App Store → chỉ cú BẤM ngoài dải nút «Purchase» (_guarded_line) — để bấm ✕ đóng bảng; không đọc ra nút thì không cho bấm gì;
+      * chỉ thấy TẤM SÁNG của bảng mua mà không đọc ra chữ nào của nó → không cho (trang nền trắng khác cũng bị chặn — an toàn trước);
       * không đọc được màn hình → không cho; còn lại → làm nguyên bước."""
     import ocr
     try:
@@ -195,7 +199,8 @@ def manual_gate(nav, step: dict, guard=None, img=None):
     tap = step.get("type") == "tap"
     whole = lambda ln, text: any(ocr.whole_line(stepexec._flat(ln.get("text")), stepexec._flat(a)) for a in stepexec.alternatives(str(text or "")))
     txt = norm_text(" ".join(str(ln.get("text") or "") for ln in lines))
-    if any(text_has(txt, a) for g in guards for a in stepexec.alternatives(str(g.get("confirm") or ""))):
+    if any(text_has(txt, a) for g in guards for a in stepexec.alternatives(str(g.get("confirm") or ""))) \
+            or all(any(whole(ln, t) for ln in lines) for t in MANUAL_PASSWORD):
         how = "màn hình đang có HỘP MẬT KHẨU Apple — app không mua thay bạn: chỉ được bấm đúng chữ «Cancel» để huỷ hộp"
         cancel = [ln for ln in lines if whole(ln, MANUAL_CANCEL)]
         if tap and len(cancel) == 1 and _guarded_line(cancel[0], step["x"], step["y"], False):
@@ -212,6 +217,9 @@ def manual_gate(nav, step: dict, guard=None, img=None):
             return None, how + "; không gõ / nhấn phím / vuốt / bấm giữ lúc này"
         if any(_guarded_line(ln, step["x"], step["y"], True) for ln in buttons):
             return None, how + "; điểm vừa bấm nằm trên hoặc quá gần nút «Purchase»"
+        return step, ""
+    if stepexec.sheet_panel(img):
+        return None, "có vẻ đang có BẢNG MUA App Store nhưng không đọc được chữ — chưa bấm gì; bấm «Chụp lại» rồi thử, hoặc xử lý trên iPhone"
     return step, ""
 
 
@@ -744,6 +752,8 @@ class JobFlow:
         # lỗi của MÁY (Apple ID không trả được) làm đơn này treo: quản trị kết thúc đơn treo rồi thì máy DỪNG như trước (đơn kế tiếp cũng sẽ kẹt đúng
         # chỗ đó, mỗi đơn tốn một lượt chuyển dữ liệu của khách). Bền trong bản ghi treo (`halt`); mua được một gói thì bỏ
         self._halt_why = ""
+        self._card_tapped = False     # lần mua gần nhất (_buy_one) đã bấm được ô gói chưa
+        self._go_at = None            # mốc xét thao tác tay của lần chạy tiếp (_hold_go → _start_gate)
         self._at = None               # (chặng, chỉ số) bước đang chạy của chặng sau đăng nhập — chỗ treo khi lỗi bất ngờ (xem _after_login)
         self._hold_rec = None         # bản ghi treo hiện tại (đã gửi / đang chờ lệnh / đã chạy tiếp)
         # «chờ khách» (FARM-TOOL.md §4.1): tính năng web nạp báo ở phản hồi `claim` đã giao đơn này; tên máy (API pause đòi đúng máy giữ job);
@@ -1460,6 +1470,15 @@ class JobFlow:
                     return go
                 start = go
                 continue
+            if resumed and self._start_gate():
+                why = "người vận hành vừa thao tác tay / Tạm dừng máy ngay trước khi chạy tiếp — chưa chạy bước nào"
+                go = self._hold(start, why, HANDS_RACE)
+                if go is None:
+                    return self._finalize("Kẹt sau đăng nhập: " + why, fault=True)
+                if isinstance(go, Outcome):
+                    return go
+                start = go
+                continue
             err = None
             try:
                 out = self._reopen_stage(vars) if start[0] == "reopen" else None
@@ -1876,9 +1895,27 @@ class JobFlow:
                 self._say("Web nạp không nhận «tiếp tục» (%s) — vẫn treo" % (e.error if not e.retryable else e.vi()), "warn")
             return None
         self._say("Người vận hành bấm tiếp tục từ bước «%s» (web nạp đã ghi nhận)" % label, "ok")
-        return self._hold_go(rec, label, "người vận hành")
+        return self._hold_go(rec, label, "người vận hành", getattr(self.hold_request, "confirmed_at", None) if confirmed else None)
 
-    def _hold_go(self, rec, label: str, who: str):
+    def _book(self):
+        """Khoá chung với chỗ đánh dấu thao tác tay / Tạm dừng (runner.HoldRequests.book)."""
+        return getattr(self.hold_request, "book", None) or contextlib.nullcontext()
+
+    def _snap(self):
+        return getattr(self.hold_request, "snap", lambda: None)()
+
+    def _touched_since(self, seen) -> bool:
+        return seen is not None and getattr(self.hold_request, "touched_since", lambda s: False)(seen)
+
+    def _start_gate(self) -> bool:
+        """NGAY TRƯỚC bước đầu tiên của lần chạy tiếp (sau khi nhìn bảng mua — mất cả chục giây): True = người vận hành vừa thao tác tay / Tạm dừng kể từ
+        lúc quyết định chạy (_hold_go) → không chạy. Xét dưới khoá chung: thao tác tay hoặc tới trước (thấy ở đây), hoặc tới sau khi đơn đã chạy."""
+        with self._book():
+            hit = self._touched_since(self._go_at)
+            self._go_at = None
+            return hit
+
+    def _hold_go(self, rec, label: str, who: str, confirmed_at=None):
         """Web đã hết treo (ack / resume 200): chạy tiếp từ `label` — hoặc, khi không được chạy (kịch bản đổi…), TREO LẠI ngay với danh sách mới."""
         pt, why = self._hold_target(rec, label)
         if pt is None:
@@ -1888,10 +1925,21 @@ class JobFlow:
             if again is not None:
                 return again
             return None
-        rec.update(state="running", ack=None, resumed=label, remote="")
-        if self.hold_request is not None and hasattr(self.hold_request, "hands"):
-            self.hold_request.hands = False              # (người ở app đã xác nhận, hoặc chưa hề có thao tác tay) — lần treo sau tính lại từ đầu
-        self._hold_save(rec)                             # sổ đơn vẫn «đang treo»: tool tắt giữa lúc chạy tiếp → lần sau treo lại, không tự chạy
+        with self._book():
+            # xét LẠI sau khi web trả lời (chờ phản hồi có thể vài giây tới cả phút), cùng khoá với chỗ đặt cờ: lệnh từ xa → chưa từng có thao tác tay;
+            # người ở app đã xác nhận → không có thao tác tay nào SAU lời xác nhận
+            hit = self._touched_since(confirmed_at) if confirmed_at is not None else self._hands(rec)
+            if not hit:
+                rec.update(state="running", ack=None, resumed=label, remote="")
+                if self.hold_request is not None and hasattr(self.hold_request, "hands"):
+                    self.hold_request.hands = False      # (đã xác nhận, hoặc chưa hề có) — lần treo sau tính lại từ đầu
+                self._go_at = self._snap()
+                self._hold_save(rec)                     # sổ đơn vẫn «đang treo»: tool tắt giữa lúc chạy tiếp → lần sau treo lại, không tự chạy
+        if hit:
+            rec["manual"] = True
+            self._say("KHÔNG chạy bước «%s» (%s): người vận hành vừa thao tác tay / Tạm dừng máy đúng lúc nhận lệnh → treo lại; lệnh đó coi như ĐÃ DÙNG — "
+                      "xác nhận ở app rồi «Tiếp tục từ bước…»" % (label, who), "bad")
+            return self._hold_again(rec, HANDS_RACE)
         self._status("Tiếp tục từ bước «%s» (%s)" % (label, who))
         return tuple(pt)
 
@@ -1963,6 +2011,7 @@ class JobFlow:
                 if not lazy:
                     mark()
                 self._shot_scope = "%s#%d" % (item.get("code"), n + 1)       # ảnh «store» mỗi lần mua một ảnh
+                self._card_tapped = False
                 with stepexec.careful_ocr(self.nav):        # giai đoạn MUA: chỉ đọc chữ bằng bộ đọc chính (không dùng đường nhanh)
                     verdict, why = self._buy_one(item, pv, mark if lazy else None)
                 if verdict == "ok":
@@ -1984,6 +2033,8 @@ class JobFlow:
                     continue
                 res["status"] = "unavailable" if verdict == "unavailable" else "failed"
                 res["message"] = why
+                if verdict in ("failed", "unavailable") or (verdict != "failed_pay" and self._card_tapped):
+                    self._halt_why = ""                  # đã qua được chỗ Apple ID không trả được: cờ dừng máy theo lỗi MỚI nhất
                 if verdict == "uncertain":
                     return self._finalize(why)          # self.risky đang True → review
                 if verdict == "failed_pay":
@@ -2449,7 +2500,7 @@ class JobFlow:
                         touched = True
                         self.risky = True               # từ đây: chưa xác nhận thì không được báo failed
                     else:
-                        pre_acted = True
+                        pre_acted = self._card_tapped = True
                 if not ok and not st.get("optional"):
                     failed, fail_why = True, "%s — %s" % (stepexec.said(st, pv), stepexec.observed_why(st, why))
                     break

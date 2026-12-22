@@ -53,9 +53,30 @@ class HoldRequests:
         self._door = threading.Condition()
         self._open = self._using = False
         self.confirmed = False                       # lời «tiếp tục» vừa lấy ra có kèm xác nhận «chưa tự mua gói bằng tay» không
-        self.hands = False                           # đã có thao tác tay / Tạm dừng trong lần treo này (JobFlow._hands)
+        # đã có thao tác tay / Tạm dừng kể từ lần tiếp tục gần nhất của ĐƠN `job` (JobFlow._hands). Đối tượng này sống theo lần chạy của MÁY nên cờ gắn
+        # với đơn: đơn khác bắt đầu / đơn này kết thúc là về không (start_job)
+        self.hands = False
+        self.touches = 0                             # số lần đánh dấu (chỉ tăng): biết có thao tác tay MỚI kể từ một thời điểm (snap / touched_since)
+        self.job = None
         self.is_paused = lambda: False               # máy đang «Tạm dừng» (Runner gắn vào)
-        self.book = threading.RLock()                # giữ khi ghi bản ghi treo (vòng treo và thao tác tay ở hai luồng)
+        # MỘT khoá cho: đánh dấu thao tác tay / Tạm dừng, ghi bản ghi treo, và lúc JobFlow quyết định chạy tiếp (_hold_go / _start_gate)
+        self.book = threading.RLock()
+
+    def start_job(self, key):
+        """Bắt đầu đơn `key` (None = không đơn nào): bỏ cờ thao tác tay + lời «tiếp tục» còn đọng của đơn trước."""
+        with self.book:
+            self.job, self.hands, self.confirmed = key, False, False
+            with self._lock:
+                self._label = None
+
+    def snap(self):
+        with self.book:
+            return self.touches, bool(self.is_paused())
+
+    def touched_since(self, seen) -> bool:
+        """Có thao tác tay / lần bấm Tạm dừng nào SAU `seen` (snap) không. (Tạm dừng đặt trạng thái trước rồi mới đánh dấu — xét cả hai.)"""
+        with self.book:
+            return self.touches != seen[0] or (bool(self.is_paused()) and not seen[1])
 
     def open(self):
         with self._door:
@@ -83,6 +104,7 @@ class HoldRequests:
     def put(self, label, confirmed=False):
         with self._lock:
             self._label, self._sure = str(label), bool(confirmed)
+            self._seen = self.snap()                 # lời xác nhận chỉ có giá trị cho các thao tác tay TỚI LÚC NÀY
 
     def pending(self) -> bool:
         return self._label is not None
@@ -91,6 +113,7 @@ class HoldRequests:
         with self._lock:
             label, self._label = self._label, None
             self.confirmed = bool(label) and getattr(self, "_sure", False)
+            self.confirmed_at = getattr(self, "_seen", (0, False))
             return label
 
 
@@ -473,6 +496,9 @@ class Runner:
         claimed = [False]
 
         def busy():
+            # máy khác đã DỪNG mà còn giữ đơn treo: phiên game của khách / người vận hành đang xem màn hình máy đó → không khởi động lại phần dùng chung
+            if any(n != name for n in self._journal_held_names()):
+                return True
             with self.lock:
                 for n, x in self.workers.items():
                     if n == name or not x["thread"].is_alive():
@@ -686,8 +712,9 @@ class Runner:
                 except Exception:
                     if not force:
                         return False
-            if w.get("thread") is not None and w["thread"].is_alive():
+            if w.get("thread") is not None and w["thread"].is_alive() and req.job in (None, str(rec.get("job"))):
                 req.hands = True
+                req.touches += 1
             if w.get("hold_mem"):
                 w["hold_mem"] = dict(w["hold_mem"], manual=True)
             if isinstance(w.get("login_hold"), dict):
@@ -1818,7 +1845,11 @@ class Runner:
                                device=name, features=features,
                                hold_resume=hold_rec, on_hold=on_hold, hold_request=w.get("hold_req"),
                                hold_stop=lambda: w["stop"].is_set())
-        out = flow.run()
+        w["hold_req"].start_job(str(jid))
+        try:
+            out = flow.run()
+        finally:
+            w["hold_req"].start_job(None)
         if out.held:
             # job VẪN TREO trên web, máy dừng (người vận hành bấm Dừng): không kết quả, không ảnh lỗi; sổ đơn GIỮ phase «holding» (on_hold)
             # — lần chạy sau nhận lại job treo. Chỉ ghi một dòng lịch sử.
