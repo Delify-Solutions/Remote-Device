@@ -58,8 +58,9 @@ def _seg_dist(p, a, b) -> float:
 LOST = "chưa đưa được con trỏ tới nơi"            # lý do «không bấm» khi hết lượt nhìn mà chưa tới đích (stepexec._tap thử lại MỘT lần)
 OFFSCREEN = "điểm cần bấm nằm ngoài màn hình"     # lý do «không bấm» khi đích nằm ngoài ảnh (stepexec._tap thử lại khi gặp câu này)
 # lý do «không bấm» khi con trỏ ĐÃ tới đích mà hàm kiểm (verify) báo thứ cần bấm không còn ở đó (kể cả sau khi đã xét «nút chỉ đổi màu dưới
-# con trỏ» — _tap_at/hover_park): màn hình đã đổi, hoặc không chứng minh được chỉ là nút đổi màu — như trước giờ, thà không bấm. Không ai
-# đưa lại con trỏ khi gặp câu này.
+# con trỏ» — _tap_at/hover_park): màn hình đã đổi, hoặc không chứng minh được chỉ là nút đổi màu — như trước giờ, thà không bấm. Đưa con trỏ lại
+# ĐÚNG chỗ cũ khi gặp câu này là vô nghĩa (stepexec._tap không làm); các bước bấm ngoài giai đoạn mua thì TÌM LẠI đích từ đầu một lần
+# (stepexec._moved_on).
 VANISHED = "con trỏ đã tới nơi nhưng thứ cần bấm không còn ở đó"
 
 
@@ -82,7 +83,7 @@ HOVER_FILL = 10.0      # nền nút phải PHẲNG: độ lệch chuẩn mức x
 HOVER_SOLID = 0.8      # mảng đổi phải lấp ≥ 80% khung bao của nó (một khối nút, không phải các mẩu rời / nội dung lạ)
 HOVER_GLYPH = 0.05     # nét chữ thấy được ngoài chỗ con trỏ (ở CẢ hai ảnh) ≥ chừng này × D² điểm ảnh (D=38: 72) — ít hơn thì không đủ bằng chứng
                        # (ảnh thật: con trỏ viền đè giữa chữ «Login», còn thấy 107–149 điểm ở D=38)
-HOVER_BAND = 0.03      # quanh nút (lề D): phần đổi ngoài mảng nút ≤ 3% — không có gì khác đổi sát bên
+HOVER_BAND = 0.03      # quanh nút (lề D): phần đổi ngoài mảng nút ≤ 3% — không có gì khác đổi sát bên (chỉ xét ở _hover_same: hai ảnh cách nhau 1–2 s)
 HOVER_DIFF = 0.4       # một điểm ảnh «khác» khi độ đậm nét chữ (0 = màu nền nút, 1 = màu chữ — tính riêng trên MỖI ảnh) lệch > chừng này
 HOVER_WIN = 0.5        # cạnh ô so cục bộ = chừng này × D (≈ cỡ một ký tự)
 HOVER_LOCAL = 0.001    # mọi ô: số điểm ảnh «khác» ≤ chừng này × D² (D=38: 1 điểm; D=19: 0) — một ký tự khác (vết khác ≥ 2 điểm ảnh) ở bất cứ đâu
@@ -96,16 +97,29 @@ def _pointer_r(d, pmax=1.0) -> float:
     return 0.45 * d * pmax + 3
 
 
-def _hover_block(a, b, p, at, d, pmax=1.0):
+def _hover_block(a, b, p, at, d, pmax=1.0, alone=True):
     """Mảng đổi giữa `a` và `b` chứa con trỏ `p` và đích `at` có HÌNH DẠNG của một nút đổi màu không: to hơn hẳn con trỏ, ≤ Eyes.HOVER_MAX
     màn hình, một khối đặc (≥ HOVER_SOLID khung bao), quanh nút (lề d) phần đổi ngoài mảng ≤ HOVER_BAND diện tích dải lề (tỉ lệ DIỆN TÍCH —
     một ký hiệu nhỏ mới hiện sát nút vẫn lọt). Về NỘI DUNG của nút không chứng minh gì, nhưng KẾT QUẢ của nó được dùng tiếp: khung nút
-    (x0, y0, w, h) là chỗ hover_park tính hướng / quãng đưa con trỏ RA khỏi nút và là vùng (nới lề d) _hover_still so với ảnh nền; mask mảng là
-    lòng nút mà _hover_same so từng ô. Trả ((mask mảng uint8, (x0, y0, w, h)), lời ghi) hoặc (None, lý do)."""
+    (x0, y0, w, h) là chỗ hover_park tính hướng / quãng đưa con trỏ RA khỏi nút và là vùng _hover_still so với ảnh nền; mask mảng là
+    lòng nút mà _hover_same so từng ô.
+    `alone`=False (cặp ảnh nền ↔ ảnh lúc con trỏ vừa tới, cách nhau nhiều giây — chỉ để biết KHUNG nút, không chứng minh gì): một thứ khác hiện ra
+    cạnh nút không phủ quyết; nó sát nút tới mức phép lấp khe của Eyes._changed nối liền hai mảng thì tách lại bằng mask THÔ (chưa lấp khe).
+    Trả ((mask mảng uint8, (x0, y0, w, h)), lời ghi) hoặc (None, lý do)."""
     if a is None or b is None or a.shape != b.shape:
         return None, "khác cỡ ảnh"
-    H, W = a.shape[:2]
     raw, mask = Eyes._changed(a, b)
+    got = _hover_shape(raw, mask, p, at, d, pmax, alone)
+    if got[0] is None and not alone:
+        split = _hover_shape(raw, raw, p, at, d, pmax, alone)
+        if split[0] is not None:
+            return split
+    return got
+
+
+def _hover_shape(raw, mask, p, at, d, pmax, alone):
+    """Phần xét hình dạng của _hover_block trên một mask đã chọn."""
+    H, W = mask.shape[:2]
     n, lab, st, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     x, y = int(p[0]), int(p[1])
     if not (0 <= x < W and 0 <= y < H) or not lab[y, x]:
@@ -128,7 +142,7 @@ def _hover_block(a, b, p, at, d, pmax=1.0):
     band[max(0, y0 - m):min(H, y0 + h + m), max(0, x0 - m):min(W, x0 + w + m)] = 1
     band[comp > 0] = 0
     nb = int(band.sum())
-    if nb and int(((raw > 0) & (band > 0)).sum()) > HOVER_BAND * nb:
+    if alone and nb and int(((raw > 0) & (band > 0)).sum()) > HOVER_BAND * nb:
         return None, "quanh nút còn chỗ khác đổi"
     return (comp, (x0, y0, w, h)), "nút %dx%d lấp %d%%" % (w, h, 100 * area // max(1, w * h))
 
@@ -195,15 +209,17 @@ def _hover_same(a, b, p, at, d, pmax=1.0):
 
 
 def _hover_still(a, b, box, d):
-    """Vùng nút `box` (x0, y0, w, h) nới lề d có Y HỆT nhau ở hai ảnh không (không ô cạnh HOVER_WIN·d nào có quá HOVER_LOCAL·d² điểm ảnh
+    """Vùng nút `box` (x0, y0, w, h) có Y HỆT nhau ở hai ảnh không (không ô cạnh HOVER_WIN·d nào có quá HOVER_LOCAL·d² điểm ảnh
     khác — Eyes._changed, lệch > 14 ở một kênh màu). Dùng cho ảnh lúc con trỏ đã rời hẳn nút: nút phải trở lại ĐÚNG như lúc tìm thấy (ảnh
-    nền) — bằng chứng duy nhất rằng việc đổi màu là DO con trỏ (nút khác màu mà cùng chữ thì trượt ở đây). Trả (True|False, lời ghi)."""
+    nền) — bằng chứng duy nhất rằng việc đổi màu là DO con trỏ (nút khác màu mà cùng chữ thì trượt ở đây).
+    CHỈ khung nút, không nới lề: thứ nằm NGOÀI nút không nói gì về nút. Đo thật 2026-12-24 (đơn thử, nút đỏ trang KONAMI 932×92): ~5 giây sau ảnh
+    nền trang cho hiện nút trò chuyện cạnh nút đỏ — so nới lề D: ô xấu nhất 226 điểm ảnh → không bấm dù nút y hệt; so đúng khung nút (và cả khi nới
+    10 px): 0. Trả (True|False, lời ghi)."""
     if a is None or b is None or a.shape != b.shape:
         return False, "khác cỡ ảnh"
     H, W = a.shape[:2]
     x0, y0, w, h = box
-    m = int(d)
-    sl = (slice(max(0, y0 - m), min(H, y0 + h + m)), slice(max(0, x0 - m), min(W, x0 + w + m)))
+    sl = (slice(max(0, y0), min(H, y0 + h)), slice(max(0, x0), min(W, x0 + w)))
     raw, _ = Eyes._changed(a[sl], b[sl])
     worst, at_cell = _worst_cell(raw > 0, d)
     if worst > HOVER_LOCAL * d * d:
@@ -936,15 +952,15 @@ class Nav:
             — đơn thật 2026-12-20: nút «Login» KONAMI đỏ sẫm chữ trắng → hồng nhạt chữ xám khi con trỏ nằm trên nó). Con trỏ còn trên nút thì nút
             còn nhạt màu, nên KHÔNG có ảnh nào vừa thấy được nút ở màu thường vừa có con trỏ ở đích. Chứng minh bằng HAI ảnh chụp thêm:
               1. đưa con trỏ RA HẲN khỏi nút (theo trục, phía gần nhất còn chỗ trống), xác nhận bằng chuyển động (_match) rằng nó đã ra ngoài khung
-                 nút nới lề D, chụp ảnh `away`: nút phải trở lại Y HỆT lúc tìm thấy (_hover_still so với ảnh nền — nút khác màu mà cùng chữ trượt
-                 ở đây) VÀ CHÍNH hàm kiểm của cú bấm phải thấy thứ cần bấm trên ảnh đó — ảnh HIỆN TẠI, nguyên vẹn, không vá mẩu nào từ ảnh cũ;
+                 nút nới lề D, chụp ảnh `away`: nút phải trở lại Y HỆT lúc tìm thấy (_hover_still so KHUNG NÚT với ảnh nền — nút khác màu mà cùng
+                 chữ trượt ở đây; thứ khác vừa hiện ra NGOÀI nút, vd nút trò chuyện của trang KONAMI, thì không liên quan) VÀ CHÍNH hàm kiểm của cú bấm phải thấy thứ cần bấm trên ảnh đó — ảnh HIỆN TẠI, nguyên vẹn, không vá mẩu nào từ ảnh cũ;
               2. quay về bằng ĐÚNG các nhịp đó đảo dấu, xác nhận con trỏ về lại trong ±tol của đích (_match), chụp ảnh `back`: so `away` ↔ `back`
                  TỪNG Ô cỡ một ký tự ngoài chỗ con trỏ (_hover_same): chỉ được khác MÀU — một ký tự khác ở bất cứ đâu ngoài con trỏ là trượt.
             Phần nút nằm dưới con trỏ ở ảnh `back` không thấy được: nó được thấy ở ảnh `away` (≈ 1–2 s trước, qua hàm kiểm + y hệt ảnh nền) — rủi ro
             còn lại là ĐÚNG phần đó đổi trong 1–2 s ấy mà mọi chỗ khác của nút giữ nguyên (cách cũ vá chỗ con trỏ bằng ảnh nền cũ hơn nhiều).
             Hàm này KHÔNG bấm. Trả None (đủ bằng chứng — bên gọi bấm, con trỏ đang ở đích) hoặc lý do không bấm."""
             pmax = max(1.0, float(getattr(self.e, "POINTER_MAX", 1.0) or 1.0))
-            blk, how = _hover_block(ref, img, p, (px, py), D, pmax)
+            blk, how = _hover_block(ref, img, p, (px, py), D, pmax, alone=False)
             if blk is None:
                 return "không phải nút đổi màu dưới con trỏ: " + how
             _, (x0, y0, bw, bh) = blk
@@ -952,7 +968,7 @@ class Nav:
             if not g:
                 return "chưa đo được tỉ lệ di chuột của máy — không đưa con trỏ ra khỏi nút được"
             rp = _pointer_r(D, pmax)
-            m = D + rp + 6                     # tâm con trỏ cách khung nút ≥ chừng này → cả con trỏ nằm ngoài khung nút nới lề D (vùng _hover_still so)
+            m = D + rp + 6                     # tâm con trỏ cách khung nút ≥ chừng này → cả con trỏ nằm hẳn ngoài khung nút (còn dư lề D)
             cands = []
             for vx, vy in ((0, y0 - m - p[1]), (0, y0 + bh + m - p[1]), (x0 - m - p[0], 0), (x0 + bw + m - p[0], 0)):
                 # lệnh di = 1,2 lần quãng cần (theo tỉ lệ đã học): chỗ đáp dự kiến phải cách mép màn hình ≥ 1,5·D (con trỏ sát mép hay bị cắt / mờ

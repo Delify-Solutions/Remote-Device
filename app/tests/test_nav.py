@@ -188,6 +188,14 @@ class World:
             if gl and self.shots >= gl[0]:
                 gx0, gy0, gx1, gy1 = gl[1]
                 cv2.rectangle(img, (gx0, gy0), (gx1, gy1), (40, 40, 40), -1)
+            # "chat" = (từ ảnh thứ mấy, "nhỏ" | "to"): nút trò chuyện của trang KONAMI hiện ra cạnh góc phải nút (đơn thử 2026-12-24) — vòng xám bán
+            # kính 97; "nhỏ": tâm lệch xuống, vòng cách GÓC nút ~22 px; "to" (dạng «質問する»): tâm ngang nút, vòng cách mép phải nút 2 px
+            ch = wb.get("chat")
+            if ch and self.shots >= ch[0]:
+                c = (x1 + 99, y1 + 67) if ch[1] == "nhỏ" else (x1 + 100, (y0 + y1) // 2)
+                cv2.circle(img, c, 97, (205, 205, 205), -1)
+                cv2.circle(img, c, 84, (255, 255, 255), -1)
+                cv2.ellipse(img, c, (60, 38), 0, 0, 360, (35, 30, 190), -1)
         if not self.visible:
             return img
         img = draw_pointer(img, self.x, self.y)
@@ -453,7 +461,7 @@ def hover_tests():
     TALL = (120, 300, 252, 900)
 
     def run(pale=True, swap=None, buying=False, careful=False, seed=5, step=False, box=BOX, ring=False, label="Login", at=None, swap_at=None,
-            swap_after=False, fill_from=None, fill_after=None, glyph_after=None):
+            swap_after=False, fill_from=None, fill_after=None, glyph_after=None, chat=None):
         """Một lần bấm trên nút «Login» (Nav thật). `step`: qua bộ chạy bước (stepexec.exec_step «bấm chữ»), không thì gọi thẳng tap_at với hàm
         kiểm đọc chữ trên ảnh. `ring`: cỡ con trỏ của máy có VIỀN Lục (Eyes.RING_MAX — vùng bỏ quanh con trỏ khi so nét chữ to hơn). (Không vẽ
         viền lên ảnh giả: con trỏ viền vẽ giả nằm trong nút nhạt màu thì bộ dò con trỏ không bám được — máy thật thì bám được, ảnh lỗi của đơn
@@ -464,7 +472,7 @@ def hover_tests():
         (đổi ĐÚNG GIỮA ảnh `away` và `back`). Trả (kết quả, world, nav, số lần tap_at được gọi)."""
         Nav.rng, Nav.gain, Nav.gain_sure = random.Random(seed), None, None
         n, w = rig(clock=False)
-        w.web_button = {"box": box, "text": label, "pale": pale, "at": at, "swap_at": swap_at, "fill_from": fill_from}
+        w.web_button = {"box": box, "text": label, "pale": pale, "at": at, "swap_at": swap_at, "fill_from": fill_from, "chat": chat}
         if swap:
             w.web_button.update(swap=swap[0], swap_from=None if swap_after else swap[1])
         n.e = GlyphEyes(w)
@@ -611,6 +619,94 @@ def hover_tests():
         ok(all(res), "RỦI RO CÒN LẠI W2 (ghim hành vi hiện tại): một ký hiệu NHỎ mới (9×17 px) hiện ra sát ngoài nút, trong lề D, ĐÚNG GIỮA ảnh "
            "`away` và `back` → VẪN BẤM (%d/%d) — «quanh nút không gì khác đổi» là tỉ lệ diện tích ≤ HOVER_BAND (3%%); thứ được bấm vẫn là nút"
            % (sum(res), len(res)), res)
+
+        # ---- Thứ KHÔNG LIÊN QUAN hiện ra cạnh nút trong lúc con trỏ đang đi (đơn thử 2026-12-24: nút trò chuyện của trang KONAMI hiện ~5 giây sau ảnh
+        # nền → «nút KHÔNG trở lại như lúc tìm thấy» → không bấm, dù nút đỏ y hệt) ----
+        box4 = BOX[:2] + (BOX[2] - BOX[0], BOX[3] - BOX[1])
+
+        def scene(size, ptr=None):
+            w = World(clock=False, visible=False)
+            w.web_button = {"box": BOX, "text": "Login", "pale": True, "chat": (1, size) if size else None}
+            if ptr:
+                w.visible, w.x, w.y = True, float(ptr[0]), float(ptr[1])
+            return w.render()
+        res = {}
+        for size in ("nhỏ", "to"):
+            blk, how = navmod._hover_block(scene(None), scene(size, T), T, T, D, Eyes.RING_MAX, alone=False)
+            res[size] = (navmod._hover_still(scene(None), scene(size), box4, D)[0], bool(blk) and all(abs(a - b) <= 2 for a, b in zip(blk[1], box4)), how)
+        ok(all(a and b for a, b, _ in res.values()), "nút trò chuyện hiện cạnh nút (vòng cách góc ~22 px / cách mép 2 px): khung nút dò được vẫn đúng là nút, "
+           "nút «trở lại y hệt» (so khung nút, không so thứ bên ngoài)", res)
+        wrong = {"chữ khác": draw_web_button(scene("nhỏ"), BOX, "Logon", False), "màu khác": draw_web_button(scene("to"), BOX, "Login", False, fill=(40, 160, 40)),
+                 "chỉ 3 px trong mép nút đổi": cv2.rectangle(scene("nhỏ"), (BOX[2] - 2, BOX[1] + 20), (BOX[2], BOX[1] + 40), (255, 255, 255), -1)}
+        res = {k: navmod._hover_still(scene(None), im, box4, D) for k, im in wrong.items()}
+        ok(not any(v[0] for v in res.values()), "…nhưng chính NÚT đổi (chữ / màu / vài điểm ảnh sát mép trong) → vẫn từ chối, dù thứ bên cạnh được bỏ qua", res)
+        first, final = [], []
+        for size in ("nhỏ", "to"):
+            for at in range(2, 14):
+                got, w, n, tries = run(step=True, chat=(at, size), seed=at, ring=bool(at % 2))
+                first.append(tries)
+                final.append((size, at, bool(got) and on_target(w) and tries <= 2, tries))
+        ok(all(x[2] for x in final), "nút trò chuyện (hai dạng) hiện ra ở BẤT CỨ lần chụp nào giữa lúc tìm thấy và lúc bấm → bấm đúng nút, đúng MỘT lần (tối đa một lần tìm lại)", final)
+        ok(first.count(1) >= len(first) // 2, "…phần lớn không cần tìm lại (phép chứng minh tự bỏ qua thứ ngoài nút)", first)
+        res = []
+        for size in ("nhỏ", "to"):
+            for at in (3, 6, 9):
+                for kw in ({"careful": True}, {"buying": True}):
+                    got, w, n, tries = run(step=True, box=TALL, chat=(at, size), seed=at, **kw)
+                    res.append(got is False and w.clicks == [] and tries == 1 and n.miss == navmod.VANISHED + " (màn hình đã đổi)" and not used_hover(n))
+        ok(all(res), "giai đoạn MUA (careful_ocr / nav.buying), cùng tình huống → từ chối y như cũ: không bấm, một lần đưa con trỏ, không tìm lại", res)
+
+        # ---- stepexec: màn hình đổi giữa đường (nav.VANISHED), CHẮC CHẮN chưa bấm → tìm lại từ đầu, thử thêm ĐÚNG MỘT lần ----
+        class Moved:
+            """tap_at từ chối `bad` lần đầu (đích dời sang chỗ khác), `why` = lý do; `gone`: lần nhìn lại không còn thấy đích."""
+            def __init__(self, bad=1, why=navmod.VANISHED + " (giả)", gone=False, money=False, sent=True):
+                self.bad, self.why, self.gone, self.buying, self.tries, self.clicks, self.sent = bad, why, gone, money, [], 0, sent
+                self.h, self.e, self.miss = self, self, None
+
+            def send(self, cmd, wait=0.5):
+                self.clicks += cmd == "click"
+                return ("OK " + cmd) if cmd != "click" or self.sent else ""
+
+            def wait_connected(self, t=1):
+                return True
+
+            def screenshot(self):
+                return np.full((60, 60, 3), 40 * len(self.tries), np.uint8)
+
+            def find_text(self, needle, img=None, **kw):
+                return None if self.gone and self.tries else (100 + 200 * min(1, len(self.tries)), 50)
+
+            def read_text(self, img=None, **kw):
+                return "" if (self.gone and self.tries) or self.clicks else "Dich Login"
+
+            def find_image(self, tmpl, img=None, need=0.9, near=None):
+                p = None if (self.gone and self.tries) or self.clicks else self.find_text("")
+                return p, 1.0 if p else 0.0
+
+            def tap_at(self, x, y, click=False, verify=None, **kw):
+                self.tries.append((x, y))
+                self.miss = self.why if len(self.tries) <= self.bad else None
+                return self.miss is None
+        import base64
+        pic = base64.b64encode(cv2.imencode(".png", make_screen()[150:200, 60:160])[1].tobytes()).decode()
+        kinds = {"tap_text": {"type": "tap_text", "text": "Login"}, "tap_image": {"type": "tap_image", "image": pic},
+                 "tap_if (chữ)": {"type": "tap_if", "text": "Login", "timeout": 0}, "tap_if (hình)": {"type": "tap_if", "text": "Khong co", "timeout": 0, "image": pic}}
+        res = {}
+        for name, st in kinds.items():
+            a = Moved(); ra = stepexec.exec_step(a, dict(st), {})
+            b = Moved(bad=9); rb_ = stepexec.exec_step(b, dict(st), {})
+            res[name] = (ra[0] is True and a.clicks == 1 and a.tries == [(100, 50), (300, 50)], rb_[0] is False and b.clicks == 0 and len(b.tries) == 2, ra, rb_, a.tries, b.tries)
+        ok(all(v[0] and v[1] for v in res.values()), "màn hình đổi giữa đường → tìm lại, bấm ở CHỖ MỚI đúng một lần; vẫn đổi → dừng sau lần thử thứ hai, không bấm (bốn kiểu bước)", res)
+        res = {}
+        for name, st in kinds.items():
+            m = Moved(money=True); rm = stepexec.exec_step(m, dict(st), {})
+            o = Moved(why="lý do khác (giả)"); ro = stepexec.exec_step(o, dict(st), {})
+            res[name] = (rm[0] is False and m.clicks == 0 and len(m.tries) == 1, ro[0] is False and o.clicks == 0 and len(o.tries) == 1, rm, ro)
+        ok(all(v[0] and v[1] for v in res.values()), "giai đoạn MUA, hoặc hỏng vì lý do khác → đúng một lần đưa con trỏ như cũ, không tìm lại", res)
+        g1 = Moved(gone=True); r1 = stepexec.exec_step(g1, dict(kinds["tap_text"]), {})
+        g2 = Moved(bad=0, sent=False); r2 = stepexec.exec_step(g2, dict(kinds["tap_text"]), {})
+        ok(r1[0] is False and "(giả)" in r1[1] and len(g1.tries) == 1 and g1.clicks == 0 and r2[0] is False and r2[2] is True and g2.clicks == 1 and len(g2.tries) == 1,
+           "tìm lại không thấy → giữ lý do gốc; cú bấm CÓ THỂ đã chạy (board im lặng) → không bao giờ thử lại (không bấm đôi)", (r1, r2, g1.tries, g2.clicks))
     finally:
         Nav.rng, Nav.gain, Nav.gain_sure = saved
 

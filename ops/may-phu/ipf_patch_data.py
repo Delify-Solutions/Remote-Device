@@ -4,8 +4,9 @@ groups.json.bak-data-<giờ> CÙNG LÚC (app đã đóng). Dữ liệu mới (m�
   (a) luật «OK» thành luật luôn bật thường (bấm «OK» cả ở đoạn mở game, trước khi gõ tài khoản);
   (b) đơn nhiều gói dừng sau gói 1 → đối soát (luật «Purchase Successful» có `before_buy` chặn gói sau);
   (c) đơn treo rồi «Tiếp tục»: bản cũ TỰ ĐÓNG hộp «Purchase Successful» rồi mua tiếp — mua HAI lần nếu người vận hành đã mua tay.
-Dữ liệu mục 9 trên code TRƯỚC jobflow.konami_form (≤ 4edbe36): các trường `image` / `with` / `word` / `else_key` bị bỏ qua. Trang tiếng ANH: chạy y như cũ (bấm
-«KONAMI ID khác» không ăn thì bước 11 báo lỗi, chưa gõ gì). Trang tiếng NHẬT: bước 11 không thấy chữ nên bỏ qua, bước chốt «Login» không còn chặn → bản cũ gõ
+Dữ liệu mục 9 trên code TRƯỚC jobflow.konami_form (≤ 4edbe36): các trường `image` / `with` / `word` / `else_key` bị bỏ qua. Trang tiếng ANH: chạy y như
+trước khi vá — kể cả LỖI CÓ SẴN của bản cũ: cú bấm «KONAMI ID khác» bị iOS bỏ qua mà con trỏ còn che dòng chữ đó thì bản cũ tưởng đã bấm, đi tiếp và gõ vào
+trang còn nhớ tài khoản khách trước (con trỏ không che thì bước 11 báo lỗi, chưa gõ gì). Trang tiếng NHẬT: bước 11 không thấy chữ nên bỏ qua, bước chốt «Login» không còn chặn → bản cũ gõ
 email của khách vào ô (hoặc vào trang còn nhớ tài khoản trước) rồi hỏng ở bước bấm «Login» — KHÔNG gửi gì đi, không gõ mật khẩu; lỗi máy, máy dừng sau 2 đơn
 lỗi thay vì ngay đơn đầu → lùi về ≤ 4edbe36 cũng phải khôi phục groups.json.bak-data cùng lúc. (Hai chốt «form trống» / «đúng email vừa gõ» nằm trong
 code mới — jobflow.form_problem, same_account — bản cũ không có.)

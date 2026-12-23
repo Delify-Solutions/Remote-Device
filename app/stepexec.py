@@ -353,8 +353,8 @@ def _tap(nav, x: int, y: int, verify=None, abort=None):
         why = getattr(nav, "miss", None)
         if not isinstance(why, str) or money(nav):   # giai đoạn MUA: không đưa lại lần nào
             break
-        # (nav.VANISHED — con trỏ tới nơi mà thứ cần bấm không còn ở đó: KHÔNG đưa lại. Nút chỉ đổi màu dưới con trỏ đã được Nav xét ngay tại
-        # chỗ — nav._tap_at → hover_park; đưa lại con trỏ không làm nút hết đổi màu.)
+        # (nav.VANISHED — con trỏ tới nơi mà thứ cần bấm không còn ở đó: KHÔNG đưa lại vào CHỖ CŨ bằng hàm kiểm cũ. Nút chỉ đổi màu dưới con trỏ đã
+        # được Nav xét ngay tại chỗ — nav._tap_at → hover_park. Màn hình đổi thật thì bước gọi hàm này TÌM LẠI đích từ đầu — xem _moved_on.)
         if why.startswith(LOST) and lost < 1:
             # Hết lượt nhìn mà chưa xác nhận được con trỏ — chưa có cú bấm nào. Đo thật 2026-12-16 (vòng 60 phút, eFootball): 2/17 lượt hỏng
             # đúng kiểu này trên nền game chuyển động (bong bóng màn tiêu đề, banner màn Home) dù con trỏ có viền vẫn hiện rõ; các cú bấm khác
@@ -375,7 +375,24 @@ def _tap(nav, x: int, y: int, verify=None, abort=None):
         " — %s" % why if isinstance(why, str) and why else ""), False
 
 
-from nav import LOST, OFFSCREEN  # noqa: E402  (câu nav._tap_at ghi vào nav.miss — nav chỉ import stepexec trong hàm, không vòng)
+REFIND_WAIT = 3.0       # tìm lại đích sau khi màn hình đổi giữa đường (_moved_on): chờ nó hiện tối đa chừng này giây
+
+
+def _moved_on(nav, ok, acted, abort=None) -> bool:
+    """Cú bấm vừa rồi CHẮC CHẮN chưa được thực hiện (`acted` False) vì màn hình đổi trong lúc con trỏ đang đi (nav.VANISHED), và KHÔNG ở giai đoạn mua →
+    cất con trỏ, chờ màn hình đứng yên, trả True: bên gọi TÌM LẠI đích từ đầu (ảnh nền mới, vị trí mới, hàm kiểm mới) và thử thêm ĐÚNG MỘT lần. Ảnh nền
+    của lần đầu chụp ngay sau bước trước — trang web còn đang cho hiện thêm thứ khác (đo thật 2026-12-24: nút trò chuyện của trang KONAMI hiện ~5 giây
+    sau khi gõ xong) là chuyện thường, không phải đích đã mất. Giai đoạn mua: luôn False — không thêm lần đưa con trỏ nào."""
+    if ok or acted or money(nav) or not str(getattr(nav, "miss", None) or "").startswith(VANISHED):
+        return False
+    if abort and abort():
+        raise Aborted()
+    park(nav)
+    _sleep(LOOK_SETTLE, abort)
+    return True
+
+
+from nav import LOST, OFFSCREEN, VANISHED  # noqa: E402  (câu nav._tap_at ghi vào nav.miss — nav chỉ import stepexec trong hàm, không vòng)
 OFFSCREEN_TRIES = 3
 OFFSCREEN_WAIT = 1.5
 
@@ -1887,10 +1904,18 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     return ok, why or "không thấy nút → đã nhấn phím %s" % spare, acted
                 return False, _not_seen(label, wait) + (" (cả bằng hình mẫu)" if pic else ""), False
             evidence(nav, tmpl)
-            if pic and nav._found_pic:
-                ok, why, acted = _tap(nav, pos[0], pos[1], verify=_image_still_there(nav, pic[0], pic[1], pos), abort=abort)
-                return ok, why or "bấm theo hình mẫu", acted
-            return _tap(nav, pos[0], pos[1], verify=_still_there(nav, alts, pos), abort=abort)
+
+            def go(at):
+                if pic and nav._found_pic:
+                    ok, why, acted = _tap(nav, at[0], at[1], verify=_image_still_there(nav, pic[0], pic[1], at), abort=abort)
+                    return ok, why or "bấm theo hình mẫu", acted
+                return _tap(nav, at[0], at[1], verify=_still_there(nav, alts, at), abort=abort)
+            res = go(pos)
+            if _moved_on(nav, res[0], res[2], abort):
+                again = _find_wait(nav, alts, min(wait, REFIND_WAIT), abort, pic)
+                if again and again != MOVING:            # tìm lại không ra → giữ nguyên lời báo của lần đầu
+                    res = go(again)
+            return res
         if t == "assert_text":
             txt = _screen_text(nav)
             ok = any(text_has(txt, a) for a in alts)
@@ -1943,7 +1968,12 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             return False, "%s vùng ảnh cần bấm trên màn hình (chỗ giống nhất %d%%, cần %d%%)" % (
                 ("chờ %gs không thấy" % wait) if wait else "không thấy", int(best * 100), int(round(need * 100))), False
         evidence(nav, tmpl)
-        return _tap(nav, pos[0], pos[1], verify=_image_still_there(nav, pic, need, pos), abort=abort)
+        res = _tap(nav, pos[0], pos[1], verify=_image_still_there(nav, pic, need, pos), abort=abort)
+        if _moved_on(nav, res[0], res[2], abort):
+            again, _ = _find_image_wait(nav, pic, need, near, min(wait, REFIND_WAIT), abort)
+            if again:
+                res = _tap(nav, again[0], again[1], verify=_image_still_there(nav, pic, need, again), abort=abort)
+        return res
 
     if t == "tap_if":
         # «NẾU thấy chữ A THÌ bấm chữ B» (hoặc nhấn một PHÍM) — cho thứ LÚC CÓ LÚC KHÔNG ngay sau một bước (hộp thoại Game Center, hỏi
@@ -1988,6 +2018,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         # «KONAMI ID khác» của trang KONAMI tiếng Nhật). Chữ của trường hợp luôn được xét trước; mỗi lần nhìn chỉ thêm một phép so ảnh.
         pic = step_image(tmpl) if tmpl.get("image") else None
         pic_hits = 0
+        pic_refound, refound = False, [False] * len(cases)      # đã tìm lại đích MỘT lần sau khi màn hình đổi giữa đường chưa (_moved_on)
 
         def case_at(c, img):
             return next((p for p in (nav.e.find_text(a, img) for a in c["alts"]) if p), None)
@@ -2023,6 +2054,10 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         # `ai_after` (chỉ khi bước có `until`): chờ lâu mà chưa thấy chữ «until» lẫn trường hợp nào đã khai → nhờ AI xem có hộp thoại LẠ nào
         # đang che để đóng (xem AiWatch). Hộp thoại đã khai thì bước tự bấm như thường, không hỏi AI.
         watch = AiWatch(nav, tmpl) if until else None
+        if not money(nav):
+            # Con trỏ của bước TRƯỚC có thể đang che đúng dòng chữ / hình cần nhận → «không thấy» → bỏ qua oan. Cất nó trước lần nhìn đầu (như «bấm vào vùng
+            # ảnh»); cú bấm nào cũng tự ghim con trỏ về góc trước khi đi (nav._tap_at → anchor) nên đường đi không dài thêm. Giai đoạn mua: như cũ.
+            park(nav)
         _sleep(LOOK_SETTLE, abort)
         while True:
             if flips > IF_FLIPS_MAX:                  # chốt dừng: không kết luận được hộp thoại đã đóng hay chưa thì DỪNG, không nhìn mãi
@@ -2100,11 +2135,17 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 if p:
                     if pic_hits >= IF_REPEAT:
                         return False, "đã bấm vào hình mẫu %d lần mà vẫn còn thấy hình" % pic_hits, acted_any
-                    pic_hits += 1
                     ok, why, acted = _tap(nav, p[0], p[1], verify=_image_still_there(nav, pic[0], pic[1], p), abort=abort)
                     acted_any = acted_any or acted
                     if not ok:
+                        if not pic_refound and _moved_on(nav, ok, acted, abort):
+                            # lần này chưa bấm gì: nhìn lại một lần từ đầu; hình không còn thì bước vẫn HỎNG với lý do của lần đầu — trừ khi cú bấm
+                            # TRƯỚC đó đã chạy (trang mở chậm, hình mất trong lúc con trỏ đi bấm lại): hình đi là vì cú bấm đó
+                            pic_refound = True
+                            if pic_hits or nav.e.find_image(pic[0], nav.e.screenshot(), pic[1], pic[2])[0]:
+                                continue
                         return False, why, acted_any
+                    pic_hits += 1
                     # Con trỏ đang đứng NGAY TRÊN hình: nó che hình (độ giống 0,91 → 0,25) nên nhìn lại lúc này sẽ tưởng hình đã mất dù cú bấm bị bỏ qua
                     # → cất con trỏ ra góc rồi mới nhìn
                     park(nav)
@@ -2227,12 +2268,19 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     # 2026-12-16, eFootball: hộp «To Title Screen» tự đóng sau Data Transfer trong lúc con trỏ đang đi tới nút (nền màn tiêu đề
                     # chuyển động → mất dấu 34 lần nhìn) → bước báo hỏng dù màn hình đã đúng. Hộp thoại còn đó thì vẫn báo hỏng như cũ.
                     # Cất con trỏ trước khi nhìn: cú bấm hỏng để con trỏ đứng ngay cạnh nút — đè lên chữ thì đọc hụt, tưởng hộp thoại đã đóng.
-                    park(nav)
-                    _sleep(LOOK_SETTLE, abort)
-                    if not any(text_has(norm_text(nav.e.read_text(nav.e.screenshot())), a) for a in c["alts"]):
+                    moved = not use_key and _moved_on(nav, ok, acted, abort)       # (True: đã cất con trỏ + chờ)
+                    if not moved:
+                        park(nav)
+                        _sleep(LOOK_SETTLE, abort)
+                    im = nav.e.screenshot()
+                    if not any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"]):
                         hits[k] -= 1
                         flips += 1
                         end = time.time() + (timeout if len(cases) > 1 else 0)
+                        continue
+                    if moved and not refound[k] and (c["at"] or tap_pos(c, im)):
+                        refound[k] = True             # hộp + nút còn đó, chỉ là có thứ khác vừa hiện ra lúc con trỏ đang đi: tìm lại, thử thêm ĐÚNG MỘT lần
+                        hits[k] -= 1
                         continue
                 if c["repeat"] and hits[k] < limits[k]:
                     # trường hợp được bấm lại nhiều lần (hộp báo mua XONG): một lần đưa con trỏ hỏng / đọc hụt cũng tính MỘT lần thử rồi nhìn lại, không
@@ -2250,6 +2298,10 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 # → cho cất con trỏ lại (đo thật: hộp «konami.net», bấm «Continue» không ăn, con trỏ che «ti» → «thấy hộp mà không thấy
                 # Continue» tới hết giờ, 2/2 vòng).
                 cleared_pointer = False
+                if not money(nav):
+                    # … và khi chữ nút cũng là chữ NHẬN RA trường hợp («Log In with Another KONAMI ID»): con trỏ che nó thì lần nhìn sau tưởng đã đi dù
+                    # cú bấm bị bỏ qua → cất con trỏ NGAY, trước khi nhìn lại (như nhánh hình mẫu). Giai đoạn mua: giữ nguyên cách cũ.
+                    park(nav)
             done.append("%s (thấy «%s»)" % (("nhấn phím %s (bấm không ăn)" % use_key) if use_key and not c["key"] else c["act"], c["label"]))
             _sleep(IF_AFTER_TAP, abort)               # cho hộp thoại vừa xử lý kịp đóng / hộp thoại kế kịp hiện
             end = time.time() + (timeout if len(cases) > 1 else 0)      # một trường hợp: chỉ nhìn lại xem hộp thoại đã đóng chưa

@@ -491,6 +491,9 @@ def login_guard(rules: list):
 WEB_HOST = "konami.net"          # địa chỉ trên thanh của tấm web — có ở mọi trang web KONAMI, không có ở màn của game
 _PASS_LABEL = re.compile(r"password(?!s\b)")       # nhãn ô mật khẩu («Passwords» = nút của thanh phụ bàn phím iOS, không phải ô)
 _PASS_LINE = re.compile(r"^\W*password(?!s\b)\W*\w{0,2}\W*$")
+# mẩu GIỐNG EMAIL: chữ / số dính liền ít nhất một phía của «@» («abc@», «@gmail.com» — bộ đọc hay tách email). «@» đứng lẻ thì không: bộ đọc đọc BIỂU TƯỢNG
+# TRÒN (vòng xoay tải, nút AssistiveTouch…) ra «@» (đo thật 2026-12-24); «@2022» cũng không: dấu © của dòng bản quyền đọc ra «@» (đo thật 2026-12-23)
+_EMAIL_BIT = re.compile(r"[^\W_]@|@(?!(?:19|20)\d\d\b)[^\W_]")
 _LOGIN_EN = re.compile(r"\b(log|sign)\s?in\b")     # chữ nút tiếng Anh: «Login», «Log In with Another KONAMI ID»
 _HTTP_ERR = re.compile(r"(?<![\w.])(400|401|403|404|408|429|500|502|503|504)(?![\w.])")      # mã lỗi đứng riêng trên trang lỗi của web
 
@@ -544,7 +547,7 @@ def form_problem(txt, lines: list, img=None, find=None, pics=()) -> str:
         return "không phải form đăng nhập KONAMI (không thấy ô «E-mail address» trên trang konami.net)"
     if any(_PASS_LINE.match(norm_text(ln.get("text"))) for ln in lines):
         return "trang còn giữ tài khoản khác (đang có sẵn ô mật khẩu)"
-    if value or any("@" in str(ln.get("text")) for ln in lines):
+    if value or any(_EMAIL_BIT.search(str(ln.get("text"))) for ln in lines):
         return "ô tài khoản đang điền sẵn một tài khoản khác"
     # dòng liên kết «… KONAMI ID …» dưới ô tài khoản (tiếng nào cũng có chữ «KONAMI ID» — bộ đọc ra «3IKONAMI IDT7Y»…); trừ dòng bản quyền cuối trang
     y = float(label["y"])
@@ -3116,10 +3119,12 @@ class JobFlow:
 
     def _blank_form(self, seen: list, login: list) -> None:
         """Ngay trước khi gõ tài khoản, trên trang KONAMI: phải là form TRỐNG (form_problem) — không thì WrongForm. Trang không phải KONAMI (game khác) → không
-        xét. `seen`: [chữ, ảnh] của lần nhìn ở điểm chặn (nhìn lại chỉ khi lần đó chưa đạt)."""
+        xét — TRỪ khi kịch bản tự khai là trang KONAMI (một bước chờ / kiểm chữ trước điểm chặn có `with` chứa konami.net): lúc đó không đọc ra trang KONAMI
+        nghĩa là không biết đang ở đâu → nhìn lại, vẫn không ra thì WrongForm, không lặng lẽ bỏ qua hai chốt. `seen`: [chữ, ảnh] của lần nhìn ở điểm chặn (nhìn lại chỉ khi lần đó chưa đạt)."""
         txt, img = (list(seen) + ["", None])[:2]
         flat = str(txt or "").replace(" ", "")
-        if not (konami_web(txt) or ("konami" in flat and "e-mailaddress" in flat)):
+        declared = any(st.get("type") in ("wait_text", "assert_text") and konami_web(norm_text(st.get("with"))) for st in login[:credential_gate(login)])
+        if not (declared or konami_web(txt) or ("konami" in flat and "e-mailaddress" in flat)):
             return
         pics = [stepexec.step_image(st) for st in login if st.get("type") == "tap_if" and st.get("image")]
         try:

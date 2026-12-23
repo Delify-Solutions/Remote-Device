@@ -5475,12 +5475,49 @@ def run_all(shop, rigs):
         ti = {"type": "tap_if", "text": "Game Center", "tap": "Hủy", "timeout": 8}
         n1 = Popup([gc, title])
         r1 = stepexec.exec_step(n1, ti, {})
-        ok(r1[0] is True and r1[2] is True and n1.taps == [(73, 33)] and n1.sent == ["click"] and "đã bấm «Hủy»" in r1[1],
-           "thấy hộp thoại → bấm đúng chữ cần bấm (một lần), báo «đã bấm»", (r1, n1.taps, n1.sent))
+        ok(r1[0] is True and r1[2] is True and n1.taps == [(73, 33)] and n1.sent == ["home", "click", "home"] and "đã bấm «Hủy»" in r1[1],
+           "thấy hộp thoại → bấm đúng chữ cần bấm (một lần), cất con trỏ rồi mới nhìn lại, báo «đã bấm»", (r1, n1.taps, n1.sent))
         n2 = Popup([title])
         r2 = stepexec.exec_step(n2, dict(ti, timeout=0), {})
-        ok(r2 == (True, "không thấy «Game Center» — bỏ qua", False) and n2.taps == [] and n2.sent == [] and n2.n == 1,
-           "không có hộp thoại (timeout 0: chỉ xem một lần) → bước XONG, không bấm gì", (r2, n2.n))
+        ok(r2 == (True, "không thấy «Game Center» — bỏ qua", False) and n2.taps == [] and n2.sent == ["home"] and n2.n == 1,
+           "không có hộp thoại (timeout 0: chỉ xem một lần) → bước XONG, không bấm gì (chỉ cất con trỏ trước khi nhìn)", (r2, n2.n))
+
+        class Covered(Popup):
+            """Con trỏ che chữ: dòng / nút nằm dưới con trỏ thì bộ đọc không ra. `at` = chỗ con trỏ của bước TRƯỚC; «home» cất nó về góc."""
+            def __init__(self, shots, at):
+                super().__init__(shots)
+                self.at = at
+
+            def _hid(self, k, img):
+                p = (img or self.cur)[1].get(k)
+                return bool(p and self.at and abs(p[0] - self.at[0]) <= 60 and abs(p[1] - self.at[1]) <= 30)
+
+            def read_text(self, img=None, **kw):
+                return "\n".join(k for k in (img or self.cur)[0] if not self._hid(k, img))
+
+            def find_text(self, needle, img=None, **kw):
+                want = stepexec.norm_text(needle).replace(" ", "")
+                return next((p for k, p in (img or self.cur)[1].items() if want in stepexec.norm_text(k).replace(" ", "") and not self._hid(k, img)), None)
+
+            def send(self, cmd, wait=0.5):
+                self.at = None if cmd == "home" else self.taps[-1] if cmd == "click" else self.at
+                return super().send(cmd, wait)
+        link = (["my.konami.net", "Log In with Another KONAMI ID"], {"Log In with Another KONAMI ID": (666, 480)})
+        blank = (["my.konami.net", "E-mail address"], {"E-mail address": (398, 353)})
+        tl = {"type": "tap_if", "text": "Log In with Another KONAMI ID", "timeout": 0}
+        c1 = Covered([link, blank], (667, 470))
+        s1 = stepexec.exec_step(c1, dict(tl), {})
+        ok(s1[0] is True and s1[2] is True and c1.taps == [(666, 480)] and c1.sent == ["home", "click", "home"],
+           "con trỏ của bước TRƯỚC che đúng dòng chữ cần nhận → cất con trỏ trước lần nhìn đầu, thấy, bấm đúng một lần (không «không thấy — bỏ qua»)", (s1, c1.taps, c1.sent))
+        res = []
+        for how in ("buying", "careful"):
+            c2 = Covered([link, blank], (667, 470))
+            c3 = Covered([link, blank], None)
+            for c in (c2, c3):
+                setattr(c, how, True)
+            s2, s3 = stepexec.exec_step(c2, dict(tl), {}), stepexec.exec_step(c3, dict(tl), {})
+            res.append((s2[0] is True and s2[2] is False and c2.taps == [] and c2.sent == [], s3[0] is True and c3.taps == [(666, 480)] and c3.sent == ["click"], s2, c2.sent, s3, c3.sent))
+        ok(all(a and b for a, b, *_ in res), "giai đoạn MUA (nav.buying / careful): y như cũ — không thêm lệnh cất con trỏ nào, trước lần nhìn đầu cũng như sau cú bấm", res)
         n3 = Popup([title, title, gc, title])
         r3 = stepexec.exec_step(n3, ti, {})
         ok(r3[0] is True and n3.taps == [(73, 33)] and n3.n == 4, "hộp thoại hiện CHẬM (lần chụp thứ 3) → vẫn bắt được trong thời gian chờ rồi bấm", (r3, n3.n))
@@ -5508,7 +5545,7 @@ def run_all(shop, rigs):
         multi = {"type": "tap_if", "timeout": 0, "cases": [{"text": "mật khẩu", "tap": "Hủy"}, {"text": "Game Center", "tap": "Hủy"}]}
         m1 = Popup([pw, gc, title])
         q1 = stepexec.exec_step(m1, multi, {})
-        ok(q1[0] is True and q1[2] is True and m1.taps == [(300, 500), (73, 33)] and m1.sent == ["click", "click"] and "thấy «mật khẩu»" in q1[1] and "thấy «Game Center»" in q1[1],
+        ok(q1[0] is True and q1[2] is True and m1.taps == [(300, 500), (73, 33)] and m1.sent == ["home"] + ["click", "home"] * 2 and "thấy «mật khẩu»" in q1[1] and "thấy «Game Center»" in q1[1],
            "hai hộp thoại nối nhau (hỏi mật khẩu rồi Game Center) → bấm «Hủy» của TỪNG cái, đúng chỗ, rồi xong", (q1, m1.taps))
         m2 = Popup([gc, pw, title])
         q2 = stepexec.exec_step(m2, multi, {})
@@ -5603,7 +5640,7 @@ def run_all(shop, rigs):
            "hộp thoại lúc thấy lúc không (chữ nhấp nháy / đọc lúc được lúc không) → bước DỪNG sau %d lần nhìn lại, không nhìn mãi và không bấm thêm" % stepexec.IF_FLIPS_MAX, (j1e, k1e.n))
         k1f = Popup([sp, sp] + [title, sp] * 40)
         j1f = stepexec.exec_step(k1f, {"type": "tap_if", "text": "lưu mật khẩu này", "key": "esc", "timeout": 0}, {})
-        ok(j1f[0] is False and k1f.sent == ["key esc"] and "lúc thấy lúc không" in j1f[1], "…trường hợp «nhấn phím» cũng có chốt dừng đó (và không nhấn phím thêm)", (j1f, k1f.sent))
+        ok(j1f[0] is False and k1f.sent == ["home", "key esc"] and "lúc thấy lúc không" in j1f[1], "…trường hợp «nhấn phím» cũng có chốt dừng đó (và không nhấn phím thêm)", (j1f, k1f.sent))
         # «xong khi thấy chữ» (until): chờ lâu được (hộp thoại hiện muộn sau khi game tải) mà màn hình đã sạch thì xong ngay
         home = (["Home", "Shop", "Academy", "Extras", "Match"], {"Shop": (514, 110)})
         bonus = (["Login Bonus", "Continue", "10,000"], {"Continue": (668, 587)})
@@ -5782,7 +5819,7 @@ def run_all(shop, rigs):
             stepexec.IF_REAPPEAR_WAIT = real_reappear
         k1d = Popup([sp, sp, title])
         j1d = stepexec.exec_step(k1d, {"type": "tap_if", "text": "lưu mật khẩu này", "key": "esc", "timeout": 0}, {})
-        ok(j1d[0] is True and k1d.sent == ["key esc"], "trường hợp «nhấn phím» mà hộp thoại đóng chậm → chỉ nhấn phím MỘT lần (phím esc thứ hai sẽ rơi vào màn hình bên dưới)", (j1d, k1d.sent))
+        ok(j1d[0] is True and k1d.sent == ["home", "key esc"],"trường hợp «nhấn phím» mà hộp thoại đóng chậm → chỉ nhấn phím MỘT lần (phím esc thứ hai sẽ rơi vào màn hình bên dưới)", (j1d, k1d.sent))
         k2 = Popup([gc])
         j2 = stepexec.exec_step(k2, ti, {})
         ok(j2[0] is False and j2[2] is True and len(k2.taps) == stepexec.IF_REPEAT and "đã bấm «Hủy» %d lần mà vẫn còn thấy «Game Center»" % stepexec.IF_REPEAT in j2[1],
@@ -5790,17 +5827,17 @@ def run_all(shop, rigs):
         ke = {"type": "tap_if", "text": "lưu mật khẩu này", "key": "esc", "timeout": 0}
         k3 = Popup([sp, title])
         j3 = stepexec.exec_step(k3, ke, {})
-        ok(j3 == (True, "thấy «lưu mật khẩu này» → đã nhấn phím esc", True) and k3.sent == ["key esc"] and k3.taps == [], "trường hợp «nhấn phím»: thấy chữ → nhấn đúng phím đó (không bấm vào đâu), kiểm lại đã đóng", (j3, k3.sent))
+        ok(j3 == (True, "thấy «lưu mật khẩu này» → đã nhấn phím esc", True) and k3.sent == ["home", "key esc"] and k3.taps == [], "trường hợp «nhấn phím»: thấy chữ → nhấn đúng phím đó (không bấm vào đâu), kiểm lại đã đóng", (j3, k3.sent))
         k4 = Popup([title])
         j4 = stepexec.exec_step(k4, ke, {})
-        ok(j4 == (True, "không thấy «lưu mật khẩu này» — bỏ qua", False) and k4.sent == [], "…không thấy hộp thoại → KHÔNG nhấn phím nào (phím esc lúc không có hộp thoại có thể đóng nhầm thứ khác)", (j4, k4.sent))
+        ok(j4 == (True, "không thấy «lưu mật khẩu này» — bỏ qua", False) and k4.sent == ["home"],"…không thấy hộp thoại → KHÔNG nhấn phím nào (phím esc lúc không có hộp thoại có thể đóng nhầm thứ khác)", (j4, k4.sent))
         k5 = Popup([sp])
         j5 = stepexec.exec_step(k5, ke, {})
-        ok(j5[0] is False and k5.sent == ["key esc"] * stepexec.IF_REPEAT and "đã nhấn phím esc %d lần mà vẫn còn thấy" % stepexec.IF_REPEAT in j5[1], "…nhấn đủ số lần mà hộp thoại vẫn còn → hỏng", (j5, k5.sent))
+        ok(j5[0] is False and k5.sent == ["home"] + ["key esc"] * stepexec.IF_REPEAT and "đã nhấn phím esc %d lần mà vẫn còn thấy" % stepexec.IF_REPEAT in j5[1], "…nhấn đủ số lần mà hộp thoại vẫn còn → hỏng", (j5, k5.sent))
         mixed = {"type": "tap_if", "timeout": 0, "cases": [{"text": "lưu mật khẩu này", "key": "esc"}, {"text": "Game Center", "tap": "Hủy"}]}
         k6 = Popup([sp, gc, title])
         j6 = stepexec.exec_step(k6, mixed, {})
-        ok(j6[0] is True and k6.sent == ["key esc", "click"] and k6.taps == [(73, 33)] and "nhấn phím esc (thấy «lưu mật khẩu này»)" in j6[1] and "bấm «Hủy» (thấy «Game Center»)" in j6[1],
+        ok(j6[0] is True and k6.sent == ["home", "key esc", "click", "home"] and k6.taps == [(73, 33)] and "nhấn phím esc (thấy «lưu mật khẩu này»)" in j6[1] and "bấm «Hủy» (thấy «Game Center»)" in j6[1],
            "một bước lẫn cả hai kiểu: hộp thoại nào nhấn phím thì nhấn phím, hộp thoại nào bấm chữ thì bấm chữ", (j6, k6.sent, k6.taps))
         for badk in ("f13", "ctrl a", "esc\nclick"):
             try:
@@ -7669,13 +7706,16 @@ class WebGame(FakeGame):
         L = lambda t, x, y, w=0: {"text": t, "x": x, "y": y, "w": w or 11 * len(t), "h": 34}
         if p == "menu":
             return [L("Transfer data linked to KONAMI ID account", 667, 400)]
+        if self.behavior.get("drift") and self.focus == "user":  # behavior drift: vừa bấm vào ô email thì trang khác thế chỗ (không đọc ra konami.net)
+            return [L("Cancel", 86, 43), L("Konami Digital Entertainment", 668, 678)]
         out = [L("Cancel", 86, 43), L("example.org" if self.behavior.get("other_host") else "my.konami.net", 680, 44)]
         if p in ("remember", "other", "pass"):
             user = {"remember": self.old_user, "other": "", "pass": self.pending_user or ""}[p]
             if self.focus == "user" or self.typed["user"]:
                 user = self.typed["user"]
             out += [L("KONAMI ID", 666, 160), L("KONAMI ID/ E-mail address", 398, 262)] + ([L(user, 260 + 5.5 * len(user), 302)] if user else [])      # (cùng mép trái với nhãn, như thật)
-            if p != "other":
+            on_link = self.pointer and self.pointer == getattr(self, "clicked_at", None) and abs(self.pointer[1] - 381) <= 20      # (cú bấm menu ngay trước đó ở y = 400 cũng che)
+            if p != "other" and not on_link:                 # con trỏ vừa bấm đứng đè lên dòng này → bộ đọc chữ không ra dòng đó
                 out.append(L(self.LINK[self.lang], 666, 381))
             if p == "pass":
                 out.append(L("Password", 297, 509))
@@ -8018,6 +8058,18 @@ def two_language_tests(shop, rig):
                     ok(job["status"] == "failed" and fault is True and g.submits == [] and "@" not in "".join(g.keylog) and PA not in "".join(g.keylog)
                        and "chưa gõ gì của khách" in job["message"], "%s%s, kịch bản %s → chốt trước khi gõ tài khoản chặn" % (lang, ", có sẵn ô mật khẩu" if form else "", cut), ctx)
                     r.stop()
+        # kịch bản khai trang KONAMI (`with`) mà ở điểm chặn không đọc ra trang KONAMI → không lặng lẽ bỏ hai chốt; kịch bản không khai → như trước
+        for lang in ("jp", "en"):
+            g, r, job, fault, ctx = play(lang, drift=True)
+            ok(job["status"] == "failed" and fault is True and "@" not in "".join(g.keylog) and g.submits == [] and "chưa gõ gì của khách" in job["message"],
+               "%s: bước chốt khai konami.net mà điểm chặn không thấy trang KONAMI → dừng, chưa gõ gì" % lang, ctx)
+            r.stop()
+        own = konami_steps()
+        for st in own["login"]:
+            st.pop("with", None)
+        g, r, job, fault, ctx = play("en", drift=True, steps=own)
+        ok("".join(g.keylog).count(A) == 1 and "chưa gõ gì của khách" not in (job["message"] or ""), "kịch bản KHÔNG khai konami.net → chốt này không xét (như trước)", ctx)
+        r.stop()
         # trang mật khẩu hiện tài khoản KHÁC thứ vừa gõ (gõ hụt ký tự) → không gõ mật khẩu
         for lang in ("jp", "en"):
             g, r, job, fault, ctx = play(lang, wrong_user=True)
@@ -8101,6 +8153,14 @@ def two_language_tests(shop, rig):
     lg = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]["login"]
     ok(len(lg) == 20 and [stepexec.describe(lg[i]) for i in (14, 18)] == ["Tap chữ «Login»"] * 2 and [lg[i]["timeout"] for i in (14, 18)] == [5, 5]
        and "else_key" not in lg[14], "20 bước đăng nhập, bước 15 / 19 vẫn là «Tap chữ «Login»» chờ 5 giây; bước 15 không có đường Enter", lg[14:19])
+    if hasattr(jobflow, "form_problem"):
+        def blank(*extra):
+            ls = [("Cancel", 86, 43), ("my.konami.net", 680, 44), ("KONAMI ID", 666, 160), ("KONAMI ID/ E-mail address", 398, 262)] + list(extra)
+            return jobflow.form_problem(norm_text(" ".join(x[0] for x in ls)), [{"text": t, "x": x, "y": y, "w": 11 * len(t), "h": 34} for t, x, y in ls])
+        free = [blank(), blank(("@", 657, 600)), blank(("@", 64, 353), ("O", 64, 420)), blank(("( @ ).", 1070, 44)), blank(("@2022 Konami Digital Entertainment", 668, 678))]
+        held = [blank((t, 900, 620)) for t in ("@gmail.com", "abc@", "truoc@example.com", "abc @example.com", "a_b@")] + [blank(("truoc", 300, 302))]
+        ok(not any(free) and all("điền sẵn" in x for x in held), "biểu tượng tròn / dấu © đọc ra «@» lẻ → form trống vẫn được gõ; mẩu giống email («@gmail.com», «abc@», email đủ), "
+           "chữ nằm trong ô → vẫn chặn", (free, held))
     if hasattr(jobflow, "same_account"):
         same = jobflow.same_account
         ok(same("thull11809@example.com", "thuIl11809@example.com") and same("thu0072011@example.com", "thu0O72011@example.com") and same("KHACHLl@example.com", "khachli@example.com")
