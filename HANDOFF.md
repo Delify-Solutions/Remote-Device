@@ -85,6 +85,11 @@
       **W4** `app/defaults/groups.json` chưa có 2 luật mới + `repeat` / `repeat_gap` (máy cài mới phải chạy bộ vá); **N4** `steps.js` `ifCases`
       không mang `repeat_gap` khi đổi bước một trường hợp thành nhiều trường hợp; trang lỗi KONAMI hiện SAU khi gửi OTP giữ như cũ (thất bại,
       tính lỗi máy — lượt chuyển dữ liệu có thể đã bị trừ).
+    - **Web (việc sau):** nút đối soát «Chưa nạp → trả về xử lý tay» NHẢ TOÀN BỘ tạm giữ ví — đơn nhiều gói mà máy đã mua một phần (đơn 84)
+      thì ví trên web lệch với Apple. Cách chốt đúng hiện có: «Đã nạp đủ → hoàn tất đơn» + ô «Máy đã trả» = số tiền máy đã trả THẬT (sau khi
+      đã nạp tay / hoàn phần còn lại). Nên thêm cảnh báo ở nút «Chưa nạp» khi lời đối soát mở đầu «Apple ĐÃ báo mua thành công», hoặc cho nhập
+      «máy đã trả» ở cả nút đó. Tới 16:30 ngày 23 sổ ví máy 04 CHƯA có dòng chỉnh nào cho đơn 84.
+    - **Đang làm (agent, chưa commit):** R2 + W3 + W4 + N4 → kiểm độc lập → cài khi máy rảnh (lần này bộ vá `--dry` phải báo 0).
   - **CHƯA đo trên iPhone thật (đọc nhật ký ở lần gặp đầu):** luật `in_nav` (thời gian đọc màn thêm trước mỗi bước «vào gói», ảnh mốc
     `login` có bị lỡ không), 7 cú bấm lại có đóng được hộp «You're all set» không, `login_retry`, đường «thiếu bằng chứng → đối soát»; và các
     mục cũ: ô tích «I consent…», «Show Ad Rewards?», bấm LẠI «Purchase», «Xử lý tay».
