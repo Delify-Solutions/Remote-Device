@@ -43,10 +43,21 @@
   - **Từ `e4bb356` máy phụ có «treo đơn sau đăng nhập» + «Xử lý tay»** (chủ dự án chốt: cho người vận hành bấm tay trong app khi treo; AI / dòng
     lệnh vẫn chặn). Quy trình đã dặn chủ dự án: bấm «Tạm dừng» TRƯỚC khi cầm iPhone và chờ app hiện «đã có thao tác tay»; đã tự nạp tay thì
     KHÔNG bấm «Tiếp tục» — vào web bấm «Đã nạp tay → hoàn tất».
-  - **CHƯA có đơn thật nào chạy trên các bản mới** (job gần nhất vẫn là #23 / đơn 78). Ở đơn thật đầu tiên phải đọc nhật ký
-    (`%LOCALAPPDATA%\iPhoneFarm\app\data\history\may-iPhoneFarm-04.jsonl` — đọc qua Remio; chép dữ liệu về laptop bằng `Set-Clipboard` bên máy
-    phụ rồi `Get-Clipboard` bên laptop, bộ nhớ tạm Remio đồng bộ hai chiều): ô tích «I consent…» thật có ăn không, bảng mua App Store + bấm lại
-    «Purchase», ảnh mốc, và lần treo / tiếp tục / «Xử lý tay» đầu tiên (chưa từng chạy trên iPhone thật).
+  - **Hai đơn thật đầu tiên trên `1ecda70` (2026-12-23, 09:33–09:50 giờ VN) — đã đọc nhật ký máy** (`%LOCALAPPDATA%\iPhoneFarm\app\data\history\
+    may-iPhoneFarm-04.jsonl` — đọc qua Remio; chép về laptop bằng `Set-Clipboard` bên máy phụ rồi `Get-Clipboard` bên laptop, bộ nhớ tạm Remio
+    đồng bộ hai chiều):
+    - **Đơn 81 (job #24, 15.000 Coin) nạp XONG, 551 giây.** Bước bảng mua mới chạy đúng trên iPhone thật: đọc đúng tên gói + giá trên bảng
+      App Store, bấm «Purchase» 1 lần → hộp «Sign in with Apple ID» (36 giây). Đủ 5 ảnh mốc (`screenshot` lúc xin OTP, `login`, `game`, `store`,
+      `bill`). Ví trên web trừ đúng giá gói.
+    - **VẪN CHƯA đo được trên iPhone thật (hộp không hiện / ca không xảy ra ở hai đơn này):** ô tích «I consent…», «Show Ad Rewards?»,
+      «Previous Match Abandoned», bấm LẠI «Purchase», treo / tiếp tục / «Xử lý tay». Gặp lần đầu thì đọc nhật ký như trên.
+    - **Đơn 82 (job #25, gói Sale) HỎNG khi chưa đăng nhập xong:** gõ email + mật khẩu → bấm «Login» → trang web KONAMI ID hiện «404 — The page
+      you requested was not found» (ảnh lỗi trên web), không tới trang OTP → «Không xác định được kết quả đăng nhập sau 45 giây». Chưa mua gì, ví
+      không giữ tiền; đúng luật «chưa đăng nhập thì bỏ đơn như thường». Tính 1 lỗi máy (`fault=True`; `Runner.MAX_FAULTS = 2` → thêm MỘT đơn lỗi
+      máy liên tiếp nữa là máy 04 tự dừng). Mới gặp 1 lần, nguyên nhân CHƯA rõ: tài khoản game của đơn này chưa từng đăng nhập ở job #19–24; còn
+      đường «Log In with Another KONAMI ID» thì job #21–23 đi qua bình thường. Quản trị bấm «hoàn thành» tay đơn 82 sau đó 12 giây (đã báo chủ dự án).
+    - **Đề xuất, CHƯA làm (chờ chủ dự án):** luật pool mới «trang lỗi tạm của KONAMI» → đăng nhập lại 1 lần (đường `_login(again=True)` như lúc
+      lấy OTP mới) và không tính lỗi máy. KHÔNG thêm chữ «404» vào `login_fail` (sẽ báo khách sai mật khẩu).
   - **Đơn 78 (Starter Set, 2026-12-22)** — nhật ký máy: bấm ô «50» 13:02:06 → «Tap chữ Purchase» báo OK 13:02:17 → không có hộp mật khẩu; ảnh lỗi:
     bảng mua còn mở, nút còn xanh. Chưa phân định cú bấm không ăn hay bước cũ bấm lệch dòng khác; bước bảng mua mới xử lý cả hai.
   - **Việc nhỏ còn lại cho bản kế tiếp (kiểm độc lập `1ecda70` nêu, không chặn):** bỏ «OK» khỏi danh sách nút đóng của màn nền trắng trong
