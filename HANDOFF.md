@@ -69,7 +69,9 @@
     màn trước mỗi cú bấm, xong thì xoá tệp + gỡ mục có dấu khỏi lịch sử Win+V ở cả hai máy.
   - **Thử phụ trên Safari đêm nay (bỏ dở, không ảnh hưởng gì):** Safari của máy 04 xoay DỌC (750×1334), trang my.konami.net ra tiếng Anh + bảng
     cookie. Bấm «Reject All Cookies» được; bấm «Log In >» / dòng «Log in to My KONAMI here» thì KHÔNG tới nơi 2/2 lần («con trỏ cuối=None, đã
-    chụp ảnh nền 4 lần») — trang chủ có băng ảnh tự chạy làm mất dấu con trỏ (giới hạn cũ trên nền chuyển động, không do bản sửa). Gõ địa chỉ
+    chụp ảnh nền 4 lần»). Nhật ký con trỏ của cú hỏng (`app\data\debug\tap` trên máy phụ): chỉ thấy vệt chuyển động ở góc (70,70) ngay sau
+    lệnh ghim, 34 lần nhìn sau đó KHÔNG lần nào thấy con trỏ — CHƯA rõ nguyên nhân (cú bấm «Reject All Cookies» ngay trước đó trên cùng
+    trang, cùng bản tool, vẫn được; trong game — màn ngang — không gặp). Gõ địa chỉ
     dài (34 ký tự) KHÔNG có `gap` vào thanh địa chỉ Safari bị rớt ký tự → thành lệnh tìm Google; có `gap 0.12` thì đủ. Laptop không tải được
     my.konami.net bằng curl (hết giờ) nên chưa tra được địa chỉ trang đăng nhập để mở thẳng.
   - **Đơn thử `NG261224904BF` vẫn «Chờ xử lý», CHƯA hoàn** (như mục dưới).
