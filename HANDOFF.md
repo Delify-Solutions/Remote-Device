@@ -32,7 +32,34 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-23 chiều — ĐÃ CÀI tool `e8a3352` LÊN MÁY PHỤ (đọc mục này trước, rồi mục «sáng» ngay dưới):**
+- **2026-12-23 tối — MÁY 04 ĐANG DỪNG, CHỜ BẢN «2 NGÔN NGỮ» (đọc mục này TRƯỚC NHẤT):**
+  - **Đơn 85 (job #28, 17:15) — đơn thật đầu tiên trên `e8a3352` — hỏng ở bước đăng nhập 12 «Chờ chữ Login»:** trang đăng nhập KONAMI ID (tấm
+    web mở từ game) hiện bằng TIẾNG NHẬT; máy chưa gõ gì của khách, theo luật cũ máy dừng ngay chờ «Setup». Quản trị đã chốt đơn 85 bằng tay.
+  - **ĐÃ ĐO (bác bỏ giả thuyết cũ «do dữ liệu web konami.net, bấm Setup là về tiếng Anh»):** ngôn ngữ trang ĐI THEO TÀI KHOẢN vừa chuyển dữ
+    liệu gần nhất và được nhớ ở phía GAME, không ở Safari. 9 tài khoản trước đó (job #18–26) đều ra trang tiếng Anh; ngay sau tài khoản của
+    đơn 84 thì trang thành tiếng Nhật (trong chính lần đăng nhập của tài khoản đó mọi trang vẫn tiếng Anh). Chạy «Setup» máy 04 (18:05–18:13,
+    có xoá dòng konami trong Website Data): Safari mở my.konami.net ra trang tiếng Anh sạch, nhưng tấm web trong game VẪN tiếng Nhật và vẫn nhớ
+    tài khoản cũ. Cuối trang không có chỗ đổi ngôn ngữ. → **Mọi đơn trên máy 04 sẽ hỏng ở bước đăng nhập cho tới khi tool xử lý được trang
+    tiếng Nhật, hoặc một tài khoản tiếng Anh đăng nhập xong.**
+  - **Trang tiếng Nhật (ảnh ở scratchpad của phiên, có email khách — không đưa vào repo):** nhãn ô VẪN tiếng Anh («KONAMI ID / E-mail
+    address», «Password»); dòng liên kết «別のKONAMI IDでログイン» và nút đỏ «ログイン» là tiếng Nhật — bộ đọc chữ của tool đọc dòng liên kết
+    ra chữ rác (có chứa «KONAMI ID»), nút đỏ không ra dòng nào. Trang OTP + các câu báo lỗi bản tiếng Nhật CHƯA chụp được.
+  - **Chủ dự án chốt (2026-12-23 tối):** «ngôn ngữ theo acc nữa nên phải làm 2 langs»; chọn **CHỜ bản «2 ngôn ngữ»** (không đăng nhập tay một
+    tài khoản tiếng Anh để gỡ) → máy 04 không nhận đơn cho tới khi cài bản đó.
+  - **Đang làm (agent, chưa commit):** đăng nhập không phụ thuộc chữ nút — gửi form bằng phím Enter, dòng «KONAMI ID khác» nhận bằng ảnh mẫu,
+    bước chốt theo cấu trúc form, trang OTP / sai mật khẩu / mã sai bản tiếng Nhật nhận theo cấu trúc; bộ vá dữ liệu + dữ liệu mặc định; sửa các
+    lời mô tả sai về Setup. Xong → kiểm độc lập → cài (code trước, vá dữ liệu sau) → thử trên máy 04 bằng tài khoản giả `@example.com` (tới
+    trang mật khẩu) → bật nhận đơn → đọc nhật ký đơn thật đầu tiên (trang OTP tiếng Nhật).
+  - **Bản `4edbe36` (R2 + W3 + W4 + N4) ĐÃ kiểm độc lập ĐẠT, đã push, CHƯA cài** — sẽ lên cùng bản «2 ngôn ngữ». Bộ vá lần đó báo số chỗ
+    sửa của riêng mục «2 ngôn ngữ».
+  - **Web:** nhánh `feat/farm-resolve-manual-charge` (worktree `C:\orca\shopgame-wallet`, commit cục bộ `96b5d39`, CHƯA push): nút «Chưa nạp»
+    có ô «Máy đã trả» + cảnh báo khi Apple đã báo mua xong. Kiểm độc lập: ĐẠT CÓ GHI CHÚ → đang sửa W1 (hai ô cùng nhãn dễ nhập nhầm), W2 (thẻ
+    job hiện sai số đã trừ), W3 (cảnh báo theo lần chạy của khoản giữ), W4 (đọc cả `late_report`) → kiểm lại → gộp + đưa lên web.
+  - **Việc tool sau bản «2 ngôn ngữ» (chủ dự án đã chốt, xem mục «chiều»):** «bịt hẳn» bằng chứng mua; chạy tiếp sau đối soát khi hết gói
+    phải mua; nút chỉnh `CLICK_DWELL` để đo cách bấm trên máy 04; rồi gộp các lần nhìn trước khi mua, nhớ trang ô gói. Hộp «konami.net» của
+    kịch bản thật ĐÃ có `repeat: 8` (không cần làm thêm); 24 lần gặp hộp này thì 4 lần cú bấm đầu bị bỏ qua.
+
+- **2026-12-23 chiều — ĐÃ CÀI tool `e8a3352` LÊN MÁY PHỤ (đọc sau mục «tối» ở trên, rồi mục «sáng» ngay dưới):**
   - **Máy phụ: tool `e8a3352`** (`VERSION` `v2026.12.19.1-56-ge8a3352`, cài 16:17–16:24 lúc máy 04 đang dừng, không có đơn dở), **máy 04
     «Chờ đơn»** (web thấy máy hỏi đơn). Sao lưu code `backup-v2026.12.19.1-51-g1ecda70-20261223-161730`; dữ liệu kịch bản thật đã vá bằng
     `ops/may-phu/ipf_patch_data.py` (`--dry` báo đúng 3 chỗ, vá 3, chạy lại 0), sao lưu `groups.json.bak-data-20261223-161910`.
