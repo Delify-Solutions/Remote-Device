@@ -32,7 +32,49 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-24 rạng sáng — BẢN «2 NGÔN NGỮ» `6357e8f` ĐÃ CÀI LÊN MÁY PHỤ, MÁY 04 VẪN DỪNG: đơn thử thật hỏng ở bước 15 (đọc mục này TRƯỚC NHẤT):**
+- **2026-12-24 ~04:30 — BẢN SỬA BƯỚC 15 `344ac10` ĐÃ CÀI LÊN MÁY PHỤ, MÁY 04 VẪN DỪNG: CHƯA thử lại được trên máy thật vì eFootball vẫn
+  không vào được (đọc mục này TRƯỚC NHẤT):**
+  - **Commit `344ac10`** (`VERSION` `v2026.12.19.1-68-g344ac10`): `nav._hover_still` chỉ so KHUNG NÚT với ảnh nền (không nới lề);
+    `_hover_block(alone=False)` cho cặp ảnh nền ↔ ảnh lúc con trỏ vừa tới — thứ khác hiện cạnh nút không phủ quyết, dính liền thì tách bằng
+    mask thô; `_hover_same` giữ nguyên. `stepexec._moved_on`: cú bấm CHẮC CHẮN chưa chạy vì màn hình đổi lúc con trỏ đang đi (`nav.VANISHED`)
+    → cất con trỏ, chờ màn đứng yên, TÌM LẠI đích từ đầu, thử thêm đúng MỘT lần («bấm vào chữ», «bấm vào vùng ảnh», «nếu thấy… thì bấm»);
+    tìm lại không ra thì giữ lỗi cũ, không nhấn phím thay. Kèm W4 (nhánh chữ của «nếu thấy… thì bấm» cất con trỏ ngay sau cú bấm + trước lần
+    nhìn đầu), N1 (kịch bản khai `with: konami.net` mà không đọc ra trang KONAMI → dừng, không lặng lẽ bỏ hai chốt), N5 («@» đứng lẻ không
+    còn bị coi là email điền sẵn), N3 (lời đầu bộ vá). **Giai đoạn mua KHÔNG đổi** (mọi đường mới sau `if not money(nav)`).
+  - **Kiểm độc lập vòng 3: ĐẠT, không CRITICAL / WARNING.** So hai cây cùng hạt giống: 40.000 bước ở chế độ mua trùng từng lệnh gửi board;
+    20.000 bước ngoài mua không ca nào bấm đôi; 768 lượt Nav với nút trò chuyện hiện ở mọi thời điểm → 636 bấm ngay, 132 bấm sau một lần tìm
+    lại, 0 sai / đôi / từ chối; cặp ảnh thật của đơn thử: bản cũ 226 điểm ảnh → từ chối, bản mới 0. Hồi quy 24 lượt xanh (test_api_mode 1212,
+    `--old-shop` 896, test_nav 335…). Advisor (lần này trả lời được) đồng ý phần tiền. **Ghi chú còn lại:** N6 — bước 19 trang tiếng Anh, nút
+    «Login» trôi khỏi màn lúc tìm lại thì chữ có thể khớp dòng «Log In with Another KONAMI ID» (lỗi máy, không gửi mật khẩu; có sẵn từ trước);
+    N7 — «@1987.vn» ngoài ô tài khoản không tính là email; N8 — thứ đổi sát nút không còn chặn (đúng chủ ý); lệnh cất con trỏ đầu bước
+    «nếu thấy… thì bấm» chạy SAU khi tính hạn chờ → ăn bớt 1–2 giây trong 3 giây của bước 11 (không thấy dòng liên kết thì chốt «form trống»
+    vẫn chặn — xem số lần nhìn trong nhật ký khi thử thật).
+  - **Cài lên máy phụ 04:12** (máy 04 đang dừng, không đơn dở): mã băm hai script khớp bản trong commit; `ipf_update.py --dry` ra ĐÚNG 5 tệp
+    (`app/jobflow.py`, `nav.py`, `stepexec.py`, `tests/test_api_mode.py`, `tests/test_nav.py`) → chép, sao lưu
+    `backup-v2026.12.19.1-65-g6357e8f-20261224-041203`; bộ vá dữ liệu `--dry` = 0 (KHÔNG vá gì — dữ liệu giữ nguyên từ đợt 00:21). Lùi về
+    `6357e8f` = chỉ chép ngược thư mục backup đó (dữ liệu không đổi); lùi xa hơn thì vẫn phải kèm `groups.json.bak-data-20261224-002158`.
+    App đã mở lại bản mới, `farm devices` thấy máy 04 đủ board + Bluetooth + iPhone. **CỐ Ý CHƯA `farm start`** (lệch CLAUDE.md §5 bước 6):
+    game còn hỏng thì đơn thật nào nhận về cũng hỏng.
+  - **eFootball vẫn không vào được lúc 04:17** (mở game đứng mãi ở màn logo, > 90 giây không ra chữ nào). Đang có vòng tự kiểm 20 phút / lần
+    (script ở scratchpad của phiên: mở game bằng `farm run` 3 bước, đọc màn, về màn chính; dừng khi thấy màn tiêu đề không kèm trang bảo trì).
+  - **VIỆC PHẢI LÀM KHI GAME VÀO LẠI (theo thứ tự; bấm tay bằng lệnh `farm`, KHÔNG đặt đơn — một đơn thử qua được có thể chỉ do may: lỗi
+    bước 15 là chuyện thời điểm nút trò chuyện hiện):** tệp bước thật đã trích sẵn từ `groups.json` đang cài, nằm ở `%TEMP%` máy phụ:
+    `s11.json`, `s15.json`, `s19.json` (đúng hình mẫu + vùng); `kid.json` mở game tới tấm web KONAMI; `t1.json` gõ email giả, `t2.json` gõ mật
+    khẩu giả. (A) gõ email xong CHỜ ≥ 8 giây, chụp màn xác nhận nút trò chuyện đã hiện, rồi chạy `s15.json`; (B) chạy `s15.json` NGAY sau khi
+    gõ để nút trò chuyện hiện giữa lúc con trỏ đang đi — lặp 2–3 lần; (C) bước 19 y vậy với `t2.json`: đúng MỘT lần gửi, ra trang «sai mật
+    khẩu». Đạt = mỗi lần đúng một cú bấm (ghi lại bấm ngay hay sau một lần tìm lại, mất thêm bao lâu); bước kết thúc mà không bấm = hỏng.
+    Sau đó: chụp miễn phí trang mã bản tiếng Nhật bằng tài khoản thử thật của chủ dự án (tới trang mã, gõ một mã SAI để lấy trang «mã sai»;
+    không tốn lượt), rồi mới `farm start` + một đơn thử trọn chặng đăng nhập bằng tài khoản giả. Lần gõ mã ĐÚNG (tốn 1 lượt chuyển dữ liệu của
+    tài khoản thử, có thể đổi ngôn ngữ trang) chỉ làm một lần khi chủ dự án gửi mã: soạn sẵn tệp bước gõ mã + Enter trước khi xin mã, chụp
+    màn trước mỗi cú bấm, xong thì xoá tệp + gỡ mục có dấu khỏi lịch sử Win+V ở cả hai máy.
+  - **Thử phụ trên Safari đêm nay (bỏ dở, không ảnh hưởng gì):** Safari của máy 04 xoay DỌC (750×1334), trang my.konami.net ra tiếng Anh + bảng
+    cookie. Bấm «Reject All Cookies» được; bấm «Log In >» / dòng «Log in to My KONAMI here» thì KHÔNG tới nơi 2/2 lần («con trỏ cuối=None, đã
+    chụp ảnh nền 4 lần») — trang chủ có băng ảnh tự chạy làm mất dấu con trỏ (giới hạn cũ trên nền chuyển động, không do bản sửa). Gõ địa chỉ
+    dài (34 ký tự) KHÔNG có `gap` vào thanh địa chỉ Safari bị rớt ký tự → thành lệnh tìm Google; có `gap 0.12` thì đủ. Laptop không tải được
+    my.konami.net bằng curl (hết giờ) nên chưa tra được địa chỉ trang đăng nhập để mở thẳng.
+  - **Đơn thử `NG261224904BF` vẫn «Chờ xử lý», CHƯA hoàn** (như mục dưới).
+
+- **2026-12-24 rạng sáng — BẢN «2 NGÔN NGỮ» `6357e8f` ĐÃ CÀI LÊN MÁY PHỤ, MÁY 04 VẪN DỪNG: đơn thử thật hỏng ở bước 15 (đọc sau mục «04:30» ở trên):**
   - **Kiểm độc lập lần 2 của bản «2 ngôn ngữ»: ĐẠT CÓ GHI CHÚ**, không còn CRITICAL (C1 «mật khẩu khách mới vào tài khoản khách cũ» đã bịt ở gốc;
     bộ kiểm còn tái hiện được C1 ở bản `e8a3352` đang chạy cũ với trang tiếng Anh khi con trỏ che dòng chữ → bản mới an toàn hơn bản cũ). Hồi quy
     24 lượt xanh (test_api_mode 1206, `--old-shop` 890, test_ui_steps 184, test_groups, test_nav 327, test_mcp 207…). Ghi chú: **W4** trang
@@ -52,9 +94,9 @@
     đỏ «…», vòng xám, dấu ✕; dạng to có chữ «質問する») — nó ẩn lúc đang gõ / trang vừa cuộn và hiện lại sau ~5–7 giây rảnh, vòng xám nằm sát
     góc nút đỏ, trong dải lề mà phép so tính luôn → ảnh nền chụp ngay sau khi gõ xong chưa có nó, ảnh ~6 giây sau đã có ⇒ hỏng gần như lần nào
     cũng vậy (bước 19 sẽ dính y hệt). Nút này có ở mọi trang KONAMI, cả bản tiếng Anh (các đơn tiếng Anh hôm 23 qua được bước này 3/3).
-    **Đang sửa (agent, chưa commit):** thứ không liên quan hiện cạnh nút không còn quyền phủ quyết cú bấm ngoài giai đoạn mua (giai đoạn mua
-    giữ nguyên); cú bấm chưa thực hiện vì màn hình đổi lúc con trỏ đang đi thì tìm lại đích và thử thêm đúng một lần; kèm W4, N1, N3. Sau đó
-    kiểm độc lập phần đổi → cài (chỉ code, bộ vá phải vẫn ra 0) → đặt lại đơn thử.
+    **ĐÃ SỬA ở `344ac10` (xem mục «04:30» ở trên):** thứ không liên quan hiện cạnh nút không còn quyền phủ quyết cú bấm ngoài giai đoạn mua
+    (giai đoạn mua giữ nguyên); cú bấm chưa thực hiện vì màn hình đổi lúc con trỏ đang đi thì tìm lại đích và thử thêm đúng một lần; kèm W4,
+    N1, N3, N5. Đã kiểm độc lập + cài; CHƯA thử lại trên máy thật.
   - **Máy 04 ĐANG DỪNG** (tôi dừng lại 00:37 sau đơn thử, điện thoại ở màn hình chính; app trên máy phụ đang mở bản `6357e8f`). Bật nhận đơn
     lúc này thì mọi đơn gặp trang tiếng Nhật sẽ hỏng ở bước 15.
   - **Đơn thử để lại trên shop thật: `NG261224904BF` (40.000đ từ ví tài khoản thử id 19) đang «Chờ xử lý», CHƯA hoàn** — khách không tự huỷ
