@@ -52,9 +52,16 @@
     trang mật khẩu) → bật nhận đơn → đọc nhật ký đơn thật đầu tiên (trang OTP tiếng Nhật).
   - **Bản `4edbe36` (R2 + W3 + W4 + N4) ĐÃ kiểm độc lập ĐẠT, đã push, CHƯA cài** — sẽ lên cùng bản «2 ngôn ngữ». Bộ vá lần đó báo số chỗ
     sửa của riêng mục «2 ngôn ngữ».
-  - **Web:** nhánh `feat/farm-resolve-manual-charge` (worktree `C:\orca\shopgame-wallet`, commit cục bộ `96b5d39`, CHƯA push): nút «Chưa nạp»
-    có ô «Máy đã trả» + cảnh báo khi Apple đã báo mua xong. Kiểm độc lập: ĐẠT CÓ GHI CHÚ → đang sửa W1 (hai ô cùng nhãn dễ nhập nhầm), W2 (thẻ
-    job hiện sai số đã trừ), W3 (cảnh báo theo lần chạy của khoản giữ), W4 (đọc cả `late_report`) → kiểm lại → gộp + đưa lên web.
+  - **Web shop ĐÃ LÊN `e293fab` (2026-12-23 20:40, trước đó `610fb99`; không migration):** đối soát job máy nạp — nút «Chưa nạp → trả về xử
+    lý tay» có ô «Máy đã trả» (trừ ví đúng số máy đã trả thật, nhả phần còn lại, đơn vẫn về hàng chờ); cảnh báo đỏ khi Apple đã báo mua xong
+    (ảnh mốc `store` của lần chạy CỦA KHOẢN TẠM GIỮ, hoặc lời báo / lời báo muộn có «Apple ĐÃ báo mua thành công»); hai ô có nhãn riêng theo
+    nút, hộp xác nhận nêu số ví thật sẽ áp, chặn khi ô của nút kia đang có số; thẻ job hiện số đã trừ thật + phần đã nhả. Kiểm độc lập 2 vòng:
+    ĐẠT CÓ GHI CHÚ (test PHP 3754/3754, phpstan sạch, các flow quản trị xanh). Sao lưu trước khi lên: `/root/backups/shopgame-20261223-204016-
+    truoc-doi-soat-may-da-tra.sql.gz` + `shopgame-anh-rieng-tu-20261223-204017.tar.gz`; sau khi lên: 4 trang chính 200, `bin/reconcile.php`
+    SẠCH, máy 04 vẫn liên lạc web. Lùi về `610fb99` an toàn (bản cũ đọc được dữ liệu kiểu mới). **Còn mở (không chặn):** tắt JS mà nhập nhầm
+    ô thì ví vẫn nhả hết — bịt ở gốc bằng MỘT form hai nút + hai ô khác tên để máy chủ tự từ chối; đơn về hàng chờ chưa ghi gói nào máy đã
+    mua (quản trị nên ghi tên gói vào «Ghi chú»); CTV thấy tên máy + số tiền ví trong lịch sử đơn; `bin/reconcile.php` không kiểm ví máy nạp.
+    Nhắc quản trị TẢI LẠI trang đang mở để có form mới.
   - **Việc tool sau bản «2 ngôn ngữ» (chủ dự án đã chốt, xem mục «chiều»):** «bịt hẳn» bằng chứng mua; chạy tiếp sau đối soát khi hết gói
     phải mua; nút chỉnh `CLICK_DWELL` để đo cách bấm trên máy 04; rồi gộp các lần nhìn trước khi mua, nhớ trang ô gói. Hộp «konami.net» của
     kịch bản thật ĐÃ có `repeat: 8` (không cần làm thêm); 24 lần gặp hộp này thì 4 lần cú bấm đầu bị bỏ qua.
