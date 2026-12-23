@@ -32,8 +32,29 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-23: ĐÃ GỘP nhánh «treo đơn sau đăng nhập» vào main (merge commit) — CHƯA push, CHƯA thử máy thật, CHƯA lên máy phụ, chờ kiểm độc
-  lập.** Chi tiết hai phần: mục treo đơn ngay dưới + mục «bước «Purchase» của BẢNG MUA» (2026-12-22 tối). Hành vi sau gộp:
+- **2026-12-23 sáng — TRẠNG THÁI ĐANG CHẠY THẬT (đọc mục này trước):**
+  - **Máy phụ: tool `1ecda70`** (`VERSION` `v2026.12.19.1-51-g1ecda70`, origin/main = `1ecda70`), máy 04 «Chờ đơn». Đã cài lần lượt `9cf7e74` →
+    `e4bb356` → `1ecda70` trong đêm 22→23 (mỗi bản đều qua kiểm độc lập, cài lúc không có đơn; sao lưu `backup-<bản cũ>-<giờ>` trong thư mục cài).
+    Dữ liệu kịch bản THẬT của máy phụ (có các bước chủ dự án tự thêm: «Limited Draw», «Sign Players», «You can purchase») đã vá bằng
+    `ops/may-phu/ipf_patch_data.py` (10 chỗ, chạy lại 0): «Purpose…» → lướt + tích ô + «Consent»; «Show Ad Rewards?» → «Show» (chủ dự án chốt
+    lại 2026-12-23, trước đó dữ liệu ghi «Refusal» / «Don't Show»); «Previous Match Abandoned» → «OK»; bước «Purchase» dạng bảng mua (`money: true`).
+  - **Web shop: `610fb99`** (không đổi từ 2026-12-22): đã có `login_hold` + bot Telegram — **chủ dự án CHƯA cài token bot** (`/admin/telegram`);
+    chưa có thì đơn treo chỉ hiện cảnh báo đỏ ở trang quản trị. Ảnh công khai cũ CHƯA xoá (`bin/farm-images-private.php --delete-public` chưa chạy).
+  - **Từ `e4bb356` máy phụ có «treo đơn sau đăng nhập» + «Xử lý tay»** (chủ dự án chốt: cho người vận hành bấm tay trong app khi treo; AI / dòng
+    lệnh vẫn chặn). Quy trình đã dặn chủ dự án: bấm «Tạm dừng» TRƯỚC khi cầm iPhone và chờ app hiện «đã có thao tác tay»; đã tự nạp tay thì
+    KHÔNG bấm «Tiếp tục» — vào web bấm «Đã nạp tay → hoàn tất».
+  - **CHƯA có đơn thật nào chạy trên các bản mới** (job gần nhất vẫn là #23 / đơn 78). Ở đơn thật đầu tiên phải đọc nhật ký
+    (`%LOCALAPPDATA%\iPhoneFarm\app\data\history\may-iPhoneFarm-04.jsonl` — đọc qua Remio; chép dữ liệu về laptop bằng `Set-Clipboard` bên máy
+    phụ rồi `Get-Clipboard` bên laptop, bộ nhớ tạm Remio đồng bộ hai chiều): ô tích «I consent…» thật có ăn không, bảng mua App Store + bấm lại
+    «Purchase», ảnh mốc, và lần treo / tiếp tục / «Xử lý tay» đầu tiên (chưa từng chạy trên iPhone thật).
+  - **Đơn 78 (Starter Set, 2026-12-22)** — nhật ký máy: bấm ô «50» 13:02:06 → «Tap chữ Purchase» báo OK 13:02:17 → không có hộp mật khẩu; ảnh lỗi:
+    bảng mua còn mở, nút còn xanh. Chưa phân định cú bấm không ăn hay bước cũ bấm lệch dòng khác; bước bảng mua mới xử lý cả hai.
+  - **Việc nhỏ còn lại cho bản kế tiếp (kiểm độc lập `1ecda70` nêu, không chặn):** bỏ «OK» khỏi danh sách nút đóng của màn nền trắng trong
+    «Xử lý tay» (`jobflow.py` ~176) + thêm «Mua|Buy|Thanh toán|Payment» vào `MANUAL_APPLE`; `Journal.set` → `_journal_corrupt` còn ghi nhật ký khi
+    giữ `book`; `start_machine` đọc sổ đơn khi giữ khoá chung. Web: thêm câu cảnh báo «đã tự nạp tay thì bấm ‹Đã nạp tay›» ở hộp xác nhận «Tiếp
+    tục từ bước…» (web + Telegram); web nhận luật pool `list_start` / `list_end`; máy cũ giữ đơn dù không đủ điều kiện (W-A).
+
+- **2026-12-23: ĐÃ GỘP nhánh «treo đơn sau đăng nhập» vào main (merge commit) — (lúc viết: chưa push; NAY ĐÃ push + đã lên máy phụ, xem mục trên).** Chi tiết hai phần: mục treo đơn ngay dưới + mục «bước «Purchase» của BẢNG MUA» (2026-12-22 tối). Hành vi sau gộp:
   - MỘT vị từ «đã chạm tiền»: `JobFlow.money_touched()`. Đã đăng nhập + chưa tới mốc tiền mà hỏng (vào gói; bảng mua không hiện sau 90 s, giá bảng
     lệch, hộp che, bảng mở sẵn; game / Apple báo lỗi trước cú bấm «Purchase» — `Outcome.premark`; rớt cổng serial) → TREO. Từ mốc trở đi → đối
     soát, không bao giờ treo. Vẫn như cũ, không treo: chưa đăng nhập, «Dừng ngay», gói «1 lần» đã mua, phiên dùng lại sai User ID, kịch bản không
