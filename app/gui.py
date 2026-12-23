@@ -1316,7 +1316,7 @@ class Api:
     def iphone_setup(self, name):
         """Nút «Setup» (bảng iPhone cắm USB), BẤM MỘT LẦN: ngôn ngữ English (qua USB — tool tự khởi động lại iPhone, mount lại, mở lại máy;
         chỉ máy có mật mã mới phải tự khởi động lại) + con trỏ rõ + chỉ bàn phím English + bàn phím ngoài không tự viết hoa + xoá dữ liệu
-        web konami.net (trang đăng nhập KONAMI về tiếng Anh) — xem
+        web konami.net của Safari (không đổi được ngôn ngữ trang đăng nhập KONAMI mở từ game — trang đó theo tài khoản vừa chuyển dữ liệu) — xem
         iphonesetup.setup. Mất 5–10 phút; máy phải rảnh."""
         with _Using(name) as why:
             if why:

@@ -133,6 +133,8 @@ def _describe(step: dict, vars: dict) -> str:
             out += " (chưa thấy thì lướt %s)" % SWIPE_DIRS[str(step.get("scroll"))]
         if is_sheet(step):
             out += " (nút của bảng mua «%s»)" % show(str(step.get("sheet")), vars)
+        if t == "wait_text" and str(step.get("with") or "").strip():
+            out += " (cùng «%s»)" % show(str(step.get("with")), vars)
         return out + (_ai_after_note(step) if t == "wait_text" else "") + (" · mốc tiền" if step.get("money") is True else "")
     if t == "tap_image":
         try:
@@ -152,6 +154,8 @@ def _describe(step: dict, vars: dict) -> str:
                 return "Nếu thấy chữ «%s» thì bấm tại (%s, %s)%s" % (seen, c["at"][0], c["at"][1], tail)
             return "Nếu thấy chữ «%s» thì bấm «%s»%s" % (seen, show(str(c.get("tap") or "") or str(c.get("text") or ""), vars), tail)
         out = "; ".join(one(c) for c in cases if isinstance(c, dict))
+        if step.get("image"):
+            out += " (hoặc thấy hình mẫu thì bấm vào hình)"
         if str(step.get("until") or "").strip():
             out += " (xong khi thấy «%s»)" % show(str(step.get("until")), vars) + _ai_after_note(step)
         return out
@@ -475,6 +479,12 @@ def _screen_text(nav) -> str:
     return norm_text(nav.e.read_text(nav.e.screenshot()))
 
 
+def _has_word(txt: str, needle) -> bool:
+    """`needle` có trong `txt` (đã norm_text) như TRỌN TỪ — không phải một phần của từ dài hơn («password» trong «passwords»)."""
+    n = norm_text(needle)
+    return bool(n) and re.search(r"(?<![^\W_])" + re.escape(n).replace(r"\ ", r"\s*") + r"(?![^\W_])", txt) is not None
+
+
 TEXT_WAIT_MAX = 60.0     # bước «bấm / giữ vào chữ» chịu chờ chữ hiện ra tối đa chừng này giây (trường `timeout` của bước)
 
 
@@ -494,18 +504,27 @@ FIND_STILL = 45         # px: chữ thấy ở hai lần nhìn liền nhau lệc
 MOVING = "moving"       # _find_wait: có thấy chữ nhưng vị trí chưa đứng yên tới hết thời gian chờ
 
 
-def _find_wait(nav, alts: list, wait: float, abort=None):
+def _find_wait(nav, alts: list, wait: float, abort=None, pic=None):
     """Tìm một trong các cách viết `alts` trên màn hình; chưa thấy thì nhìn lại mỗi giây cho tới hết `wait` giây. Trả (x, y) hoặc None.
     Màn hình game chuyển cảnh mất 1–3 giây nên nhìn MỘT lần ngay sau bước trước thường hụt (đo trên eFootball: bấm «Data Transfer»
     xong, 0,9 giây sau màn kế chưa vẽ xong). Thấy chữ rồi thì nhìn LẠI sau LOOK_SETTLE: chỉ nhận vị trí khi hai lần nhìn liền nhau thấy chữ
     ở CÙNG một chỗ — kể cả lần nhìn đầu (đo trên eFootball, Windows: màn «Data Transfer» còn đang trượt vào lúc nhìn lần đầu → lấy
     vị trí giữa chừng, con trỏ tới nơi thì chữ đã ở chỗ khác → bước «bấm chữ» hỏng với lý do «màn hình đã đổi», 2/12 vòng).
-    Thấy chữ mà tới hết giờ (cộng FIND_EXTRA lần nhìn) nó vẫn chưa đứng yên → trả MOVING (bên gọi báo đúng lý do, không phải «không thấy")."""
+    Thấy chữ mà tới hết giờ (cộng FIND_EXTRA lần nhìn) nó vẫn chưa đứng yên → trả MOVING (bên gọi báo đúng lý do, không phải «không thấy").
+    `pic` (step_image — trường `image` của bước «bấm vào chữ»): cách nhận THỨ HAI cho nút mà bộ đọc chữ không đọc được (nút «ログイン» của KONAMI). Hình có
+    trên màn thì lấy chỗ của hình — cả khi có chữ khớp ở chỗ khác (vd email «…login…» trong ô nhập); không có thì y như không khai. Kết quả nhận
+    bằng hình: nav._found_pic = True."""
     shot = {}
+    nav._found_pic = False
 
     def look(img=None):
         img = nav.e.screenshot() if img is None else img
         shot["img"] = img
+        if pic is not None:
+            p = nav.e.find_image(pic[0], img, pic[1], pic[2])[0]
+            nav._found_pic = bool(p)
+            if p:
+                return p
         return next((p for p in (nav.e.find_text(a, img) for a in alts) if p), None)
     end = time.time() + wait
     prev, extra, ready = None, 0, None
@@ -1855,12 +1874,22 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             return ok, why2, acted or acted2
         if t == "tap_text":
             wait = _text_wait(tmpl, "Bấm vào chữ")
-            pos = _find_wait(nav, alts, wait, abort)
+            pic = step_image(tmpl) if tmpl.get("image") else None
+            spare = str(tmpl.get("else_key") or "").strip().lower()
+            if spare and spare not in KEYS:
+                raise ConfigError("bước «Bấm vào chữ»: phím «%s» không hỗ trợ (chỉ: %s)" % (spare, ", ".join(KEYS)))
+            pos = _find_wait(nav, alts, wait, abort, pic)
             if pos == MOVING:
                 return False, _not_still(label), False
             if not pos:
-                return False, _not_seen(label, wait), False
+                if spare:                                # `else_key`: không thấy nút nào để bấm (chưa bấm gì) → nhấn phím đó thay — không bao giờ cả hai
+                    ok, why, acted = _keyed(hid(nav, "key " + spare), abort)
+                    return ok, why or "không thấy nút → đã nhấn phím %s" % spare, acted
+                return False, _not_seen(label, wait) + (" (cả bằng hình mẫu)" if pic else ""), False
             evidence(nav, tmpl)
+            if pic and nav._found_pic:
+                ok, why, acted = _tap(nav, pos[0], pos[1], verify=_image_still_there(nav, pic[0], pic[1], pos), abort=abort)
+                return ok, why or "bấm theo hình mẫu", acted
             return _tap(nav, pos[0], pos[1], verify=_still_there(nav, alts, pos), abort=abort)
         if t == "assert_text":
             txt = _screen_text(nav)
@@ -1873,9 +1902,13 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         # `ai_after`: chờ lâu chưa thấy thì nhờ luật luôn bật / AI xem có gì đang che (xem AiWatch). Được giúp KHÔNG tính là «bước đã đụng
         # vào máy»: bước này chỉ nhìn, làm lại vô hại, và hết giờ thì luật luôn bật vẫn phải được thử — trừ cú bấm theo AI không rõ tới máy chưa.
         watch = AiWatch(nav, tmpl)
+        # `with`: chữ phải CÙNG có trên màn (vd «E-mail address» + «konami.net» = form đăng nhập KONAMI, tiếng gì cũng vậy); `word`: khớp TRỌN TỪ («Password»
+        # không khớp «Passwords» — nút của thanh phụ bàn phím iOS lúc một ô nhập đang có con trỏ)
+        extra = alternatives(subst(str(tmpl.get("with") or ""), vars))
+        seen = _has_word if _truthy(tmpl.get("word")) else text_has
         while True:
             txt = _screen_text(nav)
-            if any(text_has(txt, a) for a in alts):
+            if any(seen(txt, a) for a in alts) and (not extra or any(text_has(txt, a) for a in extra)):
                 evidence(nav, tmpl)
                 return True, "", False
             if time.time() >= end:
@@ -1951,6 +1984,10 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         flips = 0                                     # số lần «thấy lại rồi lại không thấy» (chữ nhấp nháy / đọc lúc được lúc không)
         cleared_pointer = False                       # đã cất con trỏ ra góc vì thấy hộp thoại mà chưa đọc ra chữ nút (xem dưới)
         scrolled = [False] * len(cases)               # trường hợp có `scroll` đã lướt trong hộp tìm nút chưa (mỗi trường hợp một lần)
+        # `image` (+ `min`, `x,y,w,h` — như bước «bấm vào vùng ảnh»): cách nhận THỨ HAI cho cùng một thứ khi bộ đọc chữ không đọc được chữ của nó (dòng
+        # «KONAMI ID khác» của trang KONAMI tiếng Nhật). Chữ của trường hợp luôn được xét trước; mỗi lần nhìn chỉ thêm một phép so ảnh.
+        pic = step_image(tmpl) if tmpl.get("image") else None
+        pic_hits = 0
 
         def case_at(c, img):
             return next((p for p in (nav.e.find_text(a, img) for a in c["alts"]) if p), None)
@@ -2046,6 +2083,35 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 cleared_pointer = True
                 _sleep(0.4, abort)
                 continue
+            if k is None and pic is not None and not blocked and not done:
+                p = nav.e.find_image(pic[0], img, pic[1], pic[2])[0]
+                if p and pic_hits:                    # đã bấm mà hình còn: trang mới đang tải hay cú bấm không ăn? chờ thêm rồi nhìn lại (như hộp thoại)
+                    _sleep(IF_RECHECK, abort)
+                    p = nav.e.find_image(pic[0], nav.e.screenshot(), pic[1], pic[2])[0]
+                elif p:                               # lần đầu: hình phải ĐỨNG YÊN mới bấm (trang còn đang tải / trượt)
+                    _sleep(LOOK_SETTLE, abort)
+                    p2 = nav.e.find_image(pic[0], nav.e.screenshot(), pic[1], p)[0]
+                    if not (p2 and abs(p2[0] - p[0]) <= FIND_STILL and abs(p2[1] - p[1]) <= FIND_STILL):
+                        moving += 1
+                        if moving > IF_MOVING_MAX:
+                            return False, _not_still("(hình mẫu)"), acted_any
+                        continue
+                    p = p2
+                if p:
+                    if pic_hits >= IF_REPEAT:
+                        return False, "đã bấm vào hình mẫu %d lần mà vẫn còn thấy hình" % pic_hits, acted_any
+                    pic_hits += 1
+                    ok, why, acted = _tap(nav, p[0], p[1], verify=_image_still_there(nav, pic[0], pic[1], p), abort=abort)
+                    acted_any = acted_any or acted
+                    if not ok:
+                        return False, why, acted_any
+                    # Con trỏ đang đứng NGAY TRÊN hình: nó che hình (độ giống 0,91 → 0,25) nên nhìn lại lúc này sẽ tưởng hình đã mất dù cú bấm bị bỏ qua
+                    # → cất con trỏ ra góc rồi mới nhìn
+                    park(nav)
+                    _sleep(IF_AFTER_TAP, abort)
+                    continue
+                if pic_hits:
+                    return True, "thấy hình mẫu → đã bấm vào hình%s" % ((" (%d lần)" % pic_hits) if pic_hits > 1 else ""), acted_any
             if k is None:
                 # «Sạch» = thấy chữ «until» mà không có trường hợp nào, LIÊN TỤC đủ UNTIL_STABLE giây (đo trên eFootball: tab «Shop» hiện
                 # thoáng qua vài giây TRƯỚC khi «Login Bonus» / «Sign Players» trượt vào — kết luận ở lần thấy đầu là quá sớm).

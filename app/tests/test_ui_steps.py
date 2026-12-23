@@ -310,6 +310,13 @@ setIfCases(a1, A1, "konami.net => Tiếp tục\nConfirmation => Buy");
 const a2 = JSON.parse(JSON.stringify(A1));
 setIfCases(a2, A1, "konami.net => Continue");
 out.againKeep = [ag.cases, stepSentence(AG), ag1, a1, a2];
+// hình mẫu của bước «nếu thấy…» (nhận dòng tiếng Nhật không đọc được chữ) + «cùng chữ» / «trọn từ» của bước chờ chữ: hiện ra, sửa bước không làm mất
+const IM = { type: "tap_if", text: "Log In with Another KONAMI ID", timeout: 3, image: "iVBORw0KGgo=", min: 0.8, x: 696, y: 461, w: 160, h: 38 };
+const im = JSON.parse(JSON.stringify(IM));
+setIfCases(im, IM, ifCases(IM).map(ifCaseLine).join("\n") + "\nKhác => Đóng");
+out.imageKeep = [im, stepSentence(IM), stepSentence({ type: "tap_if", text: "A", image: X }),
+                 stepSentence({ type: "wait_text", text: "E-mail address", with: "konami.net", timeout: 10 }), stepSentence({ type: "wait_text", text: "A", with: X, word: true }),
+                 stepSentence({ type: "tap_text", text: "Login", timeout: 5, image: "iVBORw0KGgo=", else_key: "enter" }), stepSentence({ type: "tap_text", text: "A", image: X, else_key: X })];
 out.reuseApi = [normApi({}).reuse_login, normApi({ reuse_login: true }).reuse_login, normApi({ reuse_login: false }).reuse_login,
                 normApi({ reuse_login: "yes" }).reuse_login, normApi(JSON.parse(JSON.stringify(normApi({ reuse_login: true })))).reuse_login];
 console.log(JSON.stringify(out));
@@ -544,6 +551,12 @@ def main():
     ok(ag_[3] == {"type": "tap_if", "timeout": 40, "cases": [{"text": "konami.net", "tap": "Tiếp tục", "repeat": 8, "repeat_gap": 5}, {"text": "Confirmation", "tap": "Buy"}]}
        and ag_[4] == {"type": "tap_if", "text": "konami.net", "tap": "Continue", "timeout": 40, "repeat": 8, "repeat_gap": 5},
        "bước một trường hợp đổi thành nhiều: `repeat` + `repeat_gap` đi theo trường hợp cũ, không áp cho trường hợp mới; vẫn một trường hợp thì giữ nguyên", ag_[3:])
+    ik = o["imageKeep"]
+    ok({k: ik[0].get(k) for k in ("image", "min", "x", "y", "w", "h")} == {"image": "iVBORw0KGgo=", "min": 0.8, "x": 696, "y": 461, "w": 160, "h": 38} and len(ik[0]["cases"]) == 2
+       and 'src="data:image/png;base64,iVBORw0KGgo="' in ik[1] and "Hoặc thấy hình" in ik[1] and "Hoặc thấy hình" not in ik[2]
+       and "«konami.net»" in ik[3] and "trọn từ" not in ik[3] and "trọn từ" in ik[4] and "Hoặc thấy hình" in ik[5]
+       and "nhấn phím enter" in ik[5] and "Hoặc thấy hình" not in ik[6] and "nhấn phím" not in ik[6] and "<img src=x" not in "".join(ik[1:]),
+       "bước «nếu thấy…» có HÌNH mẫu: câu mô tả hiện hình, sửa trường hợp vẫn giữ hình; bước chờ chữ nói rõ «cùng» / «trọn từ»; dữ liệu lạ không lọt vào trang", ik)
     sk = o["shotKeep"]
     ok(sk[0][1].get("shot") == "store" and "shot" not in sk[0][0] and sk[1][1].get("shot") == "store" and sk[1][2] == {"text": "Confirmation", "tap": "Buy"}
        and sk[2].get("shot") == "store" and "cases" not in sk[2] and sk[3].get("shot") == "login" and sk[3].get("text") == "To Title Screen"

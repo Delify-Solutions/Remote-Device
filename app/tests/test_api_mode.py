@@ -6699,7 +6699,7 @@ def run_all(shop, rigs):
        "đã nạp nhưng ảnh bill không gửi được (đơn chỉ có ảnh trang OTP) → đối soát, không «hoàn tất»", (job["status"], job["message"], [i["kind"] for i in job["images"]]))
     r37h.stop()
 
-    print("\n== 38. Trước khi nhận đơn: iPhone phải ĐANG HIỆN tiếng Anh (trang đăng nhập của game đi theo ngôn ngữ máy) ==")
+    print("\n== 38. Trước khi nhận đơn: iPhone phải ĐANG HIỆN tiếng Anh (hộp thoại iOS + chữ của game đi theo ngôn ngữ máy) ==")
     import iphonesetup
     saved_ee, saved_rp = iphonesetup.ensure_english, iphonesetup.restart_pending
     calls38 = []
@@ -6809,7 +6809,7 @@ def run_all(shop, rigs):
     finally:
         iphonesetup.ensure_english, iphonesetup.restart_pending = saved_ee, saved_rp
 
-    print("\n== 39. Chốt «trang đăng nhập phải là tiếng Anh» TRƯỚC khi gõ email của khách (trang KONAMI tiếng Nhật «ログイン») ==")
+    print("\n== 39. Bước CHỐT trước khi gõ email của khách: trang đăng nhập khác kịch bản → dừng máy ngay, chưa gõ gì ==")
     guard_login = [{"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Konami ID", "timeout": 3},
                    {"type": "wait_text", "text": "Login", "timeout": 1}, {"type": "tap_text", "text": "Đăng nhập"},
                    {"type": "type", "text": "{{username}}"}, {"type": "key", "name": "tab"}, {"type": "type", "text": "{{password}}"},
@@ -6822,13 +6822,13 @@ def run_all(shop, rigs):
     ok(job["status"] == "failed" and "Login" in (job["message"] or "") and not any("a@test.vn" in k for k in g39.keylog) and g39.purchases == [],
        "màn đăng nhập không có chữ «Login» (trang tiếng khác) → đơn dừng ở bước chốt, CHƯA gõ email / mật khẩu của khách, không mua",
        (job["status"], job["message"], g39.keylog))
-    # máy DỪNG NGAY ở đơn đầu (không đợi MAX_FAULTS = 2), không giữ chờ đối soát (giữ thì nút «Setup» bị khoá), lời dừng nhắc «Setup»
+    # máy DỪNG NGAY ở đơn đầu (không đợi MAX_FAULTS = 2), không giữ chờ đối soát (chưa gõ gì của khách), lời dừng bảo xem máy — không nhắc «Setup»
     j39b = shop.create_order("T-039b", "b@test.vn", "PassB#2", [{"code": "coin_1050", "qty": 1}])
     st39 = r39.status().get("status", "") if wait_until(lambda: not r39.running(), 15) else ""
     time.sleep(1.0)
-    ok(not r39.running() and "Setup" in st39 and "DỪNG" in st39 and not r39.runner.hold_reason(r39.name)
+    ok(not r39.running() and "khác kịch bản" in st39 and "xem ảnh lỗi / màn hình máy rồi bấm Chạy lại" in st39 and "Setup" not in st39 and "DỪNG" in st39 and not r39.runner.hold_reason(r39.name)
        and shop.job(j39b)["status"] == "queued" and not any("b@test.vn" in k for k in g39.keylog),
-       "bước chốt hỏng khi ĐÚNG là trang đăng nhập → máy dừng ngay ở đơn đầu, nhắc «bấm Setup», KHÔNG giữ máy, đơn sau không bị nhận",
+       "bước chốt hỏng khi ĐÚNG là trang đăng nhập → máy dừng ngay ở đơn đầu, lời bảo xem ảnh lỗi / màn hình máy (không nhắc «Setup»), KHÔNG giữ máy, đơn sau không bị nhận",
        (r39.running(), st39, r39.runner.hold_reason(r39.name), shop.job(j39b)["status"]))
     r39.stop()
     shop.move_to_manual(j39b)
@@ -6846,13 +6846,13 @@ def run_all(shop, rigs):
     wait_until(lambda: not r39c.running(), 15)
     st39c = r39c.status().get("status", "")
     m39c = shop.job(j39c)["message"] or ""
-    ok(shop.job(j39c)["status"] == "failed" and "Chưa-hiện" in m39c and "khác kịch bản" not in m39c and "Setup" not in st39c,
-       "bước chờ chữ hỏng NGOÀI trang đăng nhập → lỗi thường (đơn failed, máy KHÔNG dừng kiểu «bấm Setup»; tính vào MAX_FAULTS như cũ)",
+    ok(shop.job(j39c)["status"] == "failed" and "Chưa-hiện" in m39c and "khác kịch bản" not in m39c and "xem ảnh lỗi" not in st39c,
+       "bước chờ chữ hỏng NGOÀI trang đăng nhập → lỗi thường (đơn failed, máy KHÔNG dừng ngay kiểu bước chốt; tính vào MAX_FAULTS như cũ)",
        (shop.job(j39c)["status"], m39c, st39c))
     r39c.stop()
     if shop.job(j39d)["status"] == "queued":
         shop.move_to_manual(j39d)
-    # bước chờ chữ SỚM hơn bước chốt (vd «E-mail address» khi trang tải chậm) hỏng NGAY TRÊN trang đăng nhập → lỗi thường, không dừng kiểu «Setup»
+    # bước chờ chữ SỚM hơn bước chốt (vd «E-mail address» khi trang tải chậm) hỏng NGAY TRÊN trang đăng nhập → lỗi thường, không dừng ngay kiểu bước chốt
     early = [{"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Konami ID", "timeout": 3},
              {"type": "wait_text", "text": "Tải-chậm", "timeout": 1}, {"type": "wait_text", "text": "Konami ID", "timeout": 1},
              {"type": "tap_text", "text": "Đăng nhập"}, {"type": "type", "text": "{{username}}"}, {"type": "key", "name": "tab"},
@@ -6868,9 +6868,9 @@ def run_all(shop, rigs):
     time.sleep(1.0)
     st39e = r39e.status().get("status", "")
     m39e = shop.job(j39e)["message"] or ""
-    ok(shop.job(j39e)["status"] == "failed" and "Tải-chậm" in m39e and "khác kịch bản" not in m39e and "Setup" not in st39e
+    ok(shop.job(j39e)["status"] == "failed" and "Tải-chậm" in m39e and "khác kịch bản" not in m39e and "xem ảnh lỗi" not in st39e
        and not any("a@test.vn" in k for k in g39e.keylog),
-       "bước chờ chữ SỚM (không phải bước chốt) hỏng trên trang đăng nhập → lỗi thường, KHÔNG dừng kiểu «bấm Setup», chưa gõ gì của khách",
+       "bước chờ chữ SỚM (không phải bước chốt) hỏng trên trang đăng nhập → lỗi thường, KHÔNG dừng ngay kiểu bước chốt, chưa gõ gì của khách",
        (shop.job(j39e)["status"], m39e, st39e))
     r39e.stop()
     o39 = jobflow.Outcome("failed", "x", setup=True)
@@ -7095,6 +7095,7 @@ def run_all(shop, rigs):
     before_buy_tests(shop, rig)
     old_box_buy_tests(shop, rig)
     login_retry_tests(shop, rig)
+    two_language_tests(shop, rig)
     money_mark_tests(shop, rig)
     reuse_tests(shop, rig)
     usb_heal_tests(shop, rig)
@@ -7616,6 +7617,540 @@ def login_retry_tests(shop, rig):
     ok(len(dflt) == 1 and dflt[0]["value"] == "The page you requested was not found" and own == ["Service Unavailable"]
        and jobflow.match_rule(norm_text("Order 404 KONAMI ID"), jobflow.with_default_rules([]), "login_retry") is None,
        "luật `login_retry`: mặc định «The page you requested was not found», pool khai thì dùng của pool, riêng chữ «404» không khớp", (dflt, own))
+
+
+class WebGame(FakeGame):
+    """Game kiểu eFootball + TẤM WEB KONAMI ID như máy thật (iPhone 8 ngang, 1334×750): màn tiêu đề → menu «Data Transfer» → trang nhớ tài khoản / «KONAMI ID khác»
+    → mật khẩu → (mã 6 ô) → vào game. `lang`: "en" | "jp" — bản "jp" cho ra đúng thứ bộ đọc chữ của tool đọc được trên ảnh thật 2026-12-23 (nhãn ô tiếng Anh;
+    dòng liên kết ra rác, nút đỏ không ra dòng nào). Chữ theo DÒNG có toạ độ, ảnh vẽ thật (hình mẫu của dòng liên kết, khung ô mã, viền đỏ khi mã sai).
+    Phím Enter KHÔNG gửi được form email, gửi được form mật khẩu (đo thật 2026-12-23).
+    behavior: remember (trang nhớ sẵn tài khoản trước) · dead_btn=«user»|«pass» (bấm nút mà form không đi) · no_btn=«user»|«pass» (nút nằm dưới màn hình) ·
+    gone_en (trang hết phiên hiện tiếng Anh dù trang đăng nhập tiếng Nhật) · web404=«user»|«pass» (trang lỗi, một lần) ·
+    odd_page (trang lạ thay cho form) · stale_web (game đang ở một tài khoản) · below (hàng ô mã nằm dưới màn hình) · otp_dead (gửi mã → trang hết phiên) ·
+    no_red (mã sai mà ô không đỏ) · notice (sau mật khẩu hiện trang thông báo, không có ô mã) · open_pass (trang nhớ tài khoản cũ mở thẳng dạng CÓ SẴN Ô MẬT
+    KHẨU) · link_dead=n (n cú bấm đầu vào dòng «KONAMI ID khác» bị iOS bỏ qua) · pw_keys=n (chỉ n ký tự mật khẩu vào được ô) · cookies (bảng cookie đè lên
+    hàng ô mã) · wrong_user (ô tài khoản rớt ký tự cuối). Con trỏ vừa bấm đứng đè lên chỗ bấm (vẽ thật, có viền) tới khi được cất đi."""
+
+    LINK = {"jp": "3IJDKONAMI IDT7'1Y", "en": "Log In with Another KONAMI ID"}
+    GARBAGE = {"otp": ["2Fx E", "X-lE#&nTL36MoE=-FJ LT<7L."], "gone": ["#*#BRb`tJ]n# L7c", "Z 0tHKTlt E7+y", "iX1E"], "bad": ["KONAMIID#7cltz7-F`EL<&i) #t%"],
+               "notice": ["5I]E=-F T<7L", "Z 0tHKTlt E7+y 7g3", "iX1E"]}
+    BOX_Y = {"jp": 600, "en": 691}                    # (toạ độ bấm của kịch bản là 366,690: trúng ô ở bản tiếng Anh, TRƯỢT ở bản tiếng Nhật giả này)
+
+    def __init__(self, accounts, lang="jp", **behavior):
+        super().__init__(accounts, **dict({"transfer": True, "konami": "tapped"}, **behavior))
+        self.lang, self.web, self.submits, self.bad = lang, None, [], False
+        self.low = bool(behavior.get("below"))
+        self.old_user = "truoc@example.com" if behavior.get("remember") else ""
+
+    # ---- chữ + ảnh ----
+    def page(self):
+        if self.screen in ("otp", "otp_error"):
+            return "otp"
+        return self.web
+
+    def _boxed(self):
+        """behavior save_box: hộp iOS «save this password» hiện MUỘN (sau bước chờ hộp của kịch bản) và nằm đè lên hàng ô mã."""
+        if not self.behavior.get("save_box") or self.page() != "otp":
+            return False
+        self._late = getattr(self, "_late", 0) + 1
+        return self._late > 6
+
+    def boxes(self):
+        y = 375 if self.k_scrolled else self.BOX_Y[self.lang]
+        return [] if self.low or self.behavior.get("save_box") or self.behavior.get("cookies") else [(367 + 120 * i, y) for i in range(6)]
+
+    def has_btn(self):
+        return self.behavior.get("no_btn") != ("pass" if self.web == "pass" else "user")
+
+    def lines(self):
+        p, jp = self.page(), self.lang == "jp"
+        if p is None:
+            return None
+        L = lambda t, x, y, w=0: {"text": t, "x": x, "y": y, "w": w or 11 * len(t), "h": 34}
+        if p == "menu":
+            return [L("Transfer data linked to KONAMI ID account", 667, 400)]
+        out = [L("Cancel", 86, 43), L("example.org" if self.behavior.get("other_host") else "my.konami.net", 680, 44)]
+        if p in ("remember", "other", "pass"):
+            user = {"remember": self.old_user, "other": "", "pass": self.pending_user or ""}[p]
+            if self.focus == "user" or self.typed["user"]:
+                user = self.typed["user"]
+            out += [L("KONAMI ID", 666, 160), L("KONAMI ID/ E-mail address", 398, 262)] + ([L(user, 260 + 5.5 * len(user), 302)] if user else [])      # (cùng mép trái với nhãn, như thật)
+            if p != "other":
+                out.append(L(self.LINK[self.lang], 666, 381))
+            if p == "pass":
+                out.append(L("Password", 297, 509))
+            if self.bad:
+                out.append(L(self.GARBAGE["bad"][0] if jp else "Unable to log in.", 666, 450))
+            if self.has_btn():
+                out.append(L("gyty" if jp else "Login", 667, 590))
+            elif not jp:
+                out.append(L("Login", 667, 590) if p != "pass" and self.focus is None else L("OR", 667, 640))
+            if self.behavior.get("stale_web"):
+                out.append(L("Trang chủ", 100, 700))
+        elif p == "otp":
+            if not self.k_scrolled:
+                out.append(L(self.GARBAGE["otp"][0] if jp else "Two-Step Verification", 666, 378))
+            out.append(L(self.GARBAGE["otp"][1] if jp else "Please enter the 6-digit verification code contained in the email.", 666, 217 if self.k_scrolled else 520))
+            out += [L(d, x, y, 24) for (x, y), d in zip(self.boxes(), self.k_boxes) if d]
+            if self.behavior.get("cookies"):
+                out += [L("Our use of Cookies", 200, 412), L("Accept All Cookies", 829, 670), L("Reject All Cookies", 1137, 670)]
+            if self.behavior.get("jitter"):
+                self._jit = getattr(self, "_jit", 0) + 1
+                out.append(L(["E=-F LT<7", "404", "7", "2Fx 7 E"][self._jit % 4], 666, 130))
+            if self.screen == "otp_error" and not jp:
+                out.append(L("Your verification code is incorrect.", 666, 463))
+        elif p == "404":
+            out += [L("KONAMI ID", 664, 211), L("404", 666, 374), L("-bnphl)#th" if jp else "The page you requested was not found.", 666, 530)]
+        elif p == "odd":
+            out += [L("Konami Digital Entertainment", 668, 678), L("Privacy Notice", 668, 300)]
+        elif p == "gone" and self.behavior.get("gone_en"):
+            out += [L("KONAMI ID", 664, 137), L("Our use of Cookies", 200, 412), L("Your session has expired due to inactivity.", 668, 441), L("Top", 667, 674)]
+        else:                                            # gone / notice: trang KONAMI không có form, không có ô mã
+            out += [L("KONAMI ID", 664, 137)] + [L(t, 666, 300 + 60 * i) for i, t in enumerate(self.GARBAGE[p])]
+        if self._boxed():
+            out.append(L("Would you like to save this password in your iCloud Keychain?", 667, 380))
+        if self.focus in ("user", "pass") or (p == "otp" and self.otp_bar):
+            out.append(L("Passwords", 667, 707))                 # thanh phụ bàn phím iOS: KHÔNG phải nhãn ô «Password»
+            out.append(L("Done", 1256, 707))
+        return out
+
+    def text(self):
+        ls = self.lines()
+        return super().text() if ls is None else " ".join(ln["text"] for ln in ls)
+
+    def image(self):
+        img = np.full((750, 1334, 3), 255, np.uint8)
+        for ln in self.lines():
+            if self.lang == "jp" and ln["text"] == self.LINK["jp"]:
+                t = stepexec.decode_image(konami_pic("Another"))
+                img[ln["y"] - 19:ln["y"] - 19 + t.shape[0], 696:696 + t.shape[1]] = t
+            elif ln["text"] == "gyty":                   # nút đỏ «ログイン»
+                t = stepexec.decode_image(konami_pic("Login"))
+                img[ln["y"] - 45:ln["y"] + 45, 201:1133] = (34, 33, 166)
+                img[ln["y"] - 22:ln["y"] - 22 + t.shape[0], 515:515 + t.shape[1]] = t
+            else:
+                cv2.putText(img, ln["text"].encode("ascii", "replace").decode(), (int(ln["x"] - ln["w"] / 2), int(ln["y"] + 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (60, 60, 60), 2)
+        if self.bad and self.lang == "jp" and self.page() == "pass" and not (self.behavior.get("bad_hidden") and not getattr(self, "topped", False)):
+            # hộp báo lỗi nền hồng phía trên form (đo thật 2026-12-23); bad_hidden: trang đang cuộn, hộp khuất tới khi kéo về đầu
+            img[95:225, 201:1133] = (224, 223, 239)
+        if self.page() == "otp":
+            red = self.screen == "otp_error" and not self.behavior.get("no_red")
+            for x, y in self.boxes():
+                cv2.rectangle(img, (x - 52, y - 54), (x + 52, y + 54), (70, 60, 190) if red else (221, 221, 221), 2)
+        if self.web == "pass":
+            for i in range(len(self.typed["pass"])):         # dấu chấm trong ô mật khẩu
+                cv2.circle(img, (270 + 18 * i, 549), 6, (30, 30, 30), -1)
+        if self.pointer is None:
+            self.clicked_at = None                           # con trỏ đã được cất
+        elif self.pointer == getattr(self, "clicked_at", None) and self.pointer[0] > 40:
+            at = (int(self.pointer[0]), int(self.pointer[1]))
+            cv2.circle(img, at, 24, (150, 150, 150), -1)
+            cv2.circle(img, at, 24, (48, 140, 64), 9)
+        return img
+
+    def type(self, s):
+        if self.web == "pass" and self.focus == "pass" and self.behavior.get("pw_keys") is not None and len(self.typed["pass"]) >= self.behavior["pw_keys"]:
+            self.keylog.append(s)
+            return
+        super().type(s)
+
+    # ---- thao tác ----
+    def click(self):
+        p = self.page()
+        if p is None:
+            label = self.targets.get(self.pointer) or ""
+            if self.screen == "title" and "datatransfer" in label:
+                self.clicks += 1
+                self.web, self.screen = "menu", "launch_broken"       # (màn nền của FakeGame không dùng tới khi tấm web mở)
+                return
+            return super().click()
+        self.clicks += 1
+        self.tapped = getattr(self, "tapped", []) + ["%s:%d,%d" % ((p,) + tuple(self.pointer or (0, 0)))]
+        x, y = self.pointer or (0, 0)
+        self.clicked_at = self.pointer
+        near = lambda cx, cy, rx, ry: abs(x - cx) <= rx and abs(y - cy) <= ry
+        if p == "otp" and self.behavior.get("cookies"):
+            if near(1137, 670, 110, 25):
+                self.behavior["cookies"] = False
+        elif p == "menu" and near(667, 400, 300, 30) and self.behavior.get("open_pass"):
+            self.web, self.pending_user = "pass", self.old_user
+        elif p == "menu" and near(667, 400, 300, 30):
+            self.web = "odd" if self.behavior.get("odd_page") else "remember" if self.old_user else "other"
+        elif p in ("remember", "other", "pass"):
+            if near(1256, 707, 60, 25):
+                self.focus = None
+            elif near(667, 280, 460, 55) and p != "pass":
+                self.focus = "user"
+                self.typed["user"] = self.typed["user"] or (self.old_user if p == "remember" else "")
+            elif p != "other" and near(666, 381, 190, 20):
+                self.link_taps = getattr(self, "link_taps", 0) + 1
+                if self.link_taps <= self.behavior.get("link_dead", 0):
+                    return
+                self.web, self.focus, self.typed["user"] = "other", None, ""
+            elif p == "pass" and near(667, 509, 460, 55):
+                self.focus = "pass"
+            elif near(667, 590, 460, 40) and self.has_btn():
+                self.btn_taps = getattr(self, "btn_taps", 0) + 1
+                if self.behavior.get("dead_btn") != ("pass" if p == "pass" else "user"):
+                    self._send()
+        elif p == "otp":
+            if self.otp_bar and near(1256, 707, 60, 25):
+                self.focus, self.otp_bar, self.k_idx = None, False, None
+            elif self.boxes() and near(self.boxes()[0][0], self.boxes()[0][1], 52, 54):
+                self._konami_box()
+
+    def key(self, name):
+        if self.page() in ("remember", "other", "pass"):
+            self.web_enters = getattr(self, "web_enters", 0) + (name in ("enter", "return"))
+            if name == "back" and self.focus:
+                self.typed[self.focus] = ""
+            elif name in ("enter", "return") and self.focus == "pass":
+                self._send()
+            return
+        dead = self.page() == "otp" and name == "enter" and self.behavior.get("otp_dead", 0) > 0 and all(self.k_boxes)
+        if dead:                                         # phiên trang mã đã hết: trang nhận mã rồi hiện trang thông báo (không còn ô nào)
+            self.behavior["otp_dead"] -= 1
+            self.k_submits.append("".join(self.k_boxes))
+            self.screen, self.web, self.focus, self.otp_bar = "launch_broken", "gone", None, False
+            return
+        super().key(name)
+        if self.user and self.screen == "main":
+            self.web = None
+
+    def _send(self):
+        stage = "pass" if self.web == "pass" else "user"
+        self.submits.append((stage, self.typed[stage]))
+        if self.behavior.get("web404") == stage:
+            self.behavior["web404"], self.web, self.focus = None, "404", None
+        elif stage == "user":
+            self.pending_user, self.web, self.focus, self.typed["user"] = self.typed["user"], "pass", None, ""
+            if self.behavior.get("wrong_user"):
+                self.pending_user = self.pending_user[:-1]
+        else:
+            pw, acc = self.typed["pass"], self.accounts.get(self.pending_user)
+            self.typed["pass"], self.focus = "", None
+            if not acc or acc["password"] != pw:
+                self.bad = True
+            elif self.behavior.get("notice"):
+                self.web = "notice"
+            elif acc.get("otp"):
+                self.web, self.screen, self.otp_bar = None, "otp", False
+                self.k_boxes, self.k_idx, self.k_scrolled, self.k_bubble = [""] * 6, None, False, False
+                self.otp_shown += 1
+                codes = acc.get("otp_codes")
+                if codes:
+                    acc["otp"] = codes[min(self.otp_shown, len(codes)) - 1]
+            else:
+                self.user, self.web, self.screen = self.pending_user, None, "main"
+
+    def combo(self, keys):
+        if self.page() is not None and keys != "gui h":
+            return
+        self.web, self.bad = None, False                 # về màn hình chính: tấm web đóng, form lần sau là form mới
+        super().combo(keys)
+
+    def swipe(self, direction):
+        if direction == "down":
+            self.topped = True
+        if self.page() == "otp" and direction == "up":
+            self.low = False
+            return
+        super().swipe(direction)
+
+
+class WebEyes(FakeEyes):
+    def screenshot(self):
+        return self.g.image() if self.g.page() is not None else super().screenshot()
+
+    def text_lines(self, img=None):
+        return self.g.lines() if self.g.page() is not None else super().text_lines(img)
+
+    def find_text(self, needle, img=None, **kw):
+        if self.g.page() is None:
+            return super().find_text(needle, img, **kw)
+        n = norm_text(needle).replace(" ", "")
+        flat = [(norm_text(ln["text"]).replace(" ", ""), ln) for ln in self.g.lines()]
+        hit = next((ln for t, ln in flat if t == n), None) or next((ln for t, ln in flat if n and n in t), None)
+        return (hit["x"], hit["y"]) if hit else None
+
+    def find_image(self, tmpl, img=None, min_score=0.9, near=None):
+        from eyes import locate_image
+        return locate_image(self.screenshot() if img is None else img, tmpl, min_score, near)
+
+
+class WebNav(FakeNav):
+    def __init__(self, game):
+        super().__init__(game)
+        self.e = WebEyes(game)
+
+
+def konami_steps():
+    """Chặng đăng nhập + nhập mã của kịch bản ĐI KÈM BẢN CÀI (app/defaults/groups.json — bộ vá đưa dữ liệu máy thật về y hệt), chỉ đổi: đoạn mở game (máy
+    giả mở bằng Spotlight) và thời gian chờ (cho bài thử chạy nhanh)."""
+    s = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]
+    k = next(i for i, st in enumerate(s["login"]) if st.get("text") == "Data Transfer")
+    login = [{"type": "launch", "app": "efootball"}, {"type": "wait_text", "text": "Nhấn để bắt đầu", "timeout": 3}] + s["login"][k:]
+    fast = lambda st: dict(st, timeout=0 if st["type"] == "tap_if" and not st.get("image") and "Another" not in str(st.get("text")) else 1) if "timeout" in st else dict(st)
+    return {"login": [fast(st) for st in login], "otp": [fast(st) for st in s["otp"]],
+            "finish": [{"type": "tap_text", "text": "Đóng", "optional": True}, {"type": "home"}]}
+
+
+def konami_pic(word):
+    """Hình mẫu của bước có chữ `word` trong kịch bản mặc định (code cũ chưa có → ảnh đặc trưng bất kỳ)."""
+    import base64
+    blank = base64.b64encode(cv2.imencode(".png", np.indices((20, 60)).sum(0).astype(np.uint8)[..., None].repeat(3, 2) * 3)[1].tobytes()).decode()
+    return next((st["image"] for st in konami_steps()["login"] if st.get("image") and word in str(st.get("text"))), blank)
+
+
+def two_language_tests(shop, rig):
+    """Trang web KONAMI đi theo ngôn ngữ của tài khoản vừa chuyển dữ liệu (đơn thật 2026-12-23, job #28: tiếng Nhật) → chạy được cả hai thứ tiếng."""
+    print("\n== 51. Trang đăng nhập KONAMI tiếng Anh VÀ tiếng Nhật (nhận trang theo cấu trúc) ==")
+    keep_grace, jobflow.JobFlow.FOREIGN_GRACE = getattr(jobflow.JobFlow, "FOREIGN_GRACE", None), 0.1
+    otp6 = {"enabled": True, "timeout": 30, "max_requests": 4, "hint": "", "digits": 6}
+    real = [{"when": "logged_out", "value": "KONAMI ID / E-mail address|Konami Digital Entertainment|Nhấn để bắt đầu"}, {"when": "login_success", "value": "Trang chủ"},
+            {"when": "login_fail", "value": "Unable to log in"}, {"when": "need_otp", "value": "Two-Step Verification"},
+            {"when": "otp_wrong", "value": "verification code is incorrect"}] + [r for r in RULES if r["when"].startswith(("purchase", "package"))]
+    shop.add_game("game-web", "Game web KONAMI", real, otp6, packages=[COIN])
+    ends = ("done", "failed", "review", "paused")
+    said = "Trang KONAMI không phải tiếng Anh — chạy theo cấu trúc"
+    A, O, PA, PO = "a@example.com", "otp@example.com", "PassA#1", "PassB#2"
+    n = [0]
+
+    def play(lang, user=A, pw=PA, codes=(), faults=2, acc=None, steps=None, **beh):
+        n[0] += 1
+        ref = "T-051-%d" % n[0]
+        acc = acc or {A: {"password": PA, "otp": None, "owned": set()}, O: {"password": PO, "otp": "111222", "owned": set()}}
+        g = WebGame(acc, lang=lang, **beh)
+        r = rig(g, pool="game-web", local_steps=steps or konami_steps())
+        r.nav = WebNav(g)
+        r.script["orders"]["login_wait"] = 2
+        r.runner.MAX_FAULTS = faults
+        h = shop.create_order(ref, user, pw, [{"code": "coin_1050", "qty": 1}], pool="game-web")
+        if codes:
+            customer(shop, h, list(codes))
+        r.start()
+        job = shop.wait_job(h, ends, 60)
+        time.sleep(0.3)
+        rows = [json.loads(x) for x in open(os.path.join(r.jdir, "api_journal.jsonl"), encoding="utf-8") if x.strip()] if os.path.exists(os.path.join(r.jdir, "api_journal.jsonl")) else []
+        fault = next((x.get("fault") for x in reversed(rows) if x.get("ref") == ref), None)
+        ctx = (job["status"], job["message"], job["otp"]["seq"], g.submits, g.k_submits, r.status().get("status"), r.text()[-500:])
+        return g, r, job, fault, ctx
+    paid = lambda g, u: g.purchases == [(u, "coin_1050")]
+    once = lambda g, u, p: g.submits == [("user", u), ("pass", p)] and getattr(g, "btn_taps", 0) == 2 and not getattr(g, "web_enters", 0) and "".join(g.keylog).count(u) == 1 and "".join(g.keylog).count(p) == 1
+    try:
+        # (a) tiếng Nhật, trang nhớ tài khoản trước → dòng «KONAMI ID khác» (nhận bằng hình) → email → mật khẩu → mã → mua
+        g, r, job, fault, ctx = play("jp", O, PO, ["111222"], remember=True)
+        ok(job["status"] == "done" and paid(g, O) and once(g, O, PO) and getattr(g, "link_taps", 0) == 1 and g.k_submits == ["111222"] and job["otp"]["seq"] == 1
+           and r.text().count(said) == 1 and "hàng 6 ô mã" in r.text(),
+           "tiếng Nhật + trang nhớ tài khoản: bấm «KONAMI ID khác» bằng hình → đăng nhập → nhận ra trang mã bằng hàng ô → gõ đúng ô → mua xong; gõ / gửi đúng MỘT lần", ctx)
+        r.stop()
+        # (b) tiếng Nhật, không nhớ tài khoản nào, không đòi mã
+        g, r, job, fault, ctx = play("jp")
+        ok(job["status"] == "done" and paid(g, A) and once(g, A, PA) and not getattr(g, "link_taps", 0) and job["otp"]["seq"] == 0 and r.text().count(said) == 1,
+           "tiếng Nhật không nhớ tài khoản: không bấm dòng liên kết nào, đăng nhập một lần → mua xong, không xin mã", ctx)
+        r.stop()
+        # (c) tiếng Anh: đúng như cũ, không suy đoán theo cấu trúc
+        g, r, job, fault, ctx = play("en", O, PO, ["999999", "111222"], remember=True)
+        ok(job["status"] == "done" and paid(g, O) and once(g, O, PO) and g.k_submits == ["999999", "111222"] and job["otp"]["seq"] == 2 and said not in r.text()
+           and "cấu trúc" not in r.text() and "OTP sai" in r.text(),
+           "tiếng Anh: đăng nhập → mã sai → mã đúng → mua xong bằng chữ của luật như cũ, không dòng nhật ký «cấu trúc» nào", ctx)
+        r.stop()
+        g, r, job, fault, ctx = play("en", pw="Sai#1")
+        ok(job["status"] == ("failed" if OLD_SHOP else "paused") and g.purchases == [] and fault in (None, False) and len(g.submits) == 2 and "cấu trúc" not in r.text(),
+           "tiếng Anh sai mật khẩu → luật «Unable to log in» như cũ", ctx)
+        r.stop()
+        # (d) tiếng Nhật sai mật khẩu: form mật khẩu hiện lại + hộp báo lỗi nền hồng → đường «sai tài khoản» (web mới: tạm dừng chờ khách), không lỗi máy
+        for hid in (False, True):
+            g, r, job, fault, ctx = play("jp", pw="Sai#1", faults=1, bad_hidden=hid)
+            ok(job["status"] == ("failed" if OLD_SHOP else "paused") and g.purchases == [] and fault in (None, False) and len(g.submits) == 2 and job["otp"]["seq"] == 0
+               and "Không xác định" not in (job["message"] or "") and r.running(),
+               "tiếng Nhật sai mật khẩu%s → coi là sai tài khoản (%s), không lỗi máy, không xin mã" % (
+                   " (hộp báo lỗi khuất do trang cuộn → kéo về đầu)" if hid else "", "thất bại" if OLD_SHOP else "tạm dừng chờ khách sửa"), ctx)
+            r.stop()
+        # (e) tiếng Nhật, mã sai: ô viền đỏ → xin mã mới (không phải «thành công», không lỗi máy); ba mã sai liền vẫn là lỗi của mã
+        g, r, job, fault, ctx = play("jp", O, PO, ["999999", "888888", "111222"], faults=1)
+        ok(job["status"] == "done" and paid(g, O) and g.k_submits == ["999999", "888888", "111222"] and job["otp"]["seq"] == 3 and len(g.submits) == 2,
+           "tiếng Nhật mã sai hai lần → mỗi lần xin khách mã mới, dọn sạch ô, KHÔNG gửi mã lẫn → mã đúng → mua xong", ctx)
+        r.stop()
+        g, r, job, fault, ctx = play("jp", O, PO, ["999999", "111222"], no_red=True)
+        ok(job["status"] == "done" and paid(g, O) and set(g.k_submits) == {"999999", "111222"} and job["otp"]["seq"] == 2 and "mã mới" in r.text(),
+           "tiếng Nhật mã sai mà ô KHÔNG viền đỏ → đường «trang chưa nhận mã → xin mã mới» sẵn có, không tính thành công", ctx)
+        r.stop()
+        # hết phiên bản tiếng Nhật: gửi mã xong không còn ô nào → đăng nhập lại lấy mã mới
+        acc = {O: {"password": PO, "otp": "111222", "otp_codes": ["111222", "333444"], "owned": set()}}
+        g, r, job, fault, ctx = play("jp", O, PO, ["111222", "333444"], acc=acc, otp_dead=1)
+        ok(job["status"] == "done" and paid(g, O) and g.k_submits == ["111222", "333444"] and len(g.submits) == 4 and job["otp"]["seq"] == 2,
+           "tiếng Nhật trang mã hết phiên (không còn ô mã) → đăng nhập lại, xin mã mới → mua xong", ctx)
+        r.stop()
+        # hàng ô mã nằm dưới màn hình → kéo trang một lần là thấy
+        g, r, job, fault, ctx = play("jp", O, PO, ["111222"], below=True)
+        ok(job["status"] == "done" and paid(g, O) and [x for x in g.gestures if x[0] == "flick"][:1] == [("flick", "up")], "hàng ô mã nằm dưới màn hình → kéo trang một lần, thấy ô → chạy tiếp", ctx)
+        r.stop()
+        # chữ Nhật đọc ra rác ĐỔI theo từng lần đọc, có lúc ra từ toàn số («404», «7») → không che trang mã, không bị tưởng là số còn trong ô
+        g, r, job, fault, ctx = play("jp", O, PO, ["999999", "111222"], jitter=True, faults=1)
+        ok(job["status"] == "done" and paid(g, O) and g.k_submits == ["999999", "111222"] and job["otp"]["seq"] == 2,
+           "rác của bộ đọc đổi mỗi lần, có số lẻ → vẫn nhận trang mã, dọn ô, gõ mã thứ hai", ctx)
+        r.stop()
+        # hộp iOS «save this password» hiện muộn, đè lên trang mã: chữ «password» của hộp không phải ô mật khẩu → không đổ cho khách sai mật khẩu
+        g, r, job, fault, ctx = play("jp", O, PO, save_box=True)
+        ok(job["status"] == "failed" and fault is True and g.purchases == [] and "không nhận email" not in job["message"],
+           "hộp «save this password» che trang mã tiếng Nhật → không bao giờ thành «sai mật khẩu»", ctx)
+        r.stop()
+        # trang còn nhớ tài khoản khách TRƯỚC (cả dạng có sẵn ô mật khẩu): cú bấm «KONAMI ID khác» bị iOS bỏ qua — một lần → bấm lại; mãi → DỪNG. Không bao
+        # giờ gõ gì của khách mới vào trang của khách cũ. (Con trỏ vẽ đè lên dòng đó sau cú bấm: hình mẫu / chữ bị che không được coi là «đã đi»)
+        for lang in ("jp", "en"):
+            for form in ({}, {"open_pass": True}):
+                g, r, job, fault, ctx = play(lang, remember=True, link_dead=1, **form)
+                ok(job["status"] == "done" and paid(g, A) and once(g, A, PA) and g.link_taps == 2, "%s%s: một cú bấm bị bỏ qua → cất con trỏ, thấy còn dòng đó → bấm lại → đúng tài khoản" % (
+                    lang, ", trang có sẵn ô mật khẩu" if form else ""), ctx)
+                r.stop()
+                g, r, job, fault, ctx = play(lang, remember=True, link_dead=99, **form)
+                ok(job["status"] == "failed" and fault is True and g.submits == [] and "@" not in "".join(g.keylog) and PA not in "".join(g.keylog) and g.purchases == []
+                   and job["message"].startswith("Lỗi bước đăng nhập"), "%s%s: bấm mãi không ăn → lỗi bước, KHÔNG gõ gì của khách, không báo khách sai mật khẩu" % (
+                    lang, ", trang có sẵn ô mật khẩu" if form else ""), ctx)
+                r.stop()
+                # kịch bản người dùng tự sửa (bước đó bị bỏ / «bỏ qua nếu lỗi»): chốt trong CODE vẫn chặn
+                for cut in ("bỏ bước", "optional"):
+                    own = konami_steps()
+                    k = next(i for i, st in enumerate(own["login"]) if "Another" in str(st.get("text")))
+                    own["login"][k:k + 1] = [] if cut == "bỏ bước" else [dict(own["login"][k], optional=True)]
+                    g, r, job, fault, ctx = play(lang, remember=True, link_dead=99, steps=own, **form)
+                    ok(job["status"] == "failed" and fault is True and g.submits == [] and "@" not in "".join(g.keylog) and PA not in "".join(g.keylog)
+                       and "chưa gõ gì của khách" in job["message"], "%s%s, kịch bản %s → chốt trước khi gõ tài khoản chặn" % (lang, ", có sẵn ô mật khẩu" if form else "", cut), ctx)
+                    r.stop()
+        # trang mật khẩu hiện tài khoản KHÁC thứ vừa gõ (gõ hụt ký tự) → không gõ mật khẩu
+        for lang in ("jp", "en"):
+            g, r, job, fault, ctx = play(lang, wrong_user=True)
+            ok(job["status"] == "failed" and fault is True and g.submits == [("user", A)] and PA not in "".join(g.keylog) and "chưa gõ mật khẩu" in job["message"],
+               "%s: trang mật khẩu không hiện đúng tài khoản vừa gõ → dừng, chưa gõ mật khẩu" % lang, ctx)
+            r.stop()
+        # mật khẩu gõ hụt: không vào ký tự nào → không gửi; vào một phần → KONAMI báo lỗi cũng không đổ cho khách
+        g, r, job, fault, ctx = play("jp", pw_keys=0)
+        ok(job["status"] == "failed" and fault is True and g.submits == [("user", A)] and "ô mật khẩu vẫn trống" in job["message"], "tiếng Nhật, ô mật khẩu trống sau khi gõ → chưa gửi, lỗi máy", ctx)
+        r.stop()
+        g, r, job, fault, ctx = play("jp", pw_keys=3)
+        ok(job["status"] == "failed" and fault is True and g.submits == [("user", A), ("pass", PA[:3])] and "không kết luận khách sai" in job["message"],
+           "tiếng Nhật, gõ hụt mật khẩu rồi KONAMI báo lỗi → lỗi máy, không báo khách sai mật khẩu", ctx)
+        r.stop()
+        # bảng cookie đè lên hàng ô mã → «Reject All Cookies» rồi nhận ra trang mã
+        g, r, job, fault, ctx = play("jp", O, PO, ["111222"], cookies=True)
+        ok(job["status"] == "done" and paid(g, O) and g.k_submits == ["111222"] and "Reject All Cookies" in r.text(), "bảng cookie che hàng ô mã → đóng bằng «Reject All Cookies» → chạy tiếp", ctx)
+        r.stop()
+        # trang thông báo lạ (không form, không ô mã) → KHÔNG xin mã của khách
+        g, r, job, fault, ctx = play("jp", notice=True)
+        ok(job["status"] == "failed" and job["otp"]["seq"] == 0 and fault is True and "Không xác định được kết quả đăng nhập" in job["message"] and g.purchases == [],
+           "tiếng Nhật ra trang lạ không có ô mã → không xin mã khách, «không xác định được kết quả» như cũ", ctx)
+        r.stop()
+        # (f) trang lạ không phải form đăng nhập → không gõ gì, máy dừng ngay ở đơn đầu; lời của đơn không đổ cho tiếng Anh / Setup
+        for lang in ("jp", "en"):
+            g, r, job, fault, ctx = play(lang, odd_page=True)
+            ok(job["status"] == "failed" and fault is True and g.submits == [] and "@" not in "".join(g.keylog) and "Setup" not in ctx[-2] + job["message"]
+               and "tiếng Anh" not in job["message"], "trang lạ không phải form đăng nhập (%s) → KHÔNG gõ gì của khách, lỗi bước đăng nhập như cũ" % lang, ctx)
+            r.stop()
+        # … nhãn «E-mail address» có mà không phải tấm web konami.net → bước CHỐT chặn: không gõ gì, máy dừng ngay ở đơn đầu, lời không đổ cho tiếng Anh
+        g, r, job, fault, ctx = play("jp", other_host=True)
+        ok(job["status"] == "failed" and g.submits == [] and "@" not in "".join(g.keylog) and "không phải form đăng nhập" in job["message"] and "chưa gõ gì của khách" in job["message"]
+           and "tiếng Anh" not in job["message"] and wait_until(lambda: not r.running(), 10) and not r.runner.hold_reason(r.name),
+           "form lạ ngoài konami.net → bước chốt chặn: không gõ gì của khách, máy dừng ngay, không giữ máy", ctx)
+        r.stop()
+        # (g) game đang ở một tài khoản → không gõ
+        g, r, job, fault, ctx = play("jp", stale_web=True)
+        ok(g.submits == [] and not any(A in k for k in g.keylog) and g.purchases == [] and job["status"] != "done" and wait_until(lambda: not r.running(), 10),
+           "tiếng Nhật mà game đang ở một tài khoản → điểm chặn giữ: không gõ gì, máy dừng", ctx)
+        r.stop()
+        # (h) trang lỗi 404 ở cả hai thứ tiếng, sau email / sau mật khẩu → đăng nhập lại một lần
+        for lang in ("en", "jp"):
+            for stage, sends in (("user", 3), ("pass", 4)):
+                g, r, job, fault, ctx = play(lang, web404=stage)
+                ok(job["status"] == "done" and paid(g, A) and len(g.submits) == sends and "đang đăng nhập lại (1/1)" in r.text(),
+                   "trang lỗi 404 (%s) sau khi gửi %s → đăng nhập lại 1 lần → mua xong" % (lang, "email" if stage == "user" else "mật khẩu"), ctx)
+                r.stop()
+        # (i) bấm nút mà form không đi: không gõ / gửi lại, không Enter thêm (không gửi đôi), lỗi MÁY — không đổ cho khách sai mật khẩu
+        for lang in ("jp", "en"):
+            for stage in ("user", "pass"):
+                g, r, job, fault, ctx = play(lang, dead_btn=stage)
+                typed = "".join(g.keylog)
+                ok(job["status"] == "failed" and fault is True and g.submits == ([] if stage == "user" else [("user", A)]) and typed.count(A) == 1
+                   and typed.count(PA) == (0 if stage == "user" else 1) and not getattr(g, "web_enters", 0) and g.btn_taps == (1 if stage == "user" else 2)
+                   and g.purchases == [] and (stage == "user" or lang == "en" or "chưa được gửi đi" in job["message"]),
+                   "bấm nút không ăn (%s, form %s) → lỗi máy, không gõ / bấm / Enter thêm, không báo khách sai mật khẩu" % (lang, "email" if stage == "user" else "mật khẩu"), ctx)
+                r.stop()
+        # nút không thấy (dưới màn hình): form mật khẩu → Enter thay, đúng một lần; form email → lỗi bước, KHÔNG Enter (đo thật: Enter không gửi được)
+        g, r, job, fault, ctx = play("jp", no_btn="pass")
+        ok(job["status"] == "done" and paid(g, A) and g.submits == [("user", A), ("pass", PA)] and g.web_enters == 1 and g.btn_taps == 1,
+           "form mật khẩu không thấy nút (cả chữ lẫn hình) → nhấn Enter thay, gửi đúng một lần → mua xong", ctx)
+        r.stop()
+        g, r, job, fault, ctx = play("jp", no_btn="user")
+        ok(job["status"] == "failed" and fault is True and g.submits == [] and not getattr(g, "web_enters", 0) and "Login" in job["message"] and "hình mẫu" in job["message"],
+           "form email không thấy nút (cả chữ lẫn hình) → lỗi bước, không nhấn Enter", ctx)
+        r.stop()
+        # email có chữ «login»: bấm đúng NÚT (hình), không bấm vào dòng email
+        ml = "mylogin@example.com"
+        g, r, job, fault, ctx = play("jp", ml, PA, acc={ml: {"password": PA, "otp": None, "owned": set()}})
+        ok(job["status"] == "done" and paid(g, ml) and once(g, ml, PA), "tiếng Nhật, email có chữ «login» → vẫn bấm đúng nút đỏ, gửi một lần", ctx)
+        r.stop()
+        # trang hết phiên hiện TIẾNG ANH dù trang đăng nhập tiếng Nhật (đo thật): luật chữ «session has expired» thắng ngay, không chờ hết giờ
+        acc = {O: {"password": PO, "otp": "111222", "otp_codes": ["111222", "333444"], "owned": set()}}
+        g, r, job, fault, ctx = play("jp", O, PO, ["111222", "333444"], acc=acc, otp_dead=1, gone_en=True)
+        ok(job["status"] == "done" and paid(g, O) and g.k_submits == ["111222", "333444"] and job["otp"]["seq"] == 2 and "Trang nhập mã báo phiên đã hết hạn" in r.text()
+           and "không còn ô nhập mã" not in r.text(), "phiên tiếng Nhật, trang hết phiên tiếng Anh → nhận bằng chữ của luật → đăng nhập lại, mã mới", ctx)
+        r.stop()
+    finally:
+        jobflow.JobFlow.FOREIGN_GRACE = keep_grace
+    # hai bước gửi form ở trang tiếng Anh: vẫn là «Tap chữ «Login»» như bản đang chạy thật (lời nhật ký, vị trí); hình mẫu không khớp nút passkey
+    lg = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]["login"]
+    ok(len(lg) == 20 and [stepexec.describe(lg[i]) for i in (14, 18)] == ["Tap chữ «Login»"] * 2 and [lg[i]["timeout"] for i in (14, 18)] == [5, 5]
+       and "else_key" not in lg[14], "20 bước đăng nhập, bước 15 / 19 vẫn là «Tap chữ «Login»» chờ 5 giây; bước 15 không có đường Enter", lg[14:19])
+    if hasattr(jobflow, "same_account"):
+        same = jobflow.same_account
+        ok(same("thull11809@example.com", "thuIl11809@example.com") and same("thu0072011@example.com", "thu0O72011@example.com") and same("KHACHLl@example.com", "khachli@example.com")
+           and same("kbach.moi@example.com", "khach.moi@example.com") and not same("khach1@example.com", "khach2@example.com") and not same("khac@example.com", "khach@example.com")
+           and not same("truoc@example.com", "a@example.com") and not same("", "a@example.com"),
+           "so tài khoản trên trang với tài khoản vừa gõ: chịu O/0, I/l/1 và một ký tự đọc nhầm; khác chữ số / thừa thiếu ký tự / trống → không khớp")
+    # nhận trang từ chữ đọc được thật
+    if hasattr(jobflow, "konami_form"):
+        F = lambda t: jobflow.konami_form(norm_text(t))
+        ok(F("Cancel my.konami.net KONAMIID KONAMIID/E-mailaddress 5KONAMI IDT7> gyt>") == "other" and F("Cancel my.konami.net KONAMI ID/ E-mail address Login OR") == "en"
+           and F("my.konami.net KONAMI ID/ E-mail address mylogin@example.com gyt>") == "other" and F("KONAMI ID/ E-mail address Login") == ""
+           and F("my.konami.net KONAMI ID Passwords Done") == "" and F("my.konami.net Password gyt>") == "other",
+           "nhận form KONAMI + ngôn ngữ: chữ «login» trong email không tính, ngoài trang konami.net / chỉ có nút «Passwords» của bàn phím thì không phải form")
+    # một lần đọc hụt «Login» ở trang tiếng Anh không bật suy đoán theo cấu trúc
+    if hasattr(jobflow.JobFlow, "_page_language"):
+        g = WebGame({}, lang="en")
+        g.web = "other"
+        fl = jobflow.JobFlow(WebNav(g), None, {"id": "J", "items": []}, {"rules": real}, {}, opts={"login_wait": 1})
+        fl._page_language(norm_text("Cancel my.konami.net KONAMI ID / E-mail address"))
+        ok(fl._foreign is False, "đọc hụt «Login» MỘT lần ở trang tiếng Anh → nhìn lại thấy → vẫn là trang tiếng Anh")
+    konami_patch_tests()
+
+
+def konami_patch_tests():
+    """Bộ vá dữ liệu máy thật, mục 9: đúng 5 chỗ, chạy lại 0, kết quả = kịch bản mặc định; bước người dùng đã tự sửa thì cảnh báo, không đụng."""
+    import subprocess
+    d = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))
+    want = json.loads(json.dumps(d[0]["scripts"][0]["orders"]["steps"]))
+    login = d[0]["scripts"][0]["orders"]["steps"]["login"]
+    old = {"image": {"type": "tap_if", "text": "Log In with Another KONAMI ID", "timeout": 3}, "with": {"type": "wait_text", "text": "Login", "timeout": 10, "note": "Chốt"},
+           "word": {"type": "wait_text", "text": "Password", "timeout": 25}}
+    for i, st in enumerate(login):
+        k = next((k for k in old if st.get(k)), None)
+        if k:
+            login[i] = dict(old[k]) if st.get("text") != "Login" else {"type": "tap_text", "text": "Login", "timeout": 5}
+    tmp = tempfile.mkdtemp(prefix="patch9-")
+    try:
+        p = os.path.join(tmp, "groups.json")
+        run = lambda *a: subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(APP), "ops", "may-phu", "ipf_patch_data.py"), p, *a], capture_output=True, encoding="utf-8", timeout=60).stdout
+        json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+        dry, first, second = run("--dry"), run(), run()
+        got = json.load(open(p, encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]
+        ok("so cho sua: 5" in dry and "so cho sua: 5" in first and "so cho sua: 0" in second and got == want,
+           "bộ vá mục 9 (đăng nhập hai thứ tiếng): 5 chỗ, chạy lại 0, ra đúng kịch bản mặc định", (dry[-300:], second[-200:]))
+        login[next(i for i, st in enumerate(login) if st.get("text") == "Login" and st["type"] == "tap_text")] = {"type": "tap", "x": 1, "y": 2}
+        json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+        out = run("--dry")
+        ok("so cho sua: 4" in out and "CANH BAO" in out, "bước gửi form người dùng đã tự đổi → bộ vá cảnh báo, không đụng bước đó", out[-400:])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def money_mark_tests(shop, rig):

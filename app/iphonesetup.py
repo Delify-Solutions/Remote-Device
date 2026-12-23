@@ -9,10 +9,11 @@ iphonesetup.py — CHUẨN BỊ iPhone cho farm (nút «Setup» và «Proxy» �
   2. làm rõ con trỏ (pointerfix.make_visible — tương phản, không tự ẩn, viền màu);
   3. bàn phím: XOÁ bàn phím Tiếng Việt (Telex tự ghép dấu vào chữ board gõ: «aa» → «â»); chưa có English thì thêm;
   4. bàn phím phần cứng: tắt tự viết hoa / tự sửa / «.» tắt;
-  5. xoá dữ liệu web konami.net (clear_site_data) — khung đăng nhập KONAMI mà game mở nhớ ngôn ngữ trang + tài khoản khách trước; đây mới
-     là gốc của trang tiếng Nhật «ログイン» (đo thật 2026-12-20), không phải ngôn ngữ máy.
+  5. xoá dữ liệu web konami.net của Safari (clear_site_data). KHÔNG đưa được trang đăng nhập KONAMI mở từ game về tiếng Anh: đo thật 2026-12-23,
+     xoá xong Safari ra trang tiếng Anh sạch mà tấm web trong game vẫn tiếng Nhật + vẫn nhớ tài khoản cũ — ngôn ngữ trang đi theo TÀI KHOẢN vừa
+     chuyển dữ liệu gần nhất, game nhớ. Bộ chạy đơn chạy được cả hai thứ tiếng (jobflow.konami_form).
 Vì sao English: RapidOCR đọc tiếng Việt có dấu rất kém (mất «Đ» đầu dòng, dấu cuối), tiếng Nhật / Trung / Hàn còn kém hơn — chữ tiếng Anh
-đọc đúng; và trang đăng nhập của game đi theo ngôn ngữ máy, mà kịch bản nhận đơn viết bằng chữ tiếng Anh.
+đọc đúng; hộp thoại của iOS và chữ của game đi theo ngôn ngữ máy, mà kịch bản nhận đơn viết bằng chữ tiếng Anh.
 
 «Proxy»: Cài đặt → Wi-Fi → (i) của mạng đang nối → Định cấu hình proxy → Thủ công (máy chủ, cổng, xác thực) → Lưu; để trống = Tắt.
 iOS chỉ có proxy HTTP theo TỪNG mạng Wi-Fi (không có SOCKS) — đổi mạng Wi-Fi thì phải đặt lại. Sau khi Lưu luôn mở lại trang proxy và
@@ -284,11 +285,10 @@ def fix_hw_typing(nav, abort=None, log=print) -> list:
     return done
 
 
-# Dữ liệu web lưu sẵn của trang đăng nhập KONAMI (khung đăng nhập mà game mở): nó NHỚ ngôn ngữ trang và tài khoản KONAMI của khách trước.
-# Đo thật 2026-12-20 (máy phụ, iPhone 04): máy đã English, Safari mở my.konami.net bằng tiếng Anh, nhưng khung đăng nhập của game vẫn tiếng
-# NHẬT («ログイン») và còn điền sẵn email của khách trước — xoá dòng konami.net trong Cài đặt → Safari → Advanced → Website Data thì khung
-# đăng nhập về tiếng Anh, không còn email cũ. Nút xoá / bảng xác nhận của Cài đặt KHÔNG bấm được bằng con trỏ (iOS «hút» con trỏ vào nút,
-# bộ dò mất con trỏ) → xoá bằng cú VUỐT HẾT sang trái trên dòng (iOS xoá luôn, không hỏi).
+# Dữ liệu web KONAMI lưu trong Safari (Cài đặt → Safari → Advanced → Website Data). Xoá nó chỉ làm sạch trang mở bằng Safari. Lần đo 2026-12-20 tưởng
+# đây là gốc của khung đăng nhập tiếng Nhật («ログイン») trong game; đo lại 2026-12-23 thì KHÔNG: xoá xong khung trong game vẫn tiếng Nhật, vẫn điền sẵn
+# email cũ — ngôn ngữ khung đó đi theo tài khoản vừa chuyển dữ liệu gần nhất (chỉ đổi khi một tài khoản khác đăng nhập xong). Nút xoá / bảng xác
+# nhận của Cài đặt KHÔNG bấm được bằng con trỏ (iOS «hút» con trỏ vào nút, bộ dò mất con trỏ) → xoá bằng cú VUỐT HẾT sang trái trên dòng (iOS xoá luôn, không hỏi).
 SAFARI = "Safari"
 M_SAFARI = ("Clear History and Website Data|Xóa lịch sử và dữ liệu trang web|SETTINGS FOR WEBSITES|CÀI ĐẶT CHO TRANG WEB"
             "|Search Engine|Công cụ tìm kiếm")                                  # trang Safari
@@ -474,7 +474,7 @@ def clear_site_data(nav, abort=None, log=print, sites=SITE_DATA) -> list:
                                  "Website Data" % site)
             else:
                 raise Failed("vuốt xoá dòng %s 2 lần mà dòng vẫn còn" % site)
-            done.append("xoá dữ liệu web %s (trang đăng nhập KONAMI về tiếng Anh, không nhớ tài khoản khách trước)" % site)
+            done.append("xoá dữ liệu web %s trong Safari (không đổi ngôn ngữ trang đăng nhập KONAMI mở từ game)" % site)
     finally:
         if searched:                                # kể cả khi bước vuốt xoá hỏng giữa chừng
             _leave_search(nav, abort, log)
@@ -894,7 +894,7 @@ def ensure_english(nav, udid, abort=None, log=print, keep=("en",)) -> dict:
 def setup(nav, udid, abort=None, log=print, color="green") -> dict:
     """Cả quy trình «Setup» — BẤM MỘT LẦN: (1) ngôn ngữ English (qua USB, tự khởi động lại nếu cần — làm TRƯỚC để các bước sau đi trong
     Cài đặt tiếng Anh, tiếng mà bộ đọc chữ đọc đúng nhất), (2) con trỏ, (3) bàn phím, (4) bàn phím phần cứng, (5) xoá dữ liệu web konami.net
-    (trang đăng nhập KONAMI nhớ ngôn ngữ + tài khoản khách trước). Mỗi bước tự nhờ AI khi không
+    của Safari (không đổi được ngôn ngữ trang đăng nhập mở từ game — xem SITE_DATA). Mỗi bước tự nhờ AI khi không
     thấy / bấm không ăn (nút gắn AI khi đã cấu hình); một bước hỏng KHÔNG chặn các bước sau — báo đủ bước nào xong, bước nào chưa.
     Trả {"ok", "msg", "changed", "failed", "restart", "pointer"} — `restart`: NGƯỜI phải tự khởi động lại iPhone (máy có mật mã);
     `pointer`: màu viền con trỏ đã đặt xong (bên gọi lưu cờ của máy), None nếu bước con trỏ chưa xong."""

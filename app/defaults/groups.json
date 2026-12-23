@@ -85,13 +85,21 @@
        {
         "type": "tap_if",
         "text": "Log In with Another KONAMI ID",
-        "timeout": 3
+        "timeout": 3,
+        "image": "iVBORw0KGgoAAAANSUhEUgAAAKAAAAAmAgMAAAA+SHh7AAAADFBMVEX///7z///7/fqiwdndcFR+AAADnUlEQVR42r2UwYrjRhCGyw0itu5mllzWc3B2pp/CO6dBp45RWV5BaMcQGPwOQ8sGM949hbCKj7ENZnvqccJok1vuOasnQ0B0quXZJck5pA/davWn6qpS1Q/w34/uv1/ITw+7fzCEBc8dRBH1FAiKZjix8j6Vhyvq52QHAgaCPoPF8NsCXkAAVTmhd3uUyzmVCdlgtwUvvmJ4RUWX+GX3SNGcNmJdurg3inebFbyLg7UAhgnoefTnvSs6LkpsRlFvRiUCWzj5OQkrQmy7IPgh71xfasTGqChK6axKDu9p9wwWvT7iTCwxDCU2Q4N7o1U3gC63fUkwDMYYPOLnkYrN2kxI/6agk+61uzpgIYshB+wSRO29r9Dw7GtRrBtc6kqxEbad7F0a2+gGoFEt4KuvT2C86/PySzWSYp81U3nn8YrW6QD8CXCTS8M3Z07utu0WSN7rZkRrX43pLQrweMvnDY7pE5g5Xm6AxN5UMa0NB7StBJjqRgx1lf3MIACDpa4YHAHNX3mUtM6axGbV9wxKOhrMajKKOB8SDX6XVRJi1E0qbYQ+2WsGdUU0bIauWXBWaMtgk17qSvag9E5ZEG9MstbVnMFRnLnz5pYtEb1yUjdz0h9pOPvJO/7PK8K4NBhA7GfV2hgMPt65WLuCTEp99H/UXJoXFqnvka9+mEX610jja5MG8NrkODAK+tpndci6LLpcIgAvH1Zv9e89jT2TXsAHd/3NHMPBmXdZPWXwR7oPSWCLq73OD4idEMzdY4wSwkHm8WSRS1tXxTOYUjQ5NxMJd3Wc2m7mCjhWuH1S3AWHPXr2/gSi3HAF5ADbWn5prX4AiDA/e7p+IYiOmU8YNB9XNuRSDg17lD1KWC1DWOeYbJ8SBu1QNwH0SjCoJA1P/zreichzwxWlPKsXDAj0Lqx+KiyXwcH22ip6JDl+2TC4eh2f1exMj6sVg8VmIYi9nVLnVG5JF019DC18AplzIUvgpKDS+4l8BpXK/PQYTuKtmw46meeYg1I8EFj+C1W8bH2slTLNuGjzt62nFwy6qe2HLtyFVPgKLri8MHtUY18t2v7Mv6gVW3Q4tqELx5YFpUROaVeyAIwhv8XzpAXv/hyzj4gr227vB4OgURwnK8Uxh0WpOnl7shz/EOSrOMlbchxM4h1tdjDjnc03SU5vWm3IKed116WeCmh8HLznO+NwCVlLNs6tWrWgzQ8sZMQC14LF30V0wB+IHfwv4y+qyAHBFB5+uwAAAABJRU5ErkJggg==",
+        "min": 0.8,
+        "x": 696,
+        "y": 461,
+        "w": 160,
+        "h": 38,
+        "note": "trang KONAMI nhớ sẵn tài khoản trước → bấm «đăng nhập bằng KONAMI ID khác». Trang đi theo ngôn ngữ của tài khoản vừa chuyển dữ liệu: bản tiếng Nhật bộ đọc chữ không đọc được dòng này → nhận bằng HÌNH mẫu (đo trên ảnh thật 2026-12-23: giống 91%, màn khác ≤ 29%). Không thấy = trang không nhớ tài khoản nào → đi tiếp; thấy mà bấm không ăn → LỖI BƯỚC (đi tiếp là gửi mật khẩu khách mới vào tài khoản khách cũ)"
        },
        {
         "type": "wait_text",
-        "text": "Login",
+        "text": "E-mail address",
+        "with": "konami.net",
         "timeout": 10,
-        "note": "Chốt: trang đăng nhập KONAMI phải là TIẾNG ANH (có nút «Login») thì mới gõ email của khách. Trang hiện tiếng khác (vd tiếng Nhật «ログイン» — do dữ liệu web konami.net lưu từ lúc máy để ngôn ngữ khác) thì đơn dừng ở đây, CHƯA gõ gì của khách; sửa máy bằng nút «Setup» (xoá dữ liệu web konami.net)."
+        "note": "Chốt trước khi gõ tài khoản của khách: màn hình phải ĐÚNG LÀ form đăng nhập KONAMI (nhãn ô «E-mail address» trên tấm web konami.net) — nhãn này để tiếng Anh ở mọi ngôn ngữ của trang. Trang khác thì đơn dừng ở đây, CHƯA gõ gì của khách. Trang tiếng Nhật là bình thường (đi theo tài khoản vừa chuyển dữ liệu; nút «Setup» không đổi được)."
        },
        {
         "type": "tap_text",
@@ -107,12 +115,21 @@
        {
         "type": "tap_text",
         "text": "Login",
-        "timeout": 5
+        "timeout": 5,
+        "image": "iVBORw0KGgoAAAANSUhEUgAAATEAAAAsAgMAAABwNGcKAAAADFBMVEW6X1+mISKeISSlHSFqAmkIAAADiElEQVR42sXWQWvjRhQA4Jc5ZdWf0EtZCK0d6G/on3ijWFRRLu5K02vlpAGv1WvvE0PAiS4TSc+EnNycsu2fkBIMXffSQg09ylkW3PTJbm677U5q6ICRLJuPNzPvPQ3gv4/ALfGDxhfwAX9ya9ygFgebjA03O9NykzMNNjrTvr+h2DRK0l7e5htcfZ6gddye/hXx8NbLZh69uPvEuTFysjhTajaoEP0xFhZadCgnq8zwsmUO2S/b4qyQ51XRNu7PcYn9rLbTeoau3hJJ08mhONgWr1j7M9/qGhryOmbSlBZafOxsA7S3qkLmQLmAfleaRQrD0+8vUQdBL7PRBh1YjZPiMBVE4rvgVo5lAkMFY1kM3MpKC9Ra0zRImyvVQUUhOD+G0JoXvcJO8x+16GXCFxHWD5JScHQIggwnDVpo3UfNYK+5CDVDVAnQMOc4cd/RNvnWRQVtIk6OW7nSykC5c4Y0k614KoaefoJ2FYR8k4jF5NQc8CQ15vCsDuHcMzaVxZosjuAyToGKxKnODCXw+YXmHz66z+21FuI3YI4TYbLE2X91yitm/BK9pCVT0MpCa0LYqd03kE3Bua5gt3fCocEkRtxPOYuFVmij0Vq7OoDn8TG0Ii9d7XCJX5J+m4iTorTTWiWGMDqAURnCzvyo2VnC0rvuDxQ8s8relYasXYfC73Ldz38C+IwTBL3RrR/Cp9JW20X3Dm6U40cpFL+lIHJAdbNAd5nCbo2W67b78PAGRlHUXyRi3Mth94610f1sycVvltJSa0m9B+dfv9avwcn2QzHeazRpAgJhSrvYOHsV18J5VF0dseYSrbS+oh9SWw0fK0tH8W0KrUk8J8Mz5Yoj4i7qv+eF835t3ZF+d6sEslnsq+wONB56TRZT/92F9Q9V/7f2RwgwnAXuLNjj7D1sMCebqSdpprzgHjmpm3HXaE1J0MRS873Hbsk3O+s1D/kbNygQp1iSjRb5c3hO3LoN9wu4WT9sZtrnTvLxflDbafF0vac7rIlz9IifhWutTQO3tNaIhzDN65TPIvxqj45Ad/GibZr9VNpOIxrUHoeQO6frXO3sbaFyv6IH0qWl5lZGz8qYNfKnw0aLopfjUl1/q5fqsoMeWmnTeDmo4qnB68F0tQsFynGsTB8VHivbE5c35M7IEaJ/H7nNtCKMs1qNZssokPT0s+U7Ctz8tzM5bvIU/X9pfwEv2NBJReVY6QAAAABJRU5ErkJggg==",
+        "min": 0.8,
+        "x": 515,
+        "y": 414,
+        "w": 305,
+        "h": 44,
+        "note": "gửi form bằng nút «Login»; trang tiếng Nhật («ログイン») không đọc được chữ → nhận nút bằng HÌNH mẫu (đo trên ảnh thật 2026-12-23: đúng nút 87–90%, chỗ sai cao nhất 64% ở nút «passkey» ngay dưới; mẫu cắt sát chữ giống nút đó tới 80% nên không dùng). KHÔNG dùng phím Enter: đo thật, Enter không gửi được form email này"
        },
        {
         "type": "wait_text",
         "text": "Password",
-        "timeout": 25
+        "word": true,
+        "timeout": 25,
+        "note": "trang mật khẩu đã hiện (nhãn «Password» để tiếng Anh ở mọi ngôn ngữ). Khớp trọn từ: «Passwords» là nút của thanh phụ bàn phím iOS"
        },
        {
         "type": "tap_text",
@@ -128,7 +145,15 @@
        {
         "type": "tap_text",
         "text": "Login",
-        "timeout": 5
+        "timeout": 5,
+        "image": "iVBORw0KGgoAAAANSUhEUgAAATEAAAAsAgMAAABwNGcKAAAADFBMVEW6X1+mISKeISSlHSFqAmkIAAADiElEQVR42sXWQWvjRhQA4Jc5ZdWf0EtZCK0d6G/on3ijWFRRLu5K02vlpAGv1WvvE0PAiS4TSc+EnNycsu2fkBIMXffSQg09ylkW3PTJbm677U5q6ICRLJuPNzPvPQ3gv4/ALfGDxhfwAX9ya9ygFgebjA03O9NykzMNNjrTvr+h2DRK0l7e5htcfZ6gddye/hXx8NbLZh69uPvEuTFysjhTajaoEP0xFhZadCgnq8zwsmUO2S/b4qyQ51XRNu7PcYn9rLbTeoau3hJJ08mhONgWr1j7M9/qGhryOmbSlBZafOxsA7S3qkLmQLmAfleaRQrD0+8vUQdBL7PRBh1YjZPiMBVE4rvgVo5lAkMFY1kM3MpKC9Ra0zRImyvVQUUhOD+G0JoXvcJO8x+16GXCFxHWD5JScHQIggwnDVpo3UfNYK+5CDVDVAnQMOc4cd/RNvnWRQVtIk6OW7nSykC5c4Y0k614KoaefoJ2FYR8k4jF5NQc8CQ15vCsDuHcMzaVxZosjuAyToGKxKnODCXw+YXmHz66z+21FuI3YI4TYbLE2X91yitm/BK9pCVT0MpCa0LYqd03kE3Bua5gt3fCocEkRtxPOYuFVmij0Vq7OoDn8TG0Ii9d7XCJX5J+m4iTorTTWiWGMDqAURnCzvyo2VnC0rvuDxQ8s8relYasXYfC73Ldz38C+IwTBL3RrR/Cp9JW20X3Dm6U40cpFL+lIHJAdbNAd5nCbo2W67b78PAGRlHUXyRi3Mth94610f1sycVvltJSa0m9B+dfv9avwcn2QzHeazRpAgJhSrvYOHsV18J5VF0dseYSrbS+oh9SWw0fK0tH8W0KrUk8J8Mz5Yoj4i7qv+eF835t3ZF+d6sEslnsq+wONB56TRZT/92F9Q9V/7f2RwgwnAXuLNjj7D1sMCebqSdpprzgHjmpm3HXaE1J0MRS873Hbsk3O+s1D/kbNygQp1iSjRb5c3hO3LoN9wu4WT9sZtrnTvLxflDbafF0vac7rIlz9IifhWutTQO3tNaIhzDN65TPIvxqj45Ad/GibZr9VNpOIxrUHoeQO6frXO3sbaFyv6IH0qWl5lZGz8qYNfKnw0aLopfjUl1/q5fqsoMeWmnTeDmo4qnB68F0tQsFynGsTB8VHivbE5c35M7IEaJ/H7nNtCKMs1qNZssokPT0s+U7Ctz8tzM5bvIU/X9pfwEv2NBJReVY6QAAAABJRU5ErkJggg==",
+        "min": 0.8,
+        "x": 515,
+        "y": 638,
+        "w": 305,
+        "h": 44,
+        "else_key": "enter",
+        "note": "gửi form bằng nút «Login» (trang tiếng Nhật: nhận nút bằng HÌNH mẫu). Không thấy nút (nằm dưới màn hình / bị bàn phím che) → nhấn Enter thay: đo thật 2026-12-23, Enter gửi được form MẬT KHẨU"
        },
        {
         "type": "tap_if",

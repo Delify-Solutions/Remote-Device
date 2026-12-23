@@ -385,7 +385,7 @@ def main():
         S._pending_all, S._pending_put, S._pending_drop = saved_pend
         stepexec._sleep = real_sleep
 
-    print("\n[Setup: xoá dữ liệu web konami.net (trang đăng nhập KONAMI nhớ ngôn ngữ + tài khoản khách trước) bằng cú vuốt trái]")
+    print("\n[Setup: xoá dữ liệu web konami.net của Safari bằng cú vuốt trái]")
     saved_cs = (S.open_root, S.open_row, S._open_website_data, S.seek, S._look, S._line, S._step, S._tap, stepexec._sleep)
     try:
         rows, extra = {}, []
@@ -909,7 +909,7 @@ def main():
     finally:
         S._look, S._line, stepexec._card_swipe = saved
 
-    print("\n[kịch bản mặc định: bước chốt «Login» nằm ngay trước bước bấm ô email, trước mọi bước gõ tài khoản khách]")
+    print("\n[kịch bản mặc định: bước chốt «form KONAMI» nằm ngay trước bước bấm ô email, trước mọi bước gõ tài khoản khách]")
     import json as _json
     from pathlib import Path
     import install_defaults
@@ -918,9 +918,11 @@ def main():
     login = _json.loads((app_dir / "defaults" / "groups.json").read_text(encoding="utf-8-sig"))[0]["scripts"][0]["orders"]["steps"]["login"]
     email = next(i for i, st in enumerate(login) if st.get("type") == "tap_text" and "E-mail address" in str(st.get("text")))
     gate = jobflow.credential_gate(login)
-    ok(login[email - 1].get("type") == "wait_text" and login[email - 1].get("text") == "Login" and email - 1 < gate
-       and all("{{" not in str(st.get("text") or "") for st in login[:email]),
-       "bước chờ «Login» ngay trước bước bấm ô email, trước bước gõ tài khoản đầu tiên (điểm chặn) — trang không phải tiếng Anh thì dừng trước khi gõ",
+    form = login[email - 1]
+    ok(form.get("type") == "wait_text" and form.get("text") == "E-mail address" and form.get("with") == "konami.net" and jobflow.guard_step(login, gate) == email - 1
+       and all("{{" not in str(st.get("text") or "") for st in login[:email]) and all(st.get("image") for st in login if st.get("text") == "Login"),
+       "bước chốt «E-mail address» + konami.net ngay trước bước bấm ô email, trước điểm chặn — không phải form KONAMI thì dừng trước khi gõ; mọi bước bấm "
+       "nút «Login» có thêm hình mẫu (trang tiếng Nhật không đọc được chữ nút)",
        (email, gate))
     try:
         install_defaults.validate(app_dir); verr = None

@@ -1459,9 +1459,11 @@ class Runner:
             if outcome.halt:
                 return halt("%s — kiểm tra máy rồi bấm Chạy lại" % outcome.message, hold=True)
             if outcome.setup:
-                # iPhone chưa sẵn sàng (trang đăng nhập khác kịch bản) — đơn sau sẽ hỏng y như vậy → dừng NGAY ở đơn đầu. Chưa gõ gì của khách
-                # nên KHÔNG giữ máy chờ đối soát: giữ thì nút «Setup» bị khoá (gui._customer_hold), người vận hành không sửa được.
-                return halt("đơn %s: %s — bấm «Setup» ở máy này rồi bấm Chạy lại" % (job.get("ref") or job["id"], outcome.message))
+                # Bước chốt trước khi gõ tài khoản hỏng: trang hiện ra mà không nhận ra form đăng nhập (khác kịch bản) — đơn sau nhiều khả năng hỏng y
+                # như vậy → dừng NGAY ở đơn đầu. Chưa gõ gì của khách nên KHÔNG giữ máy chờ đối soát (giữ thì các nút của máy bị khoá —
+                # gui._customer_hold). Không nhắc «Setup»: Setup không đổi được trang đăng nhập mở từ game. («khác
+                # kịch bản» đã nằm trong lời của đơn — jobflow._login.)
+                return halt("đơn %s: %s — xem ảnh lỗi / màn hình máy rồi bấm Chạy lại" % (job.get("ref") or job["id"], outcome.message))
             if abort.is_set():
                 if outcome.session != "none":
                     # «Dừng ngay» giữa đơn: không chạy bước đăng xuất, nên game có thể CÒN ĐĂNG NHẬP tài khoản của khách → giữ máy cho người kiểm tra
@@ -1609,9 +1611,10 @@ class Runner:
 
     def _ensure_lang(self, nav, say, status, abort=None):
         """Trước khi nhận đơn (một lần mỗi lượt chạy): iPhone phải ĐANG HIỆN tiếng Anh — kịch bản viết bằng chữ tiếng Anh (hộp thoại của iOS,
-        chữ của game); bộ đọc chữ đọc tiếng Anh đúng nhất. (Trang đăng nhập KONAMI tiếng Nhật «ログイン» hôm 2026-12-19 KHÔNG do ngôn ngữ máy:
-        do dữ liệu web konami.net lưu sẵn — xem iphonesetup.clear_site_data và bước chờ «Login» của kịch bản.) Máy để tiếng khác, hoặc đã ĐẶT English mà chưa khởi động lại (iphonesetup.restart_pending) → tự đưa
-        về English qua USB (iphonesetup.ensure_english: đặt ngôn ngữ, tự khởi động lại, mở lại máy) — chưa nhận đơn nào nên làm được.
+        chữ của game); bộ đọc chữ đọc tiếng Anh đúng nhất. (Trang đăng nhập KONAMI mở từ game KHÔNG theo ngôn ngữ máy: đo thật
+        2026-12-23, nó theo tài khoản vừa chuyển dữ liệu gần nhất, nhớ ở phía game — xoá dữ liệu web Safari không đổi được; bộ chạy đơn chạy cả
+        trang tiếng Nhật, xem jobflow.konami_form.) Máy để tiếng khác, hoặc đã ĐẶT English mà chưa khởi động lại (iphonesetup.restart_pending) →
+        tự đưa về English qua USB (iphonesetup.ensure_english: đặt ngôn ngữ, tự khởi động lại, mở lại máy) — chưa nhận đơn nào nên làm được.
         Trả (loại, lời): ("ok", None) · ("changed", None) — vừa khởi động lại máy · ("unread", None) — chưa đọc được ngôn ngữ ·
         ("halt", lý do) — không đổi được, máy dừng. Máy không có đường đọc ngôn ngữ (phiên không đi qua USB) → ("ok", None)."""
         read = getattr(nav.e, "language", None)
@@ -1634,7 +1637,7 @@ class Runner:
             return "ok", None
         what = "đã đặt English nhưng chưa khởi động lại" if iosdev.base_lang(cur) == "en" else "đang để ngôn ngữ «%s»" % cur
         status("iPhone %s — đổi sang English qua USB (tự khởi động lại iPhone, 1–2 phút)…" % what)
-        say("iPhone %s (trang đăng nhập của game đi theo ngôn ngữ máy, kịch bản viết bằng chữ tiếng Anh) — đưa về English trước khi nhận đơn"
+        say("iPhone %s (hộp thoại của iOS và chữ của game đi theo ngôn ngữ máy, kịch bản viết bằng chữ tiếng Anh) — đưa về English trước khi nhận đơn"
             % what, "warn")
         try:
             r = iphonesetup.ensure_english(nav, udid, abort=abort, log=say)

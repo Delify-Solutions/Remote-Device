@@ -4,6 +4,11 @@ groups.json.bak-data-<giờ> CÙNG LÚC (app đã đóng). Dữ liệu mới (m�
   (a) luật «OK» thành luật luôn bật thường (bấm «OK» cả ở đoạn mở game, trước khi gõ tài khoản);
   (b) đơn nhiều gói dừng sau gói 1 → đối soát (luật «Purchase Successful» có `before_buy` chặn gói sau);
   (c) đơn treo rồi «Tiếp tục»: bản cũ TỰ ĐÓNG hộp «Purchase Successful» rồi mua tiếp — mua HAI lần nếu người vận hành đã mua tay.
+Dữ liệu mục 9 trên code TRƯỚC jobflow.konami_form (≤ 4edbe36): các trường `image` / `with` / `word` / `else_key` bị bỏ qua. Trang tiếng ANH: chạy y như cũ (bấm
+«KONAMI ID khác» không ăn thì bước 11 báo lỗi, chưa gõ gì). Trang tiếng NHẬT: bước 11 không thấy chữ nên bỏ qua, bước chốt «Login» không còn chặn → bản cũ gõ
+email của khách vào ô (hoặc vào trang còn nhớ tài khoản trước) rồi hỏng ở bước bấm «Login» — KHÔNG gửi gì đi, không gõ mật khẩu; lỗi máy, máy dừng sau 2 đơn
+lỗi thay vì ngay đơn đầu → lùi về ≤ 4edbe36 cũng phải khôi phục groups.json.bak-data cùng lúc. (Hai chốt «form trống» / «đúng email vừa gõ» nằm trong
+code mới — jobflow.form_problem, same_account — bản cũ không có.)
 
 Vá DỮ LIỆU kịch bản đang dùng trên máy đã cài (app\\data\\groups.json — ipf_update.py không đụng app\\data) cho khớp
 app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
@@ -33,6 +38,11 @@ app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
   8. (2026-12-23, đơn thật job #27 — CẦN bản tool có stepexec.case_repeat) Hộp iOS «You're all set» có lúc không nhận cú bấm «OK»: trường hợp
      đó của bước mua cuối thêm `repeat: 7, repeat_gap: 20` (bấm lại khi CÒN thấy hộp, trải ≥ 120 giây). Đặt ở TRƯỜNG HỢP, không ở bước: `repeat`
      của bước áp cho cả «Confirmation» → «Buy» (bấm lặp nút đó có thể mua hai lần). Không dùng phím Enter (đã đo: hộp cùng họ không nhận).
+  9. (2026-12-23, đơn thật job #28 — CẦN bản tool có jobflow.konami_form) Trang đăng nhập KONAMI đi theo ngôn ngữ của tài khoản vừa chuyển dữ liệu (tiếng Anh
+     hoặc tiếng Nhật) → 5 chỗ của chặng «Đăng nhập»: dòng «KONAMI ID khác» nhận thêm bằng HÌNH mẫu; bước chốt «Login» → form KONAMI
+     («E-mail address» + konami.net); hai lần bấm «Login» GIỮ NGUYÊN chữ, thêm HÌNH mẫu
+     của nút tiếng Nhật (lần sau mật khẩu: không thấy nút thì Enter — Enter KHÔNG gửi được form email, đo thật); chờ «Password» khớp trọn từ. Chặng «Nhập OTP» KHÔNG đổi (tool tự thay
+     bước chờ tiêu đề / toạ độ ô khi trang không phải tiếng Anh).
 
     python ipf_patch_data.py <đường dẫn groups.json> [--dry]
 
@@ -74,7 +84,90 @@ NOTE_SHEET = ("nút xanh «Purchase» của bảng mua App Store (iPhone 8: bả
 SHEET_DO = {"type": "tap_text", "text": "Purchase", "timeout": 20, "sheet": "App Store", "price": "{{package.price_text}}", "sheet_wait": 90,
             "confirm": "Sign in with Apple ID|Enter the password for", "confirm_wait": 50, "retry": 2, "retry_after": 8, "money": True,
             "note": NOTE_SHEET}
+# dòng «đăng nhập bằng KONAMI ID khác» bản tiếng Nhật (nửa sau của dòng, cắt từ ảnh thật 1334×750) — y hệt app/defaults/groups.json
+LINK_JP = (
+    "iVBORw0KGgoAAAANSUhEUgAAAKAAAAAmAgMAAAA+SHh7AAAADFBMVEX///7z///7/fqiwdndcFR+AAADnUlEQVR42r2UwYrjRhCGyw0itu5mllzWc3B2pp/CO6dBp45RWV5BaMcQGPwOQ8sGM949"
+    "hbCKj7ENZnvqccJok1vuOasnQ0B0quXZJck5pA/davWn6qpS1Q/w34/uv1/ITw+7fzCEBc8dRBH1FAiKZjix8j6Vhyvq52QHAgaCPoPF8NsCXkAAVTmhd3uUyzmVCdlgtwUvvmJ4RUWX+GX3SNGc"
+    "NmJdurg3inebFbyLg7UAhgnoefTnvSs6LkpsRlFvRiUCWzj5OQkrQmy7IPgh71xfasTGqChK6axKDu9p9wwWvT7iTCwxDCU2Q4N7o1U3gC63fUkwDMYYPOLnkYrN2kxI/6agk+61uzpgIYshB+wS"
+    "RO29r9Dw7GtRrBtc6kqxEbad7F0a2+gGoFEt4KuvT2C86/PySzWSYp81U3nn8YrW6QD8CXCTS8M3Z07utu0WSN7rZkRrX43pLQrweMvnDY7pE5g5Xm6AxN5UMa0NB7StBJjqRgx1lf3MIACDpa4Y"
+    "HAHNX3mUtM6axGbV9wxKOhrMajKKOB8SDX6XVRJi1E0qbYQ+2WsGdUU0bIauWXBWaMtgk17qSvag9E5ZEG9MstbVnMFRnLnz5pYtEb1yUjdz0h9pOPvJO/7PK8K4NBhA7GfV2hgMPt65WLuCTEp9"
+    "9H/UXJoXFqnvka9+mEX610jja5MG8NrkODAK+tpndci6LLpcIgAvH1Zv9e89jT2TXsAHd/3NHMPBmXdZPWXwR7oPSWCLq73OD4idEMzdY4wSwkHm8WSRS1tXxTOYUjQ5NxMJd3Wc2m7mCjhWuH1S"
+    "3AWHPXr2/gSi3HAF5ADbWn5prX4AiDA/e7p+IYiOmU8YNB9XNuRSDg17lD1KWC1DWOeYbJ8SBu1QNwH0SjCoJA1P/zreichzwxWlPKsXDAj0Lqx+KiyXwcH22ip6JDl+2TC4eh2f1exMj6sVg8Vm"
+    "IYi9nVLnVG5JF019DC18AplzIUvgpKDS+4l8BpXK/PQYTuKtmw46meeYg1I8EFj+C1W8bH2slTLNuGjzt62nFwy6qe2HLtyFVPgKLri8MHtUY18t2v7Mv6gVW3Q4tqELx5YFpUROaVeyAIwhv8Xz"
+    "pAXv/hyzj4gr227vB4OgURwnK8Uxh0WpOnl7shz/EOSrOMlbchxM4h1tdjDjnc03SU5vWm3IKed116WeCmh8HLznO+NwCVlLNs6tWrWgzQ8sZMQC14LF30V0wB+IHfwv4y+qyAHBFB5+uwAAAABJ"
+    "RU5ErkJggg==")
+LINK_DO = {"image": LINK_JP, "min": 0.8, "x": 696, "y": 461, "w": 160, "h": 38,
+           "note": "trang KONAMI nhớ sẵn tài khoản trước → bấm «đăng nhập bằng KONAMI ID khác». Trang đi theo ngôn ngữ của tài khoản vừa chuyển dữ liệu: "
+                   "bản tiếng Nhật bộ đọc chữ không đọc được dòng này → nhận bằng HÌNH mẫu (đo trên ảnh thật 2026-12-23: giống 91%, màn khác ≤ 29%). "
+                   "Không thấy = trang không nhớ tài khoản nào → đi tiếp; thấy mà bấm không ăn → LỖI BƯỚC (đi tiếp là gửi mật khẩu khách mới vào "
+                   "tài khoản khách cũ)"}
+FORM_DO = {"type": "wait_text", "text": "E-mail address", "with": "konami.net", "timeout": 10,
+           "note": "Chốt trước khi gõ tài khoản của khách: màn hình phải ĐÚNG LÀ form đăng nhập KONAMI (nhãn ô «E-mail address» trên tấm web konami.net) — "
+                   "nhãn này để tiếng Anh ở mọi ngôn ngữ của trang. Trang khác thì đơn dừng ở đây, CHƯA gõ gì của khách. Trang tiếng Nhật là bình "
+                   "thường (đi theo tài khoản vừa chuyển dữ liệu; nút «Setup» không đổi được)."}
+# nút đỏ «ログイン» (thêm lề đỏ hai bên để KHÔNG khớp nút «パスキーでログイン» ngay dưới) — y hệt app/defaults/groups.json
+BTN_JP = (
+    "iVBORw0KGgoAAAANSUhEUgAAATEAAAAsAgMAAABwNGcKAAAADFBMVEW6X1+mISKeISSlHSFqAmkIAAADiElEQVR42sXWQWvjRhQA4Jc5ZdWf0EtZCK0d6G/on3ijWFRRLu5K02vlpAGv1Wvv"
+    "E0PAiS4TSc+EnNycsu2fkBIMXffSQg09ylkW3PTJbm677U5q6ICRLJuPNzPvPQ3gv4/ALfGDxhfwAX9ya9ygFgebjA03O9NykzMNNjrTvr+h2DRK0l7e5htcfZ6gddye/hXx8NbLZh69uPvEuTFy"
+    "sjhTajaoEP0xFhZadCgnq8zwsmUO2S/b4qyQ51XRNu7PcYn9rLbTeoau3hJJ08mhONgWr1j7M9/qGhryOmbSlBZafOxsA7S3qkLmQLmAfleaRQrD0+8vUQdBL7PRBh1YjZPiMBVE4rvgVo5lAkMF"
+    "Y1kM3MpKC9Ra0zRImyvVQUUhOD+G0JoXvcJO8x+16GXCFxHWD5JScHQIggwnDVpo3UfNYK+5CDVDVAnQMOc4cd/RNvnWRQVtIk6OW7nSykC5c4Y0k614KoaefoJ2FYR8k4jF5NQc8CQ15vCsDuHc"
+    "MzaVxZosjuAyToGKxKnODCXw+YXmHz66z+21FuI3YI4TYbLE2X91yitm/BK9pCVT0MpCa0LYqd03kE3Bua5gt3fCocEkRtxPOYuFVmij0Vq7OoDn8TG0Ii9d7XCJX5J+m4iTorTTWiWGMDqAURnC"
+    "zvyo2VnC0rvuDxQ8s8relYasXYfC73Ldz38C+IwTBL3RrR/Cp9JW20X3Dm6U40cpFL+lIHJAdbNAd5nCbo2W67b78PAGRlHUXyRi3Mth94610f1sycVvltJSa0m9B+dfv9avwcn2QzHeazRpAgJh"
+    "SrvYOHsV18J5VF0dseYSrbS+oh9SWw0fK0tH8W0KrUk8J8Mz5Yoj4i7qv+eF835t3ZF+d6sEslnsq+wONB56TRZT/92F9Q9V/7f2RwgwnAXuLNjj7D1sMCebqSdpprzgHjmpm3HXaE1J0MRS873H"
+    "bsk3O+s1D/kbNygQp1iSjRb5c3hO3LoN9wu4WT9sZtrnTvLxflDbafF0vac7rIlz9IifhWutTQO3tNaIhzDN65TPIvxqj45Ad/GibZr9VNpOIxrUHoeQO6frXO3sbaFyv6IH0qWl5lZGz8qYNfKn"
+    "w0aLopfjUl1/q5fqsoMeWmnTeDmo4qnB68F0tQsFynGsTB8VHivbE5c35M7IEaJ/H7nNtCKMs1qNZssokPT0s+U7Ctz8tzM5bvIU/X9pfwEv2NBJReVY6QAAAABJRU5ErkJggg==")
+SEND_USER = {"type": "tap_text", "text": "Login", "timeout": 5, "image": BTN_JP, "min": 0.8, "x": 515, "y": 414, "w": 305, "h": 44,
+             "note": "gửi form bằng nút «Login»; trang tiếng Nhật («ログイン») không đọc được chữ → nhận nút bằng HÌNH mẫu (đo trên ảnh thật 2026-12-23: "
+                     "đúng nút 87–90%, chỗ sai cao nhất 64% ở nút «passkey» ngay dưới; mẫu cắt sát chữ giống nút đó tới 80% nên không dùng). KHÔNG dùng phím Enter: đo thật, Enter không gửi được form email này"}
+SEND_PASS = {"type": "tap_text", "text": "Login", "timeout": 5, "image": BTN_JP, "min": 0.8, "x": 515, "y": 638, "w": 305, "h": 44, "else_key": "enter",
+             "note": "gửi form bằng nút «Login» (trang tiếng Nhật: nhận nút bằng HÌNH mẫu). Không thấy nút (nằm dưới màn hình / bị bàn phím che) → nhấn "
+                     "Enter thay: đo thật 2026-12-23, Enter gửi được form MẬT KHẨU"}
+PASS_DO = {"type": "wait_text", "text": "Password", "word": True, "timeout": 25,
+           "note": "trang mật khẩu đã hiện (nhãn «Password» để tiếng Anh ở mọi ngôn ngữ). Khớp trọn từ: «Passwords» là nút của thanh phụ bàn phím iOS"}
 n = 0
+
+
+def two_langs(login, name):
+    """Mục 9. Mỗi chỗ chỉ đổi khi bước còn ĐÚNG dạng cũ ở đúng vị trí quanh nó (bước người dùng đã tự sửa khác đi thì cảnh báo, không đụng). Trả số chỗ sửa."""
+    done = 0
+    typed = lambda k, var: 0 <= k < len(login) and login[k].get("type") == "type" and var in str(login[k].get("text"))
+    if not any(st.get("type") == "tap_text" and st.get("text") == "E-mail address" for st in login):
+        return 0                                            # không phải kịch bản đăng nhập KONAMI
+
+    def put(k, new, what):
+        login[k].clear()
+        login[k].update(new)
+        print("sua:", name, "| dang nhap buoc", k + 1, "->", what)
+        return 1
+    seen = set()
+    for k, st in enumerate(login):
+        t, text = st.get("type"), st.get("text")
+        if t == "tap_if" and text == "Log In with Another KONAMI ID" and not st.get("cases"):
+            seen.add("link")
+            if st.get("image") != LINK_JP:
+                done += put(k, dict({kk: v for kk, v in st.items() if kk not in LINK_DO}, **LINK_DO), "them hinh dong «KONAMI ID khac» tieng Nhat")
+        elif t == "wait_text" and k + 1 < len(login) and login[k + 1].get("type") == "tap_text" and login[k + 1].get("text") == "E-mail address":
+            if text == "Login":
+                seen.add("form")
+                done += put(k, FORM_DO, "chot = form KONAMI (E-mail address + konami.net), khong doi chu «Login»")
+            elif text == "E-mail address" and st.get("with"):
+                seen.add("form")
+        elif typed(k - 1, "{{username}}") or typed(k - 1, "{{password}}"):
+            user = typed(k - 1, "{{username}}")
+            if t == "tap_text" and text == "Login":
+                seen.add("user" if user else "pass")
+                if st.get("image") != BTN_JP:
+                    done += put(k, SEND_USER if user else SEND_PASS, "nut «Login» nhan them bang hinh (tieng Nhat)" + ("" if user else ", khong thay thi Enter"))
+        elif t == "wait_text" and text == "Password":
+            seen.add("word")
+            if st.get("word") is not True:
+                done += put(k, PASS_DO, "cho «Password» khop tron tu")
+    miss = [w for w in ("link", "form", "user", "word", "pass") if w not in seen]
+    if miss:
+        print("CANH BAO:", name, "| dang nhap: khong thay buoc %s dang cu — KHONG sua, xem tay" % ", ".join(miss))
+    elif not done:
+        print("da co roi:", name, "| dang nhap KONAMI 2 ngon ngu")
+    return done
 
 
 def shot(st, kind, note, name, where):
@@ -94,6 +187,7 @@ for g in groups:
     for s in g.get("scripts", []):
         steps = (s.get("orders") or {}).get("steps") or {}
         name = "%s / %s" % (g.get("name"), s.get("name"))
+        n += two_langs([st for st in steps.get("login") or [] if isinstance(st, dict)], name)
         for k, st in enumerate(steps.get("nav") or []):
             for c in ([st] if st.get("type") == "tap_if" and not st.get("cases") else
                       [c for c in st.get("cases") or [] if isinstance(c, dict)] if st.get("type") == "tap_if" else []):

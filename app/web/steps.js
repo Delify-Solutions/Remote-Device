@@ -73,7 +73,9 @@ function stepSentenceBase(s) {
   switch (s.type) {
     case "tap": return `Bấm tại ${stepVal(`(${s.x}, ${s.y})`)}` + (shotNote(s.shot) ? dim(shotNote(s.shot).slice(3)) : "");
     case "tap_text": return `Bấm vào chữ ${stepVal(`«${s.text}»`)}${cardText(s)}${Number(s.timeout) > 0 && !sheetNote(s) ? dim(`chờ tối đa ${Number(s.timeout)} giây`) : ""}`
-      + (sheetNote(s) ? dim(sheetNote(s).slice(3)) : "");
+      + (sheetNote(s) ? dim(sheetNote(s).slice(3)) : "")
+      + (imageSrc(s.image) ? `<br>Hoặc thấy hình <img class="flow-thumb" src="${imageSrc(s.image)}" alt="hình mẫu"> thì bấm vào hình` : "")
+      + (IF_KEYS.includes(s.else_key) ? dim(`không thấy thì nhấn phím ${s.else_key}`) : "");
     case "tap_image": {                                                // hình cần bấm hiện ngay trong câu
       const src = imageSrc(s.image);
       return `Bấm vào hình ${src ? `<img class="flow-thumb" src="${src}" alt="vùng ảnh cần bấm">` : stepVal("(ảnh không đọc được)")}`
@@ -85,6 +87,8 @@ function stepSentenceBase(s) {
         + (ifThenKey(k) ? ` (bấm không ăn thì nhấn phím ${stepVal(ifThenKey(k))})` : "")
         + (scrollNote(k) ? dim(scrollNote(k).slice(3)) : "")
         + (shotNote(k.shot || s.shot) ? dim(shotNote(k.shot || s.shot).slice(3)) : "")).join("<br>")
+        // `image` của bước: chữ không đọc được (vd trang tiếng Nhật) thì nhận bằng hình rồi bấm vào hình — xem stepexec «tap_if»
+        + (imageSrc(s.image) ? `<br>Hoặc thấy hình <img class="flow-thumb" src="${imageSrc(s.image)}" alt="hình mẫu"> thì bấm vào hình` : "")
         + dim((ifCases(s).length > 1 ? "không thấy gì thì bỏ qua · " : "") + (Number(s.timeout) > 0 ? `chờ tối đa ${s.timeout} giây` : "xem một lần")
               + (s.until ? ` · xong khi thấy «${s.until}»` : "") + (s.until && Number(s.ai_after) > 0 ? ` · chờ quá ${Number(s.ai_after)} giây thì hỏi AI` : ""));
     case "type": return (isOn(s.clear) ? "Xoá ô rồi gõ " : "Gõ ") + stepVal(`«${s.text}»`) + (Number(s.gap) > 0 ? dim(`từng ký tự, cách nhau ${Number(s.gap)} giây`) : "");   // có ngoặc: thấy được cả chữ rỗng / khoảng trắng ở đầu, cuối
@@ -93,7 +97,7 @@ function stepSentenceBase(s) {
     case "launch": return `Mở app ${stepVal(s.app)}` + (isOn(s.fresh) ? dim("tắt hẳn rồi mở mới") : "");
     case "home": return "Về màn hình chính";
     case "wait": return `Chờ ${stepVal(`${s.seconds} giây`)}`;
-    case "wait_text": return `Chờ thấy chữ ${stepVal(`«${s.text}»`)}${dim(`tối đa ${s.timeout || 15} giây` + (Number(s.ai_after) > 0 ? ` · chờ quá ${Number(s.ai_after)} giây thì hỏi AI` : ""))}`;
+    case "wait_text": return `Chờ thấy chữ ${stepVal(`«${s.text}»`)}${typeof s.with === "string" && s.with.trim() ? ` cùng ${stepVal(`«${s.with.trim()}»`)}` : ""}${dim((isOn(s.word) ? "trọn từ · " : "") +`tối đa ${s.timeout || 15} giây` + (Number(s.ai_after) > 0 ? ` · chờ quá ${Number(s.ai_after)} giây thì hỏi AI` : ""))}`;
     case "assert_text": return `Kiểm có chữ ${stepVal(`«${s.text}»`)}${cardText(s)}`;
     case "swipe": return s.dir ? `Vuốt ${stepVal(SWIPE_DIR[s.dir] || s.dir)}` : `Vuốt từ ${stepVal(`(${s.x1}, ${s.y1})`)} tới ${stepVal(`(${s.x2}, ${s.y2})`)}`;
     case "hold": return `Bấm giữ tại ${stepVal(`(${s.x}, ${s.y})`)}${dim(`trong ${s.seconds || 1} giây`)}`;

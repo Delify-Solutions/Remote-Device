@@ -261,6 +261,10 @@ class NotAtLogin(Exception):
     """Trước khi gõ tài khoản mà không thấy màn hình «chưa đăng nhập» (luật `logged_out`) → không gõ."""
 
 
+class WrongForm(Exception):
+    """Trang KONAMI ngay trước khi gõ tài khoản / mật khẩu không phải trang của đơn này (form_problem, same_account) → không gõ / không gửi."""
+
+
 class StaleSession(Exception):
     """Game ĐANG đăng nhập sẵn một tài khoản trước khi tool kịp gõ tài khoản của đơn này
     (đơn trước đăng xuất hỏng) → dừng ngay, nếu làm tiếp sẽ nạp nhầm vào tài khoản khách trước."""
@@ -479,17 +483,182 @@ def login_guard(rules: list):
     return lambda txt: has and not match_rule(txt, rules, "login_success")
 
 
-def wait_rules(nav, rules: list, whens: list, timeout: float, abort=None, interval: float = 1.0):
+# ====================== trang web KONAMI không phải tiếng Anh ======================
+# Đo thật 2026-12-23: tấm web đăng nhập KONAMI mở từ game hiện theo NGÔN NGỮ CỦA TÀI KHOẢN vừa chuyển dữ liệu gần nhất trên máy (game nhớ, không
+# phải Safari — xoá dữ liệu web không đổi được). Bộ đọc chữ (mô hình Latin) không đọc được chữ Nhật: «ログイン» ra «gyt>» / không ra gì, «二段階認証»
+# không ra gì → ở trang đó mọi luật bằng chữ tiếng Anh (`need_otp`, `otp_wrong`, `login_fail`…) đều im. Tool nhận trang theo CẤU TRÚC: nhãn ô «E-mail
+# address» / «Password» (KONAMI để tiếng Anh ở mọi ngôn ngữ), hàng ô mã, viền đỏ của ô khi mã sai. Không cố đoán câu tiếng Nhật.
+WEB_HOST = "konami.net"          # địa chỉ trên thanh của tấm web — có ở mọi trang web KONAMI, không có ở màn của game
+_PASS_LABEL = re.compile(r"password(?!s\b)")       # nhãn ô mật khẩu («Passwords» = nút của thanh phụ bàn phím iOS, không phải ô)
+_PASS_LINE = re.compile(r"^\W*password(?!s\b)\W*\w{0,2}\W*$")
+_LOGIN_EN = re.compile(r"\b(log|sign)\s?in\b")     # chữ nút tiếng Anh: «Login», «Log In with Another KONAMI ID»
+_HTTP_ERR = re.compile(r"(?<![\w.])(400|401|403|404|408|429|500|502|503|504)(?![\w.])")      # mã lỗi đứng riêng trên trang lỗi của web
+
+
+def _no_account(txt: str) -> str:
+    """Bỏ các từ có «@» (email trong ô tài khoản) khỏi chữ màn hình: email có «login» / số không được tính là chữ của trang."""
+    return " ".join(t for t in str(txt or "").split() if "@" not in t)
+
+
+def konami_web(txt) -> bool:
+    return WEB_HOST in str(txt or "").replace(" ", "")
+
+
+def konami_form(txt) -> str:
+    """Màn hình (chữ đã chuẩn hoá) có phải FORM đăng nhập KONAMI (ô tài khoản / ô mật khẩu trên tấm web KONAMI) không, và của ngôn ngữ nào — MỘT chỗ quyết
+    định cho cả tool: "en" (có chữ nút tiếng Anh «Login» / «Log In…») | "other" (form hiện mà không có chữ đó) | "" (không phải form)."""
+    t = _no_account(txt)
+    if not konami_web(t) or not ("e-mailaddress" in t.replace(" ", "") or _PASS_LABEL.search(t)):
+        return ""
+    return "en" if _LOGIN_EN.search(t) else "other"
+
+
+def _flat_line(ln) -> str:
+    return norm_text((ln or {}).get("text")).replace(" ", "")
+
+
+def _left(ln) -> float:
+    return float(ln.get("x") or 0) - float(ln.get("w") or 0) / 2
+
+
+def account_field(lines: list) -> tuple:
+    """Ô tài khoản của form KONAMI trên các dòng chữ: (dòng nhãn «… E-mail address» | None, chữ đang nằm TRONG ô — "" nếu ô trống). Chữ trong ô = dòng ngay dưới
+    nhãn, thẳng mép trái với nhãn (đo trên ảnh thật: thấp hơn ~40 px, cùng mép trái)."""
+    label = next((ln for ln in lines or [] if "e-mailaddress" in _flat_line(ln)), None)
+    if label is None:
+        return None, ""
+    y, left = float(label["y"]), _left(label)
+    head = next((ln for ln in lines if 15 < float(ln["y"]) - y < 75 and abs(_left(ln) - left) < 60 and sum(ch.isalnum() for ch in str(ln.get("text"))) >= 3), None)
+    if head is None:
+        return label, ""
+    row = [ln for ln in lines if abs(float(ln["y"]) - float(head["y"])) < 15 and _left(ln) >= _left(head)]      # (bộ đọc tách email thành nhiều mảnh)
+    return label, "".join(str(ln["text"]) for ln in sorted(row, key=_left))
+
+
+def form_problem(txt, lines: list, img=None, find=None, pics=()) -> str:
+    """Trang KONAMI có phải form TRỐNG của «KONAMI ID khác» không — điều kiện để được gõ tài khoản của khách. "" nếu đúng, không thì lý do. Trang còn nhớ tài
+    khoản trước (nhất là dạng có sẵn ô mật khẩu, ô email bị khoá) mà gõ tiếp là gửi mật khẩu khách mới vào TÀI KHOẢN KHÁCH CŨ.
+    `find` / `pics`: hàm tìm ảnh + các hình mẫu của dòng «KONAMI ID khác» khai trong kịch bản."""
+    label, value = account_field(lines)
+    if not konami_web(_no_account(txt)) or label is None:
+        return "không phải form đăng nhập KONAMI (không thấy ô «E-mail address» trên trang konami.net)"
+    if any(_PASS_LINE.match(norm_text(ln.get("text"))) for ln in lines):
+        return "trang còn giữ tài khoản khác (đang có sẵn ô mật khẩu)"
+    if value or any("@" in str(ln.get("text")) for ln in lines):
+        return "ô tài khoản đang điền sẵn một tài khoản khác"
+    # dòng liên kết «… KONAMI ID …» dưới ô tài khoản (tiếng nào cũng có chữ «KONAMI ID» — bộ đọc ra «3IKONAMI IDT7Y»…); trừ dòng bản quyền cuối trang
+    y = float(label["y"])
+    if any("konami" in _flat_line(ln) and "entertainment" not in _flat_line(ln) and float(ln["y"]) > y + 15 for ln in lines) \
+            or any(img is not None and find is not None and find(p[0], img, p[1], p[2])[0] for p in pics):
+        return "trang còn dòng «đăng nhập bằng KONAMI ID khác» (đang giữ tài khoản khác)"
+    return ""
+
+
+_LOOKALIKE = str.maketrans({"0": "o", "1": "l", "i": "l", "|": "l", "!": "l"})
+
+
+def same_account(seen, typed) -> bool:
+    """Chữ đọc trong ô tài khoản (`seen`) có phải tài khoản vừa gõ (`typed`) không, chịu được sai lệch của bộ đọc: bỏ hoa thường / khoảng trắng / dấu «. - _»,
+    coi 0=O và 1=I=l là một (đo trên 48 email dựng thử: mọi sai lệch đều thuộc hai loại này); còn lại cho phép ĐÚNG MỘT ký tự bị đọc nhầm, không phải chữ
+    số thành chữ số khác («khach1» ≠ «khach2»), không thừa / thiếu ký tự (thiếu = gõ hụt)."""
+    def canon(s):
+        return re.sub(r"[\s.\-_]", "", norm_text(s)).translate(_LOOKALIKE)
+    a, b = canon(seen), canon(typed)
+    if not b or len(a) != len(b):
+        return False
+    diff = [(x, y) for x, y in zip(a, b) if x != y]
+    # (sau khi quy về cùng loại, «l» / «o» có thể là chữ số 1 / 0 → cũng coi là chữ số khi đứng đối diện một chữ số)
+    digit = lambda ch: ch.isdigit() or ch in "lo"
+    return not diff or (len(diff) == 1 and len(b) >= 8 and not (digit(diff[0][0]) and digit(diff[0][1])))
+
+
+def typed_marks(img, lines: list) -> int | None:
+    """Số dấu chấm / ký tự đang nằm trong Ô MẬT KHẨU (đếm vết mực sẫm ngay dưới nhãn «Password», bỏ con trỏ nhập màu xanh); None = không tìm được ô."""
+    import numpy as np
+    label = next((ln for ln in lines or [] if _PASS_LINE.match(norm_text(ln.get("text")))), None)
+    if label is None or getattr(img, "ndim", 0) != 3:
+        return None
+    s = img.shape[0] / 750.0
+    x0, y0 = max(0, int(_left(label) - 6 * s)), int(float(label["y"]) + 18 * s)
+    box = img[y0:y0 + int(42 * s), x0:x0 + int(760 * s)].astype(int)
+    if not box.size:
+        return None
+    ink = ((box.max(axis=2) < 140) & (box.max(axis=2) - box.min(axis=2) < 60)).astype(np.uint8)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink)
+    return sum(1 for x, y, w, h, area in stats[1:] if area >= 12 * s and 3 * s <= w <= 34 * s and 3 * s <= h <= 34 * s)
+
+
+def otp_boxes(img) -> list:
+    """Hàng Ô NHẬP MÃ của trang xác minh KONAMI: đúng 6 khung chữ nhật cùng cỡ, thẳng hàng, cách đều → [(cx, cy, w, h)] từ trái sang; không có → [].
+    Không phụ thuộc ngôn ngữ, ô trống hay đã có số, trang ở đầu hay đang cuộn. Đo trên ảnh thật 1334×750: thấy ở 7/7 ảnh trang mã (bản tiếng Anh; ô ~104×110),
+    không ảnh nào khác (đăng nhập, mật khẩu, trang lỗi, game) bị nhận nhầm."""
+    import numpy as np
+    if getattr(img, "ndim", 0) != 3:
+        return []
+    H, W = img.shape[:2]
+    edges = cv2.dilate(cv2.Canny(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), 8, 24), np.ones((3, 3), np.uint8))
+    found = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[-2]
+    rects = []
+    for c in found:
+        x, y, w, h = cv2.boundingRect(c)
+        if 0.04 * W <= w <= 0.13 * W and 0.5 * w <= h <= 1.6 * w and y > 0.12 * H and cv2.contourArea(c) >= 0.8 * w * h \
+                and not any(abs(x - a) < 12 and abs(y - b) < 12 for a, b, _, _ in rects):       # viền trong / ngoài của cùng một ô
+            rects.append((x, y, w, h))
+    for r in rects:
+        row = sorted(q for q in rects if abs(q[1] - r[1]) <= 8 and abs(q[2] - r[2]) <= 10 and abs(q[3] - r[3]) <= 10)
+        gaps = [b[0] - a[0] for a, b in zip(row, row[1:])]
+        if len(row) == OTP_BOXES and max(gaps) - min(gaps) <= 10 and min(gaps) >= r[2]:
+            return [(x + w // 2, y + h // 2, w, h) for x, y, w, h in row]
+    return []
+
+
+OTP_BOXES = 6                    # số ô của trang mã KONAMI
+
+
+def boxes_red(img, boxes) -> bool:
+    """Viền các ô mã đang ĐỎ = trang báo MÃ SAI (đo trên ảnh thật: mã sai 6/6 ô viền đỏ, trang mã bình thường 0/6)."""
+    import numpy as np
+    x = img.astype(int)
+    red = x[:, :, 2] - np.maximum(x[:, :, 0], x[:, :, 1])
+    n = 0
+    for cx, cy, w, h in boxes:
+        l, t, dy, dx = cx - w // 2, cy - h // 2, h // 7, w // 7
+        side, top = red[cy - dy:cy + dy, max(0, l - 5):l + 6], red[max(0, t - 5):t + 6, cx - dx:cx + dx]
+        n += bool(side.size and top.size and min(np.median(side.max(1)), np.median(top.max(0))) > 50)
+    return bool(boxes) and n >= len(boxes) - 1
+
+
+def error_box(img) -> bool:
+    """Trang KONAMI đang hiện HỘP BÁO LỖI: khối nền hồng nhạt chạy gần hết bề ngang khung form, cao ≥ 5% ảnh. Không phụ thuộc ngôn ngữ, chỗ cuộn hay bàn phím
+    (khác «trang có đổi»: bàn phím đóng / trang trượt cũng làm trang đổi). Đo trên ảnh thật 1334×750: trang «ログイン出来ません…» (sai mật khẩu, 2026-12-23)
+    135 hàng điểm ảnh nền hồng; mọi trang đăng nhập / mật khẩu / mã / trang lỗi khác ≤ 5 hàng (riêng trang hết phiên cũng có hộp này, nhưng không có form)."""
+    if getattr(img, "ndim", 0) != 3:
+        return False
+    H, W = img.shape[:2]
+    a = img[int(0.12 * H):int(0.86 * H), int(0.16 * W):int(0.84 * W)].astype(int)
+    b, g, r = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    pink = (r >= 225) & (g >= 180) & (r - g >= 12) & (r - g <= 60) & (abs(g - b) <= 14)
+    return int((pink.mean(axis=1) > 0.5).sum()) >= 0.05 * H
+
+
+def wait_rules(nav, rules: list, whens: list, timeout: float, abort=None, interval: float = 1.0, seen: list | None = None):
     """Chụp màn + OCR lặp lại tới khi khớp 1 trong `whens` (xét theo THỨ TỰ ưu tiên đưa vào).
-    Trả (when, luật) hoặc (None, None) khi hết giờ."""
+    Trả (when, luật) hoặc (None, None) khi hết giờ. `seen`: danh sách nhận [chữ, ảnh] của lần nhìn cuối (bên gọi khỏi nhìn lại)."""
     end = time.time() + timeout
     while True:
         if abort and abort():
             raise stepexec.Aborted()
+        img = None
         try:
-            txt = stepexec._screen_text(nav)
+            if seen is None:
+                txt = stepexec._screen_text(nav)
+            else:
+                img = nav.e.screenshot()
+                txt = norm_text(nav.e.read_text(img))
         except Exception:
             txt = ""                      # chụp/OCR lỗi tạm thời → thử lại tới hết giờ
+        if seen is not None:
+            seen[:] = [txt, img]
         for w in whens:
             r = match_rule(txt, rules, w)
             if r:
@@ -626,8 +795,8 @@ def credential_gate(login: list) -> int:
 
 def guard_step(login: list, gate: int) -> int | None:
     """Chỉ số BƯỚC CHỐT của đoạn đăng nhập: bước chờ / kiểm chữ (`wait_text` / `assert_text`) CUỐI CÙNG trước điểm chặn `gate` — vd
-    «Login» của eFootball (trang đăng nhập KONAMI phải là tiếng Anh). None nếu không có. Các bước chờ chữ sớm hơn (vd «E-mail address» khi
-    trang đang tải) hỏng thì là lỗi thường (tải chậm), không phải dấu hiệu iPhone chưa sẵn sàng."""
+    «E-mail address» + konami.net của eFootball (màn hình phải là form đăng nhập KONAMI). None nếu không có. Các bước chờ chữ sớm hơn (vd «E-mail
+    address» khi trang đang tải) hỏng thì là lỗi thường (tải chậm), không phải dấu hiệu trang khác kịch bản."""
     for i in range(min(gate, len(login or [])) - 1, -1, -1):
         st = login[i]
         if isinstance(st, dict) and st.get("type") in ("wait_text", "assert_text"):
@@ -702,8 +871,9 @@ class Outcome:
         self.items = items or []
         self.fault = fault            # True = lỗi phía tool/máy (không phải do tài khoản của khách)
         self.halt = halt              # True = máy phải DỪNG chờ người kiểm tra (không nhận đơn tiếp)
-        # True = máy phải DỪNG ngay vì iPhone chưa sẵn sàng (trang đăng nhập khác kịch bản, vd tiếng Nhật do dữ liệu web lưu sẵn) —
-        # CHƯA gõ gì của khách nên KHÔNG giữ màn hình chờ đối soát (giữ thì khoá luôn nút «Setup»): người vận hành bấm «Setup» rồi Chạy lại
+        # True = máy phải DỪNG ngay vì trang hiện ra khác kịch bản ở bước chốt trước khi gõ tài khoản (không phải form đăng nhập KONAMI) — CHƯA gõ gì
+        # của khách nên KHÔNG giữ màn hình chờ đối soát (giữ thì khoá luôn nút «Setup»): người vận hành xem máy rồi Chạy lại. (Ngôn ngữ của trang
+        # KHÔNG phải lý do nữa: trang đi theo tài khoản vừa chuyển dữ liệu, «Setup» không đổi được — xem konami_form.)
         self.setup = setup
         # phiên đăng nhập trong game SAU đơn này: "none" chắc chắn chưa đăng nhập (vd sai mật khẩu)
         # · "in" đang đăng nhập · "unknown" không chắc → bước đăng xuất phải chạy được, không thì dừng máy
@@ -833,6 +1003,12 @@ class JobFlow:
         # số chữ số của mã theo cấu hình OTP của pool (0 = web chưa gửi → không ràng buộc): mã khách đưa sai độ dài thì KHÔNG gõ vào trang
         otp_cfg = pool.get("otp") if isinstance(pool.get("otp"), dict) else {}
         self.otp_digits = otp_digits(otp_cfg.get("digits"))
+        self._foreign = False             # trang web KONAMI của lần đăng nhập này KHÔNG phải tiếng Anh → nhận trang theo cấu trúc (xem _page_language)
+        self._on_konami = False           # điểm chặn của lần đăng nhập này đã qua trên form KONAMI (→ kiểm tiếp trước khi gõ mật khẩu)
+        self._account_ok = False          # trang mật khẩu đã được thấy hiện ĐÚNG tài khoản vừa gõ (same_account)
+        self._pw_full = False             # (chỉ khi _foreign) ô mật khẩu có đủ ký tự ngay trước khi gửi → hộp báo lỗi mới được coi là khách sai mật khẩu
+        self._otp_struct = False          # trang nhập mã hiện tại được nhận bằng HÀNG Ô (không bằng chữ của luật «need_otp»)
+        self._otp_red = False             # các ô đã viền đỏ TRƯỚC khi gửi mã (mã trước sai) → viền đỏ sau đó không nói gì về mã này
         self._otp_mark = None             # MỐC lời trên trang nhập mã ngay sau khi gõ mã (trước Enter) — xem _otp_here, _otp_phase
         self._otp_len = 0                 # mã DÀI nhất đã gõ vào trang nhập mã hiện tại (các ô có thể còn số tới chừng ấy ô) — xem _clear_otp
         self._otp_blank = None            # {cách đọc: chữ số} đọc được trên trang nhập mã hiện tại lúc các ô còn TRỐNG (in sẵn: «180 days»…) — xem _otp_clean
@@ -2786,10 +2962,10 @@ class JobFlow:
             stepexec._sleep(1.0, self.abort)
 
     def _login(self, vars: dict, stage: str = "login", message: str = "Đang đăng nhập", again: bool = False):
-        """Chạy các bước «Đăng nhập» với ĐỦ mọi chốt (điểm chặn trước khi gõ tài khoản, bước chốt «Login», phiên khách trước còn sót) rồi chờ
+        """Chạy các bước «Đăng nhập» với ĐỦ mọi chốt (điểm chặn trước khi gõ tài khoản, bước chốt «form KONAMI», phiên khách trước còn sót) rồi chờ
         kết quả. Dùng cho lần đăng nhập đầu VÀ lần đăng nhập LẠI để lấy mã OTP mới (_otp_renew, `again`) — cùng một đường, không có bản sao
         nào lỏng hơn. Trả (kết_quả, luật, None) với kết_quả «need_otp» | «login_success», hoặc (None, None, Outcome) khi đơn phải dừng.
-        `again`: tài khoản của khách ĐÃ được gõ ở lần đăng nhập đầu → bước chốt hỏng không còn là «chưa gõ gì của khách, bấm Setup» mà là
+        `again`: tài khoản của khách ĐÃ được gõ ở lần đăng nhập đầu → bước chốt hỏng không còn là «chưa gõ gì của khách, dừng máy ngay» mà là
         lỗi bước đăng nhập thường."""
         self._progress(stage, message)
         login = self.steps.get("login") or []
@@ -2800,21 +2976,36 @@ class JobFlow:
         gate = credential_gate(login)
 
         reuse_at = len(open_prefix(login)) if (not again and self._reuse_on()) else None
+        self._foreign = self._otp_struct = self._on_konami = self._account_ok = self._pw_full = False
+        pw = next((i for i, st in enumerate(login) if i > gate and st.get("type") == "type" and stepexec.uses_var(st.get("text"), "password")), -9)
+        who = stepexec.subst(str(login[gate].get("text") or ""), vars) if gate < len(login) and _is_credential(login[gate]) else ""
 
         def before_step(i, st):
             # Màn tiêu đề (hết «đoạn mở game», chưa bấm gì của đăng nhập): game CHẮC đang ở đúng tài khoản game của đơn → dùng lại phiên
             if reuse_at is not None and i == reuse_at and reuse_at < gate and self._try_reuse():
                 raise _Reuse()
+            if self._on_konami:                    # (đã qua điểm chặn trên form KONAMI)
+                # trước khi gõ MẬT KHẨU: trang phải đang hiện đúng tài khoản vừa gõ — nhìn lúc chưa bấm vào ô mật khẩu (trang chưa cuộn), chưa chắc thì
+                # nhìn lại ngay trước khi gõ
+                if i in (pw - 1, pw) and not self._account_ok:
+                    self._account_ok = self._shows_account(who)
+                    if i == pw and not self._account_ok:
+                        raise WrongForm("trang mật khẩu không hiện đúng tài khoản vừa gõ của đơn này — chưa gõ mật khẩu")
+                if i == pw + 1 and self._foreign:
+                    self._pw_full = self._password_typed(str(vars.get("password") or ""))
             # CHỈ được gõ tài khoản của khách khi THẤY màn hình chưa đăng nhập. Thấy «đăng nhập thành công»
             # = phiên của khách TRƯỚC còn sót (đăng xuất hỏng) → làm tiếp là nạp nhầm tài khoản người khác.
             if i != gate:
                 return
             stepexec.park(self.nav)
-            w, _ = wait_rules(self.nav, self.rules, ["login_success", "logged_out"], min(12.0, self.login_wait), self.abort)
+            seen = []
+            w, _ = wait_rules(self.nav, self.rules, ["login_success", "logged_out"], min(12.0, self.login_wait), self.abort, seen=seen)
             if w == "login_success":
                 raise StaleSession()
             if w != "logged_out":
                 raise NotAtLogin()
+            self._blank_form(seen, login)
+            self._page_language(seen[0] if seen else "")
             # Từ ĐÂY tool bắt đầu gõ tài khoản của khách. Nếu bị dừng ngang giữa các bước đăng nhập (Dừng ngay, lỗi…) thì không còn chắc
             # «chưa ai đăng nhập» nữa — game có thể đã vào tài khoản của khách. Đánh dấu ngay bây giờ, không đợi các bước đăng nhập chạy xong.
             self.session = "unknown"
@@ -2840,6 +3031,10 @@ class JobFlow:
         except _Reuse:
             self.session, self.reused = "in", True
             return "login_success", None, None
+        except WrongForm as e:
+            self.session = "unknown"
+            self._say("%s: %s" % (PHASE_LABEL["login"], e), "bad")
+            return None, None, self._finalize("Lỗi bước đăng nhập: %s" % e, fault=True)
         except NotAtLogin:
             self.session = "unknown"
             return None, None, self._finalize("Không nhận ra màn hình đăng nhập trước khi gõ tài khoản "
@@ -2859,17 +3054,17 @@ class JobFlow:
                 if stale:
                     self.session = "in"
                     raise StaleSession()
-                # BƯỚC CHỐT (bước chờ / kiểm chữ cuối cùng trước điểm chặn — guard_step; vd «Login» = trang đăng nhập KONAMI tiếng Anh) hỏng trong khi màn hình ĐÚNG LÀ trang đăng
-                # nhập (luật «Màn hình CHƯA đăng nhập» khớp): trang đã hiện nhưng khác kịch bản — vd tiếng Nhật «ログイン» do dữ liệu web lưu
-                # sẵn. Lỗi này nằm ở iPhone, đơn sau sẽ hỏng y như vậy → máy dừng NGAY ở đơn đầu (không đợi MAX_FAULTS). Trang chưa tải xong /
-                # bị popup che thì luật «chưa đăng nhập» không khớp → vẫn là lỗi thường, tính vào MAX_FAULTS.
+                # BƯỚC CHỐT (bước chờ / kiểm chữ cuối cùng trước điểm chặn — guard_step; eFootball: «E-mail address» trên tấm web konami.net = đúng là
+                # form đăng nhập KONAMI, tiếng nào cũng vậy) hỏng trong khi luật «Màn hình CHƯA đăng nhập» khớp: trang hiện ra KHÁC kịch bản. Đơn sau
+                # nhiều khả năng hỏng y như vậy → máy dừng NGAY ở đơn đầu (không đợi MAX_FAULTS). Trang chưa tải xong / bị popup che thì luật «chưa
+                # đăng nhập» không khớp → vẫn là lỗi thường, tính vào MAX_FAULTS.
                 try:
                     at_login = (idx == guard_step(login, gate) and lines is not None
                                 and bool(match_rule(lines, self.rules, "logged_out")))
                 except Exception:
                     at_login = False
                 if at_login and not again:
-                    out = self._finalize("Lỗi bước đăng nhập: %s — trang đăng nhập đã hiện nhưng khác kịch bản (vd không phải tiếng Anh), "
+                    out = self._finalize("Lỗi bước đăng nhập: %s — trang hiện ra khác kịch bản (không phải form đăng nhập mà kịch bản chờ), "
                                          "chưa gõ gì của khách" % why, fault=True)
                     out.setup = True
                     return None, None, out
@@ -2885,7 +3080,7 @@ class JobFlow:
         if state == "login_retry":
             return self._login_again(vars, stage, rule)
         if state is None:
-            return None, None, self._finalize("Không xác định được kết quả đăng nhập sau %d giây" % self.login_wait, fault=True)
+            return None, None, self._finalize("Không xác định được kết quả đăng nhập sau %d giây" % self.login_wait + (rule or {}).get("why", ""), fault=True)
         if state == "login_refused":
             return None, None, self._refused(rule)
         if state == "login_fail":
@@ -2897,34 +3092,191 @@ class JobFlow:
     LOGIN_RETRY_GRACE = 8.0     # trang lỗi phải hiện ổn định chừng này giây (và ≥ NEG_LOOKS lần nhìn liền nhau). Ngắn hơn NEG_GRACE (30 s — cho chữ
                                 # «thất bại» lúc ĐÃ có thể trừ tiền): ở đây chưa mua gì, nhận nhầm chỉ tốn một lần đăng nhập lại
 
-    LOGIN_RETRY_LOOK = 3.0      # bước đăng nhập hỏng giữa chừng (sau khi đã gõ tài khoản): nhìn chừng này giây xem có phải vì trang lỗi không
+    FOREIGN_GRACE = 3.0         # hàng ô mã phải thấy ổn định chừng này giây (và ≥ NEG_LOOKS lần nhìn) mới coi là trang nhập mã (_login_result)
+
+    LOGIN_RETRY_LOOK = 3.0     # bước đăng nhập hỏng giữa chừng (sau khi đã gõ tài khoản): nhìn chừng này giây xem có phải vì trang lỗi không
 
     def _login_whens(self) -> list:
         """Các loại kết quả đăng nhập theo thứ tự ưu tiên. «login_refused» (game từ chối vì lý do khách không tự sửa được — chữ riêng, cụ thể) xét TRƯỚC
         «login_fail»; chỉ khi web nạp có tính năng đó."""
         return (["login_refused"] if "login_refused" in self.features else []) + ["login_fail", "need_otp", "login_success"]
 
+    FORM_LOOKS = 3              # số lần nhìn để chắc trang là form của đơn này (bộ đọc hụt thoáng qua / trang đang chuyển) — hết mà chưa chắc thì DỪNG
+
+    def _look_lines(self):
+        """(chữ, dòng, ảnh) của màn hình hiện tại, con trỏ đã cất; không đọc được → (None, [], None)."""
+        stepexec.park(self.nav)
+        try:
+            img = self.nav.e.screenshot()
+            return norm_text(self.nav.e.read_text(img)), self.nav.e.text_lines(img) or [], img
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return None, [], None
+
+    def _blank_form(self, seen: list, login: list) -> None:
+        """Ngay trước khi gõ tài khoản, trên trang KONAMI: phải là form TRỐNG (form_problem) — không thì WrongForm. Trang không phải KONAMI (game khác) → không
+        xét. `seen`: [chữ, ảnh] của lần nhìn ở điểm chặn (nhìn lại chỉ khi lần đó chưa đạt)."""
+        txt, img = (list(seen) + ["", None])[:2]
+        flat = str(txt or "").replace(" ", "")
+        if not (konami_web(txt) or ("konami" in flat and "e-mailaddress" in flat)):
+            return
+        pics = [stepexec.step_image(st) for st in login if st.get("type") == "tap_if" and st.get("image")]
+        try:
+            lines = self.nav.e.text_lines(img) or []
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            lines = []
+        for n in range(self.FORM_LOOKS):
+            if n:
+                stepexec._sleep(1.0, self.abort)
+                txt, lines, img = self._look_lines()
+            why = form_problem(txt, lines, img, getattr(self.nav.e, "find_image", None), pics)
+            if not why:
+                self._on_konami = True
+                return
+        raise WrongForm(why + " — chưa gõ gì của khách")
+
+    def _shows_account(self, who: str) -> bool:
+        """Trang mật khẩu đang hiện đúng tài khoản `who` vừa gõ (same_account)? Nhìn tối đa FORM_LOOKS lần."""
+        for n in range(self.FORM_LOOKS):
+            if n:
+                stepexec._sleep(1.0, self.abort)
+            if same_account(account_field(self._look_lines()[1])[1], who):
+                return True
+        return False
+
+    def _password_typed(self, password: str) -> bool:
+        """Vừa gõ xong mật khẩu, CHƯA gửi (trang không phải tiếng Anh): đếm ký tự trong ô. Ô trống → WrongForm (gõ không vào ô — không gửi đi để rồi đổ cho
+        khách). Đủ số ký tự (±1: ký tự cuối iOS còn hiện rõ, có khi hai nét) → True; không đếm được / lệch → False."""
+        _, lines, img = self._look_lines()
+        n = typed_marks(img, lines)
+        if n == 0:
+            raise WrongForm("gõ xong mà ô mật khẩu vẫn trống — chưa gửi đi")
+        ok = n is not None and abs(n - len(password)) <= 1
+        if not ok:
+            self._say("Không chắc ô mật khẩu có đủ ký tự (%s) — KONAMI báo lỗi thì sẽ không coi là khách sai mật khẩu" % (
+                "không đếm được" if n is None else "thấy %d, gõ %d" % (n, len(password))), "warn")
+        return ok
+
+    def _close_cookies(self, txt) -> bool:
+        """Bảng «Our use of Cookies» của KONAMI (đo thật 2026-12-23) đè lên nửa dưới trang — che hàng ô mã. Đóng bằng «Reject All Cookies»: nút đóng bảng mà
+        KHÔNG đồng ý thêm gì thay khách (cookie cần cho đăng nhập vẫn chạy). Trả True nếu đã bấm."""
+        if not (konami_web(txt) and text_has(txt, "Our use of Cookies") and text_has(txt, "Reject All Cookies")):
+            return False
+        ok, why, _ = stepexec.exec_step(self.nav, {"type": "tap_text", "text": "Reject All Cookies", "timeout": 2}, {}, self.abort)
+        self._say("Đóng bảng «Our use of Cookies» của trang KONAMI (Reject All Cookies)" + ("" if ok else ": " + why), "" if ok else "warn")
+        stepexec.park(self.nav)
+        return True
+
+    def _page_language(self, txt: str) -> None:
+        """Ngay trước khi gõ tài khoản: trang đăng nhập KONAMI có phải tiếng Anh không (konami_form). Chỉ kết luận «không phải» sau HAI lần nhìn liền nhau
+        cùng thấy form mà không thấy chữ nút tiếng Anh (một lần đọc hụt «Login» không được bật các suy đoán theo cấu trúc); trang tiếng Anh: không thêm
+        lần nhìn nào."""
+        for n in range(self.NEG_LOOKS):
+            if n:
+                stepexec.settle(self.nav, self.abort, cap=2.0)
+                txt = self._screen(park=True)
+            if konami_form(txt) != "other":
+                return
+        self._foreign = True
+        self._say("Trang KONAMI không phải tiếng Anh — chạy theo cấu trúc")
+
+    def _web_look(self):
+        """Một lần nhìn khi trang KONAMI không phải tiếng Anh → (chữ | None, ảnh | None, loại): «form» (còn ô mật khẩu), «otp» (thấy hàng ô mã), «404», «»
+        (trang KONAMI khác), None (không phải trang web KONAMI / không đọc được)."""
+        try:
+            img = self.nav.e.screenshot()
+            txt = norm_text(self.nav.e.read_text(img))
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return None, None, None
+        page = _no_account(txt)
+        if not konami_web(page):
+            return txt, img, None
+        if otp_boxes(img):                               # (xét trước mã lỗi / form: một số rác trong chữ Nhật không được che trang mã)
+            return txt, img, "" if any(match_rule(txt, self.rules, w) for w in self.OTP_OTHER) else "otp"
+        if konami_form(txt) == "en":                     # hoá ra trang tiếng Anh (hai lần nhìn trước đều đọc hụt chữ nút) → thôi suy đoán
+            self._foreign = False
+        try:
+            # ô mật khẩu = một DÒNG chỉ có nhãn «Password» (+ biểu tượng con mắt đọc thành ký tự lẻ) — không phải hộp iOS «…save this password…?»
+            form = any(_PASS_LINE.match(norm_text(ln.get("text"))) for ln in self.nav.e.text_lines(img) or [])
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            form = False
+        if form or konami_form(txt):
+            return txt, img, "form" if form else ""
+        code = _HTTP_ERR.search(page)
+        return txt, img, "404" if code and code.group(1) == "404" else ""
+
     def _login_result(self, whens: list, wait: float | None = None):
         """Chờ kết quả đăng nhập — như wait_rules(`whens`) tối đa `wait` (không nêu: login_wait) giây — đồng thời nhận ra TRANG LỖI của game (luật «login_retry»): chỉ
         khi không loại nào trong `whens` khớp, và trang hiện ổn định (NEG_LOOKS lần nhìn liền nhau + LOGIN_RETRY_GRACE giây) → trả «login_retry»
-        ngay, không đợi hết giờ. Hết giờ đúng lúc đang thấy trang lỗi mà chưa đủ lâu → nhìn tiếp cho đủ (thường ≤ LOGIN_RETRY_GRACE; trần 2 × LOGIN_RETRY_GRACE khi trang lúc hiện lúc không)."""
+        ngay, không đợi hết giờ. Hết giờ đúng lúc đang thấy trang lỗi mà chưa đủ lâu → nhìn tiếp cho đủ (thường ≤ LOGIN_RETRY_GRACE; trần 2 × LOGIN_RETRY_GRACE khi trang lúc hiện lúc không).
+        Trang KONAMI không phải tiếng Anh (`_foreign`): thêm kết luận theo CẤU TRÚC, chỉ khi không luật nào khớp —
+          • thấy hàng 6 ô mã, ổn định FOREIGN_GRACE giây → «need_otp». Trang KONAMI lạ đứng yên mà không thấy ô nào: kéo trang MỘT lần tìm (ô có thể nằm dưới
+            màn hình); vẫn không có → KHÔNG coi là trang mã (trang lỗi / thông báo — xin mã của khách là vô ích);
+          • trang lỗi «404» → «login_retry» (như trang tiếng Anh);
+          • form mật khẩu hiện lại KÈM hộp báo lỗi nền hồng (error_box), ổn định FOREIGN_GRACE giây → «login_fail». Hết giờ mà form còn, không có hộp → kéo về đầu
+            trang một lần tìm hộp; vẫn không có → form có thể CHƯA được gửi (cú bấm nút / phím không ăn): lỗi máy, không đổ cho khách ((None, {"why"}))."""
         end = time.time() + (self.login_wait if wait is None else wait)
         looks, since = 0, 0.0
+        boxed = boxed_since = other_since = forms = refused = refused_since = cookies = 0
+        pulled = topped = wait is not None      # (nhìn ngắn sau một bước hỏng: không kéo trang)
+        if self._foreign:
+            stepexec.park(self.nav)             # con trỏ vừa bấm nút không được che chữ / hộp báo lỗi
         while True:
             if self.abort and self.abort():
                 raise stepexec.Aborted()
-            try:
-                txt = stepexec._screen_text(self.nav)
-            except stepexec.Aborted:
-                raise
-            except Exception:
-                txt = None                      # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
+            img = kind = None
+            if self._foreign:
+                txt, img, kind = self._web_look()
+                kind = kind if self._foreign else None       # (lần nhìn này cho thấy trang thật ra là tiếng Anh)
+            else:
+                try:
+                    txt = stepexec._screen_text(self.nav)
+                except stepexec.Aborted:
+                    raise
+                except Exception:
+                    txt = None                  # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
             if txt is not None:
                 for w in whens:
                     r = match_rule(txt, self.rules, w)
                     if r:
                         return w, r
-                bad = match_rule(txt, self.rules, "login_retry")
+                bad = match_rule(txt, self.rules, "login_retry") or (
+                    {"when": "login_retry", "value": "404", "note": "mặc định của tool"} if kind == "404" else None)
+                forms = forms + 1 if kind == "form" else 0
+                if kind == "" and cookies < 2 and not match_rule(txt, self.rules, "otp_expired") and self._close_cookies(txt):
+                    cookies += 1
+                    stepexec.settle(self.nav, self.abort, cap=2.0)
+                    continue
+                if kind == "form" and text_has(txt, "Fill out this field"):
+                    # bong bóng của trình duyệt (tiếng Anh, vài giây rồi tắt — thấy một lần là đủ): ô mật khẩu TRỐNG, form không được gửi đi (đo thật)
+                    return None, {"why": " — ô mật khẩu trống («Fill out this field»): tool chưa gõ được vào ô, không phải khách sai mật khẩu"}
+                refused_since = refused_since if refused else time.time()
+                refused = refused + 1 if kind == "form" and error_box(img) else 0
+                if refused >= self.NEG_LOOKS and time.time() - refused_since >= self.FOREIGN_GRACE:
+                    if not self._pw_full:
+                        # cùng loại hộp có thể báo lỗi ĐỘ DÀI vì tool gõ hụt — không đọc được câu tiếng Nhật nên không phân biệt được
+                        return None, {"why": " — trang KONAMI báo lỗi sau khi gửi mật khẩu, nhưng không chắc tool đã gõ đủ mật khẩu nên không kết luận khách sai"}
+                    self._say("Trang KONAMI không phải tiếng Anh: form mật khẩu hiện lại kèm hộp báo lỗi (nền hồng) → sai email / mật khẩu")
+                    return "login_fail", {"when": "login_fail", "value": "", "note": "trang đăng nhập không nhận email / mật khẩu này"}
+                boxed_since = boxed_since if boxed else time.time()
+                boxed = boxed + 1 if kind == "otp" else 0
+                if boxed >= self.NEG_LOOKS and time.time() - boxed_since >= self.FOREIGN_GRACE:
+                    self._otp_struct = True
+                    self._say("Nhận ra trang nhập mã theo cấu trúc: thấy hàng %d ô mã (trang KONAMI không phải tiếng Anh, không đọc được chữ)" % OTP_BOXES)
+                    return "need_otp", {"when": "need_otp", "value": "", "note": "nhận theo hàng ô mã"}
+                other_since = (other_since or time.time()) if kind == "" and self._foreign else 0
+                if other_since and not pulled and time.time() - other_since >= self.LOGIN_RETRY_GRACE:
+                    pulled = True
+                    stepexec.exec_step(self.nav, {"type": "swipe", "dir": "up"}, {}, self.abort)
+                    stepexec.settle(self.nav, self.abort, cap=2.0)
+                    continue
                 if bad:
                     since = since if looks else time.time()
                     looks += 1
@@ -2932,8 +3284,17 @@ class JobFlow:
                         return "login_retry", bad
                 else:
                     looks = 0
-            if time.time() >= end and (not looks or time.time() >= end + 2 * self.LOGIN_RETRY_GRACE):
-                return None, None
+            if time.time() >= end and forms >= self.NEG_LOOKS and not refused and not topped:
+                # hết giờ mà form mật khẩu còn, chưa thấy hộp báo lỗi: hộp nằm TRÊN form — trang đang cuộn thì có thể khuất → kéo về đầu MỘT lần nhìn lại
+                topped = True
+                stepexec.exec_step(self.nav, {"type": "swipe", "dir": "down"}, {}, self.abort)
+                stepexec.settle(self.nav, self.abort, cap=2.0)
+                end = time.time() + 2.0
+                continue
+            if time.time() >= end and (not (looks or boxed or refused) or time.time() >= end + 2 * self.LOGIN_RETRY_GRACE):
+                if forms < self.NEG_LOOKS:
+                    return None, None
+                return None, {"why": " — form mật khẩu vẫn còn mà không có hộp báo lỗi nào: form có thể chưa được gửi đi (không kết luận khách sai mật khẩu)"}
             stepexec._sleep(1.0, self.abort)
 
     def _login_again(self, vars: dict, stage: str, rule):
@@ -3169,6 +3530,8 @@ class JobFlow:
         # lời «mã sai» (otp_wrong) của game chỉ hiện trên trang nhập mã → cũng là bằng chứng chắc (bố cục sau khi báo sai có thể lệch xa mốc)
         if match_rule(txt, self.rules, "need_otp") or match_rule(txt, self.rules, "otp_wrong"):
             return True
+        if self._otp_struct:                             # trang không phải tiếng Anh: chữ đọc ra là rác, đổi theo từng lần đọc → chỉ tin hàng ô mã
+            return self._web_look()[2] == "otp"
         mark = self._otp_mark
         if not mark or len(mark) < self.OTP_SAME_MIN:
             return False
@@ -3185,9 +3548,13 @@ class JobFlow:
         còn mở thì toạ độ ô mã rơi vào thanh phụ bàn phím (đo thật 2026-12-21). Cách làm chung, không theo chữ của game: bấm nút «Done» của
         bàn phím iOS (KB_DONE) nếu nó đang hiện, rồi vuốt trang về đầu (vuốt ngón tay xuống, tối đa OTP_SCROLLS lần) tới khi luật «need_otp»
         khớp. CHỈ thao tác khi chắc màn hình là trang nhập mã (_otp_here) và chỉ bấm «Done» / vuốt — không xoá, không gõ gì; giữa chừng thấy
-        màn hình của một kết quả khác (OTP_OTHER) thì thôi. Trả True khi luật «need_otp» khớp và bàn phím đã đóng."""
+        màn hình của một kết quả khác (OTP_OTHER) thì thôi. Trả True khi luật «need_otp» khớp và bàn phím đã đóng.
+        Trang nhận theo cấu trúc (`_otp_struct`): đích là HÀNG Ô MÃ đang hiện + bàn phím đóng (bước bấm ô đi theo ô dò được, không theo toạ độ cố định)."""
         txt = self._screen(park=True)
-        if not self._otp_here(txt):
+        if self._otp_struct:
+            if self._web_look()[2] not in ("otp", ""):
+                return False
+        elif not self._otp_here(txt):
             return False
         for _ in range(2):                              # bàn phím còn mở → bấm «Done» (cú bấm có lúc không ăn: tối đa 2 lần)
             if not self._keyboard_open(txt):
@@ -3200,7 +3567,7 @@ class JobFlow:
         for n in range(self.OTP_SCROLLS + 1):
             if txt is None or any(match_rule(txt, self.rules, w) for w in self.OTP_OTHER):
                 return False
-            if match_rule(txt, self.rules, "need_otp"):
+            if match_rule(txt, self.rules, "need_otp") or (self._otp_struct and self._web_look()[2] == "otp"):
                 return not self._keyboard_open(txt)
             if n == self.OTP_SCROLLS:
                 break
@@ -3227,16 +3594,20 @@ class JobFlow:
         vẫn bắt được; chữ đọc nhiễu một lần thì không. Có lời mới = game ĐÃ nhận mã và trả lời bằng câu tool không nhận ra. Không đọc được
         màn hình lúc trước khi gõ (`before` None) → coi là CÓ (không gõ lại mã). Trả (kết_quả, luật, có_lời_mới)."""
         end = time.time() + timeout
-        answered, last_new = before is None, set()
+        answered, last_new, red = before is None, set(), 0
         while True:
             if self.abort and self.abort():
                 raise stepexec.Aborted()
-            try:
-                txt = stepexec._screen_text(self.nav)
-            except stepexec.Aborted:
-                raise
-            except Exception:
-                txt = None                               # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
+            img = kind = None
+            if self._otp_struct:
+                txt, img, kind = self._web_look()
+            else:
+                try:
+                    txt = stepexec._screen_text(self.nav)
+                except stepexec.Aborted:
+                    raise
+                except Exception:
+                    txt = None                           # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
             if txt is not None:
                 # «login_refused» (game từ chối vì lý do khách không tự sửa được — vd hết lượt Data Transfer, có thể hiện SAU khi nhận mã) chỉ
                 # xét khi web nạp có tính năng đó
@@ -3244,6 +3615,12 @@ class JobFlow:
                     r = match_rule(txt, self.rules, w)
                     if r:
                         return w, r, True
+                # trang không phải tiếng Anh: câu «mã sai» không đọc được, nhưng các ô đổi sang viền ĐỎ (trước khi gửi chưa đỏ) ở hai lần nhìn liền nhau
+                # (ô đã đỏ sẵn từ mã trước → viền đỏ chỉ được tính khi chờ HẾT giờ mà vẫn đỏ: không gõ lại chính mã đó — tốn thêm một lượt thử của khách)
+                red = red + 1 if kind == "otp" and boxes_red(img, otp_boxes(img)) else 0
+                if red >= self.NEG_LOOKS and (not self._otp_red or time.time() >= end):
+                    self._say("Trang KONAMI không phải tiếng Anh: các ô mã viền đỏ → mã sai")
+                    return "otp_wrong", {"when": "otp_wrong", "value": "", "note": "các ô mã viền đỏ"}, True
                 if before is not None:
                     new = set(re.sub(r"\d+", " ", txt).split()) - before
                     answered = answered or bool(new & last_new)
@@ -3317,6 +3694,13 @@ class JobFlow:
                     return None                         # không đọc ra chữ nào (trang nhập mã luôn có chữ) → không kết luận «sạch»
                 return "text", Counter({(t, len(t) > 1): n for t, n in self._box_tokens(txt).items()})
             H = float(img.shape[0]) if hasattr(img, "shape") else 0.0
+            if self._otp_struct:
+                # trang không phải tiếng Anh: chữ Nhật đọc ra rác, có lúc ra từ toàn số → chỉ xét DẢI hàng ô mã; không thấy hàng ô → không kết luận
+                row = otp_boxes(img)
+                if not row:
+                    return None
+                top, bottom = row[0][1] - row[0][3] / 2, row[0][1] + row[0][3] / 2
+                lines = [ln for ln in lines if top <= float(ln.get("y") or 0) <= bottom]
 
             def pos(ln, k):
                 try:
@@ -3397,9 +3781,9 @@ class JobFlow:
                 self._say("Mã OTP chưa được nhận (%s) — dọn ô, gõ lại mã đó" % why, "warn")
             ok, why, before = self._otp_phase(vars, clear=bool(n) or dirty)
             if not ok and before is None:                # hỏng TRƯỚC khi gõ được mã (không tới được ô mã): chưa có gì được gửi đi
-                gone = self._otp_gone()
-                if gone:                                  # …vì trang nhập mã đã hết phiên từ trước → đăng nhập lại lấy mã mới (không phải lỗi máy)
-                    return "otp_expired", gone, None
+                gone = self._otp_gone() or (self._otp_struct and self._web_look()[2] in ("", "form", "404"))     # (trang KONAMI không còn ô mã)
+                if gone:                                 # …vì trang nhập mã đã hết phiên từ trước → đăng nhập lại lấy mã mới (không phải lỗi máy)
+                    return "otp_expired", (gone if isinstance(gone, dict) else None), None
                 return None, None, self._finalize("Lỗi bước nhập OTP: " + why, fault=True)
             # Bước gõ báo lỗi nhưng mã CÓ THỂ đã được gửi đi (vd board không trả lời đúng lúc nhấn Enter) → vẫn chờ game trả lời như thường
             # TRƯỚC khi nghĩ tới gõ lại: mã game đã báo sai / đã nhận thì không gõ lại (mỗi lần gửi mã sai là một lần thử của tài khoản khách).
@@ -3408,7 +3792,12 @@ class JobFlow:
                 return w, rule, None
             # Còn ở trang nhập mã? (_otp_here: nhận ra cả khi trang đang cuộn, tiêu đề khuất — vd mã thiếu số, trình duyệt hiện bong bóng
             # «Fill out this field», mã CHƯA được gửi đi: phải đi tiếp nhánh gõ lại / xin mã mới, không phải «không xác định được kết quả».)
-            if not self._otp_here():
+            if not self._otp_here() and not (self._otp_struct and self._otp_restore()):
+                if self._otp_struct and self._web_look()[2] is not None:
+                    # vẫn trên tấm web KONAMI mà không còn ô mã nào (kể cả sau khi kéo về đầu trang): trang hết phiên / trang lỗi bản không phải tiếng
+                    # Anh — câu của nó không đọc được. Không nhập mã vào đâu được nữa → đường «phiên nhập mã đã hết» sẵn có (đăng nhập lại lấy mã mới)
+                    self._say("Trang KONAMI không phải tiếng Anh: không còn ô nhập mã sau khi gửi mã → coi như phiên nhập mã đã hết", "warn")
+                    return "otp_expired", None, None
                 if not ok:
                     return None, None, self._finalize("Lỗi bước nhập OTP: " + why, fault=True)
                 return None, None, None
@@ -3463,7 +3852,18 @@ class JobFlow:
         stepexec.watch_phase(self.nav, PHASE_LABEL["otp"], len(steps))
         ok, why, idx, before = True, "", None, None
         if k:
-            ok, why, idx, _ = stepexec.run_steps(self.nav, steps[:k], vars, self.abort)
+            lead = steps[:k]
+            if self._otp_struct:
+                # Trang nhận theo cấu trúc: các bước chờ / kiểm chữ («Two-Step Verification») không đọc được ở đây → thay bằng «còn thấy hàng ô mã»; bước
+                # bấm toạ độ (đo trên bố cục tiếng Anh) → bấm vào Ô ĐẦU dò được. Bước khác giữ nguyên.
+                stepexec.park(self.nav)
+                txt, img, kind = self._web_look()
+                boxes = otp_boxes(img) if kind == "otp" else []
+                if not boxes:
+                    return stop("không còn thấy hàng ô mã trên trang nhập mã — không bấm / gõ gì")
+                lead = [dict(st, x=boxes[0][0], y=boxes[0][1]) if st.get("type") == "tap" else st for st in lead
+                        if st.get("type") not in ("wait_text", "assert_text")]
+            ok, why, idx, _ = stepexec.run_steps(self.nav, lead, vars, self.abort)
         if ok and clear and k:
             # trang vừa được đưa về như lúc đầu (luật «need_otp» khớp) và các bước đặt con trỏ vào ô mã đã chạy: còn ở trang mã thì dọn SẠCH các ô.
             # Số ô cần dọn do thứ ĐÃ gõ vào trang này quyết định (mã dài nhất đã gõ; pool có khai số chữ số thì không quá số đó = số ô thật),
@@ -3501,6 +3901,9 @@ class JobFlow:
                 after = self._otp_words()
                 if after is not None:
                     self._otp_mark = after
+                if self._otp_struct:
+                    _, img, kind = self._web_look()
+                    self._otp_red = kind != "otp" or boxes_red(img, otp_boxes(img))      # không nhìn được lúc này → không tin viền đỏ về sau
                 ok, why, idx, _ = stepexec.run_steps(self.nav, steps[k + n_type:], vars, self.abort)
                 idx = (idx or 0) + k + n_type
         if not ok:
