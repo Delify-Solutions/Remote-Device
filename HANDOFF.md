@@ -32,7 +32,47 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-23 sáng — TRẠNG THÁI ĐANG CHẠY THẬT (đọc mục này trước):**
+- **2026-12-23 chiều — ĐỢT SỬA SAU 5 ĐƠN THẬT ĐẦU TIÊN (ĐANG DỞ — đọc mục này trước, rồi mục «sáng» ngay dưới):**
+  - **Máy phụ VẪN chạy tool `1ecda70`; máy 04 đang DỪNG** (sau đơn 84 chờ đối soát), app vẫn mở, không có đơn chờ máy. Chủ dự án dặn «xong
+    thì cài lên máy phụ luôn»; bên làm đã hứa chỉ tự cài khi kiểm độc lập KHÔNG còn lỗi nặng. Chủ dự án nhắn «cài trước» thì cài bản `66d11cf`.
+  - **Ba đơn thật thêm trong buổi sáng (đã đọc nhật ký máy):**
+    - **Đơn 83 (job #26) — lần TREO thật đầu tiên, chạy đúng thiết kế:** ở màn chính sau đăng nhập, game hiện hộp «Purchase Successful / … /
+      OK» của một lần mua TRƯỚC đơn này trên tài khoản đó (giờ ghi trên hộp sớm hơn lúc đơn đăng nhập xong). Chữ «Shop» của menu vẫn đọc được
+      quanh hộp → bước `tap_if … until Shop` kết thúc, «Tap chữ Shop» báo xong nhưng cú bấm bị hộp nuốt, «Tap chữ You can purchase» hỏng → TREO.
+      Người vận hành bấm OK tay, bấm «Tiếp tục từ bước 7» trên app → mua xong, 6 ảnh.
+    - **Đơn 84 (job #27, 3 gói):** gói 1 qua bảng mua đúng, Apple hiện «You're all set. Your purchase was successful.» nhưng 2 cú bấm «OK»
+      không đóng hộp (lỗi lúc có lúc không của hộp hệ thống — đơn 81, 83 bấm 1 lần là đóng) → 60 giây không thấy «Purchase Successful» của game
+      → đối soát, máy dừng, 2 gói sau chưa mua. Quản trị chốt «tool CHƯA nạp» (nhả toàn bộ tạm giữ ví) rồi hoàn thành đơn bằng tay →
+      **ví trên web KHÔNG trừ khoản Apple đã trừ cho gói 1** (đã báo chủ dự án chỉnh số dư ví của máy 04).
+  - **Chủ dự án chốt 2026-12-23:** (1) «vào game hiện cái gì nếu có chữ OK thì cứ bấm» (hộp có thể hiện trước và sau banner); (2) trang lỗi
+    KONAMI sau «Login» → đăng nhập lại 1 lần, vẫn lỗi mới bỏ đơn, không tính lỗi máy.
+  - **Commit CỤC BỘ `66d11cf` (CHƯA push, CHƯA cài):**
+    - Luật kịch bản có cờ `in_nav` («OK|0K» → bấm, chỉ dòng mà NGUYÊN DÒNG là OK): chỉ ở chặng «vào gói» của đơn chưa chạm tiền, xét TRƯỚC
+      mỗi bước + khi bước hỏng (`stepexec.stage_on` / `stage_sweep` / `clear_stage`, tối đa 4 lần mỗi bước, 12 lần cả chặng); hộp nuốt cú bấm
+      của bước «bấm chữ» ngay trước → đóng hộp rồi làm lại từ bước đó một lần. Luật `before_buy` «Purchase Successful» → «OK» cho hộp cũ đè
+      danh sách gói (tự thôi dùng khi đơn đã mua được gói đầu).
+    - Trường hợp của bước «nếu thấy … thì bấm» có `repeat` + `repeat_gap` RIÊNG (`stepexec.case_repeat`): hộp «You're all set» bấm lại tối đa
+      7 lần cách nhau ≥ 20 giây, mỗi lần chỉ khi còn đọc thấy chữ của chính hộp đó; ở chặng mua, trường hợp không phải hộp «mua xong»
+      («Confirmation → Buy», «Require password…») luôn ≤ 2 cú bấm. Lời đối soát mở đầu «Apple ĐÃ báo mua thành công…» khi đã thấy hộp đó.
+    - Loại luật `login_retry` (chữ mặc định của tool «The page you requested was not found»; web CHƯA có loại luật này): đăng nhập lại tối đa 1
+      lần mỗi lần chạy qua đúng `_login(again=True)`; vẫn lỗi → thất bại, không tính lỗi máy.
+    - Sửa 2 lỗi tiền có sẵn: hộp «Purchase Successful» cũ hiện SAU cú bấm ô gói từng được tính là đã mua (nay chữ «nạp thành công» chỉ tính
+      khi đã có cú chạm trả tiền của chính lần mua); cú bấm «OK» rơi nhầm sang hộp của game khi hộp Apple vừa tự đóng.
+    - Bộ vá `ops/may-phu/ipf_patch_data.py` thêm mục 7, 8 (trên bản sao dữ liệu thật: `--dry` 3 chỗ, lần 1 sửa 3, lần 2 sửa 0; 11/12 luật).
+    - Test: `test_api_mode` 1099, `--old-shop` 783, `test_ui_steps` 182, các bộ khác đạt.
+  - **Kiểm độc lập `66d11cf`: KHÔNG ĐẠT** — không hồi quy, nhưng còn **C1 (có sẵn từ trước, `1ecda70` cũng có):** hộp «Purchase Successful»
+    cũ hiện SAU cú bấm «Purchase» của bảng mua mà chưa trả tiền (cú bấm không ăn / hộp mật khẩu hiện chậm) → `sheet_tap` trả `acted` →
+    tính nhầm «đã mua». Cùng gốc: mốc tiền là bước «bấm chữ» thường; kịch bản không khai `money` + không có bảng mua. Ghi chú khác:
+    **W1** lùi code mà không lùi dữ liệu là nguy hiểm (đã ghi quy trình ở `CLAUDE.md` §5 bước 7); **W2** lời treo không nói lý do khi tool cố ý
+    không đóng hộp «mua thành công» của đơn từng treo; **W3** trang 404 hiện sau cú «Login» ĐẦU (sau email) thì chưa được đăng nhập lại;
+    **W4** `app/defaults/groups.json` chưa có luật mới; **N1** chốt «đơn từng treo» chỉ đọc chữ theo dòng — OCR hụt tiêu đề thì vẫn bấm «OK»
+    (chỗ duy nhất bản mới kém an toàn hơn bản đang cài); **N2** `_login_result` có thể kéo thêm 16 giây; **N4** `steps.js` `ifCases` không
+    mang `repeat_gap` khi đổi bước một trường hợp thành nhiều trường hợp.
+  - **Đang làm:** vòng sửa hẹp C1 + N1 + W2 + chú thích lùi ở đầu bộ vá → kiểm lại phần đổi → push → cài lên máy phụ (code TRƯỚC, vá dữ liệu
+    SAU; `--dry` trên dữ liệu thật phải báo đúng 3 chỗ — số khác thì dừng lại xem) → bật lại máy 04. **Để đợt sau:** W3, W4, N2, N4.
+  - Bằng chứng cú bấm «OK» hỏng của đơn 84 (`app\data\debug\tap` trên máy phụ) CHƯA lấy về — lấy lúc cài.
+
+- **2026-12-23 sáng — TRẠNG THÁI ĐANG CHẠY THẬT:**
   - **Máy phụ: tool `1ecda70`** (`VERSION` `v2026.12.19.1-51-g1ecda70`, origin/main = `1ecda70`), máy 04 «Chờ đơn». Đã cài lần lượt `9cf7e74` →
     `e4bb356` → `1ecda70` trong đêm 22→23 (mỗi bản đều qua kiểm độc lập, cài lúc không có đơn; sao lưu `backup-<bản cũ>-<giờ>` trong thư mục cài).
     Dữ liệu kịch bản THẬT của máy phụ (có các bước chủ dự án tự thêm: «Limited Draw», «Sign Players», «You can purchase») đã vá bằng
@@ -56,8 +96,8 @@
       không giữ tiền; đúng luật «chưa đăng nhập thì bỏ đơn như thường». Tính 1 lỗi máy (`fault=True`; `Runner.MAX_FAULTS = 2` → thêm MỘT đơn lỗi
       máy liên tiếp nữa là máy 04 tự dừng). Mới gặp 1 lần, nguyên nhân CHƯA rõ: tài khoản game của đơn này chưa từng đăng nhập ở job #19–24; còn
       đường «Log In with Another KONAMI ID» thì job #21–23 đi qua bình thường. Quản trị bấm «hoàn thành» tay đơn 82 sau đó 12 giây (đã báo chủ dự án).
-    - **Đề xuất, CHƯA làm (chờ chủ dự án):** luật pool mới «trang lỗi tạm của KONAMI» → đăng nhập lại 1 lần (đường `_login(again=True)` như lúc
-      lấy OTP mới) và không tính lỗi máy. KHÔNG thêm chữ «404» vào `login_fail` (sẽ báo khách sai mật khẩu).
+    - **Chủ dự án ĐÃ chốt «đăng nhập lại 1 lần» (xem mục «chiều» ở trên — loại luật `login_retry`).** KHÔNG thêm chữ «404» vào `login_fail`
+      (sẽ báo khách sai mật khẩu).
   - **Đơn 78 (Starter Set, 2026-12-22)** — nhật ký máy: bấm ô «50» 13:02:06 → «Tap chữ Purchase» báo OK 13:02:17 → không có hộp mật khẩu; ảnh lỗi:
     bảng mua còn mở, nút còn xanh. Chưa phân định cú bấm không ăn hay bước cũ bấm lệch dòng khác; bước bảng mua mới xử lý cả hai.
   - **Việc nhỏ còn lại cho bản kế tiếp (kiểm độc lập `1ecda70` nêu, không chặn):** bỏ «OK» khỏi danh sách nút đóng của màn nền trắng trong

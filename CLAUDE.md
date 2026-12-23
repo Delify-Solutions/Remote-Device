@@ -75,6 +75,10 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
 6. Mở lại app (`run.bat` trong thư mục cài), chờ ~75 giây cho app quét board, rồi `farm start "<nhóm>" <máy> --script "<kịch bản>"`
    (vd nhóm «Efootball ip8», kịch bản «nạp Efootball»), `farm status` thấy «Chờ đơn».
 7. Lỗi → đóng app, chép ngược thư mục backup vừa tạo đè lên bản cài, xoá các tệp liệt kê trong `<backup>\_tep_moi.txt`, mở lại app.
+   **Đợt cài có chạy `ops/may-phu/ipf_patch_data.py` (vá `app\data\groups.json`) thì LÙI CẢ DỮ LIỆU cùng lúc:** chép
+   `groups.json.bak-data-<giờ>` (bộ vá tự tạo cạnh tệp) đè lại `groups.json` TRƯỚC khi mở app. Dữ liệu mới chạy với code cũ là nguy hiểm
+   (đã thử 2026-12-23: luật «OK» của chặng vào gói thành luật luôn bật thường; đơn nhiều gói dừng sau gói 1; đơn treo rồi «Tiếp tục» thì
+   bản cũ tự đóng hộp «mua thành công» rồi mua tiếp — người vận hành đã nạp tay là MUA ĐÔI). Thứ tự cài luôn là: code trước, vá dữ liệu sau.
 
 ### 6. Sự cố hay gặp trên máy phụ
 - **App báo không thấy iPhone dù đang cắm**: dịch vụ USB của Apple là app «Apple Devices» (Microsoft Store). B1: `Stop-Process -Name AppleMobileDeviceProcess`
