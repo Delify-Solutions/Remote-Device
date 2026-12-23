@@ -44,6 +44,18 @@
   - **Trang tiếng Nhật (ảnh ở scratchpad của phiên, có email khách — không đưa vào repo):** nhãn ô VẪN tiếng Anh («KONAMI ID / E-mail
     address», «Password»); dòng liên kết «別のKONAMI IDでログイン» và nút đỏ «ログイン» là tiếng Nhật — bộ đọc chữ của tool đọc dòng liên kết
     ra chữ rác (có chứa «KONAMI ID»), nút đỏ không ra dòng nào. Trang OTP + các câu báo lỗi bản tiếng Nhật CHƯA chụp được.
+  - **ĐO THÊM trên máy 04 (21:25–22:00, tài khoản giả `@example.com`, bản tool `e8a3352`, lệnh `farm run / tap / type / key`):**
+    (1) phím Enter KHÔNG gửi được form «KONAMI ID / E-mail address» (trang y nguyên, không báo lỗi) — phải BẤM NÚT ĐỎ; (2) bấm nút đỏ → sang
+    trang mật khẩu (tài khoản không tồn tại vẫn sang); (3) Enter CÓ gửi được form mật khẩu (và form OTP như lâu nay); (4) sai mật khẩu bản
+    tiếng Nhật: HỘP NỀN HỒNG chữ đỏ «ログイン出来ません…» chen lên trên form, form dịch xuống ~164 px, ô «Password» bị xoá trống; (5) mật khẩu
+    TRỐNG + Enter: bong bóng trình duyệt «Fill out this field», không gửi; (6) để lâu rồi gửi: trang «Your session has expired due to
+    inactivity…» bằng TIẾNG ANH + hộp «Our use of Cookies»; (7) bộ đọc chữ đọc nút đỏ «ログイン» lúc «gyty» / «nyt>» / không ra dòng nào, dòng
+    liên kết ra «3IJOKONAMI IDT7"1Y» / «30KONAMI IDT7'1>» (bấm đúng toạ độ dòng đó thì sang form «KONAMI ID khác»); (8) gõ KHÔNG có `gap` làm
+    rớt ký tự cuối trên ô web này, `gap 0.12` thì đủ. Trang OTP bản tiếng Nhật VẪN chưa chụp được (cần tài khoản thật).
+  - **Kiểm độc lập bản «2 ngôn ngữ» lần 1: KHÔNG ĐẠT** — trang nhớ tài khoản cũ ở dạng CÓ SẴN Ô MẬT KHẨU + cú bấm «KONAMI ID khác» bị bỏ qua
+    (con trỏ che hình mẫu nên tool tưởng đã bấm; bước 11 để `optional`; bước chốt không đòi form trống) → tool gõ mật khẩu khách mới vào tài
+    khoản khách cũ. Đang sửa ở gốc: cất con trỏ rồi mới nhìn lại hình; bỏ `optional`; chốt trong code «form phải TRỐNG» trước khi gõ tài khoản
+    và «trang mật khẩu phải hiện đúng email vừa gõ» trước khi gõ mật khẩu.
   - **Chủ dự án chốt (2026-12-23 tối):** «ngôn ngữ theo acc nữa nên phải làm 2 langs»; chọn **CHỜ bản «2 ngôn ngữ»** (không đăng nhập tay một
     tài khoản tiếng Anh để gỡ) → máy 04 không nhận đơn cho tới khi cài bản đó.
   - **Đang làm (agent, chưa commit):** đăng nhập không phụ thuộc chữ nút — gửi form bằng phím Enter, dòng «KONAMI ID khác» nhận bằng ảnh mẫu,
