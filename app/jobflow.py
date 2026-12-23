@@ -2748,7 +2748,10 @@ class JobFlow:
         «Thất bại» / «không mua được» thì KHÔNG kết luận ngay ở lần nhìn đầu tiên: phải thấy ở NEG_LOOKS lần
         nhìn liền nhau và đã hiện được NEG_GRACE giây mà vẫn không có chữ thành công. Lý do: báo «chưa nạp» cho
         một đơn thật ra ĐÃ trừ tiền là sai lầm đắt nhất — một nhãn có sẵn bị đọc hụt lúc kiểm trước khi mua, hay
-        một lần OCR đọc nhầm, không được phép quyết định thay cho kết quả thật đang hiện ra chậm."""
+        một lần OCR đọc nhầm, không được phép quyết định thay cho kết quả thật đang hiện ra chậm.
+        Đã thấy hộp «You're all set» của lần mua này (`_store_ok` — bước mua đã bấm nó, hoặc thấy ở bất cứ lần nhìn nào tại đây) = Apple ĐÃ trừ tiền →
+        không luật âm nào được kết luận nữa: chỉ còn chờ chữ thành công của game, hết giờ thì (None, None) → đối soát."""
+        store = self._store_alts((self.steps or {}).get("purchase") or [])
         end = time.time() + self.purchase_wait
         grace = self.NEG_GRACE
         neg, neg_rule, neg_count, neg_at = None, None, 0, 0.0
@@ -2764,8 +2767,9 @@ class JobFlow:
                     r = match_rule(txt, self.rules, "purchase_success")
                     if r:
                         return "purchase_success", r
-                hit = next(((k, match_rule(txt, self.rules, k)) for k in fresh
-                            if k != "purchase_success" and match_rule(txt, self.rules, k)), None)
+                self._store_ok = self._store_ok or any(text_has(txt, a) for a in store)
+                hit = None if self._store_ok else next(((k, match_rule(txt, self.rules, k)) for k in fresh
+                                                        if k != "purchase_success" and match_rule(txt, self.rules, k)), None)
                 if hit is None:
                     neg, neg_count = None, 0
                 else:
@@ -2869,10 +2873,15 @@ class JobFlow:
                                          "chưa gõ gì của khách" % why, fault=True)
                     out.setup = True
                     return None, None, out
+            else:
+                # Hỏng TỪ lúc gõ tài khoản trở đi vì TRANG LỖI của game đã thế chỗ trang đăng nhập (kịch bản thật bấm «Login» hai lần — sau email, sau mật
+                # khẩu; trang lỗi hiện sau lần ĐẦU thì bước chờ «Password» hỏng) → đăng nhập lại như khi nó hiện sau lần cuối. Màn hình khớp loại luật
+                # khác / không phải trang lỗi → như cũ.
+                state, rule = self._login_result(self._login_whens(), min(self.LOGIN_RETRY_LOOK, self.login_wait))
+                if state == "login_retry":
+                    return self._login_again(vars, stage, rule)
             return None, None, self._finalize("Lỗi bước đăng nhập: " + why, fault=True)
-        # «login_refused» (game từ chối vì lý do khách không tự sửa được — chữ riêng, cụ thể) xét TRƯỚC «login_fail»; chỉ khi web nạp có tính năng đó
-        whens = (["login_refused"] if "login_refused" in self.features else []) + ["login_fail", "need_otp", "login_success"]
-        state, rule = self._login_result(whens)
+        state, rule = self._login_result(self._login_whens())
         if state == "login_retry":
             return self._login_again(vars, stage, rule)
         if state is None:
@@ -2888,11 +2897,18 @@ class JobFlow:
     LOGIN_RETRY_GRACE = 8.0     # trang lỗi phải hiện ổn định chừng này giây (và ≥ NEG_LOOKS lần nhìn liền nhau). Ngắn hơn NEG_GRACE (30 s — cho chữ
                                 # «thất bại» lúc ĐÃ có thể trừ tiền): ở đây chưa mua gì, nhận nhầm chỉ tốn một lần đăng nhập lại
 
-    def _login_result(self, whens: list):
-        """Chờ kết quả đăng nhập — như wait_rules(`whens`) tối đa login_wait giây — đồng thời nhận ra TRANG LỖI của game (luật «login_retry»): chỉ
+    LOGIN_RETRY_LOOK = 3.0      # bước đăng nhập hỏng giữa chừng (sau khi đã gõ tài khoản): nhìn chừng này giây xem có phải vì trang lỗi không
+
+    def _login_whens(self) -> list:
+        """Các loại kết quả đăng nhập theo thứ tự ưu tiên. «login_refused» (game từ chối vì lý do khách không tự sửa được — chữ riêng, cụ thể) xét TRƯỚC
+        «login_fail»; chỉ khi web nạp có tính năng đó."""
+        return (["login_refused"] if "login_refused" in self.features else []) + ["login_fail", "need_otp", "login_success"]
+
+    def _login_result(self, whens: list, wait: float | None = None):
+        """Chờ kết quả đăng nhập — như wait_rules(`whens`) tối đa `wait` (không nêu: login_wait) giây — đồng thời nhận ra TRANG LỖI của game (luật «login_retry»): chỉ
         khi không loại nào trong `whens` khớp, và trang hiện ổn định (NEG_LOOKS lần nhìn liền nhau + LOGIN_RETRY_GRACE giây) → trả «login_retry»
         ngay, không đợi hết giờ. Hết giờ đúng lúc đang thấy trang lỗi mà chưa đủ lâu → nhìn tiếp cho đủ (thường ≤ LOGIN_RETRY_GRACE; trần 2 × LOGIN_RETRY_GRACE khi trang lúc hiện lúc không)."""
-        end = time.time() + self.login_wait
+        end = time.time() + (self.login_wait if wait is None else wait)
         looks, since = 0, 0.0
         while True:
             if self.abort and self.abort():

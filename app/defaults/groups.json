@@ -366,7 +366,9 @@
           "text": "You're all set|Bạn Đã Hoàn Tất",
           "tap": "OK",
           "shot": "store",
-          "note": "hộp App Store «Your purchase was successful» (iOS tiếng Việt: «Giao dịch mua của bạn đã thành công»): chụp làm ảnh xác nhận mua của đơn rồi bấm OK"
+          "note": "hộp App Store «Your purchase was successful» (iOS tiếng Việt: «Giao dịch mua của bạn đã thành công»): chụp làm ảnh xác nhận mua của đơn rồi bấm OK",
+          "repeat": 7,
+          "repeat_gap": 20
          }
         ]
        }
@@ -444,6 +446,16 @@
       "text": "Show Ad Rewards",
       "tap": "Show",
       "before_buy": true
+     },
+     {
+      "text": "Purchase Successful",
+      "tap": "OK|0K",
+      "before_buy": true
+     },
+     {
+      "text": "OK|0K",
+      "tap": "OK|0K",
+      "in_nav": true
      }
     ]
    }

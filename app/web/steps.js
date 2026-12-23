@@ -106,7 +106,7 @@ function stepSentenceBase(s) {
 function ifCases(s) {
   const cs = Array.isArray(s.cases) ? s.cases.filter(k => k && typeof k === "object") : [];
   return cs.length ? cs : [{ text: s.text, tap: s.tap, key: s.key, at: s.at, then_key: s.then_key, shot: s.shot, scroll: s.scroll, scroll_max: s.scroll_max,
-                             exact: s.exact, check: s.check, tap_retry: s.tap_retry }];
+                             exact: s.exact, check: s.check, tap_retry: s.tap_retry, repeat: s.repeat, repeat_gap: s.repeat_gap }];
 }
 // phím dùng được ở trường hợp «thì nhấn phím» (hộp thoại không nhận cú bấm của con trỏ)
 const IF_KEYS = ["esc", "enter", "tab", "back", "space"];

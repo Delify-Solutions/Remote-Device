@@ -375,6 +375,9 @@ class FakeGame:
                 # game mở lại đúng trạng thái cũ: còn phiên → vào thẳng trang chủ
                 self.screen, self.focus = ("main", None) if self.user else ("login", None)
                 self.launches += 1
+                if self.behavior.get("launch_kpage"):        # behavior launch_kpage: trang lỗi hiện TRƯỚC khi gõ tài khoản
+                    self.screen, self.focus = "kpage", None
+                    return
                 if self.behavior.get("launch_break_after_otp") and self.otp_shown >= 1:
                     self.screen, self.focus = "launch_broken", None
                 if self.behavior.get("transfer"):
@@ -382,6 +385,16 @@ class FakeGame:
                     # bấm «Data Transfer» ở đó thì ra form đăng nhập, đăng nhập xong tài khoản mới THAY tài khoản cũ
                     self.screen, self.focus = "title", None
                 self.typed.update(user="", **{"pass": ""})
+        elif self.screen == "login" and self.behavior.get("two_login") and self.focus == "user":
+            # behavior two_login: trang đăng nhập hai chặng như KONAMI thật («Login» sau email, rồi mới tới mật khẩu). kfirst=n: n lần «Login» ĐẦU ra trang
+            # lỗi; kfirst_odd: ra một màn lạ khác
+            if self.behavior.get("kfirst", 0) > 0:
+                self.behavior["kfirst"] -= 1
+                self.screen, self.focus = "kpage", None
+            elif self.behavior.get("kfirst_odd"):
+                self.screen, self.focus = "launch_broken", None
+            else:
+                self.focus = "pass"
         elif self.screen in ("login", "login_error"):
             u, p = self.typed["user"], self.typed["pass"]
             acc = self.accounts.get(u)
@@ -4000,8 +4013,41 @@ class LateAppleNav(AppleBoxNav):
             self.old = False
 
 
+class AppleLabelNav(AppleBoxNav):
+    """AppleBoxNav, trên màn có nhãn «Already purchased» (khớp một luật ÂM) từ lúc mua xong. `game_ok`=False: hộp Apple đóng rồi mà game KHÔNG hiện «Purchase
+    Successful»; `declined`: Apple từ chối — không có hộp «You're all set» nào, chỉ có nhãn."""
+
+    def __init__(self, clock, game_ok=True, declined=False, **kw):
+        super().__init__(clock, **kw)
+        self.game_ok, self.declined = game_ok, declined
+
+    def tick(self):
+        if self.state in ("done", "end") and (self.apple_shots or self.declined):
+            self.state = "end" if self.declined or not self.game_ok else self.state
+            return
+        super().tick()
+        if self.declined and self.state == "apple":
+            self.state = "end"
+
+    def lines(self):
+        ls = [("Starter Set: Luis Suá", 407, 70, 520, 57)] if self.state == "end" or (self.state == "done" and not self.game_ok) else super().lines()
+        return ls + ([("Already purchased", 200, 650, 200, 30)] if self.state in ("apple", "done", "end") else [])
+
+
+def before_1223(script):
+    """Kịch bản như TRƯỚC đợt 2026-12-23 (chưa có hai luật «OK» / «Purchase Successful» và `repeat` của hộp Apple) — dữ liệu máy thật lúc chưa vá."""
+    s = json.loads(json.dumps(script))
+    s["rules"] = [r for r in s["rules"] if r.get("text") not in ("OK|0K", "Purchase Successful")]
+    for st in s["orders"]["steps"]["purchase"]:
+        for c in st.get("cases") or []:
+            c.pop("repeat", None)
+            c.pop("repeat_gap", None)
+    return s
+
+
 def patched_defaults():
-    """(kịch bản mặc định sau khi chạy ops/may-phu/ipf_patch_data.py, lời của lần chạy 2) — chạy bộ vá thật trên một bản sao tạm."""
+    """(kịch bản TRƯỚC đợt 2026-12-23 sau khi chạy ops/may-phu/ipf_patch_data.py, (…, lời lần chạy 1, lời lần chạy 2, lời khi chạy trên tệp mặc định)) — chạy bộ
+    vá thật trên bản sao tạm."""
     import subprocess
     tmp = tempfile.mkdtemp(prefix="patch-")
     try:
@@ -4009,11 +4055,15 @@ def patched_defaults():
         shutil.copy2(os.path.join(APP, "defaults", "groups.json"), p)
         run = lambda *a: subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(APP), "ops", "may-phu", "ipf_patch_data.py"), p, *a],
                                         capture_output=True, encoding="utf-8", timeout=60)
+        shipped = run()                                  # tệp mặc định đi kèm bản cài đã có đủ → 0 chỗ sửa
+        d = json.load(open(p, encoding="utf-8"))
+        d[0]["scripts"][0] = before_1223(d[0]["scripts"][0])
+        json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         before = open(p, encoding="utf-8").read()
         dry = run("--dry")
         same = open(p, encoding="utf-8").read() == before
         first, second = run(), run()
-        return json.load(open(p, encoding="utf-8"))[0]["scripts"][0], (same and dry.returncode == 0, first.stdout[-600:] + first.stderr[-400:], second.stdout)
+        return json.load(open(p, encoding="utf-8"))[0]["scripts"][0], (same and dry.returncode == 0, first.stdout[-600:] + first.stderr[-400:], second.stdout, shipped.stdout)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -4022,8 +4072,12 @@ def apple_box_tests():
     """Hộp iOS «You're all set» có lúc không nhận cú bấm (job #27: 2 cú bấm rồi thôi → đối soát oan): bấm lại đủ lâu, chỉ khi hộp CÒN đó."""
     print("== Hộp Apple «You're all set» không đóng: bấm lại «OK» có giới hạn, chỉ khi còn thấy hộp; không đóng → đối soát nói rõ Apple đã báo xong ==")
     import types
-    old_steps = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]["purchase"]
-    d2, (dry_ok, out1, out2) = patched_defaults()
+    shipped = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]
+    old_steps = before_1223(shipped)["orders"]["steps"]["purchase"]
+    d2, (dry_ok, out1, out2, out0) = patched_defaults()
+    ok("so cho sua: 0" in out0 and d2["rules"] == shipped["rules"] and d2["orders"]["steps"] == shipped["orders"]["steps"]
+       and "so cho sua: 3" in out1 and len(shipped["rules"]) <= 12,
+       "kịch bản mặc định đi kèm bản cài = kịch bản cũ + bộ vá (3 chỗ); bộ vá chạy trên tệp mặc định → 0 chỗ sửa; đủ chỗ trong 12 luật", (out0[-80:], len(shipped["rules"])))
     new_steps = d2["orders"]["steps"]["purchase"]
     is_apple = lambda st: st.get("type") == "tap_if" and any(str(c.get("text")).startswith("You're all set") for c in st.get("cases") or [])
     old_step, new_step = next(s for s in old_steps if is_apple(s)), next(s for s in new_steps if is_apple(s))
@@ -4038,10 +4092,10 @@ def apple_box_tests():
                                                          strftime=time.strftime, monotonic=lambda: Clock.t)
     stepexec._sleep = lambda sec, abort=None: setattr(Clock, "t", Clock.t + max(0.0, sec))
 
-    def run(nv, apple_step, qty=2):
+    def run(nv, apple_step, qty=2, rules=None):
         gw = HoldGw()
         fl = jobflow.JobFlow(nv, gw, {"id": "J", "run": 1, "items": [{"code": "s", "name": "Starter Set", "ocr_text": "Starter Set: Luis Suárez", "price_text": "$0.99",
-                                                                    "price": 99, "currency": "USD", "qty": qty}]}, {"rules": SHEET_RULES},
+                                                                    "price": 99, "currency": "USD", "qty": qty}]}, {"rules": rules or SHEET_RULES},
                              {"login": [], "otp": [], "nav": [], "purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}"}, old_steps[1], old_steps[2], apple_step],
                               "after": [{"type": "tap_text", "text": "OK|0K", "optional": True}], "finish": []},
                              opts={"purchase_wait": 60, "clear_wait": 8}, log=lambda *a, **k: None)
@@ -4070,6 +4124,30 @@ def apple_box_tests():
         out, fl = run(nv, new_step)
         ok(out.result == "review" and nv.taps == ["card", "purchase"] and fl.bought == 0, "…cùng cảnh mà Apple không bao giờ báo xong → đối soát, không mua gói sau",
            (out.result, out.message, nv.taps))
+        # (R2) đã thấy hộp «You're all set» = Apple ĐÃ trừ tiền: nhãn khớp luật ÂM đứng yên trên màn không bao giờ được kết luận «chưa mua»
+        for neg in ("package_unavailable", "purchase_fail", "payment_problem"):
+            rules = SHEET_RULES + [{"when": neg, "value": "Already purchased"}]
+            for nv, label in ((AppleLabelNav(Clock, look=1.0, game_ok=False), "hộp Apple đã đóng, game không hiện thông báo"),
+                              (AppleLabelNav(Clock, look=1.0, ignore=None), "hộp Apple không bao giờ đóng (kiểu job #27)")):
+                out, fl = run(nv, new_step, rules=rules)
+                ok(out.result == "review" and fl.risky is True and nv.taps.count("purchase") == 1 and out.message.startswith("Apple ĐÃ báo mua thành công"),
+                   "đã thấy hộp Apple + nhãn «%s» (%s) → ĐỐI SOÁT, lời báo nói Apple đã báo xong; không mua gói sau" % (neg, label), (out.result, out.message, nv.taps))
+            # hộp Apple chỉ lộ ra MỘT lần nhìn trong lúc đang đọc kết quả (bước mua không bắt được) → cũng chặn mọi kết luận âm
+            seen, real_text = [], stepexec._screen_text
+            fl = jobflow.JobFlow(None, None, {"id": "J", "items": []}, {"rules": rules}, {"purchase": [new_step]}, opts={"purchase_wait": 60})
+            stepexec._screen_text = lambda _n: (seen.append(1), setattr(Clock, "t", Clock.t + 1), "already purchased" + (" you're all set" if len(seen) == 1 else ""))[2]
+            try:
+                r = fl._read_result(["purchase_success", neg])
+            finally:
+                stepexec._screen_text = real_text
+            ok(r == (None, None) and fl._store_ok is True, "hộp Apple thấy một lần lúc đọc kết quả, rồi nhãn «%s» đứng yên tới hết giờ → không kết luận âm" % neg, (r, len(seen)))
+            nv = AppleLabelNav(Clock, look=1.0, declined=True)
+            out, fl = run(nv, new_step, rules=rules)
+            ok(out.result == "failed" and fl.risky is False and "Apple ĐÃ" not in out.message, "(đối chứng) KHÔNG có hộp Apple + nhãn «%s» ổn định → vẫn kết luận âm" % neg,
+               (out.result, out.message, nv.taps))
+            nv = AppleLabelNav(Clock, look=1.0)
+            out, fl = run(nv, new_step, qty=1, rules=rules)
+            ok(out.result == "done", "(đối chứng) hộp Apple + chữ thành công của game + nhãn «%s» → đã mua" % neg, (out.result, out.message))
         # (b) không bao giờ đóng → ≥ 5 cú bấm trải ≥ 120 giây (kể cả máy đọc màn hình nhanh) → đối soát, lời báo nói rõ Apple đã báo thành công
         for look in (0.2, 1.0, 5.0):
             nv = AppleBoxNav(Clock, ignore=None, look=look)
@@ -4362,7 +4440,8 @@ def sar_tests():
         stepexec.exec_step(RuleNav(g6), dict({k: v for k, v in nav_steps[8].items() if k != "exact"}, timeout=1), {})
         ok(g5.taps == [] and not ok5 and g6.taps and g6.taps != ["show"],
            "dòng «Show» không đọc được: `exact` → KHÔNG bấm gì (bước hỏng); đối chứng bỏ `exact` → bấm nhầm «%s»" % (g6.taps[:1] or ["?"])[0], (why5, g6.taps))
-        ok([r for r in store.norm_rules(d["rules"]) if r.get("before_buy")] == [{"text": "Show Ad Rewards", "tap": "Show", "before_buy": True}]
+        ok([r for r in store.norm_rules(d["rules"]) if r.get("before_buy")] == [{"text": "Show Ad Rewards", "tap": "Show", "before_buy": True},
+                                                                            {"text": "Purchase Successful", "tap": "OK|0K", "before_buy": True}]
            and stepexec.ai_targets(nav_steps[8], {}) == [], "luật «trước khi mua» lưu được; trường hợp `exact` không giao cho AI bấm thay")
     finally:
         stepexec.LOOK_SETTLE = real_settle
@@ -7501,6 +7580,36 @@ def login_retry_tests(shop, rig):
        and wait_until(lambda: not r.running(), 10) and bool(r.runner.hold_reason(r.name)),
        "đăng nhập lại mà game đã ở trong một tài khoản → điểm chặn giữ: không gõ, không nạp, máy dừng chờ người kiểm", (job["status"], job["message"], logins(g)))
     r.stop()
+    # (i) trang đăng nhập HAI chặng (như thật): trang lỗi hiện sau cú «Login» ĐẦU (mới gõ email) → bước chờ ô mật khẩu hỏng → cũng đăng nhập lại 1 lần
+    two = dict(swap, login=swap["login"][:-3] + [{"type": "key", "name": "enter"}, {"type": "wait_text", "text": "Mật khẩu", "timeout": 1}] + swap["login"][-2:])
+    ok([s.get("text") or s.get("name") for s in two["login"][-5:]] == ["{{username}}", "enter", "Mật khẩu", "{{password}}", "enter"], "(kịch bản hai chặng)", two["login"][-5:])
+    for ref, n, u, pw in (("T-050i1", 1, "a@test.vn", "PassA#1"), ("T-050i2", 2, "a@test.vn", "PassA#1")):
+        g, r = machine(steps=two, two_login=True, kfirst=n)
+        h = order(ref, u, pw)
+        r.start()
+        job = shop.wait_job(h, ends, 40)
+        good = (job["status"] == "done" and g.purchases == [(u, "coin_1050")]) if n == 1 else (job["status"] == "failed" and SAID in (job["message"] or "") and g.purchases == []
+                                                                                           and shop.order_status(h) == "pending")
+        ok(good and logins(g) == 2 and g.keylog.count(pw) == (1 if n == 1 else 0) and fault(r, ref) is False and free(r),
+           "trang lỗi sau «Login» ĐẦU %d lần → %s, không lỗi máy" % (n, "đăng nhập lại → xong" if n == 1 else "đăng nhập lại 1 lần vẫn lỗi → thất bại"),
+           (job["status"], job["message"], logins(g), fault(r, ref)))
+        r.stop()
+    g, r = machine(steps=two, two_login=True, kfirst=1, kpage=1)
+    h = order("T-050i3")
+    r.start()
+    job = shop.wait_job(h, ends, 40)
+    ok(job["status"] == "failed" and SAID in (job["message"] or "") and logins(g) == 2 and fault(r, "T-050i3") is False,
+       "trang lỗi sau «Login» đầu, lần lại thì lỗi sau «Login» cuối → chung MỘT bộ đếm: thất bại, không lỗi máy", (job["status"], job["message"], logins(g)))
+    r.stop()
+    for ref, beh, label, n in (("T-050i4", {"kfirst_odd": True}, "hỏng SAU điểm chặn, màn lạ không phải trang lỗi", 1),
+                               ("T-050i5", {"launch_kpage": True}, "trang lỗi hiện TRƯỚC điểm chặn (chưa gõ gì)", 0)):
+        g, r = machine(steps=two, two_login=True, **beh)
+        h = order(ref)
+        r.start()
+        job = shop.wait_job(h, ends, 40)
+        ok(job["status"] == "failed" and (job["message"] or "").startswith("Lỗi bước đăng nhập") and logins(g) == n and fault(r, ref) is True,
+           "%s → y như cũ: lỗi bước đăng nhập, lỗi máy, không đăng nhập lại" % label, (job["status"], job["message"], logins(g), fault(r, ref)))
+        r.stop()
     # luật: pool chưa khai → chữ mặc định; pool khai → dùng của pool; không dùng riêng «404»
     dflt = [x for x in jobflow.with_default_rules([]) if x["when"] == "login_retry"]
     own = [x["value"] for x in jobflow.with_default_rules([{"when": "login_retry", "value": "Service Unavailable"}]) if x["when"] == "login_retry"]

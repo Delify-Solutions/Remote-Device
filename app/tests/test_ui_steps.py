@@ -303,7 +303,13 @@ const ag = JSON.parse(JSON.stringify(AG));
 setIfCases(ag, AG, "Confirmation => Mua\nYou're all set => OK");
 const ag1 = JSON.parse(JSON.stringify(AG));
 setIfCases(ag1, AG, "You're all set => OK");
-out.againKeep = [ag.cases, stepSentence(AG), ag1];
+// bước MỘT trường hợp (tuỳ chọn ghi ở bước) đổi thành nhiều trường hợp: «bấm lại» theo đúng trường hợp cũ, không lan sang trường hợp mới
+const A1 = { type: "tap_if", text: "konami.net", tap: "Tiếp tục", timeout: 40, repeat: 8, repeat_gap: 5 };
+const a1 = JSON.parse(JSON.stringify(A1));
+setIfCases(a1, A1, "konami.net => Tiếp tục\nConfirmation => Buy");
+const a2 = JSON.parse(JSON.stringify(A1));
+setIfCases(a2, A1, "konami.net => Continue");
+out.againKeep = [ag.cases, stepSentence(AG), ag1, a1, a2];
 out.reuseApi = [normApi({}).reuse_login, normApi({ reuse_login: true }).reuse_login, normApi({ reuse_login: false }).reuse_login,
                 normApi({ reuse_login: "yes" }).reuse_login, normApi(JSON.parse(JSON.stringify(normApi({ reuse_login: true })))).reuse_login];
 console.log(JSON.stringify(out));
@@ -535,6 +541,9 @@ def main():
     ok(ag_[0] == [{"text": "Confirmation", "tap": "Mua"}, {"text": "You're all set", "tap": "OK", "shot": "store", "repeat": 7, "repeat_gap": 20}]
        and "bấm lại (tối đa 7 lần, cách nhau 20 giây)" in ag_[1] and ag_[1].count("bấm lại") == 1 and ag_[2].get("repeat") == 7 and ag_[2].get("repeat_gap") == 20,
        "sửa trường hợp khác rồi lưu: «bấm lại» riêng (`repeat`, `repeat_gap`) của hộp «You're all set» được GIỮ, không lan sang «Confirmation»; câu mô tả ghi rõ", ag_)
+    ok(ag_[3] == {"type": "tap_if", "timeout": 40, "cases": [{"text": "konami.net", "tap": "Tiếp tục", "repeat": 8, "repeat_gap": 5}, {"text": "Confirmation", "tap": "Buy"}]}
+       and ag_[4] == {"type": "tap_if", "text": "konami.net", "tap": "Continue", "timeout": 40, "repeat": 8, "repeat_gap": 5},
+       "bước một trường hợp đổi thành nhiều: `repeat` + `repeat_gap` đi theo trường hợp cũ, không áp cho trường hợp mới; vẫn một trường hợp thì giữ nguyên", ag_[3:])
     sk = o["shotKeep"]
     ok(sk[0][1].get("shot") == "store" and "shot" not in sk[0][0] and sk[1][1].get("shot") == "store" and sk[1][2] == {"text": "Confirmation", "tap": "Buy"}
        and sk[2].get("shot") == "store" and "cases" not in sk[2] and sk[3].get("shot") == "login" and sk[3].get("text") == "To Title Screen"

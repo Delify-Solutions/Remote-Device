@@ -125,6 +125,8 @@ function setIfCases(s, cur, text) {
   if (!cases.length) return false;
   delete s.text; delete s.tap; delete s.key; delete s.at; delete s.then_key; delete s.cases; delete s.shot; delete s.scroll; delete s.scroll_max; delete s.exact;
   delete s.check; delete s.tap_retry;
+  // «bấm lại» của bước MỘT trường hợp đã theo trường hợp đó (keepCaseShots) → bỏ ở bước, kẻo thành áp cho cả các trường hợp vừa thêm
+  if (cases.length > 1 && cur && !Array.isArray(cur.cases) && cases.some(k => k.repeat || k.repeat_gap)) { delete s.repeat; delete s.repeat_gap; }
   if (cases.length === 1) Object.assign(s, cases[0]);        // một trường hợp: ghi gọn `text` / `tap`
   else s.cases = cases;
   return true;
