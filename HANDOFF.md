@@ -32,7 +32,39 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-23 tối — MÁY 04 ĐANG DỪNG, CHỜ BẢN «2 NGÔN NGỮ» (đọc mục này TRƯỚC NHẤT):**
+- **2026-12-24 rạng sáng — BẢN «2 NGÔN NGỮ» `6357e8f` ĐÃ CÀI LÊN MÁY PHỤ, MÁY 04 VẪN DỪNG: đơn thử thật hỏng ở bước 15 (đọc mục này TRƯỚC NHẤT):**
+  - **Kiểm độc lập lần 2 của bản «2 ngôn ngữ»: ĐẠT CÓ GHI CHÚ**, không còn CRITICAL (C1 «mật khẩu khách mới vào tài khoản khách cũ» đã bịt ở gốc;
+    bộ kiểm còn tái hiện được C1 ở bản `e8a3352` đang chạy cũ với trang tiếng Anh khi con trỏ che dòng chữ → bản mới an toàn hơn bản cũ). Hồi quy
+    24 lượt xanh (test_api_mode 1206, `--old-shop` 890, test_ui_steps 184, test_groups, test_nav 327, test_mcp 207…). Ghi chú: **W4** trang
+    tiếng Anh — cú bấm dòng «KONAMI ID khác» bị bỏ qua thì con trỏ che chữ, tool tưởng đã đi → chốt «form trống» chặn lại, đơn dừng oan (lỗi
+    máy, không gõ gì; 11 lần bấm thật trong nhật ký chưa lần nào bị bỏ qua); **N1** `_blank_form` bỏ qua im lặng cả hai chốt khi điểm chặn
+    không đọc ra trang KONAMI; **N2** nút đỏ khuất + chữ «login» nằm trong dòng khác (email / dòng liên kết) → bấm nhầm dòng đó, lỗi máy;
+    **N3** lời đầu bộ vá sai một ý; **N4** bảng cookie hiện ở chặng nhập mã chưa được đóng.
+  - **Commit `6357e8f`** (`VERSION` `v2026.12.19.1-65-g6357e8f`) — gồm cả `4edbe36`. **Cài lên máy phụ 00:21** (máy 04 đang dừng, không có đơn
+    dở): cập nhật 12 tệp, sao lưu `backup-v2026.12.19.1-56-ge8a3352-20261224-002124`; bộ vá dữ liệu `--dry` báo ĐÚNG 5 chỗ (đăng nhập bước 11,
+    12, 15, 16, 19) → vá → `--dry` lại = 0, sao lưu `app\data\groups.json.bak-data-20261224-002158`. **Lùi bản = chép ngược thư mục backup VÀ
+    chép `groups.json.bak-data-20261224-002158` đè lại `groups.json` cùng lúc** (CLAUDE.md §5 bước 7).
+  - **ĐƠN THỬ THẬT (00:26, tài khoản web thử id 19, tài khoản game giả `@example.com`, «100 Coin»): `NG261224904BF` (đơn 86, job #29) —
+    HỎNG Ở BƯỚC 15, lỗi máy, chưa gõ mật khẩu, chưa mua gì.** Phần mới chạy ĐÚNG trên máy thật: bước 11 bấm dòng «KONAMI ID khác» bằng hình,
+    chốt «form trống» cho qua, nhận ra trang không phải tiếng Anh, gõ email. Bước 15 (bấm nút đỏ «ログイン» tìm bằng hình): con trỏ tới nơi,
+    nút đổi màu vì con trỏ nằm trên → phép chứng minh «nút chỉ đổi màu dưới con trỏ» (`nav.hover_park` → `_hover_still`) từ chối bấm:
+    «ô quanh (171,1161) khác ảnh nền». **Gốc (xem ảnh gỡ lỗi của chính cú bấm):** trang KONAMI có NÚT TRÒ CHUYỆN nổi ở góc dưới phải (bong bóng
+    đỏ «…», vòng xám, dấu ✕; dạng to có chữ «質問する») — nó ẩn lúc đang gõ / trang vừa cuộn và hiện lại sau ~5–7 giây rảnh, vòng xám nằm sát
+    góc nút đỏ, trong dải lề mà phép so tính luôn → ảnh nền chụp ngay sau khi gõ xong chưa có nó, ảnh ~6 giây sau đã có ⇒ hỏng gần như lần nào
+    cũng vậy (bước 19 sẽ dính y hệt). Nút này có ở mọi trang KONAMI, cả bản tiếng Anh (các đơn tiếng Anh hôm 23 qua được bước này 3/3).
+    **Đang sửa (agent, chưa commit):** thứ không liên quan hiện cạnh nút không còn quyền phủ quyết cú bấm ngoài giai đoạn mua (giai đoạn mua
+    giữ nguyên); cú bấm chưa thực hiện vì màn hình đổi lúc con trỏ đang đi thì tìm lại đích và thử thêm đúng một lần; kèm W4, N1, N3. Sau đó
+    kiểm độc lập phần đổi → cài (chỉ code, bộ vá phải vẫn ra 0) → đặt lại đơn thử.
+  - **Máy 04 ĐANG DỪNG** (tôi dừng lại 00:37 sau đơn thử, điện thoại ở màn hình chính; app trên máy phụ đang mở bản `6357e8f`). Bật nhận đơn
+    lúc này thì mọi đơn gặp trang tiếng Nhật sẽ hỏng ở bước 15.
+  - **Đơn thử để lại trên shop thật: `NG261224904BF` (40.000đ từ ví tài khoản thử id 19) đang «Chờ xử lý», CHƯA hoàn** — khách không tự huỷ
+    được ở trạng thái này; quản trị bấm «Huỷ & hoàn tiền» giúp (không có tiền thật, tài khoản game là giả).
+  - **Thấy thêm đêm nay:** game mở chậm (màn tiêu đề 77 giây; một lần hộp «An unexpected problem has occurred while communicating with the
+    eFootball™ server»); màn «Theo dõi» của app hiện tên iPhone («HoangAnhEfootball 4») thay cho tên board — lệnh `farm` vẫn dùng `iPhoneFarm-04`.
+    Advisor hết giờ 3 lần liên tiếp đêm nay (không hỏi được) — các quyết định trên dựa vào hai vòng kiểm độc lập + số đo máy thật.
+  - **Còn mở sau vòng sửa này:** N2, N4 ở trên; trang mã (OTP) bản tiếng Nhật và form trống bản tiếng Anh vẫn CHƯA thấy trên máy thật.
+
+- **2026-12-23 tối — MÁY 04 ĐANG DỪNG, CHỜ BẢN «2 NGÔN NGỮ» (đọc sau mục «rạng sáng 24» ở trên):**
   - **Đơn 85 (job #28, 17:15) — đơn thật đầu tiên trên `e8a3352` — hỏng ở bước đăng nhập 12 «Chờ chữ Login»:** trang đăng nhập KONAMI ID (tấm
     web mở từ game) hiện bằng TIẾNG NHẬT; máy chưa gõ gì của khách, theo luật cũ máy dừng ngay chờ «Setup». Quản trị đã chốt đơn 85 bằng tay.
   - **ĐÃ ĐO (bác bỏ giả thuyết cũ «do dữ liệu web konami.net, bấm Setup là về tiếng Anh»):** ngôn ngữ trang ĐI THEO TÀI KHOẢN vừa chuyển dữ
@@ -73,12 +105,11 @@
     và «trang mật khẩu phải hiện đúng email vừa gõ» trước khi gõ mật khẩu.
   - **Chủ dự án chốt (2026-12-23 tối):** «ngôn ngữ theo acc nữa nên phải làm 2 langs»; chọn **CHỜ bản «2 ngôn ngữ»** (không đăng nhập tay một
     tài khoản tiếng Anh để gỡ) → máy 04 không nhận đơn cho tới khi cài bản đó.
-  - **Đang làm (agent, chưa commit):** đăng nhập không phụ thuộc chữ nút — gửi form bằng phím Enter, dòng «KONAMI ID khác» nhận bằng ảnh mẫu,
-    bước chốt theo cấu trúc form, trang OTP / sai mật khẩu / mã sai bản tiếng Nhật nhận theo cấu trúc; bộ vá dữ liệu + dữ liệu mặc định; sửa các
-    lời mô tả sai về Setup. Xong → kiểm độc lập → cài (code trước, vá dữ liệu sau) → thử trên máy 04 bằng tài khoản giả `@example.com` (tới
-    trang mật khẩu) → bật nhận đơn → đọc nhật ký đơn thật đầu tiên (trang OTP tiếng Nhật).
-  - **Bản `4edbe36` (R2 + W3 + W4 + N4) ĐÃ kiểm độc lập ĐẠT, đã push, CHƯA cài** — sẽ lên cùng bản «2 ngôn ngữ». Bộ vá lần đó báo số chỗ
-    sửa của riêng mục «2 ngôn ngữ».
+  - **ĐÃ XONG phần chính (xem mục «rạng sáng 24»):** bản «2 ngôn ngữ» = commit `6357e8f` — dòng «KONAMI ID khác» và nút đỏ nhận thêm bằng
+    hình mẫu (hai lần gửi form vẫn là BẤM nút; riêng lần sau mật khẩu không thấy nút thì mới Enter), bước chốt theo cấu trúc form, hai chốt
+    «form trống» / «đúng tài khoản vừa gõ», trang OTP / sai mật khẩu / mã sai bản tiếng Nhật nhận theo cấu trúc, bộ vá mục 9 + dữ liệu mặc
+    định, sửa các lời mô tả sai về Setup. Đã cài cùng `4edbe36`. Việc còn lại: sửa lỗi bước 15 do đơn thử thật phát hiện → bật nhận đơn → đọc
+    nhật ký đơn thật đầu tiên (trang OTP tiếng Nhật).
   - **Web shop ĐÃ LÊN `e293fab` (2026-12-23 20:40, trước đó `610fb99`; không migration):** đối soát job máy nạp — nút «Chưa nạp → trả về xử
     lý tay» có ô «Máy đã trả» (trừ ví đúng số máy đã trả thật, nhả phần còn lại, đơn vẫn về hàng chờ); cảnh báo đỏ khi Apple đã báo mua xong
     (ảnh mốc `store` của lần chạy CỦA KHOẢN TẠM GIỮ, hoặc lời báo / lời báo muộn có «Apple ĐÃ báo mua thành công»); hai ô có nhãn riêng theo
