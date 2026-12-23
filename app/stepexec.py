@@ -1699,9 +1699,9 @@ def sheet_tap(nav, tmpl: dict, alts: list, label: str, vars: dict, abort=None):
         img, lines, txt = look()
         c, f, s = has(txt, o["confirm"]), has(txt, fail_txt), has(txt, ok_txt)
         if s:
-            # chữ «nạp thành công» khi CHƯA bấm nút của bảng: chuyện lạ — coi như đã chạm tiền (jobflow đọc kết quả, không báo «chưa mua»)
-            _money_mark(nav)
-            return False, "thấy chữ «%s» khi chưa bấm «%s» — không bấm, đọc kết quả" % (s, label), False
+            # chữ «nạp thành công» khi CHƯA bấm nút của bảng: không thể là của lần mua này (chưa có cú chạm nào trả tiền được) — thông báo của lần
+            # mua TRƯỚC trên tài khoản đó (đơn thật job #26). Không bấm, KHÔNG tới mốc tiền, không bao giờ tính là đã mua (jobflow._buy_one)
+            return False, "thấy chữ «%s» khi chưa bấm «%s» — thông báo của lần mua trước, không bấm, chưa thể trừ tiền" % (s, label), False
         if f:
             return False, "game báo «%s» trước khi bấm «%s» — chưa bấm, chưa thể trừ tiền" % (f, label), False
         if c:
@@ -1930,8 +1930,13 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             repeat = max(1, min(int(tmpl.get("repeat") or IF_REPEAT), IF_REPEAT_MAX))
         except (TypeError, ValueError):
             raise ConfigError("bước «Nếu thấy chữ … thì bấm»: số lần bấm lại phải là số")
-        if getattr(nav, "buying", False):             # đang MUA: không bấm lặp nhiều lần (tờ xác nhận còn mở lúc đang xử lý = có thể mua hai lần)
+        # số lần bấm tối đa của TỪNG trường hợp (case_repeat): `repeat` riêng của trường hợp, không thì của bước; giai đoạn mua chỉ hộp báo mua XONG
+        # được bấm lại nhiều — bấm lặp «Buy» của tờ xác nhận còn mở lúc đang xử lý = có thể mua hai lần
+        limits = [case_repeat(nav, c, repeat) for c in cases]
+        tapped_at = [None] * len(cases)               # lúc bấm gần nhất của từng trường hợp (`repeat_gap`)
+        if getattr(nav, "buying", False):
             repeat = min(repeat, IF_REPEAT)
+        max_done = max(IF_MAX_TAPS, repeat) + sum(max(0, n - repeat) for n in limits)
         moving = 0                                    # số lần thấy nút mà nó chưa đứng yên (xem IF_MOVING_MAX)
         last_at = None                                # chỗ của cú bấm gần nhất (để lưu bằng chứng khi bấm rồi mà hộp thoại không đóng)
         flips = 0                                     # số lần «thấy lại rồi lại không thấy» (chữ nhấp nháy / đọc lúc được lúc không)
@@ -1948,13 +1953,21 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             return next((p for p in (nav.e.find_text(a, img) for a in c["tap_alts"]) if p), None)
 
         def tap_still(c, pos):
-            if not c["exact"]:
-                return _still_there(nav, c["tap_alts"], pos)
-
-            def check(im):
-                p2 = _button_at(nav.e.text_lines(im) or [], c["tap_alts"])
-                return bool(p2) and abs(p2[0] - pos[0]) <= 45 and abs(p2[1] - pos[1]) <= 45
-            return check
+            still = _still_there(nav, c["tap_alts"], pos)
+            if c["exact"]:
+                def still(im):
+                    p2 = _button_at(nav.e.text_lines(im) or [], c["tap_alts"])
+                    return bool(p2) and abs(p2[0] - pos[0]) <= 45 and abs(p2[1] - pos[1]) <= 45
+            if not money(nav):
+                return still
+            # Giai đoạn mua: lúc con trỏ tới nơi, chữ của CHÍNH hộp đó cũng phải còn trên màn — không chỉ nút: hộp Apple «You're all set» vừa đóng thì
+            # game hiện «Purchase Successful» cũng có nút «OK» gần chỗ đó; bấm nhầm là đóng mất kết quả mua trước khi đọc → đối soát oan
+            def both(im):
+                if not still(im):
+                    return False
+                txt = norm_text(nav.e.read_text(im))
+                return any(text_has(txt, a) for a in c["alts"])
+            return both
 
         def same_place(p, q, img):
             tol = max(40.0, 0.05 * max(img.shape[:2])) if hasattr(img, "shape") else 40.0
@@ -2080,6 +2093,10 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     continue
                 pos, img = p2, img2
                 _remember(nav, img, pos)
+            if hits[k] and c["repeat_gap"] and hits[k] < limits[k] and tapped_at[k] is not None and time.time() - tapped_at[k] < c["repeat_gap"]:
+                # `repeat_gap`: hộp chưa nhận cú bấm (giao dịch còn xử lý) — chưa tới lượt bấm lại: nhìn tiếp (hộp tự đóng thì thôi bấm)
+                _sleep(1.0, abort)
+                continue
             if hits[k]:
                 # Đã xử lý trường hợp này rồi mà vẫn thấy: hộp thoại ĐÓNG CHẬM hay cú bấm không ăn? Chờ thêm rồi nhìn lại một lần nữa —
                 # vẫn còn mới làm lại (nhấn phím esc lần hai lúc hộp thoại đã tự đóng sẽ rơi vào màn hình bên dưới).
@@ -2098,12 +2115,12 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 where[k] = case_at(c, img)            # nhớ chỗ chữ của hộp thoại lúc xử lý (xem `same_place` ở trên)
             gone[k] = regrace[k] = False
             hits[k] += 1
-            if hits[k] > repeat:
-                what = ("%s 1 lần rồi nhấn phím %s %d lần" % (c["act"], c["then_key"], repeat - 1)) if c["then_key"] and not c["key"] and repeat > 1 \
-                    else "%s %d lần" % (c["act"], repeat)
+            if hits[k] > limits[k]:
+                what = ("%s 1 lần rồi nhấn phím %s %d lần" % (c["act"], c["then_key"], limits[k] - 1)) if c["then_key"] and not c["key"] and limits[k] > 1 \
+                    else "%s %d lần" % (c["act"], limits[k])
                 return False, "đã %s mà vẫn còn thấy «%s» (hộp thoại không đóng)" % (what, c["label"]), acted_any
-            if len(done) >= max(IF_MAX_TAPS, repeat):
-                return False, "đã xử lý %d hộp thoại liên tiếp mà vẫn còn thấy «%s» — dừng lại (một bước xử lý tối đa %d lần)" % (len(done), c["label"], max(IF_MAX_TAPS, repeat)), acted_any
+            if len(done) >= max_done:
+                return False, "đã xử lý %d hộp thoại liên tiếp mà vẫn còn thấy «%s» — dừng lại (một bước xử lý tối đa %d lần)" % (len(done), c["label"], max_done), acted_any
             until_since = None
             if watch is not None:
                 watch.restart()
@@ -2127,6 +2144,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             else:
                 ok, why, acted = _tap(nav, pos[0], pos[1], verify=tap_still(c, pos), abort=abort)
             acted_any = acted_any or acted
+            tapped_at[k] = time.time()
             if not ok:
                 if not acted:
                     # Cú bấm KHÔNG thực hiện được (màn hình đổi trước khi con trỏ tới nơi): rất có thể hộp thoại vừa tự đóng trong lúc con trỏ
@@ -2141,6 +2159,11 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                         flips += 1
                         end = time.time() + (timeout if len(cases) > 1 else 0)
                         continue
+                if c["repeat"] and hits[k] < limits[k]:
+                    # trường hợp được bấm lại nhiều lần (hộp báo mua XONG): một lần đưa con trỏ hỏng / đọc hụt cũng tính MỘT lần thử rồi nhìn lại, không
+                    # bỏ cả bước — lần sau vẫn chỉ bấm khi còn thấy hộp
+                    end = time.time() + timeout
+                    continue
                 return False, why, acted_any
             # chỉ cú bấm ĐÃ chạy của chính trường hợp này — chụp lại nhật ký / ảnh của NÓ (lần bấm sau, kể cả hỏng, ghi đè nav.trace)
             last_at = None
@@ -2319,6 +2342,17 @@ def _keep_unclosed(nav, c, img, last):
         nav.miss, nav.trace, nav._seen = old
 
 
+IF_GAP_MAX = 30.0        # `repeat_gap` của một trường hợp: hai cú bấm cách nhau tối đa chừng này giây
+
+
+def case_repeat(nav, c: dict, step_repeat: int) -> int:
+    """Số lần bấm tối đa của trường hợp `c` (if_cases): `repeat` RIÊNG của nó, không khai thì `repeat` của bước. Giai đoạn MUA (money): chỉ trường hợp mà
+    chữ của nó là màn mua THÀNH CÔNG (success_anchor — «You're all set»: Apple đã trừ tiền xong, nút «OK» chỉ đóng hộp) mới được quá IF_REPEAT lần;
+    «Confirmation» → «Buy», «Require password…» luôn ≤ IF_REPEAT dù bước / trường hợp khai bao nhiêu."""
+    n = c["repeat"] or step_repeat
+    return n if not money(nav) or success_anchor(c["text"]) else min(n, IF_REPEAT)
+
+
 def if_cases(tmpl: dict, vars: dict) -> list:
     """Các trường hợp của bước «nếu thấy chữ … thì bấm …»: [{alts, tap_alts, label, tap_label, key, act}].
     Bước ghi `cases: [{text, tap | key}, …]` (nhiều trường hợp) hoặc `text` + `tap` / `key` (một trường hợp). `tap` để trống = bấm chính chữ
@@ -2328,7 +2362,7 @@ def if_cases(tmpl: dict, vars: dict) -> list:
     báo đã bấm, 2 lần, hộp không đóng."""
     raw_cases = tmpl.get("cases") if isinstance(tmpl.get("cases"), list) and tmpl.get("cases") else [{"text": tmpl.get("text"), "tap": tmpl.get("tap"), "key": tmpl.get("key"), "at": tmpl.get("at"), "then_key": tmpl.get("then_key"),
                                                                                                     "scroll": tmpl.get("scroll"), "scroll_max": tmpl.get("scroll_max"), "exact": tmpl.get("exact"),
-                                                                                                    "check": tmpl.get("check"), "tap_retry": tmpl.get("tap_retry")}]
+                                                                                                    "check": tmpl.get("check"), "tap_retry": tmpl.get("tap_retry"), "repeat_gap": tmpl.get("repeat_gap")}]
     out = []
     for c in raw_cases[:12]:
         if not isinstance(c, dict):
@@ -2352,11 +2386,19 @@ def if_cases(tmpl: dict, vars: dict) -> list:
                     raise ValueError
             except (TypeError, ValueError, IndexError, KeyError, OverflowError):
                 raise ConfigError("bước «Nếu thấy chữ … thì bấm tại»: toạ độ phải là hai số x, y")
+        # `repeat` (0 = theo bước) + `repeat_gap` (giây giữa hai cú bấm) RIÊNG của trường hợp: hộp hệ thống có lúc không nhận cú bấm trong lúc giao
+        # dịch còn xử lý (đơn thật job #27: «You're all set» phớt lờ 2 cú bấm; hộp cùng họ: một cú bấm muộn hơn thì đóng ngay) — xem case_repeat
+        try:
+            rep = max(0, min(int(c.get("repeat") or 0), IF_REPEAT_MAX))
+            gap = max(0.0, min(float(c.get("repeat_gap") or 0), IF_GAP_MAX))
+        except (TypeError, ValueError, OverflowError):
+            raise ConfigError("bước «Nếu thấy chữ … thì bấm»: số lần bấm lại / số giây giữa hai cú bấm của trường hợp phải là số")
         tap_raw = str(c.get("tap") or "") or raw
         tap_label = show(tap_raw, vars)
         act = ("nhấn phím %s" % key) if key else ("bấm tại (%d, %d)" % at) if at else "bấm «%s»" % tap_label
         out.append({"alts": alts, "tap_alts": alternatives(subst(tap_raw, vars)) or alts, "label": show(raw, vars), "tap_label": tap_label,
                     "key": key, "at": at, "act": act, "then_key": then_key, "shot": c.get("shot"), "text": raw, "tap": str(c.get("tap") or ""),
+                    "repeat": rep, "repeat_gap": gap,
                     "scroll": scroll_opts(c)[0] if not (key or at) else "", "scroll_max": scroll_opts(c)[1],
                     # `exact`: chữ cần bấm phải khớp NGUYÊN DÒNG (vd «Show» — chuỗi con của «Don't Show» và của tiêu đề «Show Ad Rewards?»)
                     "exact": _truthy(c.get("exact")) and not (key or at),
@@ -2534,7 +2576,8 @@ def compile_rules(raw) -> list:
             then_max = 600.0
         sc, sc_max = scroll_opts(r)
         out.append({"alts": alts, "tap_alts": alternatives(tap) or alts, "then_alts": alternatives(then), "then_max": then_max,
-                    "scroll": sc, "scroll_max": sc_max, "before_buy": r.get("before_buy") is True,
+                    "scroll": sc, "scroll_max": sc_max, "in_nav": r.get("in_nav") is True,
+                    "before_buy": r.get("before_buy") is True and r.get("in_nav") is not True,
                     "check_alts": check_opts(r)[0], "tap_retry": check_opts(r)[1],
                     "label": "thấy «%s» → %s%sbấm «%s»%s" % (text, ("lướt %s tìm nút, " % SWIPE_DIRS[sc]) if sc else "",
                                                           ("tích ô «%s», " % check_opts(r)[0][0]) if check_opts(r)[0] else "", tap,
@@ -2884,13 +2927,83 @@ def rule_note(nav, note: str):
             pass
 
 
-def apply_rules(nav, abort=None):
+STAGE_TOTAL = 12        # cả chặng «vào gói»: luật `in_nav` được làm tối đa chừng này lần (mỗi bước: RULE_MAX)
+
+
+class stage_on:
+    """Bật luật `in_nav` của kịch bản nhận đơn (nav.order_rules — vd «thấy dòng OK thì bấm», chủ dự án chốt 2026-12-23) trong chặng «vào danh sách
+    gói»: run_steps xét chúng TRƯỚC mỗi bước (stage_sweep) và khi một bước hỏng (_rescue). Để RIÊNG ở nav.stage_rules, KHÔNG đặt vào nav.rules:
+    nav.rules bật thì bộ chạy cho cả AI cứu bước (runner._step_helper) và mọi luật khác («Download», «Upgrade»…) bấm trên tài khoản của khách.
+    `allow` False (đơn đã chạm tiền) → không bật gì. `veto(chữ màn hình đã chuẩn hoá)` True → lần nhìn đó không bấm gì (JobFlow: đơn từng TREO mà màn
+    có chữ «mua thành công» — có thể là gói người vận hành vừa tự mua cho khách). Ra khỏi đoạn — kể cả vì lỗi — thì tắt."""
+
+    def __init__(self, nav, allow=True, veto=None):
+        self.nav, self.allow, self.veto = nav, allow, veto
+
+    def __enter__(self):
+        try:
+            self.nav.stage_veto = self.veto
+            self.nav.stage_rules = [r for r in (getattr(self.nav, "order_rules", None) or []) if r.get("in_nav")] if self.allow else None
+            self.nav.stage_used = 0
+        except Exception:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.nav.stage_rules = self.nav.stage_veto = None
+        except Exception:
+            pass
+        return False
+
+
+def clear_stage(nav, abort=None):
+    """MỘT lần xét luật `in_nav` của chặng đang chạy (stage_on). Không bao giờ ở giai đoạn MUA (money). Trả (đã_làm_gì, lời_báo) như apply_rules;
+    nav.stage_taps = số cú bấm (có thể) đã tới máy của bước này (run_steps đặt về 0)."""
+    rules = getattr(nav, "stage_rules", None)
+    if not rules or money(nav) or (getattr(nav, "stage_used", 0) or 0) >= STAGE_TOTAL:
+        return False, ""
+    before = getattr(nav, "rules_used", 0) or 0
+    fired, note = apply_rules(nav, abort, rules)
+    if (getattr(nav, "rules_used", 0) or 0) > before:
+        nav.stage_used = (getattr(nav, "stage_used", 0) or 0) + 1
+    if fired:
+        nav.stage_taps = (getattr(nav, "stage_taps", 0) or 0) + 1
+    return fired, note
+
+
+def stage_sweep(nav, abort=None):
+    """TRƯỚC khi làm một bước của chặng «vào gói»: xét luật `in_nav` tới khi không còn gì để bấm (tối đa RULE_MAX lần mỗi bước). Hộp che màn chính mà
+    thanh menu quanh nó vẫn đọc được (job #26: «Purchase Successful» của lần mua trước, chữ «Shop» vẫn thấy) thì bước «bấm Shop» tưởng xong mà cú
+    bấm bị hộp nuốt — phải đóng hộp trước."""
+    if not getattr(nav, "stage_rules", None):
+        return
+    for _ in range(RULE_MAX):
+        fired, note = clear_stage(nav, abort)
+        if note:
+            rule_note(nav, note)
+        if not fired:
+            return
+        _sleep(IF_AFTER_TAP, abort)                      # cho hộp kịp đóng / hộp kế kịp hiện rồi nhìn lại
+
+
+def _box_title(lines, pos, size) -> str:
+    """Tiêu đề (đoán) của hộp có nút ở `pos`, chỉ để ghi nhật ký máy: dòng chữ trên cùng nằm thẳng hàng dọc với nút. Không bao giờ là dòng có thể
+    lộ tài khoản (_safe_name, User ID)."""
+    tol = max(40.0, 0.06 * (size or 0))
+    ups = [ln for ln in lines or [] if float(ln["y"]) < pos[1] and abs(float(ln["x"]) - pos[0]) <= tol
+           and sum(ch.isalpha() for ch in str(ln.get("text") or "")) >= 3 and _safe_name(ln.get("text")) and "user id" not in norm_text(ln.get("text"))]
+    return str(min(ups, key=lambda ln: float(ln["y"])).get("text"))[:60] if ups else ""
+
+
+def apply_rules(nav, abort=None, only=None):
     """LUẬT LUÔN BẬT của kịch bản đang chạy (`nav.rules` — bộ chạy gắn vào lúc chạy thật): nhìn màn hình MỘT lần; luật ĐẦU TIÊN khớp —
     thấy chữ của luật VÀ thấy nút của luật (trọn dòng) — thì bấm nút đó (có kiểm lại nút còn ở đó lúc bấm); luật có «rồi chờ» thì chờ nút
     đó hiện (tối đa then_max giây, vd App Store tải xong bản cập nhật) rồi bấm. Trả (đã_làm_gì, lời_báo).
     Mỗi BƯỚC chỉ được luật làm tối đa RULE_MAX lần, đếm chung mọi đường (nav.rules_used — bộ chạy đặt về 0 khi bắt đầu một bước).
-    Đang ở bước MUA (nav.buying) thì không làm gì. Lỗi chụp / đọc màn hình = không làm gì (một lần nhìn hỏng, không làm hỏng bước)."""
-    rules = getattr(nav, "rules", None)
+    Đang ở bước MUA (nav.buying) thì không làm gì. Lỗi chụp / đọc màn hình = không làm gì (một lần nhìn hỏng, không làm hỏng bước).
+    `only`: chỉ xét các luật này (luật `in_nav` của chặng vào gói — clear_stage). Luật `in_nav` không bao giờ là luật luôn bật."""
+    rules = only if only is not None else [r for r in (getattr(nav, "rules", None) or []) if not r.get("in_nav")]
     if not rules or getattr(nav, "buying", False):    # đang ở bước MUA (tiền thật): tool không tự bấm gì ngoài bước đã soạn
         return False, ""
     used = getattr(nav, "rules_used", 0) or 0
@@ -2906,7 +3019,10 @@ def apply_rules(nav, abort=None):
     except Exception:
         return False, ""
     txt = norm_text(" ".join(str(l.get("text") or "") for l in lines))
-    if _guard_ok(nav, img, txt) is not True:        # đoạn an toàn của đơn mà màn hình đang ở tài khoản ĐÃ đăng nhập (hay không đọc được) → không bấm
+    veto = getattr(nav, "stage_veto", None) if only is not None else None
+    if veto is not None and veto(txt):
+        return False, "màn hình có chữ «mua thành công» mà đơn này từng TREO — không tự đóng (có thể là gói vừa mua tay): để người vận hành xem"
+    if _guard_ok(nav, img, txt) is not True:       # đoạn an toàn của đơn mà màn hình đang ở tài khoản ĐÃ đăng nhập (hay không đọc được) → không bấm
         return False, ""
     for r in rules:
         if not any(text_has(txt, a) for a in r["alts"]):
@@ -2927,6 +3043,9 @@ def apply_rules(nav, abort=None):
             ok, why, acted = _tap(nav, pos[0], pos[1], verify=_line_still(nav, r["tap_alts"], pos), abort=abort)
             if not ok:
                 return acted, "luật %s: chưa bấm được — %s" % (r["label"], why)
+            if only is not None and not r["then_alts"]:
+                title = _box_title(lines, pos, img.shape[1] if hasattr(img, "shape") else 0)
+                return True, "đã bấm «%s» (hộp «%s»)" % (r["tap_alts"][0], title or "không đọc rõ tiêu đề")
         if not r["then_alts"]:
             return True, "luật %s" % r["label"]
         rule_note(nav, "luật %s: đã bấm, đang chờ nút cuối (tối đa %ds)…" % (r["label"], int(r["then_max"])))
@@ -3099,12 +3218,15 @@ class banners_on:
 
 def _rescue(nav, abort=None):
     """Một lần «cứu» màn hình trước khi làm lại bước: luật luôn bật của kịch bản trước, không khớp luật nào thì tự đóng banner (khi bật).
-    Trả (đã_làm_gì, lời_báo)."""
+    Chặng «vào gói» của đơn: luật `in_nav` (nút «OK» — stage_on) trước hết. Trả (đã_làm_gì, lời_báo)."""
+    fired0, note0 = clear_stage(nav, abort)
+    if fired0:
+        return fired0, note0
     fired, note = apply_rules(nav, abort)
     if fired:
         return fired, note
     fired2, note2 = close_banner(nav, abort)
-    return fired2, "; ".join(n for n in (note, note2) if n)
+    return fired2, "; ".join(n for n in (note0, note, note2) if n)
 
 
 AI_STEP_TYPES = ("tap_text", "tap_if", "wait_text", "assert_text", "hold_text")   # bước hỏng loại này mới hỏi AI cứu (xem ai_rescue)
@@ -3261,8 +3383,11 @@ def retry_with_rules(nav, st: dict, vars: dict, abort, ok, why, acted, say=None)
     gửi lại có thể thành bấm đôi / gõ đôi mật khẩu. Vẫn hỏng → hỏi AI cứu (ai_rescue — khi máy có nav.step_helper). Trong ngân sách RULE_MAX của bước. `say(lời)`: ghi thêm (ngoài nhật ký máy).
     Trả (ok, why, acted, đã_dùng_luật)."""
     used = False
-    while not ok and not acted:
-        fired, note = _rescue(nav, abort)             # luật luôn bật; không khớp luật thì tự đóng banner (chỉ khi bộ chạy bật — close_banner)
+    # Chặng «vào gói»: bước lặp lại vô hại (AI_REPEAT_SAFE — vd «nếu thấy…» đã đóng một banner rồi hộp «OK» hiện che hết màn tới hết giờ) được luật
+    # `in_nav` cứu cả khi ĐÃ đụng máy; các bước khác (và mọi luật khác) vẫn chỉ khi chưa đụng.
+    again = bool(getattr(nav, "stage_rules", None)) and st.get("type") in AI_REPEAT_SAFE
+    while not ok and (not acted or again):
+        fired, note = clear_stage(nav, abort) if acted else _rescue(nav, abort)     # luật luôn bật; không khớp luật thì tự đóng banner (close_banner)
         if not fired:
             if note:
                 rule_note(nav, note)
@@ -3385,15 +3510,20 @@ def run_steps(nav, steps: list, vars: dict, abort=None, on_step=None):
     """Chạy tuần tự, dừng ở bước lỗi đầu tiên.
     Trả (ok, lý do, chỉ_số_bước_lỗi|None, touched) — touched: đã có thao tác nào (có thể) tới máy chưa."""
     touched = False
+    # Chặng «vào gói» (stage_on): `last_tap` = bước «bấm vào chữ» gần nhất đã bấm; `lost` = bước đó khi SAU nó tool phải đóng một hộp «OK» — hộp có thể
+    # đã trượt vào đúng lúc bấm và nuốt cú bấm (bước vẫn «xong» mà màn không đi tiếp) → bước sau hỏng thì làm lại từ đó, MỘT lần.
+    last_tap = lost = None
     for i, st in enumerate(steps):
         if on_step:
             on_step(i, st)
         nav.rules_used = 0                              # ngân sách «luật luôn bật» của bước này
         nav.banners_used = 0                            # … và «tự đóng banner» (close_banner): số lần định bấm / đã bấm tới máy / đã đóng thật
         nav.banner_taps = nav.banners_closed = 0
+        nav.stage_taps = 0                              # … và luật `in_nav` của chặng vào gói (clear_stage)
         nav._ai_watch = None                            # … và sổ «hỏi AI sớm» của bước (xem AiWatch)
+        stage_sweep(nav, abort)                         # (chỉ khi chặng bật stage_on) đóng hộp «OK» đang che TRƯỚC khi làm bước
         seen, why = screen_gate(nav, st, abort)
-        touched = touched or bool(getattr(nav, "banner_taps", 0))      # screen_gate có thể đã bấm đóng banner (close_banner)
+        touched = touched or bool(getattr(nav, "banner_taps", 0) or nav.stage_taps)      # screen_gate có thể đã bấm đóng banner (close_banner)
         if not seen:                                    # màn hình không phải màn hình của bước này → KHÔNG làm bước (bấm nhầm còn tệ hơn)
             if st.get("optional"):
                 continue
@@ -3403,7 +3533,32 @@ def run_steps(nav, steps: list, vars: dict, abort=None, on_step=None):
         if not ok:                                      # bước không làm được: luật luôn bật của kịch bản «cứu» rồi làm lại bước
             ok, why, acted, used = retry_with_rules(nav, st, vars, abort, ok, why, acted)
             touched = touched or used or acted or (ok and st.get("type") in INPUT_TYPES)
-        touched = touched or bool(getattr(nav, "banner_taps", 0))
+        touched = touched or bool(getattr(nav, "banner_taps", 0) or nav.stage_taps)
+        if nav.stage_taps and last_tap is not None:
+            lost = last_tap
+        if not ok and lost is not None and (not acted or st.get("type") in AI_REPEAT_SAFE) and not money(nav):
+            k, lost, last_tap = lost, None, None
+            rule_note(nav, "đã đóng hộp «OK» mà bước %d vẫn hỏng — làm lại từ bước %d (cú bấm trước có thể đã rơi vào hộp)" % (i + 1, k + 1))
+            for j in range(k, i + 1):                   # bấm lại tìm lại chữ trên màn HIỆN TẠI: màn đã đi tiếp thì không thấy chữ → không bấm gì
+                stage_sweep(nav, abort)
+                if not _screen_matches(nav, steps[j]):
+                    break
+                ok, why2, a = exec_step(nav, steps[j], vars, abort)
+                touched = touched or a
+                if j == i:
+                    why, acted = why2, a
+                elif not ok and not steps[j].get("optional"):
+                    break
+                else:
+                    ok = False                          # (bước i chưa làm lại xong)
+                    _sleep(STEP_GAP, abort)
+            nav.banners_closed = 0                      # đã làm lại rồi: không làm lại lần nữa vì banner (ngay dưới)
+            if ok and _rewind_ok(st, vars):
+                last_tap = i
+        elif st.get("type") == "tap_text" and ok and acted:
+            last_tap, lost = (i if _rewind_ok(st, vars) else None), None     # cú bấm mới đã chạy: màn đã đi tiếp, không cần làm lại bước cũ
+        elif acted and st.get("type") not in AI_REPEAT_SAFE:
+            last_tap = lost = None                      # bước khác đã đụng máy (bấm toạ độ, gõ…): không bao giờ làm lại xuyên qua nó
         if (not ok and not acted and i > 0 and getattr(nav, "banners_closed", 0) and _rewind_ok(steps[i - 1], vars)
                 and not money(nav)):
             # Đã BẤM ĐÓNG banner ở bước này mà bước vẫn hỏng (và bước này chưa đụng gì vào máy): banner có thể đã trượt vào ĐÚNG lúc bước trước

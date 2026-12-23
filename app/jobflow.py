@@ -408,6 +408,10 @@ def legacy_blocked_text(blocked: dict) -> str:
 #   login_refused                   game TỪ CHỐI đăng nhập vì lý do khách không tự sửa được (vd «Data transfer failed», hết lượt chuyển dữ liệu
 #                                   trong tháng) → failed + reason «login_refused» (web huỷ + hoàn tiền). Chỉ xét khi web báo tính năng đó;
 #                                   xét TRƯỚC login_fail (chữ riêng, cụ thể hơn). Có thể hiện sau khi nhập mã.
+#   login_retry                     TRANG LỖI tạm của game sau khi gửi đăng nhập (KONAMI ID «404 — The page you requested was not found.», đơn thật
+#                                   2026-12-23) → tự đăng nhập lại 1 lần mỗi lần chạy; vẫn lỗi → thất bại, không tính lỗi máy. Xét SAU mọi loại
+#                                   khác, phải hiện ổn định (pool chưa khai thì tool dùng LOGIN_RETRY_DEFAULT). KHÔNG đưa chữ trang lỗi vào
+#                                   login_fail (báo khách sai mật khẩu) / login_refused (tự huỷ + hoàn tiền).
 #   need_otp / otp_wrong            game đòi mã xác minh / mã sai
 #   otp_expired                     trang nhập mã HẾT PHIÊN («session has expired») → đăng nhập lại ngay để game gửi mã mới (pool chưa khai thì
 #                                   tool dùng OTP_EXPIRED_DEFAULT)
@@ -430,6 +434,11 @@ def match_rule(text_norm: str, rules: list, when: str):
 OTP_EXPIRED_DEFAULT = "session has expired"
 
 
+# Trang lỗi của web KONAMI ID sau khi bấm «Login» (luật «login_retry») khi pool chưa khai — web nạp hiện chưa có loại luật này. KHÔNG dùng riêng
+# «404»: ba chữ số đó gặp ở nhiều chỗ khác.
+LOGIN_RETRY_DEFAULT = "The page you requested was not found"
+
+
 # Nút «Done» trên thanh phụ bàn phím của iOS (hiện khi một ô nhập trên trang web đang có con trỏ — chữ của iOS, không phải của game; máy
 # nhận đơn luôn để tiếng Anh, «Xong» cho máy còn tiếng Việt — như iphonesetup.DONE). Bấm vào = đóng bàn phím.
 KB_DONE = "Done|Xong"
@@ -445,10 +454,11 @@ def otp_digits(value) -> int:
 
 
 def with_default_rules(rules: list) -> list:
-    """Luật của pool + luật mặc định của tool cho loại pool chưa khai («otp_expired»). Không sửa danh sách gốc."""
+    """Luật của pool + luật mặc định của tool cho loại pool chưa khai («otp_expired», «login_retry»). Không sửa danh sách gốc."""
     rules = list(rules or [])
-    if not any(isinstance(r, dict) and r.get("when") == "otp_expired" and str(r.get("value") or "").strip() for r in rules):
-        rules.append({"when": "otp_expired", "value": OTP_EXPIRED_DEFAULT, "note": "mặc định của tool"})
+    for when, value in (("otp_expired", OTP_EXPIRED_DEFAULT), ("login_retry", LOGIN_RETRY_DEFAULT)):
+        if not any(isinstance(r, dict) and r.get("when") == when and str(r.get("value") or "").strip() for r in rules):
+            rules.append({"when": when, "value": value, "note": "mặc định của tool"})
     return rules
 
 
@@ -755,6 +765,8 @@ class JobFlow:
     device = None
     run_no = None
     reached_nav = False
+    _marked = risky = False
+    bought = 0
 
     def __init__(self, nav, gw, job: dict, pool: dict, steps: dict, opts: dict | None = None,
                  status=None, log=None, abort=None, on_purchase_start=None, apple=None, device: str | None = None, features=None,
@@ -771,7 +783,8 @@ class JobFlow:
         # lỗi của MÁY (Apple ID không trả được) làm đơn này treo: quản trị kết thúc đơn treo rồi thì máy DỪNG như trước (đơn kế tiếp cũng sẽ kẹt đúng
         # chỗ đó, mỗi đơn tốn một lượt chuyển dữ liệu của khách). Bền trong bản ghi treo (`halt`); mua được một gói thì bỏ
         self._halt_why = ""
-        self._card_tapped = False     # lần mua gần nhất (_buy_one) đã bấm được ô gói chưa
+        self._login_retries = 0       # số lần đã đăng nhập lại vì trang lỗi của game (luật login_retry) trong LẦN CHẠY này — mọi đường gọi _login
+        self._card_tapped = False   # lần mua gần nhất (_buy_one) đã bấm được ô gói chưa
         self._go_at = None            # mốc xét thao tác tay của lần chạy tiếp (_hold_go → _start_gate)
         self._at = None               # (chặng, chỉ số) bước đang chạy của chặng sau đăng nhập — chỗ treo khi lỗi bất ngờ (xem _after_login)
         self._hold_rec = None         # bản ghi treo hiện tại (đã gửi / đang chờ lệnh / đã chạy tiếp)
@@ -968,7 +981,10 @@ class JobFlow:
         # (luật luôn bật KHÔNG bật ở đây — xem stepexec.rules_on.) Chặng «vào danh sách gói» (đã đăng nhập, CHƯA tới giai đoạn mua): bật «tự
         # đóng banner» — bước hỏng vì banner gói / sự kiện che (lúc có lúc không, chữ mỗi lần một khác) thì bấm nút X góc trên-phải / «Continue»
         # rồi làm lại bước (stepexec.close_banner). Không chặng nào khác được bật — nhất là giai đoạn mua.
-        with stepexec.banners_on(self.nav) if phase == "nav" else contextlib.nullcontext():
+        # Cũng chỉ ở chặng này, và chỉ khi đơn chưa chạm tiền: luật `in_nav` của kịch bản (vd dòng «OK» thì bấm — stepexec.stage_on), xét trước mỗi bước.
+        nav_on = phase == "nav"
+        with stepexec.banners_on(self.nav) if nav_on else contextlib.nullcontext(), \
+                stepexec.stage_on(self.nav, not self.money_touched(), self._bought_text if self._was_held else None) if nav_on else contextlib.nullcontext():
             ok, why, idx, touched = stepexec.run_steps(self.nav, steps, vars, self.abort, on_step=cb)
         if idx is not None:
             idx += start
@@ -1113,7 +1129,8 @@ class JobFlow:
         ném lỗi, không thao tác gì tới máy. Ảnh «login» (màn «Data Transferred»): đọc số lượt chuyển dữ liệu còn trong tháng."""
         try:
             kind = str(kind or "").strip().lower()
-            key = (self._shot_scope, kind)
+            self._store_ok = self._store_ok or kind == "store"      # Apple đã báo mua xong (kể cả khi hết chỗ cho ảnh) — lời đối soát (_buy_one)
+            key =(self._shot_scope, kind)
             if not kind or key in self._shot_keys:
                 return
             if not self._room():
@@ -1180,7 +1197,10 @@ class JobFlow:
         total = sum(int(it.get("qty") or 1) for it in self.job.get("items") or [] if id(it) not in self._skip)
         done = sum(i["qty_done"] for i in items)
         if self.risky:
-            return Outcome("review", reason or "Không xác nhận được kết quả mua", items)
+            reason = reason or "Không xác nhận được kết quả mua"
+            if self._store_ok and "Apple ĐÃ báo" not in reason:      # dừng ngay / rớt cổng / web lỗi… SAU khi Apple đã báo mua xong
+                reason = self.STORE_SAID % "" + reason
+            return Outcome("review", reason, items)
         if skipped and total == 0 and not self.bought:
             # mọi gói của đơn đều là gói «1 lần» tài khoản đã mua (chưa chạm luồng mua): thất bại kèm lý do — web huỷ + hoàn (như login_refused)
             out = Outcome("failed", reason or "Mọi gói của đơn là gói «1 lần» tài khoản đã mua trước đó — chưa mua gì", items)
@@ -1471,6 +1491,7 @@ class JobFlow:
         treo → như cũ.
         Trước khi chạy TIẾP từ bất cứ bước nào: có vẻ bảng mua App Store đang mở (_sheet_gate) → treo lại, không gửi lệnh nào xuống máy."""
         start, resumed = ("nav", 0), held is not None
+        self._was_held = self._was_held or resumed
         if held is not None:
             go = self._hold_rejoin(held)
             if isinstance(go, Outcome):
@@ -1583,6 +1604,7 @@ class JobFlow:
         treo (làm như cũ), Outcome = dừng (quản trị kết thúc / máy dừng / đối soát), (chặng, chỉ số) = chạy tiếp từ đó.
         `sheet`: đã biết bảng mua App Store có mở không (_sheet_seen; None = nhìn ở đây). Đang mở → ghi rõ trong lời treo; KHÔNG tắt game / đóng
         bảng (phải giữ phiên đăng nhập của khách)."""
+        self._was_held = True
         pts, labels = self._hold_list(at)
         if at not in pts:
             at = ("purchase", 0) if ("purchase", 0) in pts and at[0] == "purchase" else self._first_pt(pts) if pts else at
@@ -1682,6 +1704,7 @@ class JobFlow:
         """Tool nhận LẠI job đang treo (khởi động lại / Chạy lại): `held` = bản ghi trong sổ đơn (hoặc dựng từ `job.hold` của web). Ảnh đếm
         tiếp (không ghi đè ảnh đã gửi của lần chạy này). Vào vòng chờ: job còn treo → chờ lệnh; job đã hết treo (vd tool tắt ngay sau khi xác
         nhận lệnh / đang chạy tiếp) → treo LẠI (không tự chạy tiếp sau khi khởi động lại)."""
+        self._was_held = True
         rec = dict(held)
         try:
             self.seq = max(self.seq, int(rec.get("seq") or 0), self._seq_on_web())
@@ -2040,6 +2063,8 @@ class JobFlow:
                     res["qty_done"] += 1
                     self.bought += 1
                     self._halt_why = ""
+                    if self.nav is not None and getattr(self.nav, "card_blockers", None):
+                        self.nav.card_blockers = [a for r in self._buy_blockers() for a in r["alts"]]     # (xem _buy_blockers: đã mua được một gói)
                     self._say("Đã mua %s (%d/%d)" % (name, n + 1, qty), "ok")
                     bill = self._capture("bill")             # chụp «Purchase Successful» NGAY, rồi mới gửi ảnh chờ («store») và bill
                     self._flush_shots()
@@ -2093,8 +2118,22 @@ class JobFlow:
 
     def _buy_blockers(self) -> list:
         """Luật luôn bật của kịch bản có `before_buy` (store.norm_rules) — hộp hay hiện ĐÈ lên danh sách gói ngay khi vào cửa hàng (chữ mờ phía
-        sau vẫn đọc được nên bước chờ cuối chặng vào gói vẫn qua)."""
-        return [r for r in (getattr(self.nav, "order_rules", None) or []) if isinstance(r, dict) and r.get("before_buy")]
+        sau vẫn đọc được nên bước chờ cuối chặng vào gói vẫn qua).
+        Luật có chữ «nạp thành công» của pool (hộp «Purchase Successful» của lần mua TRƯỚC đơn này) thôi dùng từ khi đơn mua được gói đầu: từ đó chữ ấy
+        là kết quả của CHÍNH đơn — hộp đóng chậm thì gói sau CHỜ nó tự tắt (_buy_one, clear_wait), không phải «hộp lạ đang che»."""
+        rules = [r for r in (getattr(self.nav, "order_rules", None) or []) if isinstance(r, dict) and r.get("before_buy")]
+        return [r for r in rules if not self._bought_rule(r)] if self.bought else rules
+
+    _was_held = False       # đơn này đã từng TREO «kẹt sau đăng nhập» (kể cả nhận lại sau khi khởi động lại): người vận hành có thể đã tự mua gói
+
+    def _bought_text(self, txt: str) -> bool:
+        """Chữ (đã chuẩn hoá) có lời «mua thành công»: luật «purchase_success» của pool, hoặc chữ tool đã biết (stepexec.SHOT_BUY_OK)."""
+        return bool(match_rule(txt, self.rules, "purchase_success")) or any(text_has(txt, a) for a in stepexec.SHOT_BUY_OK)
+
+    def _bought_rule(self, r: dict) -> bool:
+        """Luật `r` nói về hộp «mua thành công» — không đòi chữ của luật và chữ luật pool viết y hệt nhau (dài / ngắn hơn cũng tính)."""
+        pool = [norm_text(a) for a in self._rule_alts("purchase_success")]
+        return any(self._bought_text(norm_text(a)) or any(text_has(p, a) for p in pool) for a in r["alts"])
 
     def _clear_before_buy(self):
         """Ngay TRƯỚC lần chạm mua đầu tiên của đơn (chưa báo «purchasing», chưa ghi sổ «bắt đầu mua», chưa bấm ô gói nào): cho các luật
@@ -2108,8 +2147,11 @@ class JobFlow:
         self.nav.card_blockers = [a for r in rules for a in r["alts"]]
         nav = self.nav
         saved = (getattr(nav, "rules", None), getattr(nav, "rules_guard", None))
+        # đơn từng TREO: hộp «mua thành công» có thể là gói người vận hành vừa mua tay cho khách — đóng nó rồi mua tiếp là mua HAI lần → KHÔNG tự
+        # đóng; hộp còn đó thì dừng ngay dưới đây (treo lại cho người xem)
+        tap = [r for r in rules if not self._bought_rule(r)] if self._was_held else rules
         try:
-            nav.rules, nav.rules_guard = rules, None
+            nav.rules, nav.rules_guard = tap, None
             for _ in range(self.BEFORE_BUY_LOOKS):
                 nav.rules_used = 0
                 fired, note = stepexec.apply_rules(nav, self.abort)
@@ -2457,6 +2499,10 @@ class JobFlow:
         failed = False
         touched = False
         pre_acted = False                               # đã bấm / gõ gì đó TRƯỚC mốc tiền (vd ô gói) — chưa thể trừ tiền
+        # đã có cú chạm nào CÓ THỂ trả tiền của lần mua này chưa: chữ «nạp thành công» chỉ có nghĩa khi có — không thì là thông báo của lần mua TRƯỚC
+        # trên tài khoản đó (đơn thật job #26: hộp «Purchase Successful» hiện lúc vừa vào game), không bao giờ được tính là đã mua
+        paid = False
+        self._store_ok = False
         # chữ kết quả MỚI của luật pool: bước bảng mua thấy thì dừng chờ / không bấm lại (stepexec.sheet_tap)
         self.nav.purchase_stops = {"ok": self._rule_alts("purchase_success") if "purchase_success" in fresh else [],
                                    "fail": [a for k in fresh if k != "purchase_success" for a in self._rule_alts(k)]}
@@ -2465,7 +2511,10 @@ class JobFlow:
         try:
             for i, st in enumerate(plist):
                 if i == mi and not stepexec.is_sheet(st):
-                    at_mark()                           # bước mốc thường: mốc ngay TRƯỚC bước (cả lúc bước còn chờ chữ — như cách cũ)
+                    if "purchase_success" in fresh and self._fresh_on_screen(["purchase_success"]):
+                        failed, fail_why = True, "%s — màn hình đã có chữ «nạp thành công» trước khi bấm" % stepexec.said(st, pv)
+                        break                           # (bước bảng mua tự kiểm ở mỗi lần nhìn — stepexec.sheet_tap)
+                    at_mark()                        # bước mốc thường: mốc ngay TRƯỚC bước (cả lúc bước còn chờ chữ — như cách cũ)
                     touched = True
                 pre = not state["marked"]
                 # Kiểm màn hình trước bước mua (bước có ảnh mẫu): khác ảnh mẫu → không làm bước này. Chưa chạm gì → «lỗi tool»;
@@ -2519,10 +2568,12 @@ class JobFlow:
                 # bước có điều kiện xong theo hai kiểu — đã bấm (acted) hay không thấy nên bỏ qua (chưa đụng gì vào máy): chỉ kiểu đầu là «đã chạm»
                 if acted or (ok and st.get("type") in stepexec.INPUT_TYPES and st.get("type") != "tap_if"):
                     if state["marked"]:
-                        touched = True
+                        touched = paid = True
                         self.risky = True               # từ đây: chưa xác nhận thì không được báo failed
                     else:
                         pre_acted = self._card_tapped = True
+                elif not ok and stepexec.is_sheet(st):
+                    paid = False                        # bảng mua chưa được bấm lần nào (kể cả kịch bản không khai mốc: ô gói đã bấm chỉ mở bảng)
                 if not ok and not st.get("optional"):
                     failed, fail_why = True, "%s — %s" % (stepexec.said(st, pv), stepexec.observed_why(st, why))
                     break
@@ -2536,24 +2587,22 @@ class JobFlow:
             if info.get("name") or info.get("price"):
                 self._say("Bảng mua App Store: %s%s" % (("gói «%s»" % info["name"]) if info.get("name") else "",
                                                        (" · giá «%s»" % info["price"]) if info.get("price") else ""))
+        stale_ok = False
+        if not paid and "purchase_success" in fresh:
+            stale_ok = (pre_acted or touched) and self._fresh_on_screen(["purchase_success"]) is not None
+            fresh = [k for k in fresh if k != "purchase_success"]
         if not touched:
             # lỗi TRƯỚC mốc tiền / trước khi chạm vào gì (vd không thấy ô gói). Đã bấm gì đó (ô gói) mà game đang báo chữ của luật pool (lỗi mua /
-            # không mua được / Apple chặn / — chuyện lạ — nạp thành công) → đọc kết quả như mọi lần mua; không thì «lỗi tool» (chưa thể trừ tiền)
-            hit = self._fresh_on_screen(fresh) if pre_acted else None
+            # không mua được / Apple chặn) → đọc kết quả như mọi lần mua; không thì «lỗi tool» (chưa thể trừ tiền)
+            hit = self._fresh_on_screen(fresh) if pre_acted and not stale_ok else None
             if hit is None:
-                return "failed_tool", "không bắt đầu mua được (%s)%s" % (fail_why, "; chưa tới nút mua — chưa thể trừ tiền" if pre_acted else "")
-            if hit == "purchase_success":
-                self.risky = True                       # chữ «nạp thành công» khi chưa tới mốc tiền: coi như đã chạm tiền
-                touched = True
-                at_mark()
+                return "failed_tool", "không bắt đầu mua được (%s)%s%s" % (fail_why, "; chưa tới nút mua — chưa thể trừ tiền" if pre_acted else "",
+                                                                       "; hộp «nạp thành công» trên màn là của lần mua trước" if stale_ok else "")
 
         # (3) đọc kết quả: chỉ chữ MỚI xuất hiện sau khi bấm (cất con trỏ để nó không che chữ)
         stepexec.park(self.nav)
         w, rule = self._read_result(fresh)
-        if w == "purchase_success":
-            if not state["marked"]:
-                self.risky = True                       # (chuyện lạ) đã mua mà chưa tới mốc: báo «purchasing» + ghi sổ trước khi tính là đã mua
-                at_mark()
+        if w == "purchase_success":                      # (chỉ được xét khi `paid` — tức đã qua mốc tiền)
             self.risky = False
             return "ok", ""
         if w == "purchase_fail":
@@ -2568,8 +2617,32 @@ class JobFlow:
                                   "Credit») — nạp tiền / thêm thanh toán cho Apple ID của máy, sửa số dư ví trên web cho khớp rồi bấm Chạy lại")
         if not touched:                                  # trước mốc tiền: game báo chữ của luật nhưng chưa kết luận được — chưa thể trừ tiền
             return "failed_tool", "không bắt đầu mua được (%s); game hiện chữ của luật nhưng không kết luận được — chưa tới nút mua" % fail_why
-        return "uncertain", "Không xác nhận được kết quả mua «%s» sau %d giây%s" % (
-            item.get("name") or item.get("code"), self.purchase_wait, (" (" + fail_why + ")") if failed else "")
+        why = "Không xác nhận được kết quả mua «%s» sau %d giây%s%s" % (
+            item.get("name") or item.get("code"), self.purchase_wait, (" (" + fail_why + ")") if failed else "",
+            " — hộp «nạp thành công» trên màn có TRƯỚC khi bấm nút mua (của lần mua trước), không tính" if stale_ok else "")
+        still = self._store_on_screen(plist)
+        if self._store_ok or still:
+            # Apple đã báo mua XONG mà game chưa xác nhận: vẫn đối soát (không tự coi là đã mua), nhưng người đối soát phải biết điều đó
+            why = self.STORE_SAID % ("hộp không đóng nên " if still else "") + why
+        return "uncertain", why[:self.WHY_MAX]
+
+    WHY_MAX = 400           # lời đối soát của một lần mua (web nhận ≤ 500 ký tự cho lời kết quả — gateway.result)
+    STORE_SAID = "Apple ĐÃ báo mua thành công («You're all set») nhưng %schưa thấy game xác nhận — kiểm coin trong game. "
+    _store_ok = False       # lần mua này đã thấy hộp xác nhận của Apple (trường hợp có `shot: store` khớp — _on_shot)
+
+    def _store_on_screen(self, plist) -> bool:
+        """Màn hình đang còn hộp xác nhận mua của Apple: chữ của trường hợp / bước có `shot: store` trong các bước mua. Chỉ nhìn; lỗi đọc → False."""
+        alts = [a for st in plist for c in [st] + [c for c in (st.get("cases") or []) if isinstance(c, dict)]
+                if str(c.get("shot") or "").strip().lower() == "store" and stepexec.success_anchor(c.get("text")) for a in stepexec.alternatives(str(c.get("text")))]
+        if not alts:
+            return False
+        try:
+            txt = stepexec._screen_text(self.nav)
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return False
+        return any(text_has(txt, a) for a in alts)
 
     def _rule_alts(self, when: str) -> list:
         """Mọi cách viết của luật pool `when` (kể cả luật có sẵn của tool — BUILTIN_RULES)."""
@@ -2726,7 +2799,9 @@ class JobFlow:
             return None, None, self._finalize("Lỗi bước đăng nhập: " + why, fault=True)
         # «login_refused» (game từ chối vì lý do khách không tự sửa được — chữ riêng, cụ thể) xét TRƯỚC «login_fail»; chỉ khi web nạp có tính năng đó
         whens = (["login_refused"] if "login_refused" in self.features else []) + ["login_fail", "need_otp", "login_success"]
-        state, rule = wait_rules(self.nav, self.rules, whens, self.login_wait, self.abort)
+        state, rule = self._login_result(whens)
+        if state == "login_retry":
+            return self._login_again(vars, stage, rule)
         if state is None:
             return None, None, self._finalize("Không xác định được kết quả đăng nhập sau %d giây" % self.login_wait, fault=True)
         if state == "login_refused":
@@ -2735,6 +2810,61 @@ class JobFlow:
             self.session = "none"       # game từ chối → chắc chắn chưa có ai đăng nhập
             return None, None, self._bad_login(rule, "Đăng nhập thất bại")
         return state, rule, None
+
+    LOGIN_RETRIES = 1           # trang lỗi của game sau khi gửi đăng nhập: đăng nhập lại tối đa chừng này lần mỗi lần chạy của job
+    LOGIN_RETRY_GRACE = 8.0     # trang lỗi phải hiện ổn định chừng này giây (và ≥ NEG_LOOKS lần nhìn liền nhau). Ngắn hơn NEG_GRACE (30 s — cho chữ
+                                # «thất bại» lúc ĐÃ có thể trừ tiền): ở đây chưa mua gì, nhận nhầm chỉ tốn một lần đăng nhập lại
+
+    def _login_result(self, whens: list):
+        """Chờ kết quả đăng nhập — như wait_rules(`whens`) tối đa login_wait giây — đồng thời nhận ra TRANG LỖI của game (luật «login_retry»): chỉ
+        khi không loại nào trong `whens` khớp, và trang hiện ổn định (NEG_LOOKS lần nhìn liền nhau + LOGIN_RETRY_GRACE giây) → trả «login_retry»
+        ngay, không đợi hết giờ. Hết giờ đúng lúc đang thấy trang lỗi mà chưa đủ lâu → nhìn tiếp cho đủ (thêm ≤ LOGIN_RETRY_GRACE)."""
+        end = time.time() + self.login_wait
+        looks, since = 0, 0.0
+        while True:
+            if self.abort and self.abort():
+                raise stepexec.Aborted()
+            try:
+                txt = stepexec._screen_text(self.nav)
+            except stepexec.Aborted:
+                raise
+            except Exception:
+                txt = None                      # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
+            if txt is not None:
+                for w in whens:
+                    r = match_rule(txt, self.rules, w)
+                    if r:
+                        return w, r
+                bad = match_rule(txt, self.rules, "login_retry")
+                if bad:
+                    since = since if looks else time.time()
+                    looks += 1
+                    if looks >= self.NEG_LOOKS and time.time() - since >= self.LOGIN_RETRY_GRACE:
+                        return "login_retry", bad
+                else:
+                    looks = 0
+            if time.time() >= end and (not looks or time.time() >= end + 2 * self.LOGIN_RETRY_GRACE):
+                return None, None
+            stepexec._sleep(1.0, self.abort)
+
+    def _login_again(self, vars: dict, stage: str, rule):
+        """Trang lỗi của game sau khi gửi đăng nhập (chủ dự án chốt 2026-12-23: «đăng nhập lại 1 lần»): chưa dùng hết LOGIN_RETRIES → đăng nhập lại
+        bằng ĐÚNG đường _login (mọi chốt: điểm chặn trước khi gõ tài khoản, phiên còn sót…), báo web bằng chính giai đoạn `stage` web đã nhận; hết rồi →
+        thất bại, KHÔNG tính lỗi máy. Đăng nhập lại không tốn lượt chuyển dữ liệu của khách (chỉ lần chuyển THÀNH CÔNG mới tốn). Trả như _login."""
+        if self._login_retries >= self.LOGIN_RETRIES:
+            return None, None, self._finalize("Trang đăng nhập của game báo lỗi%s — đã đăng nhập lại %d lần vẫn lỗi" % (
+                self._note(rule) if rule.get("note") != "mặc định của tool" else "", self.LOGIN_RETRIES))
+        self._login_retries += 1
+        msg = "Trang đăng nhập của game báo lỗi — đang đăng nhập lại (%d/%d)" % (self._login_retries, self.LOGIN_RETRIES)
+        self._say(msg, "warn")
+        try:
+            return self._login(vars, stage, msg, again=True)
+        except StaleSession:
+            # (như _otp_renew) tới điểm chặn mà game ĐÃ ở trong một tài khoản — nhiều khả năng của chính đơn này, nhưng không phân biệt được → dừng
+            out = self._finalize("Đăng nhập lại (trang đăng nhập của game báo lỗi) thì thấy game ĐÃ đăng nhập sẵn một tài khoản — chưa nạp gì cho "
+                                 "đơn này, cần người kiểm tra máy", fault=True)
+            out.halt = True
+            return None, None, out
 
     def _bad_login(self, rule, said: str) -> Outcome:
         """Game báo sai email / mật khẩu (luật «login_fail»): web có «chờ khách» → tạm dừng `bad_login` (khách sửa thông tin rồi máy đăng nhập

@@ -487,7 +487,11 @@ def norm_rules(raw):
             rule.update(scroll=sc, scroll_max=max(1, min(n, 20)))
         # `before_buy`: luật này được chạy THÊM một lần ngay trước lần chạm mua ĐẦU TIÊN của đơn (hộp đè lên danh sách gói, vd «Show Ad
         # Rewards?») — jobflow._clear_before_buy; không bao giờ sau khi đã chạm bước mua
-        if r.get("before_buy") is True:
+        # `in_nav`: luật CHỈ dùng ở chặng «Vào danh sách gói» của đơn (đã đăng nhập, chưa mua), xét TRƯỚC mỗi bước + khi bước hỏng — không phải luật
+        # luôn bật (stepexec.stage_on). Không đi cùng `before_buy`: chữ của luật đó thành chữ CHẶN ô gói (khớp chuỗi con — «OK» khớp cả «Tokens»)
+        if r.get("in_nav") is True:
+            rule["in_nav"] = True
+        elif r.get("before_buy") is True:
             rule["before_buy"] = True
         # `check` (+ `tap_retry`): tích ô bên trái dòng chữ đó rồi mới bấm nút (nút xám tới khi tích) — stepexec.scroll_tap / _tick
         check = " ".join(str(r.get("check") or "").split())[:120]

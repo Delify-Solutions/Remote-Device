@@ -20,6 +20,13 @@ app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
      đa 90 giây, chỉ bấm khi bảng đủ + đứng yên + đúng giá gói, MỐC TIỀN ngay trước cú bấm (`money: true` — lỗi trước đó là thất bại thường),
      chưa thấy hộp mật khẩu mà bảng y nguyên → bấm lại tối đa 2 lần. Bước đã có `sheet` thì thôi; kịch bản đã có bước `money` khác thì KHÔNG
      thêm (báo cảnh báo — sửa tay). GIỮ `timeout: 20` (bản tool cũ bỏ qua các trường mới — lùi code mà không lùi dữ liệu thì bước chạy y như cũ).
+  7. (2026-12-23, chủ dự án chốt «vào game hiện cái gì có chữ OK thì cứ bấm» — CẦN bản tool có stepexec.stage_on) Hai luật mới:
+     «OK|0K» → bấm «OK» có `in_nav: true` — CHỈ ở chặng vào gói của đơn, xét trước mỗi bước + khi bước hỏng, chỉ dòng mà NGUYÊN DÒNG là OK;
+     «Purchase Successful» → bấm «OK» có `before_buy: true` — hộp của lần mua TRƯỚC đè lên danh sách gói, trước lần chạm mua đầu tiên.
+     Đừng chạy với bản tool cũ hơn: ở đó cờ `in_nav` bị bỏ qua, «OK» thành luật luôn bật thường (đoạn mở game trước khi gõ tài khoản).
+  8. (2026-12-23, đơn thật job #27 — CẦN bản tool có stepexec.case_repeat) Hộp iOS «You're all set» có lúc không nhận cú bấm «OK»: trường hợp
+     đó của bước mua cuối thêm `repeat: 7, repeat_gap: 20` (bấm lại khi CÒN thấy hộp, trải ≥ 120 giây). Đặt ở TRƯỜNG HỢP, không ở bước: `repeat`
+     của bước áp cho cả «Confirmation» → «Buy» (bấm lặp nút đó có thể mua hai lần). Không dùng phím Enter (đã đo: hộp cùng họ không nhận).
 
     python ipf_patch_data.py <đường dẫn groups.json> [--dry]
 
@@ -45,6 +52,9 @@ NOTE_ABANDON_TITLE = ("khách đang đá dở trận trên máy của họ: «Un
                       "(đơn thật 74, 2026-12-22)")
 NOTE_ABANDON_SHOP = "hộp «trận trước bị bỏ» có thể hiện cả sau khi bấm vào game (đơn thật 74, 2026-12-22)"
 RULES_MAX = 12          # (khớp store.RULES_MAX)
+OK = "OK|0K"            # OCR hay đọc «OK» thành «0K»
+OLD_BUY = "Purchase Successful"
+STORE_AGAIN = {"repeat": 7, "repeat_gap": 20}       # 7 cú bấm cách nhau ≥ 20 giây = trải ≥ 120 giây, máy nhanh hay chậm cũng vậy
 SAR = "Show Ad Rewards"
 NOTE_SAR = "hộp «Show Ad Rewards?» (nút «Don't Show» / «Show»): chủ dự án chốt bấm «Show» — khớp NGUYÊN DÒNG («Show» là chuỗi con của «Don't Show»)"
 PURPOSE = "Purpose of Data Processing for Digital Advertising"
@@ -149,6 +159,20 @@ for g in groups:
                 rules.append({"text": SAR, "tap": "Show", "before_buy": True})
                 n += 1
                 print("sua:", name, "| them luat «Show Ad Rewards» => Show (truoc khi mua)")
+            for text, rule, label in ((OLD_BUY, {"tap": OK, "before_buy": True}, "hop mua cu, truoc khi mua"), (OK, {"tap": OK, "in_nav": True}, "chang vao goi, truoc moi buoc")):
+                have = next((r for r in rules if isinstance(r, dict) and r.get("text") == text), None)
+                if have is not None and all(have.get(kk) == vv for kk, vv in rule.items()):
+                    print("da co roi:", name, "| luat «%s»" % text)
+                elif have is not None:                       # có luật cùng chữ mà thiếu cờ (vd bản tool cũ lưu lại làm rơi `in_nav`) → đặt lại
+                    have.update(rule)
+                    n += 1
+                    print("sua:", name, "| luat «%s» -> %s" % (text, label))
+                elif len(rules) >= RULES_MAX:
+                    print("CANH BAO:", name, "| da du %d luat, KHONG them luat «%s» — them tay" % (RULES_MAX, text))
+                else:
+                    rules.append(dict({"text": text}, **rule))
+                    n += 1
+                    print("sua:", name, "| them luat «%s» => OK (%s)" % (text, label))
         buy = steps.get("purchase") or []
         for k, st in enumerate(buy):
             if isinstance(st, dict) and st.get("type") == "tap_text" and st.get("text") == "Purchase":
@@ -173,6 +197,12 @@ for g in groups:
                     n += 1
                     print("sua:", name, "| mua buoc", k + 1, "-> them chu iOS tieng Viet")
                 n += shot(c, "store", NOTE_STORE, name, "mua buoc %d «You're all set»" % (k + 1))
+                if all(c.get(kk) == vv for kk, vv in STORE_AGAIN.items()):
+                    print("da co roi:", name, "| mua buoc", k + 1, "«You're all set» bam lai")
+                else:
+                    c.update(STORE_AGAIN)
+                    n += 1
+                    print("sua:", name, "| mua buoc", k + 1, "«You're all set» -> bam lai toi da %(repeat)d lan, cach nhau %(repeat_gap)d giay" % STORE_AGAIN)
 print("so cho sua:", n)
 if n and not dry:
     bk = p + ".bak-data-" + time.strftime("%Y%m%d-%H%M%S")

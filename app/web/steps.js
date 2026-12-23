@@ -164,12 +164,18 @@ function keepCaseShots(cases, old) {
       const t = parseInt(k.tap_retry);
       if (Number.isFinite(t)) e.tap_retry = Math.max(0, Math.min(5, t));
     }
+    // «bấm lại» RIÊNG của trường hợp (`repeat` lần, cách nhau `repeat_gap` giây — hộp hệ thống có lúc không nhận cú bấm, xem stepexec.case_repeat)
+    const rp = parseInt(k.repeat), rg = parseFloat(k.repeat_gap);
+    if (rp >= 1) e.repeat = Math.min(10, rp);
+    if (rg > 0) e.repeat_gap = Math.min(30, rg);
     extras[String(k.text)] = e;
   });
   (cases || []).forEach(k => {
     const e = Object.hasOwn(extras, k.text) ? extras[k.text] : null;
     if (!e) return;
     if (e.shot) k.shot = e.shot;
+    if (e.repeat) k.repeat = e.repeat;
+    if (e.repeat_gap) k.repeat_gap = e.repeat_gap;
     if (e.scroll && !k.key && !k.at) { k.scroll = e.scroll; if (e.scroll_max) k.scroll_max = e.scroll_max; }
     if (e.exact && !k.key && !k.at) k.exact = true;
     if (e.check && !k.key && !k.at) { k.check = e.check; if (e.tap_retry !== undefined) k.tap_retry = e.tap_retry; }
@@ -183,7 +189,9 @@ function scrollNote(k) {                 // «· lướt lên tìm nút (tối �
   const ck = k && typeof k.check === "string" ? k.check.trim() : "";
   const t = parseInt(k && k.tap_retry);
   const s2 = ck ? ` · tích ô bên trái «${ck}» trước (không ăn thì bấm lại tối đa ${Number.isFinite(t) ? Math.max(0, Math.min(5, t)) : 3} lần)` : "";
-  return s1 + s2;
+  const rp = parseInt(k && k.repeat), rg = parseFloat(k && k.repeat_gap);
+  const s3 = rp >= 1 ? ` · hộp chưa đóng thì bấm lại (tối đa ${Math.min(10, rp)} lần${rg > 0 ? `, cách nhau ${Math.min(30, rg)} giây` : ""})` : "";
+  return s1 + s2 + s3;
 }
 // Bước «bấm vào chữ» của BẢNG MUA hệ thống (`sheet` — xem stepexec.sheet_tap): «· chỉ bấm khi bảng «App Store» đủ … · chờ «…» … bấm lại …».
 // Số lạ / ngoài giới hạn hiện theo đúng giới hạn tool dùng; chữ lạ chỉ in đã thoát (bên gọi bọc dim()).

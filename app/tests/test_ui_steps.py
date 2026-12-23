@@ -297,6 +297,13 @@ const bad = { type: "tap_if", cases: [{ text: "A", tap: "B", scroll: "cheo", scr
 const bd = JSON.parse(JSON.stringify(bad));
 setIfCases(bd, bad, "A => B\nC => phím esc");
 out.scrollKeep = [pu.cases, sa, bd.cases, stepSentence(PU)];
+// «bấm lại» riêng của trường hợp (`repeat`, `repeat_gap` — hộp Apple «You're all set») giữ nguyên khi sửa trường hợp khác
+const AG = { type: "tap_if", timeout: 40, cases: [{ text: "Confirmation", tap: "Buy" }, { text: "You're all set", tap: "OK", shot: "store", repeat: 7, repeat_gap: 20 }] };
+const ag = JSON.parse(JSON.stringify(AG));
+setIfCases(ag, AG, "Confirmation => Mua\nYou're all set => OK");
+const ag1 = JSON.parse(JSON.stringify(AG));
+setIfCases(ag1, AG, "You're all set => OK");
+out.againKeep = [ag.cases, stepSentence(AG), ag1];
 out.reuseApi = [normApi({}).reuse_login, normApi({ reuse_login: true }).reuse_login, normApi({ reuse_login: false }).reuse_login,
                 normApi({ reuse_login: "yes" }).reuse_login, normApi(JSON.parse(JSON.stringify(normApi({ reuse_login: true })))).reuse_login];
 console.log(JSON.stringify(out));
@@ -524,6 +531,10 @@ def main():
        and "tích ô bên trái «I consent to the display of personalized» trước (không ăn thì bấm lại tối đa 3 lần)" in sc_[3],
        "sửa bước «nếu thấy chữ…» rồi lưu: «lướt trong hộp tìm nút» + «tích ô» + «khớp nguyên dòng» của trường hợp cùng chữ được GIỮ; hướng lạ / trường hợp "
        "nhấn phím thì bỏ; câu mô tả ghi rõ", sc_)
+    ag_ = o["againKeep"]
+    ok(ag_[0] == [{"text": "Confirmation", "tap": "Mua"}, {"text": "You're all set", "tap": "OK", "shot": "store", "repeat": 7, "repeat_gap": 20}]
+       and "bấm lại (tối đa 7 lần, cách nhau 20 giây)" in ag_[1] and ag_[1].count("bấm lại") == 1 and ag_[2].get("repeat") == 7 and ag_[2].get("repeat_gap") == 20,
+       "sửa trường hợp khác rồi lưu: «bấm lại» riêng (`repeat`, `repeat_gap`) của hộp «You're all set» được GIỮ, không lan sang «Confirmation»; câu mô tả ghi rõ", ag_)
     sk = o["shotKeep"]
     ok(sk[0][1].get("shot") == "store" and "shot" not in sk[0][0] and sk[1][1].get("shot") == "store" and sk[1][2] == {"text": "Confirmation", "tap": "Buy"}
        and sk[2].get("shot") == "store" and "cases" not in sk[2] and sk[3].get("shot") == "login" and sk[3].get("text") == "To Title Screen"
@@ -2101,10 +2112,10 @@ els["#rules-list"].onclick({ target: { closest: () => ({ dataset: { rdel: "0" } 
 out.allGone = ["rules" in SC, els["#rules-count"].textContent];
 // luật có tuỳ chọn không có ô sửa riêng (lướt trong hộp / tích ô / trước khi mua): hiện để biết, sửa ô khác vẫn GIỮ nguyên các trường đó
 SC = { id: "b", name: "B", steps: [], rules: [{ text: "Purpose of Data Processing", tap: "Consent", scroll: "up", scroll_max: 8, check: "I consent", tap_retry: 3 },
-                                              { text: "Show Ad Rewards", tap: "Show", before_buy: true }] };
+                                              { text: "Show Ad Rewards", tap: "Show", before_buy: true }, { text: "OK|0K", tap: "OK|0K", in_nav: true }] };
 renderRules(); input(0, "tap", "Consent");
 out.extras = [JSON.parse(JSON.stringify(SC.rules)), els["#rules-list"].innerHTML.includes("tích ô «I consent» trước"),
-              els["#rules-list"].innerHTML.includes("chạy cả ngay trước lần mua đầu tiên")];
+              els["#rules-list"].innerHTML.includes("chạy cả ngay trước lần mua đầu tiên"), els["#rules-list"].innerHTML.includes("chỉ ở chặng «Vào danh sách gói»")];
 SC = null; renderRules(); out.noScript = els["#script-rules"].hidden;
 process.stdout.write(JSON.stringify(out));
 """ % (function_source(js, "ruleExtra"), function_source(js, "renderRules"), function_source(js, "addRule"))
@@ -2117,7 +2128,8 @@ process.stdout.write(JSON.stringify(out));
            and "if (Array.isArray(x.rules) && x.rules.length) one.rules" in sel_src and "renderRules();" in function_source(js, "setGroupSub")
            and '$("#btn-rule-add").onclick = addRule;' in js
            and g12.get("extras") == [[{"text": "Purpose of Data Processing", "tap": "Consent", "scroll": "up", "scroll_max": 8, "check": "I consent",
-                                       "tap_retry": 3}, {"text": "Show Ad Rewards", "tap": "Show", "before_buy": True}], True, True],
+                                       "tap_retry": 3}, {"text": "Show Ad Rewards", "tap": "Show", "before_buy": True},
+                                      {"text": "OK|0K", "tap": "OK|0K", "in_nav": True}], True, True, True],
            "trình sửa kịch bản → «Luật luôn bật»: vẽ không thêm khoá rỗng (không «thay đổi chưa lưu» giả); «Thêm luật» mở mục + thêm một hàng; sửa ô "
            "ghi thẳng vào kịch bản (chờ tối đa 1800 giây); chữ lạ được thoát; xoá hết thì bỏ khoá; nạp nhóm giữ nguyên luật khi lưu lại", g12 or r12.stderr[-300:])
 

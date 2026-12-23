@@ -127,6 +127,7 @@ function ruleExtra(r) {                  // tuỳ chọn của luật không có
   if (["up", "down", "left", "right"].includes(r && r.scroll)) out.push(`lướt ${({ up: "lên", down: "xuống", left: "sang trái", right: "sang phải" })[r.scroll]} trong hộp tìm nút`);
   if (r && typeof r.check === "string" && r.check.trim()) out.push(`tích ô «${r.check.trim()}» trước`);
   if (r && r.before_buy === true) out.push("chạy cả ngay trước lần mua đầu tiên");
+  if (r && r.in_nav === true) out.push("chỉ ở chặng «Vào danh sách gói» của đơn, xét trước mỗi bước");
   return out.join(" · ");
 }
 function renderRules() {
