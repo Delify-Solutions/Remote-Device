@@ -7749,11 +7749,20 @@ def lock_order_tests(shop, hrig, one, pool, holding, waiting, calls, first):
             time.sleep(0.4)
         return real_set(name, **kw)
     req.snap, r.journal.set = snap, slow_set
-    gate = threading.Event()
-    ui.append(spawn(lambda: (gate.wait(5), r.runner.hold_resume(r.name, first))))
-    gate.set()
-    ok(in_put.wait(5), "(app: đang gửi lời «Tiếp tục»)")
-    ok(shop.admin_hold_resume(h, first) is None and saving.wait(8), "(đúng lúc đó máy nhận lệnh từ xa, đang ghi sổ)")
+    # luồng máy phải QUA chỗ lấy lời «tiếp tục» ở đầu vòng chờ rồi mới cho app bấm: app bấm trong lúc máy chờ web trả lời hold/ack
+    gate, real_ack = threading.Event(), r.client.hold_ack
+
+    def slow_ack(*a, **k):
+        out = real_ack(*a, **k)
+        gate.set()
+        in_put.wait(5)
+        return out
+    r.client.hold_ack = slow_ack
+    ui.append(None)
+    ui[0] = threading.Thread(target=lambda: (gate.wait(10), r.runner.hold_resume(r.name, first)), daemon=True)
+    ui[0].start()
+    ok(shop.admin_hold_resume(h, first) is None and in_put.wait(10), "(máy đang nhận lệnh từ xa, đúng lúc đó app gửi lời «Tiếp tục»)")
+    ok(saving.wait(8), "(máy quyết định chạy tiếp, đang ghi sổ)")
     st_ = []
     t_st = spawn(lambda: st_.append(r.runner.status()))
     ui[0].join(6)
@@ -7764,7 +7773,7 @@ def lock_order_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         r.runner.lock, req._lock = threading.Lock(), threading.Lock()
         return
     ok(shop.wait_job(h, ends, 30)["status"] == "done" and g.purchases == [("a@test.vn", "coin_1050")], "…đơn chạy xong, một lần mua", g.purchases)
-    req.snap, r.journal.set = real_snap, real_set
+    req.snap, r.journal.set, r.client.hold_ack = real_snap, real_set, real_ack
     r.stop()
 
     # (2) nhiều luồng cùng lúc ~4 giây + ghi lại thứ tự lấy khoá
@@ -7791,6 +7800,8 @@ def lock_order_tests(shop, hrig, one, pool, holding, waiting, calls, first):
         end, turns, errs = time.time() + 4.0, Counter(), []
         nav_ = types.SimpleNamespace(e=types.SimpleNamespace(udid="U-KHAC"))
         r.runner.parked.add("zz")
+        idle = runner_mod.Runner(lambda n: None, journal=None)          # (bộ chạy không có máy nào bận: _usb_heal đi tới chỗ hỏi `usb_busy`)
+        idle.lock, idle.usb_busy = RecLock("runner", threading.Lock()), r.runner.usb_busy
 
         def manual():
             done, _ = r.runner.manual_begin(r.name)
@@ -7798,7 +7809,7 @@ def lock_order_tests(shop, hrig, one, pool, holding, waiting, calls, first):
                 done()
         jobs = {"tiếp tục ở app": lambda: r.runner.hold_resume(r.name, first, not_bought=True), "lệnh từ xa": lambda: shop.admin_hold_resume(h, first),
                 "status": r.runner.status, "tạm dừng": lambda: (r.runner.pause_machine(r.name), r.runner.resume_machine(r.name)), "thao tác tay": manual,
-                "usbheal": lambda: r.runner._usb_heal("khac", nav_, lambda *a: None, {}), "chạy máy khác": lambda: claims.start(["zz"], lambda: r.runner.start_machine("zz", r.group, r.script)),
+                "usbheal": lambda: idle._usb_heal("khac", nav_, lambda *a: None, {}), "chạy máy khác": lambda: claims.start(["zz"], lambda: r.runner.start_machine("zz", r.group, r.script)),
                 "đã kiểm tra": lambda: r.runner.ack_hold(r.name)}
 
         def loop(name, fn):
@@ -7820,6 +7831,7 @@ def lock_order_tests(shop, hrig, one, pool, holding, waiting, calls, first):
             return
         E = set(RecLock.edges)
         both = sorted((a, b) for a, b in E if (b, a) in E)
+        ok(idle.usb_healing is False, "usbheal hỏi «bận không» ngoài khoá chung, không để sót dấu «đang gỡ»")
         ok(not both and ("claims", "runner") in E and ("book", "lá:journal") in E, "thứ tự khoá: không cặp khoá nào bị lấy theo hai chiều", (both, sorted(E)))
         ok(not [e for e in E if e[0].startswith("lá:")] and not {("runner", "book"), ("book", "runner")} & E, "thứ tự khoá: đang giữ khoá lá không xin khoá khác; `book` và khoá chung không giữ cùng lúc", sorted(E))
         ok(g.purchases == [], "(cửa hàng vẫn khoá: chưa mua gì trong lúc đó)")
