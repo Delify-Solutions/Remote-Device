@@ -106,7 +106,7 @@ def main():
 
     ad = sc.capture(img, ["Coins 1,050", "Price 1,050 GP", "Buy 120 Coins", "Shop"])
     ok(not sc.score(ad, img, ["Ad", "Install", "120"])["ok"], "con số lẻ trên màn quảng cáo («120») không «khớp» mọi dòng mẫu có số")
-    ok(sc.ref_texts(["Name: Hoang Anh", "Ten: Duong", "090 123 4567", "Gift Box"]) == ["gift box"], "bỏ dòng tên / số điện thoại viết cách")
+    ok(sc.ref_texts(["Name: Nguyen Van A", "Ten: Tran B", "090 123 4567", "Gift Box"]) == ["gift box"], "bỏ dòng tên / số điện thoại viết cách")
 
     print("== 3. Kiểm trước bước (stepexec.screen_gate / run_steps) ==")
     stepexec.SCREEN_WAIT = 0.6

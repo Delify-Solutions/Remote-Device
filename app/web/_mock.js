@@ -279,7 +279,7 @@
       return window.pywebview.api.ai_screen_get().then(r => Object.assign(r, { ok: true }));
     },
     ai_screen_test: () => P({ ok: true, kind: "ad", reason: "Hộp quảng cáo «Special offer»", close: "X", x: 945, y: 185, secs: 3.2, model: "claude-opus-5-5" }),
-    telegram_chats: (token) => P(token || TG.token ? { ok: true, error: "", chats: [{ id: "-1001234567890", title: "Farm admin", type: "supergroup" }, { id: "123456789", title: "Hoàng Anh", type: "private" }] }
+    telegram_chats: (token) => P(token || TG.token ? { ok: true, error: "", chats: [{ id: "-1001234567890", title: "Farm admin", type: "supergroup" }, { id: "123456789", title: "Người nhận thử", type: "private" }] }
                                                    : { ok: false, error: "chưa nhập mã bot", chats: [] }),
     telegram_test: () => P(TG.token && TG.chat ? { ok: true, error: "" } : { ok: false, error: "chưa nhập mã bot và chat id" }),
     gateway_sync: () => P({ configured: !!GWCFG.key, ok: GWCFG.key ? true : null, at: Date.now() / 1000, error: "", devices: 2, idle: 1, scripts: 1, sent: 1 }),

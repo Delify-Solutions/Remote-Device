@@ -13,7 +13,7 @@ Cập nhật lần cuối: 2026-11-27
 | Thành phần | Giá trị |
 |---|---|
 | Mac | Apple Silicon, macOS Tahoe 26.5.1 (không update được) |
-| Máy test | iPhone 8 (`iPhone10,1`), iOS 16.7.9, tên `HoangAnhEfootball`, UDID `68b6f24f432ffa7c5beac3de43e0a79b4a792dd6` |
+| Máy test | iPhone 8 (`iPhone10,1`), iOS 16.7.9, tên + UDID: xem trên máy (`idevice_id -l` / app «Máy & board») — không ghi vào repo PUBLIC |
 
 ### Lưu ý quan trọng về phiên bản
 - **Xcode 27.x KHÔNG hỗ trợ iPhone iOS 16** (chỉ từ iOS 17), lại còn cần macOS 26.6.
@@ -83,7 +83,7 @@ File `.xip` gốc đã bị `xcodes` chuyển vào Thùng rác.
 
 **Đã chọn: hướng A** (2026-11-18).
 **2026-11-22: đã đăng ký Apple Developer Program ($99), đang chờ Apple duyệt (tối đa 2 ngày làm việc).**
-Khi duyệt xong: thêm UDID máy test iPhone 8 (68b6f24f432ffa7c5beac3de43e0a79b4a792dd6) vào tài khoản →
+Khi duyệt xong: thêm UDID máy test iPhone 8 (xem trên máy, không ghi ở đây) vào tài khoản →
 ký lại WDA bằng team trả phí → đổi WDA_BUNDLE_ID trong farm.conf → chạy ./start_wda_farm.sh để biết
 máy bypass có qua được không (câu hỏi 50/50 còn mở).
 Ghi chú thiết bị: có 1 iPhone XS Max (A12, iOS 18.7, CHÍNH CHỦ - chạy được chắc chắn, cần tunnel cho iOS 17+)

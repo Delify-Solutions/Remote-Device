@@ -102,7 +102,7 @@
   - **Đơn thử để lại trên shop thật: `NG261224904BF` (40.000đ từ ví tài khoản thử id 19) đang «Chờ xử lý», CHƯA hoàn** — khách không tự huỷ
     được ở trạng thái này; quản trị bấm «Huỷ & hoàn tiền» giúp (không có tiền thật, tài khoản game là giả).
   - **Thấy thêm đêm nay:** game mở chậm (màn tiêu đề 77 giây; một lần hộp «An unexpected problem has occurred while communicating with the
-    eFootball™ server»); màn «Theo dõi» của app hiện tên iPhone («HoangAnhEfootball 4») thay cho tên board — lệnh `farm` vẫn dùng `iPhoneFarm-04`.
+    eFootball™ server»); màn «Theo dõi» của app hiện TÊN ĐẶT của iPhone (tên riêng — không ghi ở đây) thay cho tên board — lệnh `farm` vẫn dùng `iPhoneFarm-04`.
     Advisor hết giờ 3 lần liên tiếp đêm nay (không hỏi được) — các quyết định trên dựa vào hai vòng kiểm độc lập + số đo máy thật.
   - **eFootball KHÔNG VÀO ĐƯỢC từ khoảng 00:40 (2026-12-24, thứ Năm):** mở game thì đứng ở màn khởi động > 75 giây rồi hiện trang «The online
     service is currently unavailable. The server may be undergoing maintenance or you may be using incorrect network settings.» (mạng iPhone
@@ -921,7 +921,7 @@
     bản đúng; secret `IPF_DEFAULT_GROUPS_B64` vẫn dùng khi dựng qua CI (cùng nội dung).
   - Máy ĐÃ cài trước đó không bị ghi đè nhóm / kịch bản khi cài lại (`store._ensure` chỉ gieo khi chưa có `groups.json`) → phải tự chọn lại pool
     «eFootball Coin In-Game IOS» ở trạm «Chờ đơn từ web nạp» (hoặc sửa `orders.pool` trong `groups.json` thành `goi-in-game-ios`).
-  - Gateway đời cũ trên VPS (`gw.hoanganhefootball.com/storage/gateway.sqlite`) vẫn còn pool `efootball-ios` nhưng tên miền đã chết (không trả lời);
+  - Gateway đời cũ trên VPS (`gw.<tên miền cũ của shop>/storage/gateway.sqlite`) vẫn còn pool `efootball-ios` nhưng tên miền đã chết (không trả lời);
     shop không có pool cũ.
 
 - **Nhận diện gói chắc chắn — package-identity-v2 (2026-12-18, chủ dự án chọn «làm cả 4 giai đoạn»; 0 ô / chưa kiểm = chỉ cảnh báo; «quét hết»
