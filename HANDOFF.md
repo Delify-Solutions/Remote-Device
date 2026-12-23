@@ -90,6 +90,23 @@
       đã nạp tay / hoàn phần còn lại). Nên thêm cảnh báo ở nút «Chưa nạp» khi lời đối soát mở đầu «Apple ĐÃ báo mua thành công», hoặc cho nhập
       «máy đã trả» ở cả nút đó. Tới 16:30 ngày 23 sổ ví máy 04 CHƯA có dòng chỉnh nào cho đơn 84.
     - **Đang làm (agent, chưa commit):** R2 + W3 + W4 + N4 → kiểm độc lập → cài khi máy rảnh (lần này bộ vá `--dry` phải báo 0).
+  - **CHỦ DỰ ÁN CHỐT 2026-12-23 chiều tối (sau khi xem phân tích chặng mua — CHƯA làm, làm ở các bản kế tiếp):**
+    1. **«Bịt hẳn»:** chỉ tính «đã nạp» khi ĐÃ THẤY hộp Apple «You're all set» của chính lần mua (`_store_ok`); không thấy → đối soát (bịt chỗ
+       hở (b)). Nhật ký: 5/5 lần mua thành công đều có hộp này. Kịch bản không có trường hợp `shot: store` thì không có phương tiện → nêu rõ.
+    2. **Đo cách bấm trên hộp hệ thống: MÁY 04, lúc vắng đơn** (chủ dự án báo khung giờ; máy 04 ngừng nhận đơn ~1 giờ): hộp «konami.net» (không
+       đăng nhập, không tốn tiền), so thời gian đứng yên trước cú bấm 0,5 / 1,0 / 1,5 giây. Cần tool cho chỉnh `CLICK_DWELL` lúc chạy trước đã.
+    3. **Sau đơn đối soát:** Apple ĐÃ báo mua xong VÀ đơn không còn gói nào chưa mua → máy NHẬN ĐƠN TIẾP (đơn vẫn chờ quản trị chốt trên web);
+       còn gói chưa mua, hoặc không có xác nhận của Apple → vẫn dừng chờ người (giữ tài khoản khách trên máy để nạp tay phần còn lại).
+    4. **Web:** nút đối soát «Chưa nạp» hiện CẢNH BÁO khi Apple đã báo mua xong + có ô «Máy đã trả» để trừ ví đúng số máy đã trả thật.
+  - **Phân tích chặng mua (nhật ký máy 04, 19–23/12 — 9 đơn tới chặng mua: 5 xong, 1 hỏng trước khi trả tiền, 3 đối soát):** cả 3 ca đối soát
+    đều do thành phần HỆ THỐNG của iOS không phản ứng với cú bấm đã tới đúng chỗ (hộp «Require password for…» 21/12, nút «Purchase» của bảng
+    mua 22/12, hộp «You're all set» 23/12). Hộp hệ thống gặp 30 lần, cú bấm ĐẦU bị bỏ qua 5 lần (17%: «konami.net» 3/23, hộp sau mua 2/7);
+    nút của game không bị. Khớp số đo cũ ở `hands.py` (WAKE / CLICK_DWELL): iOS bỏ qua cú bấm tới lúc hiệu ứng «trỏ vào nút» còn chạy.
+    Thời gian (đơn xong): đăng nhập 159–182 s, vào cửa hàng 112–130 s, mua một gói 131–207 s (kiểm màn hình trước khi bấm ô gói 32–36 s —
+    khoảng 10 lần chụp-đọc, bản 22/12 chỉ 8 s; tìm + bấm ô gói 10–61 s; bảng mua + hộp mật khẩu 13–48 s; ô mật khẩu + gõ + «Sign In» ~21 s;
+    chờ Apple + bấm «OK» + game báo 33–47 s), mỗi cú bấm ~8 s. **Việc tối ưu đã đề xuất (bên làm tự quyết, qua kiểm độc lập):** hộp
+    «konami.net» bấm lại tới 5 lần; gộp ~10 lần chụp-đọc trước khi bấm ô gói thành 3 lần (giữ nguyên điều kiện an toàn, −20 s / gói); nhớ
+    trang của từng ô gói để lướt thẳng tới (−20…−50 s với gói ở xa). KHÔNG đổi bước gõ mật khẩu Apple (Enter thay «Sign In» chỉ bớt ~10 s).
   - **CHƯA đo trên iPhone thật (đọc nhật ký ở lần gặp đầu):** luật `in_nav` (thời gian đọc màn thêm trước mỗi bước «vào gói», ảnh mốc
     `login` có bị lỡ không), 7 cú bấm lại có đóng được hộp «You're all set» không, `login_retry`, đường «thiếu bằng chứng → đối soát»; và các
     mục cũ: ô tích «I consent…», «Show Ad Rewards?», bấm LẠI «Purchase», «Xử lý tay».
