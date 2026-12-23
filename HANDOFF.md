@@ -52,6 +52,21 @@
     inactivity…» bằng TIẾNG ANH + hộp «Our use of Cookies»; (7) bộ đọc chữ đọc nút đỏ «ログイン» lúc «gyty» / «nyt>» / không ra dòng nào, dòng
     liên kết ra «3IJOKONAMI IDT7"1Y» / «30KONAMI IDT7'1>» (bấm đúng toạ độ dòng đó thì sang form «KONAMI ID khác»); (8) gõ KHÔNG có `gap` làm
     rớt ký tự cuối trên ô web này, `gap 0.12` thì đủ. Trang OTP bản tiếng Nhật VẪN chưa chụp được (cần tài khoản thật).
+  - **ĐO LẦN 3 trên máy 04 (23:10–23:30, ảnh CỠ ĐẦY ĐỦ 1334×750, tài khoản giả `@example.com`, tool cài vẫn `e8a3352`; các hàm nhận trang của
+    bản «2 ngôn ngữ» chạy NGOẠI TUYẾN trên ảnh thật):** (1) trang còn nhớ tài khoản cũ → `form_problem` báo «ô tài khoản đang điền sẵn…»
+    (chặn gõ); hình mẫu dòng «KONAMI ID khác» giống 0,91; (2) bấm dòng đó → form trống → `form_problem` rỗng (được gõ), hình mẫu dòng liên kết
+    còn 0,28, hình mẫu nút đỏ 0,90; (3) gõ email giả xong mà con trỏ đứng đè lên chữ thì bộ đọc ra sai 4 ký tự — hai chốt luôn CẤT con trỏ
+    trước khi nhìn nên không dính; (4) bấm nút đỏ → trang mật khẩu: `account_field` đọc đúng email giả, `same_account` đúng cả trước lẫn sau
+    khi bấm vào ô «Password» (trang cuộn lên, dòng email vẫn còn trên màn); ở trang mật khẩu CHƯA cuộn nút đỏ nằm dưới mép màn hình, bấm vào ô
+    «Password» xong trang cuộn thì nút ở (667,526); (5) gõ 16 ký tự mật khẩu, chưa gửi: `typed_marks` = 16 (ô trống = 0); (6) BẤM NÚT ĐỎ ở
+    trang mật khẩu gửi được form (trước đây mới thử Enter) → trang báo sai: `error_box` đúng, ô mật khẩu về 0; (7) 5 ảnh trang mã tiếng Anh
+    của các đơn cũ: `otp_boxes` thấy đủ 6 ô ở cả 5; trang hết phiên có hộp hồng nhưng không có form nên không bị coi là sai mật khẩu.
+    Thấy thêm: trang KONAMI nay có nút trò chuyện «質問する» ở góc dưới phải (dấu ✕ của nó bộ đọc ra «X» ở khoảng (1309,550)) — không đè nút đỏ.
+    Lúc mở game lần đầu (23:13) game đứng ở màn khởi động hơn 75 giây rồi hiện hộp «An unexpected problem has occurred while communicating
+    with the eFootball™ server» (Cancel / Retry); mở lại thì vào được, màn tiêu đề mất 77 giây. CHƯA có ảnh form TRỐNG bản tiếng Anh (máy 04
+    đang ra trang tiếng Nhật) — ảnh trang tiếng Anh của đơn cũ cho thấy bố cục giống hệt bản tiếng Nhật, chỉ khác chữ.
+    Lưu ý khi làm qua Remio lúc chủ dự án đang ngồi laptop: bộ nhớ tạm dùng CHUNG — lệnh dán / dữ liệu lấy về có thể bị nội dung người dùng
+    vừa chép đè lên → script lấy dữ liệu phải tự thử lại theo dấu mở đầu và KHÔNG in nội dung lạ ra.
   - **Kiểm độc lập bản «2 ngôn ngữ» lần 1: KHÔNG ĐẠT** — trang nhớ tài khoản cũ ở dạng CÓ SẴN Ô MẬT KHẨU + cú bấm «KONAMI ID khác» bị bỏ qua
     (con trỏ che hình mẫu nên tool tưởng đã bấm; bước 11 để `optional`; bước chốt không đòi form trống) → tool gõ mật khẩu khách mới vào tài
     khoản khách cũ. Đang sửa ở gốc: cất con trỏ rồi mới nhìn lại hình; bỏ `optional`; chốt trong code «form phải TRỐNG» trước khi gõ tài khoản
