@@ -62,6 +62,26 @@
   - **Thấy thêm đêm nay:** game mở chậm (màn tiêu đề 77 giây; một lần hộp «An unexpected problem has occurred while communicating with the
     eFootball™ server»); màn «Theo dõi» của app hiện tên iPhone («HoangAnhEfootball 4») thay cho tên board — lệnh `farm` vẫn dùng `iPhoneFarm-04`.
     Advisor hết giờ 3 lần liên tiếp đêm nay (không hỏi được) — các quyết định trên dựa vào hai vòng kiểm độc lập + số đo máy thật.
+  - **eFootball KHÔNG VÀO ĐƯỢC từ khoảng 00:40 (2026-12-24, thứ Năm):** mở game thì đứng ở màn khởi động > 75 giây rồi hiện trang «The online
+    service is currently unavailable. The server may be undergoing maintenance or you may be using incorrect network settings.» (mạng iPhone
+    bình thường — Safari mở được my.konami.net). Bảo trì hằng tuần các tuần trước rơi vào thứ Năm khoảng 9:00–15:00 giờ Việt Nam; chưa thấy
+    thông báo cho hôm nay. **Đo trong lúc đó (01:45–02:02, bấm tay bằng lệnh `farm`, không qua đơn):** đóng trang bảo trì (✕ ở (1277,55)) →
+    hộp «Continue Playing eFootball™?» → «Continue» → màn tiêu đề vẫn vào được menu ≡ → «Data Transfer»; hộp hệ thống «…Wants to Use
+    "konami.net" to Sign In» hiện RẤT CHẬM (1,5–2 phút sau cú bấm, quá hạn 40 giây của bước 9); trang KONAMI vẫn mở, đăng nhập bằng TÀI KHOẢN
+    THỬ THẬT của chủ dự án (xem dưới): sau bước mật khẩu trang trả **«404 アクセスされたページが見つかりません。»** cả 2 lần (gửi bằng nút đỏ và
+    bằng Enter) — không tới màn nhập mã; bấm «Cancel» thì game báo «Cannot Transfer Data — Data transfer failed.» (nút «OK»). Ảnh trang 404
+    bản tiếng Nhật chạy qua code mới: nhận đúng loại «404» (→ đăng nhập lại 1 lần), câu tiếng Anh của luật mặc định không khớp. Trang 404 của
+    đơn 82 hôm 23 (bản tiếng Anh) có thể cùng nguyên nhân phía KONAMI.
+  - **Chủ dự án đưa một tài khoản KONAMI THẬT để thử màn OTP + các hộp sau khi đăng nhập xong (01:39)** — tài khoản / mật khẩu KHÔNG ghi ở
+    đâu trong repo / bộ nhớ; chuyển sang máy phụ bằng bộ nhớ tạm có dấu (bên máy phụ một vòng chờ đọc chuỗi `IPFAI1:<base64>` rồi ghi tệp
+    bước tạm; dùng xong ghi đè + xoá tệp, gỡ mục có dấu khỏi lịch sử Win+V ở CẢ HAI máy — đã làm). Ý chủ dự án: đăng nhập xong mà hộp hiện
+    tiếng Nhật thì «bấm OK hết»; xem bản tiếng Anh sau khi nhập mã đúng hiện gì rồi làm bản tiếng Nhật tương đương để trang ra tiếng nào cũng
+    chạy. **Cách thử an toàn: bấm tay từng bước bằng lệnh `farm` (không đặt đơn) — đặt đơn bằng tài khoản thật mà đăng nhập xong thì tool sẽ đi
+    tiếp tới bước MUA.** CHƯA làm được vì dịch vụ game đang hỏng (404 ở trên); làm lại khi game vào được; mã thật do chủ dự án đọc từ hộp thư.
+  - **Va chạm khi làm qua Remio lúc chủ dự án đang gõ trên laptop (01:58):** mấy ký tự họ gõ rơi vào dòng lệnh PowerShell bên máy phụ ngay
+    trước lệnh được dán → lệnh hỏng (vô hại lần này). Cách tránh: nhấn `Escape` (xoá dòng) ngay trước khi dán; mỗi lệnh tự gán biến mới,
+    không dựa vào biến của lệnh trước (lần này lệnh hỏng in lại giá trị cũ của biến trùng tên). Bộ đọc chữ đọc biểu tượng xoay tải của game
+    thành một dòng «@» — đã giao agent sửa chốt «form trống» để «@» đứng lẻ không chặn đơn.
   - **Còn mở sau vòng sửa này:** N2, N4 ở trên; trang mã (OTP) bản tiếng Nhật và form trống bản tiếng Anh vẫn CHƯA thấy trên máy thật.
 
 - **2026-12-23 tối — MÁY 04 ĐANG DỪNG, CHỜ BẢN «2 NGÔN NGỮ» (đọc sau mục «rạng sáng 24» ở trên):**
