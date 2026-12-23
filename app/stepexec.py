@@ -1521,7 +1521,7 @@ def _seconds(tmpl: dict, key: str, default: float, what: str) -> float:
 #           iOS đổi nút (vòng xoay / «Done») hoặc đóng bảng → không còn nút nguyên dòng ở chỗ cũ / vùng ảnh quanh nút khác → không bấm lại;
 #         • máy «Always Require» (điều kiện của máy nhận đơn): chưa gõ mật khẩu thì chưa trừ tiền — cú bấm chỉ mở hộp mật khẩu;
 #         • máy KHÔNG «Always Require» (trong 15 phút sau lần gõ mật khẩu trước): cú bấm ăn = mua luôn, bảng đóng → không còn nút → không bấm
-#           lại; thấy chữ KẾT QUẢ mua (luật pool) → dừng, không bấm;
+#           lại; thấy chữ KẾT QUẢ mua (luật pool) → không bấm nữa (chữ «thành công» thì vẫn chờ hộp mật khẩu: có thể là hộp của lần mua trước);
 #         • mỗi cú bấm lại đều nhìn MỚI ngay trước khi bấm (kiểm lúc con trỏ tới nơi): có hộp mật khẩu / chữ kết quả / bảng đổi → không bấm.
 #       Chữ «Purchase» ở chỗ khác («Purchase Successful», «Purchase Details» của game, «In-App Purchase» của bảng) không bao giờ là nút: nút
 #       phải là MỘT DÒNG đúng bằng chữ cần bấm.
@@ -1761,10 +1761,19 @@ def sheet_tap(nav, tmpl: dict, alts: list, label: str, vars: dict, abort=None):
             _sleep(1.0, abort)
             img, lines, txt = look()
             c, s, f = has(txt, o["confirm"]), has(txt, ok_txt), has(txt, fail_txt)
+            if s:
+                # chữ «nạp thành công» mà CHƯA thấy hộp mật khẩu: không chắc là của lần mua này (hộp của lần mua trước có thể trượt vào lúc này, còn cú
+                # bấm vừa rồi không ăn / hộp mật khẩu hiện chậm — đơn thật 81: 36 giây) → thôi hẳn bấm lại, chờ tiếp hộp mật khẩu cho hết giờ; ghi dấu
+                # cho jobflow (nav.sheet_early: chữ có TRƯỚC khi gõ mật khẩu — phải có hộp xác nhận của Apple mới tính là đã mua)
+                changed = True
+                try:
+                    nav.sheet_early = True
+                except Exception:
+                    pass
             if c:
                 return True, "%s: bấm «%s» %d lần → thấy «%s»" % (named, label, clicks, c), acted
-            if s or f:
-                return False, "%s: sau khi bấm «%s» thấy chữ kết quả «%s» — không bấm lại" % (info, label, s or f), acted
+            if f:
+                return False, "%s: sau khi bấm «%s» thấy chữ kết quả «%s» — không bấm lại" % (info, label, f), acted
             if time.time() >= cend:
                 return False, "%s: đã bấm «%s» %d lần, chờ %d giây không thấy «%s» — không bấm thêm" % (
                     info, label, clicks, int(time.time() - t0), o["confirm"][0]), acted
@@ -2934,15 +2943,14 @@ class stage_on:
     """Bật luật `in_nav` của kịch bản nhận đơn (nav.order_rules — vd «thấy dòng OK thì bấm», chủ dự án chốt 2026-12-23) trong chặng «vào danh sách
     gói»: run_steps xét chúng TRƯỚC mỗi bước (stage_sweep) và khi một bước hỏng (_rescue). Để RIÊNG ở nav.stage_rules, KHÔNG đặt vào nav.rules:
     nav.rules bật thì bộ chạy cho cả AI cứu bước (runner._step_helper) và mọi luật khác («Download», «Upgrade»…) bấm trên tài khoản của khách.
-    `allow` False (đơn đã chạm tiền) → không bật gì. `veto(chữ màn hình đã chuẩn hoá)` True → lần nhìn đó không bấm gì (JobFlow: đơn từng TREO mà màn
-    có chữ «mua thành công» — có thể là gói người vận hành vừa tự mua cho khách). Ra khỏi đoạn — kể cả vì lỗi — thì tắt."""
+    `allow` False → không bật gì (JobFlow: đơn đã chạm tiền; đơn từng TREO — hộp «OK» lúc đó có thể là «mua thành công» của gói người vận hành vừa tự
+    mua cho khách, không dựa vào việc bộ đọc đọc được tiêu đề hộp). Ra khỏi đoạn — kể cả vì lỗi — thì tắt."""
 
-    def __init__(self, nav, allow=True, veto=None):
-        self.nav, self.allow, self.veto = nav, allow, veto
+    def __init__(self, nav, allow=True):
+        self.nav, self.allow = nav, allow
 
     def __enter__(self):
         try:
-            self.nav.stage_veto = self.veto
             self.nav.stage_rules = [r for r in (getattr(self.nav, "order_rules", None) or []) if r.get("in_nav")] if self.allow else None
             self.nav.stage_used = 0
         except Exception:
@@ -2951,7 +2959,7 @@ class stage_on:
 
     def __exit__(self, *exc):
         try:
-            self.nav.stage_rules = self.nav.stage_veto = None
+            self.nav.stage_rules = None
         except Exception:
             pass
         return False
@@ -3019,9 +3027,6 @@ def apply_rules(nav, abort=None, only=None):
     except Exception:
         return False, ""
     txt = norm_text(" ".join(str(l.get("text") or "") for l in lines))
-    veto = getattr(nav, "stage_veto", None) if only is not None else None
-    if veto is not None and veto(txt):
-        return False, "màn hình có chữ «mua thành công» mà đơn này từng TREO — không tự đóng (có thể là gói vừa mua tay): để người vận hành xem"
     if _guard_ok(nav, img, txt) is not True:       # đoạn an toàn của đơn mà màn hình đang ở tài khoản ĐÃ đăng nhập (hay không đọc được) → không bấm
         return False, ""
     for r in rules:

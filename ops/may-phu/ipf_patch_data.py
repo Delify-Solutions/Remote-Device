@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Vá DỮ LIỆU kịch bản đang dùng trên máy đã cài (app\\data\\groups.json — ipf_update.py không đụng app\\data) cho khớp
+"""!!! LÙI CODE = LÙI CẢ DỮ LIỆU. Lùi tool về bản TRƯỚC stepexec.stage_on / case_repeat (≤ 1ecda70) thì PHẢI khôi phục groups.json từ
+groups.json.bak-data-<giờ> CÙNG LÚC (app đã đóng). Dữ liệu mới (mục 7–8) chạy trên code cũ:
+  (a) luật «OK» thành luật luôn bật thường (bấm «OK» cả ở đoạn mở game, trước khi gõ tài khoản);
+  (b) đơn nhiều gói dừng sau gói 1 → đối soát (luật «Purchase Successful» có `before_buy` chặn gói sau);
+  (c) đơn treo rồi «Tiếp tục»: bản cũ TỰ ĐÓNG hộp «Purchase Successful» rồi mua tiếp — mua HAI lần nếu người vận hành đã mua tay.
+
+Vá DỮ LIỆU kịch bản đang dùng trên máy đã cài (app\\data\\groups.json — ipf_update.py không đụng app\\data) cho khớp
 app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
   1. Bước cuối chặng «Vào danh sách gói»: `wait_text «Product Details»` → «Terms of Use» (banner gói «Limited Draw» cũng có nút «Product
      Details» → bước chờ qua nhầm khi banner che trang coin; «Terms of Use» chỉ có ở đầu trang danh sách coin).

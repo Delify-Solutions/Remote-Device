@@ -3432,15 +3432,16 @@ def sheet_tests():
         ok(v == "failed_tool" and nv.taps == ["card"] and marks == [],
            "nút đọc hụt — chỉ còn «In-App Purchase» / «Purchase Details» chứa chữ «Purchase» → KHÔNG bấm (nút phải là một dòng đúng bằng chữ)", (v, why, nv.taps))
         # (h) hộp mật khẩu hiện ĐÚNG lúc con trỏ tới nút ở cú bấm lại → không bấm (nhìn mới trước cú bấm)
-        nv = SheetNav(Clock, eats=None, pw_at_retap=True)
+        nv = SheetNav(Clock, eats=None, pw_at_retap=True, ok_after=5)     # (hộp còn đó tới lúc bước chờ hộp mật khẩu nhìn — máy thật: tới khi gõ xong)
         v, why, marks, fl = buy_one(nv)
         ok(v == "ok" and nv.taps == ["card", "purchase"] and nv.verifies >= 3,
            "hộp mật khẩu hiện ngay lúc con trỏ tới nút để bấm lại (cú bấm trước ăn chậm) → KHÔNG bấm lần nữa, đi tiếp như thường", (v, why, nv.taps))
         # (i) máy KHÔNG «Always Require»: cú bấm ăn = mua luôn, bảng đóng, game báo «Purchase Successful» → không bấm lại, tính là đã mua
         nv = SheetNav(Clock, no_pw=True)
         v, why, marks, fl = buy_one(nv)
-        ok(v == "ok" and nv.taps == ["card", "purchase"] and len(marks) == 1,
-           "mua xong KHÔNG hỏi mật khẩu (máy không «Always Require») → thấy chữ kết quả → không bấm lại, đọc kết quả = đã mua", (v, why, nv.taps))
+        ok(v == "uncertain" and nv.taps == ["card", "purchase"] and len(marks) == 1 and "không có bằng chứng" in why,
+           "mua xong KHÔNG hỏi mật khẩu (máy không «Always Require») → không bấm lại; không có bằng chứng nào (hộp mật khẩu / hộp Apple) là của lần mua "
+           "này → đối soát", (v, why, nv.taps))
         # (j) game báo lỗi («Unable to Purchase» — luật pool) thay cho bảng → dừng ngay, kết quả theo luật (thất bại thường), không tới mốc tiền
         nv = SheetNav(Clock, game_error=True)
         v, why, marks, fl = buy_one(nv)
@@ -3734,6 +3735,93 @@ class OldBoxNav(SheetNav):
         return super().tap_at(x, y, click=click, verify=verify, **kw)
 
 
+LATE_BOX = [("Purchase Successful", 400, 300, 330, 40), ("1,234 eFootball Coins", 400, 350, 330, 30), ("OK", 400, 470, 60, 34)]
+
+
+class LateBoxNav(SheetNav):
+    """Hộp «Purchase Successful» CŨ trượt vào ngay SAU cú bấm «Purchase» của bảng mua. eats=None: cú bấm không ăn (bảng còn nguyên); `slow`: cú bấm
+    ăn nhưng hộp mật khẩu chỉ hiện sau chừng này lần chụp."""
+    old, slow = False, 0
+
+    def __init__(self, clock, slow=0, **kw):
+        super().__init__(clock, **kw)
+        self.slow = slow
+
+    def tick(self):
+        if self.state == "waiting":
+            self.countdown -= 1
+            if self.countdown <= 0:
+                self.state = "pw"
+            return
+        super().tick()
+
+    def lines(self):
+        ls = SheetNav.lines(self) if self.state != "waiting" else [("Starter Set: Luis Suá", 407, 70, 520, 57)]
+        return ls + (LATE_BOX if self.old else [])
+
+    def click(self, x, y, label):
+        super().click(x, y, label)
+        if self.taps[-1] == "purchase":
+            self.old = True
+            if self.slow and self.state == "pw":
+                self.state, self.countdown = "waiting", self.slow
+
+
+class PaidNav(SheetNav):
+    """Mua THẬT (Apple đã trừ tiền, không hiện «You're all set») rồi trên màn có thêm nhãn «Already purchased» (khớp một luật ÂM). `slow`: hộp «Purchase
+    Successful» cũ trượt vào sau cú bấm «Purchase», hộp mật khẩu hiện sau chừng ấy lần chụp; `vanish`: mua xong không còn chữ thành công nào;
+    `lost`: board không trả lời cú bấm «Sign In» (cú bấm vẫn tới máy); `declined`: Apple từ chối — chỉ có nhãn, chưa bao giờ có chữ thành công."""
+
+    def __init__(self, clock, slow=0, vanish=False, lost=False, declined=False, **kw):
+        super().__init__(clock, ok_after=None, look=1.0, **kw)
+        self.slow, self.vanish, self.lost, self.declined, self.old, self.paid = slow, vanish, lost, declined, False, False
+        loose = self.e.find_text                          # như bộ đọc thật: dòng TRỌN chữ trước («Sign In» ≠ «Sign in with Apple ID»)
+        self.e.find_text = lambda needle, img=None, **k: next(((x, y) for t, x, y, *_r in self.lines() if norm_text(t) == norm_text(needle)), None) or loose(needle, img)
+        send = self.h.send
+        self.h.send = lambda cmd, wait=0.5: (send(cmd, wait), "" if lost and cmd == "click" and self.taps[-1:] == ["signin"] else "OK " + cmd.split()[0])[1]
+
+    def tick(self):
+        if self.state == "waiting":
+            self.countdown -= 1
+            if self.countdown <= 0:
+                self.state = "pw"
+        elif self.state != "end":
+            super().tick()
+
+    def lines(self):
+        ls = [("Starter Set: Luis Suá", 407, 70, 520, 57)] if self.state in ("waiting", "end") else super().lines()
+        if self.old or (self.state == "end" and not (self.declined or self.vanish)):
+            ls = ls + LATE_BOX
+        return ls + ([("Already purchased", 200, 650, 200, 30)] if self.state in ("end", "done") else [])
+
+    def click(self, x, y, label):
+        if self.state == "pw":
+            if (x, y) == (760, 440):
+                self.taps.append("signin")
+                self.state, self.old, self.paid = "end", False, not self.declined
+            return
+        super().click(x, y, label)
+        if self.taps[-1] == "purchase":
+            self.paid = self.state == "done"
+            if self.slow:
+                self.old, self.state, self.countdown = True, "waiting", self.slow
+
+
+class DetailBoxNav(SheetNav):
+    """Trang chi tiết của game có nút «Purchase» ngang (không bảng mua); hộp «Purchase Successful» cũ hiện từ lần đọc màn thứ `after`."""
+
+    def __init__(self, clock, after):
+        super().__init__(clock, detail_button=True)
+        self.after, self.n = after, 0
+
+    def lines(self):
+        ls = super().lines()
+        if self.state == "detail":
+            self.n += 1
+            ls = ls + (LATE_BOX if self.n > self.after else [])
+        return ls
+
+
 def old_success_tests():
     """Hộp «Purchase Successful» của lần mua TRƯỚC ĐÓ (đơn thật 2026-12-23, job #26) không bao giờ được tính là kết quả mua của ĐƠN NÀY: chỉ chữ
     hiện SAU một cú bấm có thể trả tiền mới có nghĩa."""
@@ -3752,11 +3840,12 @@ def old_success_tests():
                                                          monotonic=lambda: Clock.t)
     stepexec._sleep = lambda sec, abort=None: setattr(Clock, "t", Clock.t + max(0.0, sec))
 
-    def buy_one(nv, plist, lazy=True):
+    def buy_one(nv, plist, lazy=True, bought=0, rules=None):
         Clock.t, marks = 0.0, []
-        fl = jobflow.JobFlow(nv, None, {"id": "J", "items": [{"code": "starter_suarez", "qty": 1}]}, {"rules": SHEET_RULES},
+        fl = jobflow.JobFlow(nv, None, {"id": "J", "items": [{"code": "starter_suarez", "qty": 1}]}, {"rules": rules or SHEET_RULES},
                              {"login": [], "otp": [], "nav": [], "purchase": plist, "after": [], "finish": []},
                              opts={"purchase_wait": 40, "clear_wait": 8}, log=lambda *a, **k: None)
+        fl.bought = bought
         v, why = fl._buy_one({"code": "starter_suarez", "name": "Starter Set", "qty": 1}, dict(pv), (lambda: marks.append(list(nv.taps))) if lazy else None)
         return v, why, marks, fl
     steps3 = [card, buy[1], buy[2]]
@@ -3783,6 +3872,58 @@ def old_success_tests():
         nv = OldBoxNav(Clock, "never")
         v, why, marks, fl = buy_one(nv, steps3)
         ok(v == "ok" and nv.taps == ["card", "purchase"], "(đối chứng) không có hộp cũ → mua xong như thường", (v, why, nv.taps))
+        # hộp cũ trượt vào SAU cú bấm «Purchase» (kiểm độc lập 2026-12-23): cú bấm không ăn / ăn mà hộp mật khẩu không bao giờ hiện
+        nv = LateBoxNav(Clock, eats=None)
+        v, why, marks, fl = buy_one(nv, steps3)
+        ok(v == "uncertain" and nv.taps == ["card", "purchase"] and fl.risky and len(marks) == 1 and "không có bằng chứng" in why,
+           "bấm «Purchase» KHÔNG ăn rồi hộp cũ trượt vào → không tính là đã mua, không bấm «Purchase» thêm → ĐỐI SOÁT", (v, why, nv.taps))
+        nv = LateBoxNav(Clock, slow=3, ok_after=None)
+        v, why, marks, fl = buy_one(nv, steps3)
+        ok(v == "uncertain" and nv.taps == ["card", "purchase"], "hộp cũ trượt vào, hộp mật khẩu hiện chậm, chưa bao giờ trả tiền → hộp mật khẩu CHƯA đủ (chữ thành công có trước) → đối soát",
+           (v, why, nv.taps))
+        # mua THẬT nhưng thiếu bằng chứng, trên màn có nhãn khớp luật ÂM (đứng yên quá NEG_GRACE thật): chữ «nạp thành công» vẫn phải CHẶN mọi kết luận
+        # âm → đối soát, không bao giờ «không mua được» / «thất bại» (đơn đã trừ tiền mà nhân viên nạp tay = mua đôi)
+        grace, jobflow.JobFlow.NEG_GRACE = jobflow.JobFlow.NEG_GRACE, PROD_NEG_GRACE
+        try:
+            signin = {"type": "tap_text", "text": "Sign In", "timeout": 5}
+            for neg in ("package_unavailable", "purchase_fail", "payment_problem"):
+                rules = SHEET_RULES + [{"when": neg, "value": "Already purchased"}]
+                for nv, plist, label in ((PaidNav(Clock, no_pw=True), steps3, "máy không hỏi mật khẩu"),
+                                         (PaidNav(Clock, slow=2), steps3 + [signin], "hộp cũ hiện trước hộp mật khẩu, không có hộp Apple"),
+                                         (PaidNav(Clock, slow=2, vanish=True), steps3 + [signin], "chữ thành công đã thấy rồi biến mất, chỉ còn nhãn âm"),
+                                         (PaidNav(Clock, lost=True), steps3 + [signin], "bấm «Sign In» mà board không trả lời")):
+                    v, why, marks, fl = buy_one(nv, plist, rules=rules)
+                    ok(v == "uncertain" and fl.risky is True and nv.taps.count("purchase") == 1 and nv.paid,
+                       "mua thật, thiếu bằng chứng, nhãn «%s» trên màn (%s) → ĐỐI SOÁT, không kết luận âm" % (neg, label), (v, why, nv.taps, fl.risky))
+            nv = PaidNav(Clock, declined=True)
+            v, why, marks, fl = buy_one(nv, steps3 + [signin], rules=SHEET_RULES + [{"when": "package_unavailable", "value": "Already purchased"}])
+            ok(v == "unavailable" and fl.risky is False, "(đối chứng) KHÔNG hề thấy chữ thành công sau cú chạm → kết luận âm như trước giờ", (v, why, nv.taps))
+            nv = PaidNav(Clock)
+            v, why, marks, fl = buy_one(nv, steps3 + [signin], rules=SHEET_RULES + [{"when": "package_unavailable", "value": "Already purchased"}])
+            ok(v == "ok" and nv.taps == ["card", "purchase", "signin"], "(đối chứng) có bằng chứng (hộp mật khẩu, đủ bước) + nhãn âm → chữ thành công thắng: đã mua", (v, why, nv.taps))
+        finally:
+            jobflow.JobFlow.NEG_GRACE = grace
+        m = "Kẹt sau đăng nhập ở bước «Mua 1. Tap chữ «{{package.ocr_text}}»» — bước không làm được / màn hình không như mong đợi (xem ảnh lỗi)"
+        both = [jobflow.hold_message(m, s, True) for s in ("open", "maybe")]
+        ok(all(len(x) <= 300 and "mua thành công" in x and "đơn từng treo" in x and "KHÔNG bấm «Purchase»" in x and "Mua 1. Tap chữ" in x for x in both),
+           "lời treo vừa có hộp «mua thành công» vừa có bảng mua: ≤ 300 ký tự, vẫn đọc được bước hỏng", both)
+        # biến thể: mốc tiền là bước «bấm chữ» thường (chỉ nhìn một lần) / kịch bản không khai mốc, không bảng mua — kịch bản có bước chờ hộp mật khẩu
+        ask = {"type": "wait_text", "text": "Sign in with Apple ID|Enter the password for", "timeout": 3}
+        plain = [card, {"type": "wait_text", "text": "Product Details", "timeout": 10}, {"type": "tap_text", "text": "Purchase", "money": True, "timeout": 3}]
+        for k in (2, 3, 4, 6):
+            nv = DetailBoxNav(Clock, k)
+            v, why, marks, fl = buy_one(nv, plain + [ask])
+            ok(v != "ok" and (v == "uncertain") == (len(marks) == 1), "mốc tiền ở bước «bấm chữ» thường, hộp cũ hiện sau lần nhìn thứ %d → không tính là đã mua" % k, (v, why, nv.taps))
+        nv = OldBoxNav(Clock, "opening", appear=3)
+        v, why, marks, fl = buy_one(nv, [card, {"type": "tap_text", "text": "Purchase", "timeout": 3}, ask], lazy=False)
+        ok(v == "uncertain", "kịch bản không khai mốc + không bảng mua, hộp cũ hiện sau cú bấm ô gói → đối soát", (v, why, nv.taps))
+        nv = OldBoxNav(Clock, "opening", appear=3)
+        v, why, marks, fl = buy_one(nv, [card, {"type": "tap_text", "text": "Purchase", "timeout": 3}], lazy=False)
+        ok(v == "ok" and not fl._proof_means([card, {"type": "tap_text", "text": "Purchase"}]) and fl._proof_means(steps3),
+           "(CÒN HỞ, ghi lại) kịch bản đời cũ không có phương tiện bằng chứng nào → vẫn chỉ dựa vào cú chạm như trước giờ", (v, why))
+        nv = OldBoxNav(Clock, "opening", appear=3)
+        v, why, marks, fl = buy_one(nv, steps3, bought=1)
+        ok(v == "failed_tool" and nv.taps == ["card"] and marks == [], "gói thứ 2: hộp thành công hiện lại sau cú bấm ô gói → không tính, không bấm «Purchase»", (v, why, nv.taps))
     finally:
         stepexec.time, jobflow.time, stepexec._sleep = real
 
@@ -3829,6 +3970,34 @@ class AppleBoxNav(SheetNav):
             self.state, self.pw_shots, self.apple_shots = "list", 0, 0
         else:
             super().click(x, y, label)
+
+
+class LateAppleNav(AppleBoxNav):
+    """AppleBoxNav + hộp «Purchase Successful» cũ trượt vào ngay sau cú bấm «Purchase», hộp mật khẩu chỉ hiện sau `slow` lần chụp."""
+    old = False
+
+    def __init__(self, clock, slow, **kw):
+        super().__init__(clock, **kw)
+        self.slow = slow
+
+    def tick(self):
+        if self.state == "waiting":
+            self.countdown -= 1
+            if self.countdown <= 0:
+                self.state = "pw"
+            return
+        super().tick()
+
+    def lines(self):
+        ls = super().lines() if self.state != "waiting" else [("Starter Set: Luis Suá", 407, 70, 520, 57)]
+        return ls + (LATE_BOX if self.old else [])
+
+    def click(self, x, y, label):
+        super().click(x, y, label)
+        if self.taps[-1] == "purchase":
+            self.old, self.state, self.countdown = True, "waiting", self.slow
+        elif self.taps[-1] == "game_ok":
+            self.old = False
 
 
 def patched_defaults():
@@ -3878,7 +4047,7 @@ def apple_box_tests():
                              opts={"purchase_wait": 60, "clear_wait": 8}, log=lambda *a, **k: None)
         fl.session, fl.reached_nav = "in", True
         fl._flow = lambda: fl._after_login({})
-        return fl._run(), fl
+        return fl.run(), fl
     try:
         # (a) hộp phớt lờ 3 cú bấm đầu, cú thứ 4 đóng → gói tính là đã mua, mua tiếp gói sau. Dữ liệu cũ: 2 cú bấm rồi thôi (đối chứng — job #27)
         nv = AppleBoxNav(Clock, ignore=3, look=1.0)
@@ -3892,6 +4061,15 @@ def apple_box_tests():
         nv = AppleBoxNav(Clock, ignore=0, look=1.0)
         out, fl = run(nv, new_step, qty=1)
         ok(out.result == "done" and nv.taps == ["card", "purchase", "apple_ok", "game_ok"], "hộp đóng ngay ở cú bấm đầu → một cú bấm, như trước", (out.result, nv.taps))
+        # hộp «Purchase Successful» CŨ trượt vào lúc chờ hộp mật khẩu (hiện chậm), rồi mua THẬT xong: hộp của Apple là bằng chứng → vẫn tính đã mua
+        nv = LateAppleNav(Clock, slow=4, look=5.0)
+        out, fl = run(nv, new_step)
+        ok(out.result == "done" and fl.bought == 2 and nv.taps == ["card", "purchase", "apple_ok", "game_ok"] * 2,
+           "hộp cũ trượt vào + hộp mật khẩu hiện chậm + mua thật thành công («You're all set») → ĐÃ MUA, mua tiếp gói sau", (out.result, out.message, nv.taps))
+        nv = LateAppleNav(Clock, slow=4, look=5.0, ok_after=None)
+        out, fl = run(nv, new_step)
+        ok(out.result == "review" and nv.taps == ["card", "purchase"] and fl.bought == 0, "…cùng cảnh mà Apple không bao giờ báo xong → đối soát, không mua gói sau",
+           (out.result, out.message, nv.taps))
         # (b) không bao giờ đóng → ≥ 5 cú bấm trải ≥ 120 giây (kể cả máy đọc màn hình nhanh) → đối soát, lời báo nói rõ Apple đã báo thành công
         for look in (0.2, 1.0, 5.0):
             nv = AppleBoxNav(Clock, ignore=None, look=look)
@@ -4110,9 +4288,13 @@ def ok_box_tests():
         fl._phase("nav", {})
         ok(nv.taps == ["OK"], "(đối chứng) cùng máy đó, chưa chạm tiền → bấm OK", nv.taps)
         # (9) đơn từng TREO rồi chạy tiếp mà có hộp «Purchase Successful»: có thể là gói người vận hành vừa mua TAY → không tự đóng, treo lại;
-        #     hộp OK khác thì vẫn đóng. Tiếp tục thẳng vào chặng mua: luật `before_buy` cũng không đóng hộp đó
-        def held(box, resume, rules):
+        #     luật «OK» chung TẮT hẳn (không dựa vào việc đọc được tiêu đề). Tiếp tục thẳng vào chặng mua: luật `before_buy` cũng không đóng hộp đó
+        def held(box, resume, rules, blind=False):
             nv = OkNav(Clock, tick=at_step(5, stuck=True))
+            if blind:                                    # bộ đọc hụt mọi dòng của hộp trừ dòng «OK»
+                real_lines = nv.lines
+                nv.lines = lambda: [l for l in real_lines() if l[0] not in OLD_BOX]
+            said = nv.said = []
             nv.order_rules = stepexec.compile_rules(store.norm_rules([dict(r) for r in rules]))
 
             def by_hand():
@@ -4120,7 +4302,7 @@ def ok_box_tests():
             gw = HoldGw([by_hand, resume])
             fl = nv.fl = jobflow.JobFlow(nv, gw, {"id": "J", "run": 1, "items": [{"code": "c", "name": "G", "ocr_text": "1,050 Coins", "qty": 1}]}, {"rules": SHEET_RULES},
                                          {"login": [], "otp": [], "nav": navs, "purchase": [{"type": "tap_text", "text": "{{package.ocr_text}}"}], "after": [], "finish": []},
-                                         log=lambda *a, **k: None, features=frozenset(("login_hold",)), opts={"clear_wait": 2, "purchase_wait": 2})
+                                         log=lambda t, k="": said.append(t), features=frozenset(("login_hold",)), opts={"clear_wait": 2, "purchase_wait": 2})
             fl.session, fl.reached_nav = "in", True
             fl._flow = lambda: fl._after_login({})
             return nv, gw, fl._run()
@@ -4129,8 +4311,15 @@ def ok_box_tests():
             nv, gw, out = held(OLD_BOX, resume, both)
             ok(len(gw.holds) == 2 and "OK" not in nv.taps and "1,050 Coins" not in nv.taps and "purchasing" not in gw.stages,
                "đơn từng treo, chạy tiếp từ «%s» mà có hộp «Purchase Successful» (có thể mua tay) → KHÔNG tự đóng, không mua → treo lại" % resume, (nv.taps, gw.stages, len(gw.holds)))
-        nv, gw, out = held(["Notice", "Something new"], "Vào gói 7", both)
-        ok(nv.taps[:3] == ["OK", "Shop", "You can purchase"], "…hộp OK khác thì vẫn đóng như thường", nv.taps)
+            first, again = gw.holds[0]["message"], gw.holds[1]["message"]
+            ok(again.startswith("Màn hình có hộp có thể là «mua thành công» — tool KHÔNG tự đóng vì đơn từng treo") and "bấm «Đã nạp tay»" in again and "«Tiếp tục»" in again
+               and len(again) <= 300 and "Kẹt sau đăng nhập" in again and first.startswith("Kẹt sau đăng nhập")
+               and not any("sau khi xử lý" in t for t in nv.said) and (resume != "Mua 1" or any("chủ ý KHÔNG tự đóng" in t for t in nv.said)),
+               "…lời treo lại nói rõ lý do thật (đứng đầu, ≤ 300 ký tự); nhật ký không ghi «vẫn che sau khi xử lý»; lần treo ĐẦU giữ lời cũ", (first, again, nv.said[-6:]))
+        for box, blind, label in ((OLD_BOX, True, "bộ đọc chỉ đọc được dòng «OK»"), (["Notice", "Something new"], False, "hộp OK khác")):
+            nv, gw, out = held(box, "Vào gói 7", both, blind)
+            ok(len(gw.holds) == 2 and "OK" not in nv.taps and "purchasing" not in gw.stages and gw.holds[1]["message"].startswith("Màn hình có hộp có thể là"),
+               "đơn từng treo, %s → KHÔNG cú bấm «OK» nào, treo lại kèm lý do" % label, (nv.taps, gw.stages, [h["message"] for h in gw.holds]))
         # (8) dữ liệu: cờ giữ khi lưu; không đi cùng `before_buy` (chữ «OK» làm chữ chặn thì khớp cả «Tokens»)
         ok(store.norm_rules([dict(OK_RULE, before_buy=True), {"text": "A", "in_nav": "x"}]) == [OK_RULE, {"text": "A", "tap": ""}],
            "lưu kịch bản: giữ `in_nav`, bỏ `before_buy` đi kèm, giá trị lạ bị bỏ", store.norm_rules([dict(OK_RULE, before_buy=True)]))
