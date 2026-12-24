@@ -81,13 +81,20 @@
     for…» → «Always Require» và «Confirmation» → «Buy» chỉ được 2 cú: hụt cả hai → `uncertain` → đối soát + dừng máy; riêng «Always Require»
     hụt đôi thì không có dấu đỏ dù tiền có thể đã trừ. Bấm lại «Buy» có rủi ro mua đôi nếu hộp còn nấn ná 20–30 giây sau cú bấm đã ăn →
     KHÔNG tăng số lần bấm «Buy» khi chưa đo. «Sign In» vẫn là MỘT cú bấm không kiểm lại (lịch sử thật 7/7) — theo dõi đơn thật.
-  - **Kênh điều khiển máy phụ qua bộ nhớ tạm ĐÃ ĐÓNG lúc 19:47:** vòng nhận lệnh đã thoát (gọi thử 14 giây không trả lời); lịch sử Win+V đã
-    gỡ sạch mục có dấu `IPF…:` ở CẢ HAI máy (25 mục mỗi máy); bên máy phụ đã ghi đè + xoá 35 tệp bước trong `%TEMP%` và 6 tệp phụ
-    (`ipf_update.py`, `ipf_patch_data.py`, `ipf_chk.py`, `ipf_dump.txt`…). **Còn để lại bên máy phụ:** `%TEMP%\ipf_pyspy\` (py-spy — chụp
-    ngăn xếp các luồng khi app đứng: `py-spy dump --pid <pid app>`), và cửa sổ PowerShell đang ở dấu nhắc. Cần kênh lại (buổi thử OTP, đợt cài
-    sau) thì dán lại vòng nhận `real2lang\rcv_loop2.txt` với mã phiên MỚI theo cách cũ (`rpaste.sh`, Remio phải ở trước).
-  - **Theo dõi:** `real2lang\watch04.sh` (hỏi web 2 phút một lần) đã bật lại 19:46. **CHƯA có đơn mua thật nào chạy trên các bản từ
-    `07a709e` tới nay** — đơn mua thật đầu tiên sẽ thử cùng lúc bước bảng mua, bấm lại «OK» và «bịt hẳn»; đọc kỹ nhật ký đơn đó.
+  - **Kênh điều khiển máy phụ qua bộ nhớ tạm ĐÃ ĐÓNG lúc 19:47:** vòng nhận lệnh đã thoát — kiểm hai lần: gọi thử 14 giây không trả lời, rồi
+    19:56 gửi lệnh `stop` có nạp lại suốt 30 giây cũng không ai trả lời. Lịch sử Win+V: máy phụ đã gỡ 25 mục có dấu `IPF…:` (lần gỡ thứ hai
+    của tiến trình ẩn bên đó KHÔNG quan sát được); laptop đã gỡ hết (25 + 7 mục, còn 0). **Trong lịch sử Win+V của máy phụ còn vài chuỗi yêu
+    cầu vô hại** (`IPFQ2:<mã phiên đã chết>:…:stop::`, `IPFN:…` của lần gọi thử cuối) — không gỡ được nữa vì kênh đã đóng; không chứa bí mật,
+    mã phiên không còn ai nghe. Bên máy phụ đã ghi đè + xoá 35 tệp bước trong `%TEMP%` và 6 tệp phụ (`ipf_update.py`, `ipf_patch_data.py`,
+    `ipf_chk.py`, `ipf_dump.txt`…). **Còn để lại bên máy phụ:** `%TEMP%\ipf_pyspy\` (py-spy — chụp ngăn xếp các luồng khi app đứng:
+    `py-spy dump --pid <pid app>`) và cửa sổ PowerShell đã dùng (chưa nhìn lại sau khi vòng nhận thoát). Cần kênh lại (buổi thử OTP, đợt cài
+    sau) thì dán lại vòng nhận `real2lang\rcv_loop2.txt` với mã phiên MỚI theo cách cũ (`rpaste.sh`) — **chỉ khi `fg.ps1` in `fg=True` VÀ ảnh
+    chụp cho thấy PowerShell đang ở trước bên máy phụ** (lúc 19:40 cửa sổ app đang ở trước bên đó → dán mù là dán vào app).
+  - **Theo dõi:** `real2lang\watch04.sh` (hỏi web 2 phút một lần) đã bật lại 19:46. **Đóng kênh = tối nay CHỈ XEM được máy 04, KHÔNG sửa
+    được từ xa**: vòng theo dõi báo «máy 04 ngừng xin đơn» thì báo chủ dự án (không dán lệnh mù); muốn tự gỡ phải có Remio ở trước (Windows
+    đang không cho vì cửa sổ quyền quản trị nằm trước trên laptop). **CHƯA có đơn mua thật nào chạy trên các bản từ `07a709e` tới nay** — đơn
+    mua thật đầu tiên sẽ thử cùng lúc bước bảng mua, bấm lại «OK» và «bịt hẳn»; đọc kỹ nhật ký đơn đó. Báo đứng qua Telegram chưa từng được
+    gửi thật (mới kiểm nhánh «chưa cấu hình»).
   - **Đã commit thêm trong ngày (đều nằm trong bản đang cài, trừ tài liệu):** `993d048` (`--dwell`: báo lỗi khi board không có lệnh `burst`;
     cách đọc số đo — kiểm phần chênh: đạt, `test_mcp` 230), `9ce9d6d` (`SETUP.md`: gỡ địa chỉ Apple ID của tài khoản Apple Developer + mã
     team Apple, thay bằng chỗ giữ chỗ — giá trị cũ VẪN còn trong lịch sử git; chủ dự án đã chốt «để nguyên» lịch sử).
