@@ -32,8 +32,35 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-24 ~07:30 — MÁY 04 ĐANG HIỆN HỘP «YÊU CẦU ĐĂNG NHẬP BẰNG ID APPLE» (chờ chủ dự án xử lý); «BỊT HẲN» ĐANG SỬA VÒNG 2, CHƯA
+  COMMIT (đọc mục này TRƯỚC NHẤT):**
+  - **Hộp của Apple trên máy 04:** hiện ra trong khoảng 05:50–06:10, tới 07:04 vẫn còn. iOS (tiếng Việt) báo ID Apple của máy đang được dùng
+    để đăng nhập trên một iPhone khác ở gần, hai nút «Cho Phép» / «Không Cho Phép». **Tool / AI KHÔNG bấm nút nào và không được bấm** (việc
+    của tài khoản Apple là của chủ dự án; không bao giờ gõ mật khẩu Apple ID). Không rõ nguồn: đêm nay chỉ mở game + Safari, không đăng nhập
+    Apple ở đâu. Không phải chủ dự án / người của họ thì «Không cho phép» rồi đổi mật khẩu ID Apple (đây là tài khoản trả tiền của máy 04).
+    **KHÔNG `farm start` máy 04 khi hộp còn trên màn**: luật «thấy OK thì bấm» / AI có thể bấm vào hộp, và ảnh của đơn sẽ dính email ID Apple.
+  - **Vòng theo dõi:** vòng tự kiểm game của mục «04:30» đã dừng lúc thấy hộp; thay bằng vòng CHỈ ĐỌC màn hình (`real2lang\poll2.sh` ở
+    scratchpad của phiên, ~18 phút / lần, tới khoảng 09:00): còn chữ của hộp thì không chạm máy; hết hộp mới mở game kiểm tiếp (dừng khi đọc
+    được màn tiêu đề, khi máy bận, hoặc khi lệnh bị từ chối). Lần cuối nhìn được game (05:50) vẫn đứng ở màn logo. Mỗi lượt đưa cửa sổ Remio
+    lên trước ~20 giây — phím người dùng gõ đúng lúc đó có thể rơi vào máy phụ.
+  - **«Bịt hẳn» (vòng 1 của chặng mua) — code CHƯA commit, đang ở cây làm việc** (`app/jobflow.py`, `app/tests/test_api_mode.py`; kèm
+    `ops/remio/rpaste.sh` thêm phím Escape trước khi dán): kịch bản có trường hợp `shot: store` chỉ tính «đã nạp» khi thấy hộp «You're all
+    set» của CHÍNH lần mua (thấy sau một lệnh ra board kể từ bước trả tiền, và không phải hộp có sẵn ngay trước «Sign In»); game báo thành
+    công mà không có hộp đó → `review`; hộp Apple của lần mua TRƯỚC còn mở thì không mua (`stale`). **Kiểm độc lập vòng 1: không CRITICAL** —
+    9.000 ca một gói + 9.000 đơn nhiều gói so hai cây cùng hạt giống: chỉ `ok` → `uncertain` và từ chối trước khi mua, không thêm ca «đã nạp»
+    sai, không đơn nào đã mua mà báo thất bại; 24 bộ test xanh. **4 cảnh báo đang sửa ở vòng 2:** (1) lời báo «chưa thấy hộp Apple» dù hộp
+    đang hiện ở lần nhìn cuối → web không hiện cảnh báo đỏ «Apple ĐÃ báo…»; (2) thêm một lần chụp trước «Sign In» cả ở kịch bản không khai hộp
+    Apple; (3) bộ lọc tắt IM LẶNG khi `shot: store` khai ở cấp bước của «nếu thấy…» nhiều trường hợp, hoặc neo vào chính chữ «nạp thành công»
+    của game; (4) chèn một bước chờ giữa gõ mật khẩu và «Sign In» làm lọt hộp Apple cũ. Xong vòng 2 → kiểm độc lập lại → mới commit.
+    **KHÔNG cài bản này trước khi bản đăng nhập `344ac10` được thử xong trên máy thật** (nó chỉ siết nên đi kèm đợt cài kế tiếp được).
+  - **Luật thật của pool eFootball (đọc 07:25, chỉ đọc):** `purchase_success` = «Purchase Successful», không trùng chữ neo hộp Apple của kịch
+    bản mặc định («You're all set|Bạn Đã Hoàn Tất»). Trước khi cài «bịt hẳn» lên máy phụ: xem chữ neo `shot: store` trong `groups.json` ĐANG
+    CÀI có đúng là chữ hộp Apple không — bản mới từ chối nhận đơn nếu chữ neo đó trùng chữ «nạp thành công» của game.
+  - **Chờ chủ dự án:** hộp ID Apple ở trên; hộp thư của tài khoản thử có nhận thư mã lúc ~01:53 / ~02:01 không; bấm «Huỷ & hoàn tiền» đơn thử
+    `NG261224904BF`; quyết về mã thiết bị còn trong lịch sử git và trong `app/fleet.py`.
+
 - **2026-12-24 ~04:30 — BẢN SỬA BƯỚC 15 `344ac10` ĐÃ CÀI LÊN MÁY PHỤ, MÁY 04 VẪN DỪNG: CHƯA thử lại được trên máy thật vì eFootball vẫn
-  không vào được (đọc mục này TRƯỚC NHẤT):**
+  không vào được (đọc sau mục «07:30» ở trên):**
   - **Commit `344ac10`** (`VERSION` `v2026.12.19.1-68-g344ac10`): `nav._hover_still` chỉ so KHUNG NÚT với ảnh nền (không nới lề);
     `_hover_block(alone=False)` cho cặp ảnh nền ↔ ảnh lúc con trỏ vừa tới — thứ khác hiện cạnh nút không phủ quyết, dính liền thì tách bằng
     mask thô; `_hover_same` giữ nguyên. `stepexec._moved_on`: cú bấm CHẮC CHẮN chưa chạy vì màn hình đổi lúc con trỏ đang đi (`nav.VANISHED`)
