@@ -32,8 +32,40 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-24 ~16:25 — MÁY 04 ĐANG NHẬN ĐƠN THẬT trên bản `v2026.12.19.1-79-g18ede05` («bịt hẳn» + bản sửa (A) + `--dwell`); ĐO CÚ BẤM XONG:
-  ĐỘ TRỄ KHÔNG GIÚP, hộp hệ thống iOS hụt ~1/5 cú bấm đầu, không nhận phím (đọc mục này TRƯỚC NHẤT):**
+- **2026-12-24 ~16:50 — ĐÍNH CHÍNH MỤC «16:25» + SỰ CỐ: GIAO DIỆN APP ĐỨNG LÀM LUỒNG NHẬN ĐƠN TREO 15 PHÚT (đọc mục này TRƯỚC NHẤT):**
+  - **Đính chính 1 — máy 04 KHÔNG nhận đơn từ 15:53 tới 16:37.** Lệnh `farm start` lúc 16:22:57 ghi được «Bắt đầu nhận đơn…» rồi luồng nhận
+    đơn ĐỨNG IM ở trạng thái «chuẩn bị» (không xin đơn, app 0% CPU, không lỗi nào). Mục «16:25» ghi «bật lại 16:22:57» là viết khi CHƯA đọc lại
+    dòng trạng thái. Phát hiện lúc 16:30 (advisor nhắc), gỡ lúc 16:35 bằng cách đóng app êm (`CloseMainWindow` — đóng được) rồi mở lại +
+    `farm start`; **16:38 đọc được «Chờ đơn», web thấy máy xin đơn đều** (`farm_devices.claim_seen_at` cách 2 giây).
+  - **Nguyên nhân (dấu vết các luồng lấy bằng py-spy lúc đang treo — scratchpad `dwm\hang_dump.txt`, 428 luồng):** luồng nhận đơn kẹt ở
+    `Runner._log` → `on_log` → `gui._push` → `WINDOW.evaluate_js` → `Semaphore.acquire` (pywebview / WebView2). 393 luồng trả kết quả lệnh gọi
+    từ giao diện và 21 luồng quét board kẹt cùng chỗ; luồng chính rảnh. Tức WebView2 ngừng hoàn tất lệnh chạy JS từ ~16:21 (giao diện đứng
+    hình ở dòng «bước 8/9» của lượt thử cuối; đúng lúc đó cửa sổ «McAfee Security Scan Plus» bật lên bên máy phụ — lý do phía WebView2 CHƯA
+    rõ), và `_push` là lệnh CHẶN nên **giao diện đứng = máy ngừng nhận đơn, có thể đứng giữa một đơn**. Lỗi có sẵn từ trước, không do các bản
+    hôm nay. **Đang sửa** (agent apply, chưa commit): `_push` không bao giờ chặn luồng làm việc (hàng đợi có giới hạn + một luồng đẩy riêng),
+    rà mọi đường từ luồng nền vào cửa sổ, có dấu hiệu «giao diện không phản hồi» thấy được ngoài giao diện. Xong → kiểm độc lập → commit → cài.
+  - **Theo dõi máy 04 không qua máy phụ:** `real2lang\watch04.sh` (scratchpad) hỏi web mỗi 2 phút bằng SQL chỉ-đọc — máy «rảnh» mà quá 240
+    giây không xin đơn thì báo; có job mới kết thúc thì in kết quả. Dùng `farm_devices` (`state`, `job_id`, `claim_seen_at`, `last_seen_at`).
+    **Sau mỗi lần `farm start` phải đọc lại dòng đầu của `farm status` tới khi thấy «Chờ đơn»** — nhật ký «Bắt đầu nhận đơn» chưa đủ.
+  - **Đính chính 2 — đề xuất «bấm lại Sign In» ở mục «16:25» nhắm SAI chỗ, đã rút.** Lịch sử thật (`history\may-iPhoneFarm-04.jsonl`, 8 đơn
+    tới bước mua từ 12-21): «Sign In» ăn 7/7 (nó là cú bấm THỨ HAI trong hộp mật khẩu, sau «Password»). Hai đơn đối soát vì cú bấm hụt đều ở
+    hộp VỪA HIỆN: «Require password for…» → «Always Require» (12-21: «đã bấm 2 lần mà vẫn còn thấy») và «You're all set» → «OK» (đơn 84,
+    12-23: «đã bấm «OK» 2 lần mà vẫn còn thấy… (hộp thoại không đóng)» sau 45,8 giây). Cú «OK» đầu ăn 5/7 đơn — khớp ~80% đo được; khác buổi
+    đo ở chỗ lần bấm lại NGAY cũng hụt. Kịch bản đã có `repeat: 7` / `repeat_gap: 20` cho «You're all set» từ sau đơn 84 nhưng CHƯA đơn thật
+    nào đi qua. Đang nhờ agent kiểm giả lập trên đúng cấu hình đang cài: nuốt k cú «OK» đầu thì lần mua ra `ok` hay `uncertain` (đối soát =
+    dừng máy, theo quyết định «luôn dừng»). Có kết quả mới đề xuất sửa gì.
+  - **Đã commit thêm `97af778`** («bịt hẳn» B + C + D: «vừa gõ xong mật khẩu» xét bước thật sự gửi lệnh; `shot: store` ngoài chặng mua bị từ
+    chối; test canh). Kiểm độc lập bản cuối: đạt, không CRITICAL, 24 bộ test 0 hỏng. Ba cảnh báo còn mở: (1) 90 ca giả lập đã trả tiền, hộp
+    Apple có trên ảnh chụp lúc chạy BƯỚC MUA rồi tự đóng trước khi đọc kết quả → không dấu đỏ (hướng sửa: đưa chữ hộp Apple vào
+    `nav.purchase_stops` để `sheet_tap` xếp ảnh); (2) hộp Apple cũ lộ ra TRƯỚC mốc tiền → web nhận ảnh `store` trước → từ chối treo, đơn vào đối
+    soát; (3) lệnh bị board TỪ CHỐI vẫn được tính «đã gửi» ở dấu «vừa gõ xong» (hướng sửa: dùng `acted` của `exec_step`). **`97af778` CHƯA
+    cài** — máy phụ vẫn chạy `18ede05`; gom cài cùng bản sửa giao diện + phần nối tiếp `--dwell` (đang chờ kiểm phần chênh) lúc máy không có đơn dở.
+  - **Vòng nhận lệnh qua bộ nhớ tạm vẫn đang chạy trong PowerShell máy phụ** (nhận cả đoạn PowerShell tuỳ ý, có mã phiên): dừng nó
+    (`rs2.sh stop`) và gỡ các mục của nó khỏi lịch sử Win+V hai máy sau đợt cài cuối + buổi thử OTP; nói cho chủ dự án biết nó tồn tại.
+
+- **2026-12-24 ~16:25 — (CÓ HAI CHỖ SAI, xem mục «16:50» ở trên: máy 04 thật ra CHƯA nhận đơn lúc viết mục này; đề xuất «Sign In» đã rút)
+  bản `v2026.12.19.1-79-g18ede05` («bịt hẳn» + bản sửa (A) + `--dwell`) đã cài; ĐO CÚ BẤM XONG: ĐỘ TRỄ KHÔNG GIÚP, hộp hệ thống iOS hụt ~1/5
+  cú bấm đầu, không nhận phím:**
   - **Bản sửa (A) = commit `18ede05`** (`app/jobflow.py`, `app/tests/test_api_mode.py`): hộp «You're all set» thấy lúc đọc kết quả cũng được xếp
     ảnh `store` (`_store_look` dùng chung cho `_read_result` và lần nhìn cuối). Kiểm độc lập mốc A: đạt, không CRITICAL — 9.000 ca + 9.000 đơn
     giả lập trùng bản trước về kết luận / lời / lệnh / số lần chụp; `test_api_mode` 1274 / `--old-shop` 958. Đổi hành vi đã biết: hộp Apple CŨ
