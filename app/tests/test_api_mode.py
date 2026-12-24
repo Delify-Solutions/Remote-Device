@@ -4620,6 +4620,72 @@ def store_proof_tests():
             stepexec.screen_gate = gate
         ok(v == "uncertain" and nv.taps == ["card"] and fl._store_mine is False and red not in why and sent(fl, why) == [(1, "store")],
            "người vận hành tự tay bấm mua lúc máy tạm dừng (tool chưa gửi lệnh trả tiền nào) + hộp Apple hiện → ĐỐI SOÁT, có ảnh `store`", (v, why, nv.taps))
+
+        # --- «vừa gõ xong mật khẩu» xét bước THẬT SỰ gửi lệnh ra board: bước có điều kiện chen giữa mà không bấm gì không làm lọt hộp Apple cũ
+        none_if = {"type": "tap_if", "text": "Save Password?", "tap": "Not Now", "timeout": 2}
+        none_tap = {"type": "tap_text", "text": "Done", "timeout": 2, "optional": True}
+        for gap, label in (([none_if], "«nếu thấy…» không thấy chữ nào"), ([none_tap], "«bấm chữ» tuỳ chọn không thấy chữ"),
+                           ([none_if, {"type": "wait", "seconds": 1}, none_tap], "cả hai + một bước chờ")):
+            nv = ProofNav(Clock, old="pw")
+            v, why, marks, fl = buy(nv, plist=full[:at] + gap + full[at:])
+            ok(v == "uncertain" and fl._store_old is True and nv.taps == whole + ["apple_ok"] and why.startswith(said),
+               "gõ mật khẩu → %s → hộp Apple cũ có trước «Sign In» → ĐỐI SOÁT" % label, (v, why, nv.taps))
+        nv = ProofNav(Clock, old="pw")
+        v, why, marks, fl = buy(nv, plist=full[:at] + [{"type": "tap_if", "text": "Content", "tap": "Content", "timeout": 2, "optional": True}] + full[at:])
+        ok(v == "ok" and fl._store_old is False and "other" in nv.taps, "(đối chứng) bước chen giữa CÓ bấm thật → không kết luận hộp là cũ, như trước giờ", (v, why, nv.taps))
+        nv = ProofNav(Clock, old="pw")
+        stepexec.screen_gate = lambda nav, st, abort=None, *a: (False, "khác ảnh mẫu") if st.get("type") == "type" else gate(nav, st, abort, *a)
+        try:
+            v, why, marks, fl = buy(nv, plist=full[:at - 1] + [dict(full[at - 1], optional=True)] + full[at:])
+        finally:
+            stepexec.screen_gate = gate
+        ok(v == "uncertain" and fl._store_old is True and not [c for c in nv.cmds if c.startswith("type")], "bước gõ bị bỏ qua (không gõ gì) → hộp Apple có lúc đó vẫn là hộp cũ", (v, why, nv.cmds))
+
+        # --- ảnh `store` khai NGOÀI chặng mua: bộ lọc «chỉ tính khi thấy hộp Apple» không bật được → từ chối trước khi nhận đơn
+        apple_shot = {"type": "wait_text", "text": "You're all set", "timeout": 5, "shot": "store", "optional": True}
+        wait = [{"type": "wait", "seconds": 1}]
+        for ph, extra, label in (("after", [apple_shot], "bước ở «Sau khi mua»"), ("finish", wait + [apple_shot], "bước ở «Kết thúc đơn»"),
+                                 ("nav", [{"type": "tap_if", "shot": "store", "cases": [{"text": "Shop", "tap": "Shop"}]}], "trường hợp thừa hưởng ở «Vào danh sách gói»")):
+            for base_buy in (noshot, full):
+                msg = jobflow.validate(pool, dict(steps(base_buy), **{ph: extra}))
+                ok(len(msg) == 1 and "NGOÀI chặng «Mua 1 gói»" in msg[0] and jobflow.PHASE_LABEL[ph] in msg[0] and "Sửa:" in msg[0],
+                   "ảnh `store` khai %s, chặng mua %s `shot: store` → đúng một lỗi, nêu chặng + cách sửa" % (label, "có" if base_buy is full else "không có"), msg)
+        shipped = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]
+        ok(jobflow.store_problems(pool, shipped) == [] and jobflow.store_problems(pool, dict(steps(full), after=[dict(apple_shot, text="Purchase Successful", shot="bill")])) == [],
+           "kịch bản mặc định (ảnh `login`, `game` ở chặng khác) + ảnh `bill` ở «Sau khi mua» → không lỗi")
+        odd_steps = [None, {}, {"after": None}, {"after": 5}, {"after": "store"}, {"after": {"shot": "store"}}, {"after": [None, 7, "x", []]}, {"purchase": 3, "nav": [{"shot": 1}, {"shot": None}]},
+                     {"nav": [{"type": "tap_if", "cases": [None, 3, {"text": None}]}, {"type": "tap_if", "cases": "x"}]}]
+        ok([jobflow.store_problems(pool, s) for s in odd_steps] == [[]] * len(odd_steps) and jobflow.store_problems(None, {"after": [{"shot": "store"}]}) != [],
+           "dữ liệu méo (chặng không phải danh sách, bước / trường hợp không phải dict) → không văng lỗi")
+
+        # --- «hộp Apple đã có từ trước» của lần mua này không lan sang lần sau: lần 2 có hộp thật thì vẫn là đã mua
+        nv = SeqNav(Clock, ("box", "box"), old="pw", game_ok=True)
+        real_click = nv.click
+
+        def clean_second(x, y, label):
+            real_click(x, y, label)
+            if nv.taps[-1] == "game_ok":
+                nv.old = None                             # hộp cũ chỉ có ở lần mua đầu
+        nv.click = clean_second
+        fl = jobflow.JobFlow(nv, None, {"id": "J", "items": [{"code": "s", "qty": 2}]}, {"rules": SHEET_RULES},
+                             {"login": [], "otp": [], "nav": [], "purchase": full, "after": [], "finish": []}, opts={"purchase_wait": 60, "clear_wait": 8}, log=lambda *a, **k: None)
+        nv.evidence, Clock.t = fl._on_shot, 0.0
+        one = lambda: fl._buy_one({"code": "s", "name": "Starter Set", "qty": 2}, dict(pv), lambda: None)
+        with stepexec.careful_ocr(nv):
+            v1, why1 = one()
+            seen_old = fl._store_old
+            nv.click(400, 200, "")                        # đóng thông báo của game → về danh sách gói
+            v2, why2 = one()
+        ok(v1 == "uncertain" and seen_old is True and v2 == "ok" and fl._store_old is False, "lần mua trước có hộp Apple cũ, lần sau sạch + có hộp thật → lần sau: đã mua",
+           (v1, why1, v2, why2, nv.taps))
+        # --- luật «nạp thành công» CÓ SẴN của tool (BUILTIN_RULES — nay chưa có) cũng phải phân biệt được với chữ neo, vì lúc chạy match_rule dùng nó
+        ok(jobflow.store_problems(pool, steps(shot("Your purchase was successful"))) == [], "(đối chứng) chữ neo của Apple, chưa có luật có sẵn nào trùng → nhận đơn")
+        jobflow.BUILTIN_RULES["purchase_success"] = "purchase was successful"
+        try:
+            msg = jobflow.store_problems(pool, steps(shot("Your purchase was successful")))
+        finally:
+            del jobflow.BUILTIN_RULES["purchase_success"]
+        ok(len(msg) == 1 and "GAME" in msg[0] and "«purchase was successful»" in msg[0], "chữ neo trùng luật «nạp thành công» có sẵn của tool → KHÔNG nhận đơn", msg)
     finally:
         stepexec.time, jobflow.time, stepexec._sleep = real
 
