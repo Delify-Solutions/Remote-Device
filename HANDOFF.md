@@ -32,7 +32,41 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-24 ~12:40 — CHỦ DỰ ÁN CHỐT 4 VIỆC; HỘP ID APPLE TRÊN MÁY 04 ĐÃ ĐÓNG; eFOOTBALL ĐANG BẢO TRÌ (đọc mục này TRƯỚC NHẤT):**
+- **2026-12-24 ~14:50 — MÁY PHỤ ĐANG CHẠY BẢN TẠM `b6a44cb` ĐỂ ĐO CÚ BẤM — CHƯA ĐƯỢC BẬT NHẬN ĐƠN; BẢN ĐĂNG NHẬP «2 NGÔN NGỮ» ĐÃ THỬ XONG
+  TRÊN MÁY THẬT (đọc mục này TRƯỚC NHẤT):**
+  - **⚠ Trước khi `farm start` máy 04 phải cài bản có bản sửa (A) của «bịt hẳn»** (mục «12:00»; đang kiểm độc lập, mốc A báo tạm «đạt, chưa
+    thấy CRITICAL»). Bản đang cài `v2026.12.19.1-77-gb6a44cb` = `07a709e` («bịt hẳn» chưa có (A)) + núm `--dwell`; chủ dự án dặn «xong thì cài
+    lên máy phụ luôn» và chọn đo cú bấm TRƯỚC khi bật nhận đơn, nên mình cài tạm để đo trong lúc chờ kiểm. Cài 14:33: sao lưu
+    `backup-v2026.12.19.1-68-g344ac10-20261224-143330`, 6 tệp, bộ vá dữ liệu 0 chỗ sửa; code mới tự soát kịch bản đang cài: `store_anchors`
+    = «You're all set|Bạn Đã Hoàn Tất», `store_problems` = [], `money_problems` = []. Lùi: chép ngược thư mục backup đó (không có vá dữ liệu).
+  - **Núm `--dwell` = commit `b6a44cb`** (`app/control.py`, `app/tests/test_mcp.py`, `SETUP.md`): `farm run <máy> @tệp.json --dwell 1.0` /
+    `run_steps {dwell}` — 0,2–3,0 giây, chỉ lần chạy tay đó, luôn trả lại trước khi nhả máy; kịch bản / đơn không bao giờ đi qua. Kiểm độc
+    lập: đạt, không CRITICAL (22 bộ test đạt; chạy đua 400 lần đo × 32.983 lần khởi chạy kịch bản không lần nào thấy độ trễ còn đặt). **Đọc số
+    đo cho đúng:** tổng thời gian con trỏ đứng yên trước lệnh bấm = `dwell` + ~0,25 giây + một lần chụp màn (+ lúc kiểm chữ ở `tap_text` /
+    `tap_if`) → khi đo dùng bước `tap` theo toạ độ; `hold` / `swipe` / bước chỉ gửi phím không chịu `dwell`. Việc nối tiếp nhỏ đang làm (chưa
+    commit): `nav.h` không có `burst` thì báo lỗi thay vì lặng lẽ bỏ qua; test `KeyboardInterrupt` / `SystemExit`; ghi chú trên vào mô tả.
+  - **Thử bản đăng nhập trên máy thật (14:05–14:27, trang KONAMI đang ở TIẾNG NHẬT, tài khoản giả):** bước 11 (dòng «đăng nhập bằng KONAMI
+    ID khác», nhận bằng ảnh mẫu) 4/4 lượt; bước 15 (nút đỏ sau khi gõ tài khoản) 4/4, mỗi lượt 9–10 giây, sang đúng trang mật khẩu; bước 19
+    (nút đỏ sau khi gõ mật khẩu) 2/2, đúng MỘT lần gửi, không phải phím Enter thay — tài khoản giả ra trang báo sai tiếng Nhật. Nút trò chuyện
+    của trang KONAMI KHÔNG hiện ở lượt nào (ca «nút hiện trước / giữa lúc con trỏ đi» vẫn chỉ có kết quả giả lập). **Trang hết phiên:** tờ đăng
+    nhập để mở ~16 phút thì gửi mật khẩu ra «Your session has expired due to inactivity… [Top]» (tiếng Anh) — mở lại từ đầu là được.
+  - **Màn OTP TIẾNG NHẬT đã chụp được bằng tài khoản thử của chủ dự án** (ảnh ở scratchpad `otp\otp_jp_1.jpg` — tiêu đề «二段階認証», 6 ô;
+    `otp\otp_jp_2_wrong.jpg` — gõ mã sai `000000`: 6 ô viền đỏ + dòng đỏ «入力した確認コードが正しくありません。», công tắc «không hỏi lại trên
+    máy này 180 ngày» đang BẬT sẵn; hai ảnh không có email / ID). Cho chính hàm của tool đọc hai ảnh thật: `jobflow.otp_boxes` ra đủ 6 ô ở cả
+    hai, `boxes_red` = False / True đúng; ảnh form trống, trang mật khẩu, màn tiêu đề ra 0 ô → đường «nhận trang mã theo cấu trúc» của bản 2
+    ngôn ngữ khớp trang thật. CHƯA thử: gõ mã ĐÚNG (chờ chủ dự án gửi mã 6 số), và cả đường OTP chạy trong một ĐƠN thật trên trang tiếng Nhật.
+    Tài khoản thử: đã ghi đè + xoá `r1.json` / `r2.json` trên máy phụ, lịch sử bộ nhớ tạm hai máy không còn mục có dấu; không ghi ở đâu.
+  - **eFootball hết bảo trì lúc ~13:59** (sớm hơn lịch 15:00). Trong hộp «konami.net», nút «Continue» có lượt phải bấm 2 lần mới ăn.
+  - **Đang đo cú bấm (từ 14:43, ~45 phút):** mỗi lượt mở hộp «konami.net», bấm «Cancel» MỘT lần theo toạ độ (790,509) với `--dwell` 0,5 /
+    1,0 / 1,5 xoay vòng, 2,5 giây sau nhìn lại hộp còn hay mất (sau Cancel game hiện «Cannot Transfer Data … [OK]» — lượt sau đóng nó trước).
+    Đợt đầu 5/6 ăn. Kết quả từng lượt: scratchpad `dwm\trials.log`; tệp bước `dwm\dwt.json`, vòng đo `real2lang\dw_loop.sh`.
+  - **Kênh điều khiển máy phụ KHÔNG gõ phím** (dùng khi người khác đang dùng máy phụ — hôm nay lệnh dán đã hai lần rơi vào cửa sổ app):
+    một vòng nhận lệnh chạy trong PowerShell máy phụ (`real2lang\rcv_loop2.txt`, có mã phiên) đọc bộ nhớ tạm; laptop gửi bằng
+    `real2lang\rs2.sh <op>` (`screen`, `home`, `run <tệp bước> [dwell]`, `put`, `x <lệnh PowerShell>`), `rx.sh <tệp .ps1>`. Remio đồng bộ bộ
+    nhớ tạm theo sự kiện, có lúc sót → script tự «nạp lại». Đợt cài 14:33 làm hoàn toàn qua kênh này (không dán lệnh). Đóng cửa sổ PowerShell
+    bên máy phụ là mất kênh (dán lại `rcv_loop2.txt`). Tên hàm PowerShell đừng đặt `R` (trùng bí danh `Invoke-History`).
+
+- **2026-12-24 ~12:40 — CHỦ DỰ ÁN CHỐT 4 VIỆC; HỘP ID APPLE TRÊN MÁY 04 ĐÃ ĐÓNG; eFOOTBALL ĐANG BẢO TRÌ (đọc sau mục «14:50» ở trên):**
   - **Bốn quyết định (trả lời qua hộp chọn, 12:25):** (1) hộp «yêu cầu đăng nhập bằng ID Apple» → cho tool bấm «Không Cho Phép» (chỉ cho
     LẦN đó; hộp hiện lại thì không tự bấm, báo chủ dự án); (2) **sau đơn đối soát máy LUÔN DỪNG** như hiện nay — BỎ việc «máy tự chạy tiếp»
     (lý do ở mục «12:00»); nếu sau khi đo / sửa cú bấm vẫn hay đối soát thì làm nút «Chạy lại» từ xa (web / Telegram); (3) **buổi đo cú bấm
