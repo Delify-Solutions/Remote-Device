@@ -10,7 +10,7 @@ Test MCP + CLI + lõi điều khiển (không cần iPhone):   ./.venv/bin/pytho
   6. app đang mở thì lệnh đi qua app, chưa mở thì tự làm tại chỗ.
 """
 from __future__ import annotations
-import base64, io, json, os, shutil, sys, tempfile, threading, time, urllib.error, urllib.request
+import base64, io, json, os, re, shutil, sys, tempfile, threading, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 import cv2
 import numpy as np
 
-import cli, control, mcpserver
+import cli, control, hands, mcpserver
 from mcpserver import McpServer, Remote, Result, Tool, ToolError, serve_http, serve_stdio
 import test_api_mode as T
 
@@ -493,6 +493,8 @@ def run_all(tmp, real_ocr):
     r = call(server, "board_recover", {"device": "iPhoneFarm-01"})
     ok(r["result"]["isError"] is True and "đang chạy" in body(r) and nav1.h.soft == 0 and nav1.h.hard == 0, "máy đang chạy đơn / kịch bản → từ chối khởi động lại board (reset giữa đơn làm rớt BLE)", body(r))
     host.running.discard("iPhoneFarm-01"); nav1.h = old_h
+
+    dwell_checks(tmp)
 
     print("\n== 4b. Đọc chữ thật (tesseract): nhãn cùng hàng tách thành từng cụm ==")
     canvas = np.full((300, 750, 3), 255, np.uint8)
@@ -993,6 +995,171 @@ def run_all(tmp, real_ocr):
         ok(r["ok"] is False and "Quét board" in r["error"], "board không có trong lượt quét → báo rõ, không treo")
     finally:
         (gui.MGR.board_map, gui.MGR.sessions, gui.esp.list_boards, gui.esp.probe, gui.esp.chip_info, gui.store.get_devices, gui._push, gui.store.get_group, gui.Api._runnable) = saved
+
+
+class DwellHands(T.BurstHands):
+    """Board giả có lệnh liền mạch → stepexec.click() đi đúng nhánh của board thật (nhánh đọc CLICK_DWELL). Ghi lại, ĐÚNG LÚC lệnh bấm ra cổng:
+    giá trị CLICK_DWELL đang thấy + quãng nghỉ thật ngay trước nó; và mọi lần đặt / xoá thuộc tính lên đối tượng."""
+    CLICK_DWELL = hands.Hands.CLICK_DWELL
+
+    def __init__(self, game, own=None):
+        super().__init__(game)
+        self.seen, self.slept, self.on_click = [], [], None
+        if own is not None:
+            self.CLICK_DWELL = own
+        self.writes = []
+
+    def __setattr__(self, k, v):
+        if "writes" in self.__dict__:
+            self.writes.append(("đặt", k, v))
+        object.__setattr__(self, k, v)
+
+    def __delattr__(self, k):
+        self.writes.append(("xoá", k))
+        object.__delattr__(self, k)
+
+    def burst(self, cmds, wait=1.0):
+        if cmds[0] == "click":
+            self.seen.append((self.CLICK_DWELL, self.slept[-1] if self.slept else None))
+            if self.on_click:
+                self.on_click()
+        return super().burst(cmds, wait)
+
+
+def dwell_checks(tmp):
+    print("\n== 4a. run_steps có `dwell`: độ trễ trước cú bấm chỉ cho một lần chạy tay ==")
+    DEV, DEFAULT = "iPhoneFarm-01", hands.Hands.CLICK_DWELL
+    TAP = {"type": "tap", "x": 3, "y": 4}
+
+    def fresh(own=None, **behavior):
+        host, c, server = rig()
+        g = host.games[DEV]
+        g.screen = "login"
+        g.behavior.update(behavior)
+        h = host.navs[DEV].h = DwellHands(g, own)
+        host.asked, host.at_done = [], []
+        acquire, done = host.acquire, host.done
+        host.acquire = lambda n: host.asked.append(n) or acquire(n)
+        host.done = lambda n: (host.at_done.append(vars(h).get("CLICK_DWELL")), done(n))      # lúc báo «xong» cho nơi giữ cổng
+        return host, c, server, g, h
+
+    def go(server, h, steps, **args):
+        """Gọi run_steps qua máy chủ, ghi lại mọi quãng nghỉ vào h.slept."""
+        keep, time.sleep = time.sleep, h.slept.append
+        try:
+            return call(server, "run_steps", dict({"device": DEV, "steps": steps}, **args))
+        finally:
+            time.sleep = keep
+
+    host, c, server, g, h = fresh()
+    r = go(server, h, [TAP, {"type": "tap_text", "text": "Đăng nhập"}], dwell=1.25)
+    ok(r["result"]["isError"] is False and h.seen == [(1.25, 1.25)] * 2 and g.clicks == 2,
+       "dwell 1.25: ở bước «tap» và «tap_text», con trỏ nghỉ ĐÚNG 1.25 giây ngay trước khi lệnh bấm ra cổng", (h.seen, body(r)))
+    ok("CLICK_DWELL" not in vars(h) and h.CLICK_DWELL == DEFAULT and host.at_done == [None] and host.held == [],
+       "chạy xong: đối tượng không còn thuộc tính riêng (đọc lại ra mặc định của lớp), trả lại TRƯỚC khi nhả máy", (vars(h).get("CLICK_DWELL"), host.at_done))
+    ok("Độ trễ trước cú bấm: 1.25 giây (chỉ lần chạy này)" in body(r).splitlines(), "lời kết quả ghi đúng độ trễ đã dùng (không làm tròn)", body(r))
+    h.seen.clear()
+    go(server, h, [TAP])
+    ok(h.seen == [(DEFAULT, DEFAULT)], "lần chạy kế trên CÙNG phiên, không nêu dwell → nghỉ đúng mặc định", h.seen)
+    host, c, server, g, h = fresh()
+    go(server, h, [{"type": "tap_if", "text": "Đăng nhập", "timeout": 0}], dwell=1.5)
+    ok(h.seen and set(h.seen) == {(1.5, 1.5)}, "bước «nếu thấy chữ … thì bấm»: mọi cú bấm cũng dùng dwell đã nêu", h.seen)
+
+    # --- mọi đường ra đều trả lại nguyên trạng ---
+    def cancel(c, h): h.on_click = c.cancel_all
+    ways = [("chạy xong", [TAP], None, {}, False, "chạy xong cả 1 bước"),
+            ("bước hỏng giữa chừng", [TAP, {"type": "assert_text", "text": "Không có chữ này"}], None, {}, True, "✗ 2."),
+            ("bị huỷ", [TAP, TAP], cancel, {}, True, "huỷ"),
+            ("bước sai cấu hình", [TAP, {"type": "swipe", "dir": "cheo"}], None, {}, True, "hướng vuốt"),
+            ("lỗi bất ngờ trong bước", [TAP], None, {"explode_click": 1}, True, "OSError")]
+    for label, steps, hook, behavior, bad, said in ways:
+        got = []
+        for own in (None, 0.8):                              # đối tượng chưa có / ĐÃ có thuộc tính riêng từ trước
+            host, c, server, g, h = fresh(own, **behavior)
+            if hook:
+                hook(c, h)
+            r = go(server, h, steps, dwell=2.0)
+            got.append(r["result"]["isError"] is bad and said in body(r) and h.seen == [(2.0, 2.0)] and vars(h).get("CLICK_DWELL") == own
+                       and h.CLICK_DWELL == (own or DEFAULT) and host.at_done == [own] and host.held == [])
+        ok(got == [True, True], "đường ra «%s»: trả lại nguyên trạng — chưa có thuộc tính riêng thì xoá, đã có (0.8) thì đặt lại 0.8" % label,
+           (got, h.seen, vars(h).get("CLICK_DWELL"), body(r)))
+    host, c, server, g, h = fresh()
+    r = go(server, h, [TAP, {"type": "assert_text", "text": "Không có chữ này"}], dwell=2)
+    ok("Độ trễ trước cú bấm: 2.0 giây (chỉ lần chạy này)" in body(r).splitlines(), "bước hỏng: lời báo lỗi cũng ghi độ trễ đã dùng", body(r))
+
+    # --- không nêu dwell: y như trước ---
+    host, c, server, g, h = fresh()
+    h.writes.clear()
+    r = go(server, h, [TAP])
+    text = re.sub(r"\(\d+\.\d+s\)", "(…s)", body(r))
+    ok([w for w in h.writes if w[1] == "CLICK_DWELL"] == [] and h.seen == [(DEFAULT, DEFAULT)]
+       and text == "Máy iPhoneFarm-01: chạy xong cả 1 bước\n✓ 1. Tap (3,4) (…s)" and set(r["result"]["structuredContent"]) == {"device", "completed", "results"},
+       "không nêu dwell: không lần đặt / xoá thuộc tính nào, nghỉ mặc định, lời kết quả y như trước", (h.writes, h.seen, text))
+
+    # --- giá trị sai bị từ chối TRƯỚC khi xin máy (gọi thẳng run_steps: không nhờ khoảng ghi ở khai báo công cụ) ---
+    host, c, server, g, h = fresh()
+    wrong = []
+    for v in (0, 0.19, 3.01, -1, "abc", "", True, False, float("nan"), float("inf"), float("-inf"), "nan", 10 ** 400, [1.0]):
+        try:
+            c.run_steps([TAP], DEV, dwell=v); wrong.append((v, "được nhận"))
+        except ToolError as e:
+            if "0.2" not in str(e) or "3.0" not in str(e):
+                wrong.append((v, str(e)))
+        except Exception as e:
+            wrong.append((v, repr(e)))
+    ok(wrong == [] and host.asked == [] and g.clicks == 0, "dwell sai (ngoài khoảng, chữ, True / False, NaN, vô cực) → ToolError nói rõ khoảng, chưa hề xin máy", (wrong, host.asked))
+    r = go(server, h, [TAP], dwell=float("nan"))
+    ok(r["result"]["isError"] is True and "0.2" in body(r) and host.asked == [], "NaN qua máy chủ (lọt phép so min / max của khai báo) → vẫn bị từ chối, chưa xin máy", body(r))
+    seen = []
+    for v in (0.2, 3.0, 1, "1.5"):
+        host, c, server, g, h = fresh()
+        try:
+            c.run_steps([TAP], DEV, dwell=v); seen += [s[0] for s in h.seen]
+        except ToolError as e:
+            seen.append("%r bị từ chối: %s" % (v, e))
+    ok(seen == [0.2, 3.0, 1.0, 1.5] and all(isinstance(s, float) for s in seen), "hai đầu 0.2 / 3.0, số nguyên và số dạng chuỗi được nhận, tới nơi là số thực", seen)
+
+    # --- không đặt được → báo lỗi, KHÔNG chạy bước nào với độ trễ mặc định ---
+    class Refuse(DwellHands):
+        def __setattr__(self, k, v):
+            if k == "CLICK_DWELL": raise AttributeError("chỉ đọc")
+            super().__setattr__(k, v)
+    class Swallow(DwellHands):
+        def __setattr__(self, k, v):
+            if k != "CLICK_DWELL": super().__setattr__(k, v)
+    class Slots:
+        __slots__ = ()
+        CLICK_DWELL = DEFAULT
+    got = []
+    for make in (lambda g: None, Refuse, Swallow, lambda g: Slots()):
+        host, c, server, g, h = fresh()
+        nav = host.navs[DEV]
+        nav.h = make(g)
+        if nav.h is None:
+            del nav.h
+        r = go(server, h, [TAP], dwell=1.0)
+        got.append(r["result"]["isError"] is True and "Không đặt được độ trễ" in body(r) and g.clicks == 0 and host.held == [])
+    ok(got == [True] * 4, "phiên không có `h` / không đặt được thuộc tính / đặt mà không ăn → báo lỗi rõ, không bấm gì, máy được nhả", got)
+
+    # --- khai báo công cụ + dòng lệnh ---
+    host, c, server, g, h = fresh()
+    tools = control.build_tools(c)
+    run = next(t for t in tools if t.cli == "run")
+    p = run.properties.get("dwell") or {}
+    ok((p.get("type"), p.get("minimum"), p.get("maximum")) == ("number", 0.2, 3.0) and "dwell" not in run.required and "--dwell" in run.help,
+       "khai báo công cụ: dwell là số, 0.2 … 3.0, không bắt buộc; lời giúp của lệnh run có --dwell", p)
+    sf = os.path.join(tmp, "dwell-steps.json")
+    with open(sf, "w") as f:
+        json.dump([TAP], f)
+    ap = cli.build_parser(tools)
+    try:
+        args = cli.collect(run, ap.parse_args(["run", DEV, "@" + sf, "--dwell", "1.5"]), [DEV])
+    except SystemExit as e:
+        args = {"lỗi": str(e)}
+    out = server.call(run, args)
+    ok(args == {"device": DEV, "steps": [TAP], "dwell": 1.5} and isinstance(args["dwell"], float) and out["isError"] is False and [s[0] for s in h.seen] == [1.5],
+       "farm run <máy> @tệp.json --dwell 1.5 → tới cú bấm thành 1.5", (args, out, h.seen))
+    ok("dwell" not in cli.collect(run, ap.parse_args(["run", DEV, "@" + sf]), [DEV]), "farm run không có --dwell → không gửi tham số này")
 
 
 def norm(s):

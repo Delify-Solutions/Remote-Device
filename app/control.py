@@ -11,7 +11,7 @@ Quy ước toạ độ: pixel của ảnh chụp màn hình GỐC (iPhone 8 = 75
 giống hệt toạ độ trong kịch bản của app.
 """
 from __future__ import annotations
-import json, os, secrets, threading, time
+import contextlib, json, os, secrets, threading, time
 
 import cv2
 
@@ -464,7 +464,52 @@ class Control:
         return Result("Đã gõ «%s» vào ô tìm kiếm (Spotlight) rồi nhấn Enter trên máy %s. Hãy đọc lại màn hình để chắc app đã mở "
                       "(nếu vẫn ở trang kết quả tìm kiếm thì bấm vào dòng tên app)." % (app, name))
 
-    def run_steps(self, steps, device=None, vars=None):
+    DWELL_MIN, DWELL_MAX = 0.2, 3.0      # khoảng cho phép của `dwell` (giây con trỏ đứng yên trước cú bấm) ở run_steps
+
+    @classmethod
+    def _dwell_value(cls, dwell) -> float:
+        """`dwell` của run_steps → số thực trong khoảng cho phép; sai → ToolError. (Khai báo công cụ cũng có khoảng, nhưng NaN lọt qua phép so
+        lớn / nhỏ ở đó, và hàm này còn được gọi thẳng.)"""
+        try:
+            sec = None if isinstance(dwell, bool) else float(dwell)
+        except (TypeError, ValueError, OverflowError):
+            sec = None
+        if sec is None or not (cls.DWELL_MIN <= sec <= cls.DWELL_MAX):          # NaN: mọi phép so đều sai → cũng bị từ chối
+            raise ToolError("dwell (độ trễ trước cú bấm) phải là số giây từ %s đến %s." % (cls.DWELL_MIN, cls.DWELL_MAX))
+        return sec
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _click_dwell(nav, sec: float):
+        """Trong khối này con trỏ đứng yên `sec` giây trước mỗi cú bấm (thay Hands.CLICK_DWELL). Đặt trên CHÍNH đối tượng nav.h rồi luôn trả lại
+        nguyên trạng: phiên này được dùng lại cho kịch bản / đơn chạy sau. Không đặt được → ToolError, không chạy với độ trễ mặc định (người đo sẽ
+        tưởng đã đo với giá trị mình truyền)."""
+        name = "CLICK_DWELL"
+        cannot = "Không đặt được độ trễ trước cú bấm (dwell) trên phiên điều khiển của máy này — chưa chạy bước nào."
+        h = getattr(nav, "h", None)
+        own = getattr(h, "__dict__", None)               # thuộc tính RIÊNG của đối tượng (không kể thuộc tính của lớp)
+        if own is None:
+            raise ToolError(cannot)
+        had, old = name in own, own.get(name)
+        try:
+            try:
+                setattr(h, name, sec)
+            except Exception as e:
+                raise ToolError("%s (%s)" % (cannot, e))
+            if getattr(h, name, None) != sec:
+                raise ToolError(cannot)
+            yield
+        finally:
+            if had:
+                setattr(h, name, old)
+            elif name in own:
+                delattr(h, name)
+
+    def run_steps(self, steps, device=None, vars=None, dwell=None):
+        """`dwell`: số giây con trỏ đứng yên trước mỗi cú bấm, CHỈ cho lần chạy này (để đo cú bấm trên hộp thoại hệ thống của iOS); None = như
+        thường. Kịch bản / đơn không bao giờ đi qua đây."""
+        if dwell is not None:
+            dwell = self._dwell_value(dwell)
         if not isinstance(steps, list) or not steps:
             raise ToolError("steps phải là một danh sách bước, vd [{\"type\":\"tap_text\",\"text\":\"Cài đặt\"}].")
         plan = []
@@ -484,6 +529,12 @@ class Control:
             return stepexec.describe(st, values)
 
         def run(nav):
+            if dwell is None:
+                return run_watched(nav)
+            with self._click_dwell(nav, dwell):           # trả lại trước khi _act nhả máy → bên dùng máy sau luôn thấy độ trễ mặc định
+                return run_watched(nav)
+
+        def run_watched(nav):
             out = []
             obs = getattr(nav, "observer", None)          # lịch sử của máy (history.Tracker): cả chuỗi bước là MỘT lượt chạy, bước đánh số 1…N
             if obs is not None:
@@ -518,6 +569,8 @@ class Control:
         done = all(r["ok"] or plan[r["step"] - 1].get("optional") for r in results) and len(results) == len(plan)
         lines = ["%s %d. %s%s%s" % ("✓" if r["ok"] else "✗", r["step"], r["what"], (" — " + r["why"]) if r["why"] else "",
                                     " (%.1fs)" % r["sec"] if "sec" in r else "") for r in results]
+        if dwell is not None:
+            lines.insert(0, "Độ trễ trước cú bấm: %s giây (chỉ lần chạy này)" % dwell)
         res = Result("Máy %s: %s\n%s" % (name, "chạy xong cả %d bước" % len(plan) if done else "DỪNG ở bước lỗi", "\n".join(lines)),
                      {"device": name, "completed": done, "results": results})
         if not done:
@@ -727,8 +780,12 @@ def build_tools(c: Control) -> list:
              "and check it went away; else do nothing and continue. For dialogs that only sometimes appear). "
              "Add \"optional\": true to skip a step on failure.",
              {"steps": {"type": "array", "items": {"type": "object"}, "description": "Steps to run."}, "device": _DEV,
-              "vars": {"type": "object", "description": "Values for {{placeholders}} used in step texts."}}, ("steps",),
-             fn=c.run_steps, destructive=True, cli="run", positional=("device", "steps"), help="Chạy một chuỗi bước (JSON hoặc @tệp.json)"),
+              "vars": {"type": "object", "description": "Values for {{placeholders}} used in step texts."},
+              "dwell": {"type": "number", "minimum": Control.DWELL_MIN, "maximum": Control.DWELL_MAX,
+                        "description": "Seconds the pointer rests before each tap, for this run only (default 0.5). For measuring taps on iOS "
+                                       "system dialogs; hold and swipe steps are not affected."}}, ("steps",),
+             fn=c.run_steps, destructive=True, cli="run", positional=("device", "steps"),
+             help="Chạy một chuỗi bước (JSON hoặc @tệp.json); --dwell giây = con trỏ đứng yên bao lâu trước cú bấm, chỉ lần chạy này"),
         Tool("farm_status", "Run status and log", "Show what each machine is doing right now (status, counters) and the recent run log.",
              {"log_lines": {"type": "integer", "minimum": 0, "maximum": 200, "description": "How many recent log lines (default 30)."}},
              fn=c.farm_status, read_only=True, idempotent=True, cli="status", help="Trạng thái các máy + nhật ký chạy gần đây"),
