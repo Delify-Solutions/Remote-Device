@@ -290,7 +290,7 @@ function sectionHead(l) {              // đầu mỗi giai đoạn của đơn:
   li.className = "flow-sec";
   li.innerHTML = `<div class="flow-sec-row"><span class="flow-sec-title" title="${esc(l.help)}">${esc(l.label)}</span>${state}
       <span class="flow-sec-acts">
-        ${n ? `<button class="flow-sec-btn" data-op="test" title="Chạy thử các bước của giai đoạn này trên máy đang chọn"><i class="ti tabler-player-play"></i>Thử</button>` : ""}
+        ${n ? `<button class="flow-sec-btn" data-op="test" data-busykey="phase:${esc(EDIT_SID)}:${esc(l.key)}" title="Chạy thử các bước của giai đoạn này trên máy đang chọn"><i class="ti tabler-player-play"></i>Thử</button>` : ""}
         <button class="flow-sec-btn" data-op="add" title="Thêm một bước vào cuối giai đoạn «${esc(l.label)}»"><i class="ti tabler-plus"></i>Thêm bước</button>
       </span></div>
     ${n ? "" : `<div class="flow-sec-help">${esc(l.help)}</div>`}`;        // đã có bước thì thôi lời dẫn (rê chuột vào tên giai đoạn vẫn xem được)

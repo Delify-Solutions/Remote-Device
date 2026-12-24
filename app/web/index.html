@@ -604,6 +604,18 @@
   </div>
 </div>
 
+<!-- hộp HỎI «có chắc không» + hộp THÔNG BÁO của app (core.js — confirmBox / noticeBox): lớp riêng, nằm trên mọi hộp khác -->
+<div class="modal-overlay" id="confirm-modal" hidden>
+  <div class="modal-box confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
+    <h5 class="mb-0" id="confirm-title">Xác nhận</h5>
+    <div class="confirm-msg" id="confirm-msg" tabindex="-1"></div>
+    <div class="confirm-foot">
+      <button type="button" class="btn btn-sm btn-label-secondary" id="confirm-cancel">Huỷ</button>
+      <button type="button" class="btn btn-sm btn-primary" id="confirm-ok">Đồng ý</button>
+    </div>
+  </div>
+</div>
+
 <!-- kiểm tra danh mục gói (nút «Danh mục» ở trang Máy) -->
 <div class="modal-overlay" id="catalog-modal" hidden>
   <div class="modal-box catalog-box" role="dialog" aria-modal="true" aria-labelledby="catalog-title">

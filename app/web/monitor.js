@@ -388,8 +388,9 @@ async function runCleanup() {
   if (!keys.length) { toast("Chưa chọn mục nào", "warn"); return; }
   const names = keys.map(k => { const t = box.querySelector(`[data-clean-row="${k}"] [data-clean-title]`); return t ? t.textContent : k; });
   const conn = keys.includes("connection") ? "\n\nĐã chọn xoá KẾT NỐI WEB NẠP: phải nhập lại địa chỉ + khoá ở «Nối web nạp»." : "";
-  if (!confirmBox("Xoá hẳn (không khôi phục được):\n\n• " + names.join("\n• ") + conn)) return;
-  const btn = box.querySelector("#btn-clean-run"); if (btn) btn.disabled = true;
+  if (!(await confirmBox("Xoá hẳn (không khôi phục được):\n\n• " + names.join("\n• ") + conn))) return;
+  if (CLEAN_RUNNING) { toast("Đang dọn dữ liệu cũ rồi — chờ xong rồi bấm lại", "warn"); return; }
+  const btn = $("#btn-clean-run"); if (btn) btn.disabled = true;      // nút ĐANG HIỆN (trang Hệ thống có thể đã vẽ lại trong lúc hỏi)
   CLEAN_RUNNING = true;
   let r;
   try { r = await API().cleanup_run(keys); } catch (e) { r = { ok: false, errors: [String(e)], done: [], skipped: [] }; }
@@ -437,12 +438,12 @@ function installTool(name, title, what) {
     });
 }
 
-function uninstallTool(name, title, what) {
+async function uninstallTool(name, title, what) {
   if (OV_JOB) { toast("Đang " + OV_JOB.label + " — chờ xong rồi bấm", "warn"); return; }
   const effect = name === "esp-driver"
     ? "MỌI board ESP32 đang cắm sẽ mất cổng COM (app không điều khiển được iPhone) cho tới khi bấm «Cài driver» lại. Windows sẽ hỏi quyền quản trị."
     : "Muốn dùng lại thì bấm nút cài trên trang này.";
-  if (!confirmBox(`${what || "Gỡ"}: ${title || name}\n\nGỡ khỏi máy này? ${effect}`)) return;
+  if (!(await confirmBox(`${what || "Gỡ"}: ${title || name}\n\nGỡ khỏi máy này? ${effect}`))) return;      // (runOvJob tự kiểm lại OV_JOB sau câu hỏi)
   return runOvJob({ kind: "uninstall", name, label: "gỡ «" + (title || name) + "»" }, `— ${title || name}: ${what || "Gỡ"}…`,
     () => API().sys_uninstall_tool(name),
     r => {

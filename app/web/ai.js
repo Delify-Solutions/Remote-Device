@@ -138,11 +138,12 @@ function renderAI() {
     } catch (err) { toast("Không đổi được trạng thái cầu nối", "bad"); }
     loadAI();
   };
-  $("#ai-renew").onclick = async (e) => {
-    if (!confirm("Đổi khoá? Mọi client đang nối thẳng qua HTTP bằng khoá cũ sẽ phải cấu hình lại (Cách 1 và 2 không bị ảnh hưởng).")) return;
-    busy(e.currentTarget, true);
-    try { AI_INFO = await API().ai_renew_token(); toast("Đã đổi khoá", "ok"); }
-    catch (err) { toast("Không đổi được khoá", "bad"); }
-    renderAI();
-  };
+  $("#ai-renew").onclick = renewAiToken;
+}
+async function renewAiToken() {
+  if (!(await confirmBox("Đổi khoá? Mọi client đang nối thẳng qua HTTP bằng khoá cũ sẽ phải cấu hình lại (Cách 1 và 2 không bị ảnh hưởng)."))) return;
+  busy($("#ai-renew"), true);            // nút ĐANG HIỆN: trang AI có thể đã vẽ lại trong lúc hỏi (và sau câu hỏi thì e.currentTarget là null)
+  try { AI_INFO = await API().ai_renew_token(); toast("Đã đổi khoá", "ok"); }
+  catch (err) { toast("Không đổi được khoá", "bad"); }
+  renderAI();
 }

@@ -65,7 +65,8 @@ function toast(msg, kind = "", ms) {
   const stay = ms === undefined ? (kind === "bad" ? TOAST_BAD_MS : 3200) : ms;
   const [head, ...more] = text.split("\n");
   const close = (t) => { clearTimeout(t._timer); t._timer = null; t.classList.add("out"); setTimeout(() => t.remove(), 260); };
-  const arm = (t) => { clearTimeout(t._timer); t._timer = stay > 0 ? setTimeout(() => close(t), stay) : null; };
+  const held = () => !!(box.dataset && box.dataset.hold);      // đang có hộp hỏi: toast chưa tính giờ (toastsHold)
+  const arm = (t) => { clearTimeout(t._timer); t._arm = () => arm(t); t._timer = stay > 0 && !held() ? setTimeout(() => close(t), stay) : null; };
   const shown = () => [...box.children].filter(t => !t.classList.contains("out"));
   const same = shown().find(t => t.dataset.key === key);
   if (same) { arm(same); return same; }
@@ -83,6 +84,15 @@ function toast(msg, kind = "", ms) {
   arm(t);
   toastDock();
   return t;
+}
+
+// Hộp HỎI đang mở thì toast nằm dưới hộp, người dùng không đọc được → dừng giờ của mọi toast (đang hiện + mới tới); đóng hộp thì tính lại từ đầu.
+// Toast «đang chạy» (trackRun) không có giờ nên không đổi gì. TOAST_MAX vẫn giữ số toast không dồn vô hạn.
+function toastsHold(on) {
+  const box = $("#toasts");
+  if (!box) return;
+  box.dataset.hold = on ? "1" : "";
+  [...box.children].filter(t => t._arm && !t.classList.contains("out")).forEach(t => t._arm());
 }
 
 // Nút nhỏ góc DƯỚI-TRÁI: thu gọn cả chồng toast (không che nội dung) / mở lại. Thu gọn thì nút hiện số việc đang chạy (vòng xoay) + số
@@ -254,7 +264,119 @@ function insertAtCursor(inp, text) {   // chèn vào chỗ con trỏ (thay phầ
   inp.focus();
   inp.setSelectionRange(a + text.length, a + text.length);
 }
-function confirmBox(msg) { return window.confirm(msg); }
+
+/* ---- HỘP HỎI «có chắc không» + HỘP THÔNG BÁO của app (#confirm-modal) ----
+   Thay cho hộp sẵn có của trình duyệt: hộp đó làm ĐỨNG cả luồng JS của cửa sổ, Python đẩy lệnh sang không được trả lời → sau 30 giây app tự báo
+   «giao diện KHÔNG PHẢN HỒI» (báo động giả). Hộp này không chặn gì: trang vẫn chạy bên dưới, nên chỗ gọi PHẢI `await` và phải kiểm lại những gì
+   câu hỏi đã nêu trước khi làm.
+     await confirmBox(câu hỏi) → true CHỈ khi người dùng chủ động bấm «Đồng ý»; mọi cách đóng khác → false.
+     noticeBox(câu báo)        → một nút «Đã hiểu».
+   Mỗi lúc một hộp; lời gọi đến sau xếp hàng. Phím nghe ở `window`, pha bắt: tiêu điểm có lạc ra ngoài hộp thì phím cũng không tới được trang phía sau. */
+const ASK_GUARD_MS = 400;              // hộp vừa hiện: nút chính chưa nhận (bấm đúp / giữ Enter ở nút gốc không thành «Đồng ý»)
+const ASKS = [];                       // các hộp đang chờ tới lượt
+let ASK = null;                        // hộp đang hiện: {title, msg, ok, cancel, done, at: lúc hiện, down: lúc bắt đầu nhấn nút chính, back: [phần tử trả tiêu điểm về], on: phần tử trong hộp đang giữ tiêu điểm}
+let ASK_HELD = "";                     // phím vừa đóng hộp mà người dùng còn đang giữ: các lần lặp của nó không được rơi xuống trang
+let ASK_BOUND = false;
+const askClock = () => typeof performance !== "undefined" ? performance.now() : Date.now();
+
+function confirmBox(msg) { return askBox({ title: "Xác nhận", msg, ok: "Đồng ý", cancel: true }); }
+async function noticeBox(msg) { await askBox({ title: "Lưu ý", msg, ok: "Đã hiểu", cancel: false }); }
+
+function askPending() { return !!ASK || ASKS.length > 0; }             // có hộp hỏi / thông báo nào đang mở hoặc đang xếp hàng không
+// Lúc sự kiện XẢY RA (trang bận thì xử lý muộn hơn) — theo cùng đồng hồ với ASK.at
+function askWhen(e) { const now = askClock(); return e && e.timeStamp > 0 && e.timeStamp <= now ? e.timeStamp : now; }
+
+function askBox(q) {
+  return new Promise((done) => { ASKS.push(Object.assign({}, q, { done })); askNext(); });
+}
+function askNext() {
+  if (ASK || !ASKS.length) return;
+  const ov = $("#confirm-modal"), ok = $("#confirm-ok"), no = $("#confirm-cancel"), msg = $("#confirm-msg");
+  if (!ov || !ok || !no || !msg) { ASKS.splice(0).forEach(q => q.done(false)); return; }      // trang thiếu hộp: không bao giờ coi như đã đồng ý
+  ASK = ASKS.shift();
+  ASK.back = [document.activeElement];
+  $("#confirm-title").textContent = ASK.title;
+  msg.textContent = String(ASK.msg == null ? "" : ASK.msg);             // chữ thường, không bao giờ là HTML (có tên máy, lý do giữ… từ ngoài)
+  ok.textContent = ASK.ok;
+  no.hidden = !ASK.cancel;
+  ov.dataset.ask = ASK.cancel ? "1" : "";
+  if (!ASK_BOUND) {
+    ASK_BOUND = true;
+    window.addEventListener("keydown", askKeyDown, true);
+    window.addEventListener("keyup", askKeyUp, true);
+    document.addEventListener("focusin", askFocusIn, true);
+  }
+  // Lúc BẮT ĐẦU nhấn nút chính. Một lần chạm phát pointerdown → (touchstart) → … nhả … → mousedown: chỉ tính loại đầu tiên mà trình duyệt có.
+  ok.onpointerdown = (e) => { if (ASK) { ASK.kind = "pointer"; ASK.down = askWhen(e); } };
+  ok.ontouchstart = (e) => { if (ASK && ASK.kind !== "pointer") { ASK.kind = "touch"; ASK.down = askWhen(e); } };
+  ok.onmousedown = (e) => { if (ASK && !ASK.kind) ASK.down = askWhen(e); };
+  ok.onclick = (e) => askPress(true, e);
+  no.onclick = (e) => askPress(false, e);
+  ov.onmousedown = (e) => { if (!askButtons().includes(e.target) && e.target !== msg) e.preventDefault(); };   // bấm lên lớp phủ: không làm gì, không mất tiêu điểm
+  document.documentElement.classList.add("ask-open");      // toast nằm DƯỚI hộp trong lúc hộp mở (style.css): không gì che được chữ / nút của câu hỏi
+  toastsHold(ASK.cancel);
+  ov.hidden = false;
+  msg.scrollTop = 0;
+  ASK.at = askClock();
+  askFocus(ok);
+}
+function askButtons() { return ASK && ASK.cancel ? [$("#confirm-cancel"), $("#confirm-ok")] : [$("#confirm-ok")]; }
+function askFocus(el) { ASK.on = el; try { el.focus(); } catch (e) { /* lỗi tiêu điểm không được làm hỏng câu hỏi */ } }
+function askPress(yes, e) {
+  if (!ASK) return;
+  if (yes) {
+    // Tính theo lúc bắt đầu NHẤN, không theo lúc nhả (click). Click của chuột / chạm (detail > 0) mà không có lần nhấn nào trên nút này kể từ khi
+    // hộp hiện = nhấn từ trước rồi nhả ở đây → bỏ. Không có lần nhấn (phím, trình đọc màn hình) → tính theo chính sự kiện.
+    const down = e && e.type === "keydown" ? undefined : ASK.down;
+    ASK.down = undefined;
+    if ((e && e.repeat) || (down === undefined && e && e.detail > 0)) return;
+    if ((down === undefined ? askWhen(e) : down) - ASK.at < ASK_GUARD_MS) return;
+  }
+  askClose(yes);
+}
+function askClose(yes) {
+  const q = ASK;
+  ASK = null;
+  q.done(yes);                          // TRƯỚC mọi việc dọn dẹp: có lỗi gì bên dưới thì lời hứa cũng đã được trả lời (chỗ gọi chạy tiếp sau khi hàm này xong)
+  $("#confirm-modal").hidden = true;
+  document.documentElement.classList.remove("ask-open");
+  toastsHold(false);
+  const back = q.back.filter(el => el && el.isConnected && el !== document.body).pop();
+  if (back) try { back.focus(); } catch (e) { /* mất chỗ trả tiêu điểm thì thôi: hộp kế tiếp vẫn phải hiện */ }
+  askNext();
+}
+function askKeyDown(e) {
+  const eat = () => { e.preventDefault(); e.stopPropagation(); };
+  if (!ASK) {
+    if (ASK_HELD && e.repeat && e.key === ASK_HELD) eat(); else ASK_HELD = "";
+    return;
+  }
+  e.stopPropagation();
+  const btns = askButtons(), at = document.activeElement, msg = $("#confirm-msg"), i = btns.indexOf(at);
+  const act = e.key === "Enter" || e.key === " ", move = { ArrowDown: 40, ArrowUp: -40, PageDown: 200, PageUp: -200 }[e.key];
+  if (act || e.key === "Escape" || e.key === "Tab") {
+    e.preventDefault();
+    if (e.repeat || e.isComposing) return;
+    if (e.key === "Tab") { askFocus(i < 0 ? btns[btns.length - 1] : btns[(i + (e.shiftKey ? -1 : 1) + btns.length) % btns.length]); return; }
+    if (e.key === "Escape") { ASK_HELD = e.key; askPress(false, e); return; }
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (i >= 0) { ASK_HELD = e.key; askPress(at === $("#confirm-ok"), e); }        // tác động lên nút ĐANG giữ tiêu điểm
+    else if (at !== msg) askFocus(ASK.on);
+  } else if (move && at !== msg) { e.preventDefault(); msg.scrollTop += move; }     // câu dài: cuộn được bằng phím dù tiêu điểm ở nút
+}
+function askKeyUp(e) {
+  if (!ASK && !(ASK_HELD && e.key === ASK_HELD)) return;
+  if (!ASK) ASK_HELD = "";
+  e.stopPropagation();
+}
+// Tiêu điểm chạy ra ngoài lúc hộp đang mở (vd một hộp nhập vừa mở bên dưới tự nhận con trỏ): kéo về hộp, nhớ chỗ đó để trả lại khi đóng.
+function askFocusIn(e) {
+  if (!ASK) return;
+  const el = e.target;
+  if ($("#confirm-modal").contains(el)) { ASK.on = el; return; }
+  if (!(el.closest && el.closest("#toasts, #toast-dock"))) ASK.back.push(el);
+  askFocus(ASK.on);
+}
 
 function log(line, kind = "") {
   const el = $("#log");
@@ -280,6 +402,13 @@ let _BUSY_WATCH = null;
 
 function busyKey(btn) {
   return (btn && btn.dataset && btn.dataset.busykey) || "";
+}
+
+// Việc của nút này (theo khoá) đang chạy sẵn? Hỏi lại SAU một câu hỏi: hai câu hỏi cho cùng một việc có thể đã xếp hàng (bấm đúp).
+function busyAlready(btn) {
+  if (!busyKey(btn) || !BUSY_KEYS.has(busyKey(btn))) return false;
+  toast("Việc này đang chạy trên máy đó rồi — chờ xong rồi bấm lại", "warn");
+  return true;
 }
 
 function _busyLook(btn, on) {
@@ -314,6 +443,7 @@ function busy(btn, on) {
     if (n > 0) BUSY_KEYS.set(key, n); else BUSY_KEYS.delete(key);
   }
   _busyLook(btn, on);
+  if (on && key) busyReapply();         // bảng đã vẽ lại trước khi việc bắt đầu (vd trong lúc hộp hỏi mở): nút ĐANG HIỆN cùng khoá xoay + khoá ngay
   if (!on && key && !BUSY_KEYS.has(key)) {
     for (const b of document.querySelectorAll("button[data-busykey]")) {
       if (b !== btn && b.dataset._busy && busyKey(b) === key) _busyLook(b, false);
@@ -377,8 +507,9 @@ function refreshCurrentView(manual = false) {
   // bỏ qua khi đang quét/dò hoặc đang mở hộp thoại để không gián đoạn thao tác
   if (PROBING) return;
   if (SCANNING && !manual) return;
-  const m1 = $("#modal"), m2 = $("#ready-modal"), m3 = $("#probe-modal");
+  const m1 = $("#modal"), m2 = $("#ready-modal"), m3 = $("#probe-modal"), m4 = $("#confirm-modal");
   if (!manual && ((m1 && !m1.hidden) || (m2 && !m2.hidden) || (m3 && !m3.hidden))) return;
+  if (!manual && m4 && !m4.hidden && m4.dataset.ask) return;      // đang hỏi có / không (hộp thông báo thì không tính: nó có thể nằm đó rất lâu)
   const active = $(".view.active");
   const id = active ? active.id : "";
   if (id === "view-overview") loadOverview();

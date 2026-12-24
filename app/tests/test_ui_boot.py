@@ -54,10 +54,13 @@ function any(name) {
 }
 const listeners = {};
 const docProxy = any("document");
-const modal = any("modal"); modal.hidden = true;                // hộp thoại nhập liệu: đang đóng (phần tử duy nhất giữ trạng thái giữa các lần hỏi)
+// Các hộp thoại giữ trạng thái giữa các lần hỏi (mọi phần tử khác: hỏi lần nào ra cái mới lần đó): hộp nhập liệu + hộp hỏi «có chắc không», đều đang đóng
+const kept = {};
+for (const s of ["#modal", "#confirm-modal", "#confirm-title", "#confirm-msg", "#confirm-ok", "#confirm-cancel"]) kept[s] = any(s);
+kept["#modal"].hidden = kept["#confirm-modal"].hidden = true;
 const document = new Proxy({}, {
   get(t, k) {
-    if (k === "querySelector" || k === "getElementById") return (s) => s === "#modal" ? modal : any("el");
+    if (k === "querySelector" || k === "getElementById") return (s) => kept[s] || any("el");
     if (k === "querySelectorAll") return () => [];
     if (k === "addEventListener") return (ev, f) => { (listeners["doc:" + ev] = listeners["doc:" + ev] || []).push(f); };
     if (k === "createElement") return () => any("created");
@@ -77,7 +80,9 @@ const win = {
   matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
   CSS: { escape: (s) => String(s) }, Event: function (t) { this.type = t; }, CustomEvent: function (t) { this.type = t; },
   bootstrap: new Proxy({}, { get: () => function () { return any("bs"); } }),
-  getComputedStyle: () => any("style"), scrollTo() {}, alert() {}, confirm: () => false, prompt: () => null,
+  getComputedStyle: () => any("style"), scrollTo() {},
+  // hộp CHẶN của trình duyệt làm đứng cả cửa sổ: giao diện không được gọi tới nữa (gọi = lỗi)
+  alert() { errors.push("gọi alert() của trình duyệt"); }, confirm() { errors.push("gọi confirm() của trình duyệt"); return false; }, prompt() { errors.push("gọi prompt() của trình duyệt"); return null; },
   addEventListener: (ev, f) => { (listeners["win:" + ev] = listeners["win:" + ev] || []).push(f); },
   removeEventListener() {}, dispatchEvent: (e) => { (listeners["win:" + (e && e.type)] || []).forEach(f => f(e)); return true; },
   fetch: async () => ({ ok: false, json: async () => ({}) }), Image: function () { return any("img"); }, URL, Blob: function () {},
@@ -110,7 +115,6 @@ const snap = (label) => JSON.parse(run(label, "__snap()") || "null");
       const toast0 = toast; toast = function (m, k) { __T.push(String(m)); return toast0(m, k); };
       const api = window.pywebview.api;
       for (const n of ["orders_adopt", "group_run", "group_save"]) { const f = api[n]; api[n] = function () { __CALLS.push(n); return f.apply(api, arguments); }; }
-      window.confirm = () => true;
     })();
     function __snap() {
       const sc = currentScript(), saved = (GROUPS.find(g => g.id === "g2") || { scripts: [] }).scripts.find(x => sc && x.id === sc.id);
@@ -126,6 +130,10 @@ const snap = (label) => JSON.parse(run(label, "__snap()") || "null");
   flow.open = snap("flow-open");
   run("flow-run", `__add("moi", {}); var __snap0 = __snap(); runScript(null)`);     // 2. kịch bản mới đang sửa dở: không hỏi; bấm chạy → backend chép, trả bản mới
   flow.dirty = JSON.parse(run("flow-run", "__snap0") || "null");
+  await sleep(600);                                              // (nút «Đồng ý» chưa nhận bấm trong 400 ms đầu)
+  flow.ask = JSON.parse(run("flow-ask", `JSON.stringify({ open: !document.querySelector("#confirm-modal").hidden, msg: document.querySelector("#confirm-msg").textContent, calls: __CALLS.slice() })`) || "null");
+  kept["#confirm-ok"].onclick({});                               // người dùng bấm «Đồng ý» trong hộp hỏi của app
+  flow.askClosed = kept["#confirm-modal"].hidden;
   await sleep(800);
   flow.run = snap("flow-run");
   run("flow-save", `__add("ba", { login: [{ type: "home" }] }); saveGroup(null)`);    // 3. sửa dở rồi lưu → sau khi lưu mới hỏi; giai đoạn đã có bước thì giữ nguyên
@@ -192,6 +200,9 @@ def main():
        "nạp lại nhóm từ bản backend trả về mà vẫn ở đúng trình sửa kịch bản đó, không thành «có thay đổi chưa lưu»; báo một lần số bước đã chép", o)
     d = flow.get("dirty") or {}
     ok(d.get("sid") == "moi" and d.get("dirty") is True and d.get("calls") == [] and d.get("flag") is False, "nhóm đang có thay đổi chưa lưu → KHÔNG hỏi backend chép", d)
+    a = flow.get("ask") or {}
+    ok(a.get("open") is True and "NHẬN ĐƠN THẬT" in (a.get("msg") or "") and a.get("calls") == [] and flow.get("askClosed") is True,
+       "bấm chạy kịch bản nhận đơn → hộp hỏi của app hiện ra, CHƯA gọi backend (chưa lưu, chưa chạy) cho tới khi bấm «Đồng ý»", (a, flow.get("askClosed")))
     rn = flow.get("run") or {}
     ok(rn.get("calls") == ["group_save", "group_run"] and rn.get("flag") is True and rn.get("counts") == [7, 0, 2, 2, 1, 2] and rn.get("sid") == "moi" and rn.get("sub") == "script"
        and rn.get("dirty") is False and (rn.get("toasts") or [""])[0] == "Đã chép 14 bước cũ từ web nạp vào kịch bản (Đăng nhập: 7, Vào danh sách gói: 2, Mua một gói: 2, Sau mỗi lần mua: 1, Kết thúc đơn: 2)" + tail,

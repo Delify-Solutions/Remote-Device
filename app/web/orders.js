@@ -49,19 +49,25 @@ function flowLists() {
 // Thử MỘT giai đoạn của kịch bản nhận đơn trên máy đang chọn.
 async function testPhase(l, btn) {
   if (!SEL) { toast("Chọn máy để thử ở khung màn hình", "warn"); return; }
-  const steps = l.steps;
+  const name = SEL, steps = l.steps;                     // máy chốt ngay từ đầu: SEL tự nhảy sang máy khác được khi danh sách máy đổi
   if (!steps.length) { toast("Giai đoạn này chưa có bước nào để thử", "warn"); return; }
-  if (l.key === "purchase" && !confirmBox("Thử giai đoạn «Mua một gói» sẽ BẤM MUA THẬT trên máy đang chọn — có thể trừ tiền / tiêu gói của tài khoản đang đăng nhập trên máy đó.\n\nVẫn chạy thử?")) return;
+  if (l.key === "purchase") {
+    const asked = JSON.stringify(steps);
+    if (!(await confirmBox(`Thử giai đoạn «Mua một gói» sẽ BẤM MUA THẬT trên máy đang chọn (${name}) — có thể trừ tiền / tiêu gói của tài khoản đang đăng nhập trên máy đó.\n\nVẫn chạy thử?`))) return;
+    if (SEL !== name) { toast(`Máy đang chọn đã đổi (${name} → ${SEL || "không có máy"}) trong lúc hỏi — CHƯA chạy thử. Kiểm tra máy rồi bấm lại`, "warn", 10000); return; }
+    const cur = flowLists().find(x => x.key === l.key);
+    if (!cur || cur.steps !== steps || JSON.stringify(steps) !== asked) { toast(`Các bước của giai đoạn «${l.label}» đã đổi trong lúc hỏi — CHƯA chạy thử. Xem lại rồi bấm lại`, "warn", 10000); return; }
+  }
   busy(btn, true);
   steps.forEach(s => STEP_RES.delete(s));
-  log(`▶ Chạy thử giai đoạn «${l.label}» trên ${SEL}`);
+  log(`▶ Chạy thử giai đoạn «${l.label}» trên ${name}`);
   try {
-    const results = await runApiSteps(steps);
+    const results = await runApiSteps(steps, name);
     if (results) {
       let okN = 0;
       results.forEach(x => { if (x.ok) okN++; log(`   [${x.i + 1}] ${x.ok ? "✓" : "✗"} ${x.msg}`, x.ok ? "ok" : "bad"); if (steps[x.i]) STEP_RES.set(steps[x.i], { ok: !!x.ok, msg: x.msg }); });
       adoptScreens(steps, results);
-      toast(`${SEL}: ${okN}/${steps.length} bước OK`, okN === steps.length ? "ok" : "warn");
+      toast(`${name}: ${okN}/${steps.length} bước OK`, okN === steps.length ? "ok" : "warn");
       setTimeout(() => shot(null), 600);
     }
   } catch (e) { log("✗ " + e, "bad"); toast("Lỗi: " + e, "bad"); }
@@ -303,7 +309,8 @@ async function gatewaySettings() {
 }
 
 // Chạy thử các bước của kịch bản nhận đơn: hỏi giá trị cho {{biến}} rồi chạy bằng đúng bộ chạy lúc nạp thật.
-async function runApiSteps(steps) {
+// `machine` chốt lúc GỌI (hộp nhập giá trị có thể mở lâu, SEL đổi được trong lúc đó).
+async function runApiSteps(steps, machine = SEL) {
   const names = [...new Set((JSON.stringify(steps).match(/\{\{\s*[A-Za-z0-9_.]+\s*\}\}/g) || []).map(s => s.replace(/[{}\s]/g, "")))];
   let vars = {};
   if (names.length) {
@@ -314,7 +321,7 @@ async function runApiSteps(steps) {
     if (!r) return null;
     vars = r; Object.assign(TEST_VARS, r);
   }
-  const res = await API().test_api_steps(SEL, steps, vars);
+  const res = await API().test_api_steps(machine, steps, vars);
   if (!res || !res.ok) { log("✗ " + ((res && res.error) || "lỗi"), "bad"); toast((res && res.error) || "Chạy thử lỗi", "bad"); return null; }
   return res.results;
 }

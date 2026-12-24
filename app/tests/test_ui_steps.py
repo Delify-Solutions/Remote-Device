@@ -1035,7 +1035,7 @@ const calls = [], toasts = [], confirms = [];
 let reply = { ok: true }, READY_UDID = "UDID-Y";
 const API = () => new Proxy({}, { get: (_, name) => async (...a) => { calls.push([name, ...a]); return reply; } });
 const toast = (msg, kind, ms) => toasts.push([msg, kind || "", ms === undefined ? null : ms]);
-const confirmBox = (m) => { confirms.push(m); return true; };
+const confirmBox = async (m) => { confirms.push(m); return true; };      // trả LỜI HỨA như hộp thật: chỗ gọi thiếu `await` thì lộ ra
 const busy = () => {}, openReadiness = () => {}, assignBoard = () => {}, recheckBle = () => {}, checkReady = () => {};
 %s
 %s
@@ -1077,7 +1077,7 @@ const $ = (sel) => (els[sel] = els[sel] || { innerHTML: "", textContent: "", hid
 const $$ = () => [];
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 let DEVICES = [], READY_UDID = "UDID-Z", READY_NAME = "iPhone Z", READY_BOARD = "", READY_BLE = null;
-const toast = () => {}, busy = () => {}, recheckBle = () => {}, confirmBox = () => true, API = () => ({});
+const toast = () => {}, busy = () => {}, recheckBle = () => {}, confirmBox = async () => true, API = () => ({});
 const checkReady = () => { calls.push(["checkReady", READY_BOARD, READY_BLE]); };
 const assignBoard = async (udid, name) => { calls.push(["assign", udid, name]); DEVICES[0].udid = udid; };
 %s
@@ -2020,7 +2020,8 @@ let OV_JOB = null, OV_LAST = { tag: "cu" }, renders = [], loads = 0, answer = tr
 const renderOverview = (r) => renders.push(OV_JOB ? OV_JOB.label : "-");
 const loadOverview = (fresh) => { loads++; return Promise.resolve(); };
 const toast = (m, k) => toasts.push([m, k || ""]);
-const confirmBox = (m) => { confirms.push(m); return answer; };
+const confirmBox = async (m) => { confirms.push(m); return answer; };
+const tick = () => new Promise(r => setTimeout(r, 5));
 const API = () => new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, ...a]); return new Promise(res => { release = () => res(reply); }); } });
 %s
 %s
@@ -2038,7 +2039,7 @@ const API = () => new Proxy({}, { get: (_, name) => (...a) => { calls.push([name
   toasts.length = 0; calls.length = 0; answer = false;
   await uninstallTool("esp-driver", "Driver board", "Gỡ driver"); out.cancel = [calls.length, confirms.length, OV_JOB];
   answer = true; reply = { ok: true, log: "DA GO" };
-  const q = uninstallTool("esp-driver", "Driver board", "Gỡ driver"); out.unJob = OV_JOB && [OV_JOB.kind, OV_JOB.name]; release(); await q;
+  const q = uninstallTool("esp-driver", "Driver board", "Gỡ driver"); await tick(); out.unJob = OV_JOB && [OV_JOB.kind, OV_JOB.name]; release(); await q;
   out.un = [calls.slice(), toasts.slice(-1)[0], confirms.slice(-1)[0]];
   reply = { ok: false, busy: true, log: "Đang cài tesseract — chờ xong rồi bấm lại." }; toasts.length = 0;
   const b = installTool("esp-driver", "Driver board", "Cài driver"); release(); await b; out.busy = toasts.slice();
@@ -2046,7 +2047,7 @@ const API = () => new Proxy({}, { get: (_, name) => (...a) => { calls.push([name
   process.stdout.write(JSON.stringify(out)); process.exit(0);
 })();
 """ % (function_source(js, "logOv"), "async " + function_source(js, "runOvJob"), function_source(js, "installPip"),
-       function_source(js, "installTool"), function_source(js, "uninstallTool"))
+       function_source(js, "installTool"), "async " + function_source(js, "uninstallTool"))
         r10 = nodejs.run([node, "-e", h10], capture_output=True, text=True, timeout=30)
         g10 = json.loads(r10.stdout) if r10.returncode == 0 and r10.stdout else {}
         ok(g10.get("during") == ["cài «Driver board»", ["cài «Driver board»"]]

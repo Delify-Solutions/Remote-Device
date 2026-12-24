@@ -78,6 +78,7 @@ function missingCard(m) {
 async function handleMissing(action, btn) {
   const card = btn.closest(".esp-card");
   if (action === "scan") return espScan(btn);
+  if (espBusy(card)) return;
   if (action === "driver") {
     espSpinner(card, "Đang cài lại driver… (Windows sẽ hỏi quyền quản trị)", true);
     try {
@@ -89,10 +90,12 @@ async function handleMissing(action, btn) {
       showEspLog(card, (r && r.log) || "");
     } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
   } else if (action === "flash") {
-    if (!confirmBox(`Nạp lại firmware (tên «${btn.dataset.name}») vào ${btn.dataset.port}?\n\nNạp đè giữ nguyên ghép nối Bluetooth — iPhone tự nối lại.`)) return;
+    const port = btn.dataset.port, name = btn.dataset.name;
+    if (!(await confirmBox(`Nạp lại firmware (tên «${name}») vào ${port}?\n\nNạp đè giữ nguyên ghép nối Bluetooth — iPhone tự nối lại.`))) return;
+    if (!espStillThere(btn, card, name)) return;
     espSpinner(card, "Đang nạp firmware… (khoảng 30 giây)", true);
     try {
-      const r = await API().esp_flash(btn.dataset.port, btn.dataset.name);
+      const r = await API().esp_flash(port, name);
       espSpinner(card, "", false);
       if (r && r.ok) { toast(`Đã nạp firmware: ${r.name}`, "ok"); showEspLog(card, r.log); await espScan(); }
       else { toast("Nạp thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
@@ -110,6 +113,7 @@ function renderESP() {
     const card = document.createElement("div");
     card.className = "esp-card";
     card.dataset.port = b.port;
+    card.dataset.key = "port:" + b.port;
     const loading = (b.flashed === null || b.flashed === undefined);
     const flashed = b.flashed === true;
     const working = !!b.busy;            // máy đang chạy: lượt quét không đụng vào cổng của nó
@@ -148,7 +152,7 @@ function renderESP() {
           <button class="btn btn-sm btn-label-secondary" data-esp="chip" data-port="${esc(b.port)}">Thông tin chip</button>
           <button class="btn btn-sm btn-label-warning" data-esp="restart" data-port="${esc(b.port)}" data-name="${esc(b.name || "")}" title="Khởi động lại board ESP32 (Bluetooth rớt vài giây rồi iPhone tự nối lại)">Khởi động lại</button>
           ${b.ble === true ? `<button class="btn btn-sm btn-label-warning" data-esp="btoff" data-port="${esc(b.port)}" data-name="${esc(b.name || "")}" title="Huỷ kết nối Bluetooth với iPhone đang nối (30 giây sau iPhone tự nối lại)">Huỷ kết nối BT</button>` : ""}
-          <button class="btn btn-sm btn-danger" data-esp="erase" data-port="${esc(b.port)}">Xoá sạch</button>
+          <button class="btn btn-sm btn-danger" data-esp="erase" data-port="${esc(b.port)}" data-name="${esc(b.name || "")}">Xoá sạch</button>
         </div>`;
     } else {
       body += `
@@ -166,9 +170,12 @@ function renderESP() {
   missing.forEach(m => {
     const card = document.createElement("div");
     card.className = "esp-card esp-missing";
+    card.dataset.port = m.port || "";
+    card.dataset.key = "miss:" + m.name;
     card.innerHTML = missingCard(m);
     grid.appendChild(card);
   });
+  $$(".esp-card", grid).forEach(card => { const w = espWorkOf(card); if (w) espSpinLook(card, w.text, true); });   // việc đang chạy: thẻ vừa vẽ lại vẫn xoay + khoá nút
 
   $$("[data-esp]", grid).forEach(btn => {
     btn.onclick = () => handleEsp(btn.dataset.esp, btn);
@@ -178,7 +185,35 @@ function renderESP() {
   });
 }
 
+// Lưới board VẼ LẠI liên tục (quét định kỳ, từng board đẩy về) → thẻ cầm từ trước rời khỏi trang bất cứ lúc nào. Việc đang chạy vì vậy nhớ theo KHOÁ
+// của thẻ («port:<cổng>» / «miss:<tên>»): vòng xoay, khoá nút và nhật ký luôn đặt lên thẻ ĐANG HIỆN.
+const ESP_WORK = new Map();            // khoá thẻ → {text: việc đang làm, port}
+function espLiveCard(card) {
+  return $$(".esp-card", $("#esp-grid")).find(c => c.dataset.key === card.dataset.key) || null;
+}
+function espWorkOf(card) {             // việc đang chạy trên thẻ này (hoặc trên cùng cổng: thẻ «mất kết nối» vừa quét lại thành thẻ thường)
+  return ESP_WORK.get(card.dataset.key) || [...ESP_WORK.values()].find(w => w.port && w.port === card.dataset.port) || null;
+}
+function espBusy(card) {
+  const w = espWorkOf(card);
+  if (w) toast(`Board này đang có việc: ${w.text} Chờ xong rồi bấm lại`, "warn");
+  return !!w;
+}
+// Sau một câu hỏi: board đã nêu còn đó không — thẻ đang hiện phải còn ĐÚNG nút vừa bấm, cho đúng cổng + tên board đó, và chưa có việc nào đang chạy.
+function espStillThere(btn, card, name) {
+  const port = btn.dataset.port || "", live = espLiveCard(card), who = name || port;
+  const same = (b) => b.dataset.esp === btn.dataset.esp && b.dataset.miss === btn.dataset.miss && (b.dataset.port || "") === port && (b.dataset.name || "") === (btn.dataset.name || "");
+  if (live && espBusy(live)) return false;
+  if (live && $$("button", live).some(same)) return true;
+  toast(live ? `Tình trạng board ${who} đã đổi trong lúc hỏi (đang dò lại / đang chạy / đã đổi tên) — CHƯA làm gì. Chờ quét xong rồi bấm lại`
+             : `Board ${who} không còn trong danh sách${SCANNING ? " (đang quét lại)" : ""} — CHƯA làm gì. Cắm lại / quét lại rồi bấm lại`, "warn", 10000);
+  return false;
+}
 function espSpinner(card, text, on) {
+  if (on) ESP_WORK.set(card.dataset.key, { text, port: card.dataset.port || "" }); else ESP_WORK.delete(card.dataset.key);
+  espSpinLook(espLiveCard(card) || card, text, on);
+}
+function espSpinLook(card, text, on) {
   let sp = $(".card-spinner", card);
   if (on) {
     if (!sp) {
@@ -195,7 +230,7 @@ function espSpinner(card, text, on) {
 }
 
 function showEspLog(card, logText) {
-  const box = $(".esp-logbox", card);
+  const box = $(".esp-logbox", espLiveCard(card) || card);
   if (!box) return;
   box.innerHTML = `
     <details class="esp-log-wrap" open>
@@ -207,6 +242,7 @@ function showEspLog(card, logText) {
 async function handleEsp(action, btn) {
   const port = btn.dataset.port;
   const card = btn.closest(".esp-card");
+  if (espBusy(card)) return;
 
   if (action === "rename") {
     const newName = await askOne("Đổi tên board", "Tên BLE mới", btn.dataset.name, "iPhoneFarm-01");
@@ -233,7 +269,8 @@ async function handleEsp(action, btn) {
     } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
 
   } else if (action === "erase") {
-    if (!confirmBox(`Xoá sạch flash của board ${port}?\n\n⚠️ CẢNH BÁO: Xoá sạch sẽ MẤT ghép nối Bluetooth với iPhone.\nSau đó iPhone sẽ KHÔNG tự thấy lại board — phải vào iPhone →\nBluetooth → "Quên thiết bị này" rồi ghép lại từ đầu.\n\n👉 Chỉ cần đổi tên / cập nhật? Hãy dùng "Đổi tên" hoặc "Nạp\nfirmware" (nạp đè) — giữ nguyên ghép nối, iPhone tự nối lại.\n\nVẫn muốn xoá sạch?`)) return;
+    if (!(await confirmBox(`Xoá sạch flash của board ${port}?\n\n⚠️ CẢNH BÁO: Xoá sạch sẽ MẤT ghép nối Bluetooth với iPhone.\nSau đó iPhone sẽ KHÔNG tự thấy lại board — phải vào iPhone →\nBluetooth → "Quên thiết bị này" rồi ghép lại từ đầu.\n\n👉 Chỉ cần đổi tên / cập nhật? Hãy dùng "Đổi tên" hoặc "Nạp\nfirmware" (nạp đè) — giữ nguyên ghép nối, iPhone tự nối lại.\n\nVẫn muốn xoá sạch?`))) return;
+    if (!espStillThere(btn, card, port)) return;
     espSpinner(card, "Đang xoá flash… (~10s)", true);
     try {
       const r = await API().esp_erase(port);
@@ -246,9 +283,10 @@ async function handleEsp(action, btn) {
     const name = btn.dataset.name;
     if (!name) { toast("Board chưa có tên BLE", "warn"); return; }
     const restart = action === "restart";
-    if (!confirmBox(restart
+    if (!(await confirmBox(restart
         ? `Khởi động lại board «${name}»?\n\nBluetooth rớt vài giây rồi iPhone đã ghép tự nối lại. Không làm được khi máy đang chạy.`
-        : `Huỷ kết nối Bluetooth của board «${name}» với iPhone đang nối?\n\nBoard ngừng quảng bá 30 giây (iPhone không nối lại liền), sau đó iPhone đã ghép tự nối lại. Không làm được khi máy đang chạy.`)) return;
+        : `Huỷ kết nối Bluetooth của board «${name}» với iPhone đang nối?\n\nBoard ngừng quảng bá 30 giây (iPhone không nối lại liền), sau đó iPhone đã ghép tự nối lại. Không làm được khi máy đang chạy.`))) return;
+    if (!espStillThere(btn, card, name)) return;
     espSpinner(card, restart ? "Đang khởi động lại board… (~10s)" : "Đang huỷ kết nối Bluetooth…", true);
     try {
       const r = restart ? await API().board_restart(name) : await API().board_disconnect_bt(name, 30);

@@ -174,8 +174,12 @@ function bindRunControls(root) {
 }
 // «Đã kiểm tra xong»: người vận hành xác nhận đã đối soát máy đang giữ (chế độ web không nhận lời xác nhận này — backend sẽ nói rõ)
 async function ackHold(name) {
-  const st = RUN_STATUS[name] || {};
-  if (!confirmBox(`Xác nhận ĐÃ KIỂM TRA / ĐỐI SOÁT XONG máy ${name}?\n\nLý do máy đang giữ: ${st.hold || "(không rõ)"}\n\nSau khi xác nhận, máy được phép chạy việc khác (màn hình không còn được giữ nguyên).`)) return;
+  const hold = (RUN_STATUS[name] || {}).hold;
+  if (!(await confirmBox(`Xác nhận ĐÃ KIỂM TRA / ĐỐI SOÁT XONG máy ${name}?\n\nLý do máy đang giữ: ${hold || "(không rõ)"}\n\nSau khi xác nhận, máy được phép chạy việc khác (màn hình không còn được giữ nguyên).`))) return;
+  // Lời xác nhận chỉ cho ĐÚNG lý do giữ đã hiện trong câu hỏi: trong lúc hỏi máy có thể đã hết giữ, hoặc đã giữ vì một đơn khác chưa ai kiểm.
+  const now = RUN_STATUS[name];
+  if (!isHeld(now)) { toast(`Máy ${name} không còn ở trạng thái chờ kiểm tra — CHƯA xác nhận gì. Xem lại máy, cần thì bấm lại`, "warn", 10000); return; }
+  if (now.hold !== hold) { toast(`Lý do giữ máy ${name} đã đổi trong lúc hỏi — CHƯA xác nhận gì. Kiểm tra lý do mới rồi bấm lại\n${now.hold}`, "warn", 10000); return; }
   try {
     const r = await API().machine_ack(name);
     if (r && r.ok) { log(`✓ Đã xác nhận kiểm tra xong máy ${name}`); toast("Đã gỡ trạng thái chờ kiểm tra", "ok"); }
@@ -204,12 +208,18 @@ async function resumeMachine(name) {
   pollStatus();
 }
 // DỪNG TẤT CẢ máy đang chạy (nút ở thanh trên cùng)
+let STOP_ALL_ASKING = false;             // đang đọc trạng thái / đang hỏi / đang dừng: bấm đúp không sinh hộp hỏi thứ hai
 async function stopAll(btn) {
+  if (STOP_ALL_ASKING) return;
+  STOP_ALL_ASKING = true;
+  try { await stopAllNow(btn); } finally { STOP_ALL_ASKING = false; }
+}
+async function stopAllNow(btn) {
   let st = {};
   try { st = await API().run_status() || {}; } catch (e) {}
   const on = Object.keys(st).filter(n => st[n] && st[n].running);
   if (!on.length) { toast("Không có máy nào đang chạy", ""); return; }
-  if (!confirmBox(`DỪNG TẤT CẢ ${on.length} máy đang chạy?\n\n${on.map(n => "• " + n + (whatRuns(st[n]) ? " — " + whatRuns(st[n]) : "")).join("\n")}\n\nKịch bản: kết thúc ngay sau bước đang làm. Máy nhận đơn: làm nốt đơn đang dở rồi dừng.`)) return;
+  if (!(await confirmBox(`DỪNG TẤT CẢ ${on.length} máy đang chạy?\n\n${on.map(n => "• " + n + (whatRuns(st[n]) ? " — " + whatRuns(st[n]) : "")).join("\n")}\n\nKịch bản: kết thúc ngay sau bước đang làm. Máy nhận đơn: làm nốt đơn đang dở rồi dừng.`))) return;
   busy(btn, true);
   try { const r = await API().stop_all(false); log(`■ Dừng tất cả (${(r && r.stopped) || on.length} máy)`); toast(`Đã yêu cầu dừng ${on.length} máy`, "ok"); }
   catch (e) { toast("Lỗi: " + e, "bad"); }
@@ -223,20 +233,34 @@ function canRerunHeld(st, group, sc) {
 }
 async function runMachine(name, scriptId) {       // chạy kịch bản `scriptId` của nhóm đang mở trên MỘT máy («Chạy lại» máy đang dừng chờ kiểm tra)
   if (!GROUP) return;
+  const gid = GROUP.id;                                  // chốt trước khi lưu: nhóm đang mở có thể đổi trong lúc chờ lưu
   if (!(await saveGroupSilent())) { toast("Lỗi lưu nhóm — chưa chạy", "bad"); return; }
   try {
-    const r = await API().machine_run(GROUP.id, name, scriptId);
+    const r = await API().machine_run(gid, name, scriptId);
     applyAdopted(r);
     if (r && r.ok) log(`▶ Chạy máy ${name}`);
     else toast((r && r.error) || "Lỗi không rõ", "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   pollStatus();
 }
-async function stopMachine(name, force = false) {
+// Câu hỏi của «Dừng NGAY» theo trạng thái máy LÚC NÀY (hai bản: đơn đang TREO sau đăng nhập / đơn đang làm) + mã đơn treo + mã đơn đang làm:
+// lời đồng ý chỉ cho đúng đơn đó — máy đã sang đơn khác trong lúc hỏi thì không được bỏ dở đơn mới.
+function forceStopAsk(name) {
   const lh = (RUN_STATUS[name] || {}).login_hold;
-  if (force && !confirmBox(lh && lh.can_resume
+  const text = lh && lh.can_resume
       ? `Dừng NGAY máy ${name}?\n\nĐơn ${lh.ref || ""} đang TREO «kẹt sau đăng nhập»: máy dừng, đơn VẪN treo trên web, game vẫn ở tài khoản khách (không đăng xuất). Chạy lại kịch bản nhận đơn để máy tiếp tục chờ quản trị.`
-      : `Dừng NGAY máy ${name}?\n\nĐơn đang làm sẽ bị bỏ dở:\n• chưa chạm tới bước mua → báo «thất bại (chưa nạp)»\n• đã chạm bước mua → báo «chờ đối soát» để bạn kiểm tra trong game.`)) return;
+      : `Dừng NGAY máy ${name}?\n\nĐơn đang làm sẽ bị bỏ dở:\n• chưa chạm tới bước mua → báo «thất bại (chưa nạp)»\n• đã chạm bước mua → báo «chờ đối soát» để bạn kiểm tra trong game.`;
+  return { text, held: lh ? String(lh.job || lh.ref || "") : null, job: String((RUN_STATUS[name] || {}).job || "") };     // đơn đang treo · đơn đang làm
+}
+async function stopMachine(name, force = false) {
+  if (force) {
+    const ask = forceStopAsk(name), wasOn = !!(RUN_STATUS[name] || {}).running;
+    if (!(await confirmBox(ask.text))) return;
+    const now = forceStopAsk(name);
+    if (now.text !== ask.text || now.held !== ask.held || now.job !== ask.job || (wasOn && !(RUN_STATUS[name] || {}).running)) {
+      toast(`Tình trạng đơn trên máy ${name} đã đổi trong lúc hỏi — CHƯA dừng gì. Xem lại máy rồi bấm lại`, "warn", 10000); return;
+    }
+  }
   try {
     const r = await API().machine_stop(name, force);
     if (r && r.ok === false) toast(r.error || "Không dừng được", "warn");

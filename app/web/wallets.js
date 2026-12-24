@@ -133,7 +133,7 @@ async function walletLedger(name, keep) {
 }
 
 async function walletRemove(name) {
-  if (!confirmBox(`Bỏ ví của máy ${name}?\n\nMáy sẽ nhận đơn mà KHÔNG kiểm tiền. Sổ ví vẫn giữ để tra.`)) return;
+  if (!(await confirmBox(`Bỏ ví của máy ${name}?\n\nMáy sẽ nhận đơn mà KHÔNG kiểm tiền. Sổ ví vẫn giữ để tra.`))) return;
   const res = await API().wallet_remove(name);
   if (res && res.ok) { toast("Đã bỏ ví của " + name, "ok"); loadWallets(); }
   else toast((res && res.error) || "Không bỏ được", "bad");

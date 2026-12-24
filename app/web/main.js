@@ -87,7 +87,7 @@ function init() {
   if (stopAllBtn) stopAllBtn.onclick = (e) => stopAll(e.currentTarget);
   const restartBtn = $("#btn-restart");
   if (restartBtn) restartBtn.onclick = async () => {
-    if (!confirmBox("Khởi động lại app? Cửa sổ sẽ đóng rồi mở lại (vài giây).")) return;
+    if (!(await confirmBox("Khởi động lại app? Cửa sổ sẽ đóng rồi mở lại (vài giây)."))) return;
     toast("Đang khởi động lại app…", "");
     try { await API().restart_app(); } catch (e) {}
   };

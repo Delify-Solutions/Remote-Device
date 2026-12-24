@@ -346,6 +346,18 @@
   border-color: rgba(255, 255, 255, .14);
   box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
 }
+/* Hộp hỏi / thông báo của app (confirmBox, noticeBox): trên hộp nhập (3100) và trên cả toast trong lúc mở. Câu dài thì phần chữ cuộn riêng, hai nút đứng yên. */
+#confirm-modal.modal-overlay { z-index: 3150; padding: min(1rem, 2.5vh) 1rem; }
+.modal-box.confirm-box { box-sizing: border-box; max-width: 480px; max-height: 100%; display: flex; flex-direction: column; gap: .8rem; overflow: hidden; }
+.confirm-box > * { flex: 0 0 auto; min-width: 0; }
+.confirm-box > .confirm-msg { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: .92rem; line-height: 1.5; outline: 0; scrollbar-color: var(--bs-secondary-color) transparent; }
+.confirm-foot { display: flex; justify-content: flex-end; gap: .5rem; }
+.confirm-foot .btn:focus { outline: 2px solid var(--bs-primary); outline-offset: 2px; }      /* luôn thấy Enter sẽ bấm nút nào */
+@media (max-height: 460px) { .modal-box.confirm-box { padding: .7rem .9rem; gap: .45rem; } }
+/* Hộp hỏi / thông báo đang mở (core.js đặt lớp ask-open trên <html>): toast xuống DƯỚI hộp — không gì che được chữ hay nút của câu hỏi; vẫn trên các hộp
+   khác. Nút thu gọn #toast-dock vốn đã ở dưới (2900). Giờ của toast dừng trong lúc hỏi (toastsHold). */
+html.ask-open #toasts { z-index: 3120; }
 /* Danh mục gói: chiều cao theo màn hình, phần kết quả cuộn riêng — nút Đóng / Kiểm tra lại luôn với tới được */
 /* box-sizing ngay trên hộp: ở màn thấp, padding dọc + border + chiều cao tối đa không được vượt khung nhìn */
   #catalog-modal { padding: min(1rem, 2.5vh); }

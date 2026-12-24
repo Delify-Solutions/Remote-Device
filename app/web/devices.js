@@ -218,17 +218,23 @@ function renderDevices() {
 
 // «Kiểm tra danh mục»: quét cả danh sách gói trên máy, đếm mỗi gói khớp mấy ô (0 = khai sai / không có; 1 = đúng; 2+ = trùng → web nạp không giao)
 // Nút «Danh mục»: máy đã có kết quả → mở kết quả lần trước (có nút «Kiểm tra lại»); chưa có → kiểm luôn.
+const CATALOG_OPENING = new Set();     // máy đang chờ kết quả cũ / đang hỏi / đang kiểm: bấm đúp không sinh hộp hỏi thứ hai
 async function catalogOpen(name, btn) {
-  let last = null;
-  try { const r = await API().catalog_results(); last = r && r.results && r.results[name]; } catch (e) { last = null; }
-  if (last && last.ok) { showCatalog(name, last, btn); return; }
-  catalogCheck(name, btn);
+  if (CATALOG_OPENING.has(name)) return;
+  CATALOG_OPENING.add(name);
+  try {
+    let last = null;
+    try { const r = await API().catalog_results(); last = r && r.results && r.results[name]; } catch (e) { last = null; }
+    if (last && last.ok) { showCatalog(name, last, btn); return; }
+    await catalogCheck(name, btn);
+  } finally { CATALOG_OPENING.delete(name); }
 }
 
 async function catalogCheck(name, btn, currency) {
-  if (!currency && !confirmBox(`Kiểm tra danh mục gói trên iPhone của «${name}»?
+  if (!currency && !(await confirmBox(`Kiểm tra danh mục gói trên iPhone của «${name}»?
 
-Mở sẵn DANH SÁCH GÓI trong game trước. Tool chỉ lướt danh sách (không bấm ô nào), khoảng 1–2 phút.`)) return;
+Mở sẵn DANH SÁCH GÓI trong game trước. Tool chỉ lướt danh sách (không bấm ô nào), khoảng 1–2 phút.`))) return;
+  if (busyAlready(btn)) return;
   busy(btn, true);
   let r;
   try { r = await API().catalog_check(name, null, currency || null); } catch (e) { r = { ok: false, msg: String(e) }; }
@@ -276,7 +282,8 @@ function showCatalog(name, r, btn) {
 }
 
 async function pointerFix(name, btn) {
-  if (!confirmBox(`Làm rõ con trỏ trên iPhone của «${name}»?\n\nTool sẽ tự mở Cài đặt → Trợ năng → Điều khiển con trỏ: bật «Tăng độ tương phản», tắt «Tự động ẩn con trỏ», chọn viền màu xanh lá. iPhone để ngôn ngữ khác English / Tiếng Việt thì tool đổi sang English qua cáp USB trước (tự khởi động lại iPhone). Bước nào không thấy thì nhờ AI (nếu đã cấu hình). Mất 2–6 phút — đừng động vào máy.`)) return;
+  if (!(await confirmBox(`Làm rõ con trỏ trên iPhone của «${name}»?\n\nTool sẽ tự mở Cài đặt → Trợ năng → Điều khiển con trỏ: bật «Tăng độ tương phản», tắt «Tự động ẩn con trỏ», chọn viền màu xanh lá. iPhone để ngôn ngữ khác English / Tiếng Việt thì tool đổi sang English qua cáp USB trước (tự khởi động lại iPhone). Bước nào không thấy thì nhờ AI (nếu đã cấu hình). Mất 2–6 phút — đừng động vào máy.`))) return;
+  if (busyAlready(btn)) return;
   busy(btn, true);
   try {
     const r = await API().pointer_fix(name, "green");
@@ -287,12 +294,13 @@ async function pointerFix(name, btn) {
 
 async function boardAction(act, name, btn) {
   if (act === "reflash") {
-    if (!confirmBox(`Nạp lại firmware cho board «${name}»?\n\nNạp đè bản mới nhất, giữ nguyên tên — ghép nối Bluetooth vẫn còn, iPhone tự nối lại. Khoảng 30 giây.`)) return;
+    if (!(await confirmBox(`Nạp lại firmware cho board «${name}»?\n\nNạp đè bản mới nhất, giữ nguyên tên — ghép nối Bluetooth vẫn còn, iPhone tự nối lại. Khoảng 30 giây.`))) return;
   } else if (act === "erase") {
-    if (!confirmBox(`XOÁ SẠCH firmware của board «${name}»?\n\n⚠️ Mất ghép nối Bluetooth: sau đó phải nạp lại firmware rồi vào iPhone → Bluetooth → «Quên thiết bị này» và ghép lại từ đầu.\n\nChỉ cần cập nhật? Dùng «Nạp lại firmware».`)) return;
+    if (!(await confirmBox(`XOÁ SẠCH firmware của board «${name}»?\n\n⚠️ Mất ghép nối Bluetooth: sau đó phải nạp lại firmware rồi vào iPhone → Bluetooth → «Quên thiết bị này» và ghép lại từ đầu.\n\nChỉ cần cập nhật? Dùng «Nạp lại firmware».`))) return;
   } else if (act === "driver") {
-    if (!confirmBox("Cài lại driver USB của board? Windows sẽ hỏi quyền quản trị. Xong thì rút board ra cắm lại.")) return;
+    if (!(await confirmBox("Cài lại driver USB của board? Windows sẽ hỏi quyền quản trị. Xong thì rút board ra cắm lại."))) return;
   } else return;
+  if (busyAlready(btn)) return;
   busy(btn, true);
   try {
     const r = act === "reflash" ? await API().board_reflash(name)
@@ -310,7 +318,7 @@ async function boardAction(act, name, btn) {
 }
 
 async function deleteDevice(name) {
-  if (!confirmBox(`Xoá thiết bị “${name}” khỏi danh sách?\n(Chỉ xoá cấu hình trong app — không ảnh hưởng iPhone hay board ESP.)`)) return;
+  if (!(await confirmBox(`Xoá thiết bị “${name}” khỏi danh sách?\n(Chỉ xoá cấu hình trong app — không ảnh hưởng iPhone hay board ESP.)`))) return;
   try {
     const r = await API().delete_device(name);
     if (r && r.ok === false) { toast("Lỗi: " + (r.error || "?"), "bad"); return; }
@@ -457,12 +465,13 @@ async function iosRowAction(act, btn) {
 // mount lại DDI, mở lại máy; chỉ máy có MẬT MÃ mới phải tự khởi động lại + mở khoá (r.restart).
 async function iphoneSetup(board, btn) {
   if (!board) return;
-  if (!confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• đổi ngôn ngữ máy sang English qua cáp USB (iPhone để tiếng gì cũng được — tool tự khởi động lại iPhone, tự mount lại, tự mở lại máy; riêng iPhone có MẬT MÃ thì bạn phải tự khởi động lại + mở khoá)\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• tắt tự viết hoa / tự sửa của bàn phím ngoài\n• xoá dữ liệu web konami.net trong Safari (KHÔNG đổi được ngôn ngữ trang đăng nhập KONAMI mở từ game — trang đó đi theo tài khoản vừa chuyển dữ liệu)\n\nBước nào không thấy thì nhờ AI (nếu đã cấu hình); một bước hỏng vẫn làm tiếp các bước sau. Mất 5–10 phút — đừng động vào máy.`)) return;
+  if (!(await confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• đổi ngôn ngữ máy sang English qua cáp USB (iPhone để tiếng gì cũng được — tool tự khởi động lại iPhone, tự mount lại, tự mở lại máy; riêng iPhone có MẬT MÃ thì bạn phải tự khởi động lại + mở khoá)\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• tắt tự viết hoa / tự sửa của bàn phím ngoài\n• xoá dữ liệu web konami.net trong Safari (KHÔNG đổi được ngôn ngữ trang đăng nhập KONAMI mở từ game — trang đó đi theo tài khoản vừa chuyển dữ liệu)\n\nBước nào không thấy thì nhờ AI (nếu đã cấu hình); một bước hỏng vẫn làm tiếp các bước sau. Mất 5–10 phút — đừng động vào máy.`))) return;
+  if (busyAlready(btn)) return;
   busy(btn, true);
   try {
     const r = await API().iphone_setup(board);
     toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", r && !r.ok ? 30000 : 12000);
-    if (r && r.restart) window.alert(
+    if (r && r.restart) noticeBox(         // không chờ: hộp có thể nằm đó rất lâu, nút phải nhả ngay
       "Đã đặt ngôn ngữ English nhưng tool không tự khởi động lại iPhone (máy có mật mã, hoặc không đọc được máy có mật mã hay không).\n\nKhởi động lại iPhone (tắt hẳn rồi bật lại), mở khoá máy, bấm «Mount» ở hàng iPhone này rồi bấm «Setup» lần nữa.");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
@@ -651,10 +660,11 @@ async function readyAction(act, btn) {
     mount:   { fn: "ios_mount",          confirm: null, note: null },
   }[act];
   if (!map) return;
-  if (map.confirm && !confirmBox(map.confirm)) return;
+  const udid = READY_UDID;                             // iPhone của hộp này lúc bấm (hộp có thể mở sang máy khác trong lúc hỏi)
+  if (map.confirm && !(await confirmBox(map.confirm))) return;
   busy(btn, true);
   try {
-    const r = await API()[map.fn](READY_UDID);
+    const r = await API()[map.fn](udid);
     if (r && r.ok) { toast("Xong", "ok"); if (map.note) toast(map.note, "", map.ms); }
     else toast("Lỗi: " + ((r && r.log) || "không rõ"), "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }

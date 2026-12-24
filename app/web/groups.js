@@ -82,8 +82,23 @@ function groupState() {
   return JSON.stringify([$("#group-name").value.trim(), GROUP.scripts]);
 }
 function groupDirty() { return !!GROUP && GROUP_SNAP !== "" && groupState() !== GROUP_SNAP; }
-function backToList() {
-  if (GROUP_PAGE === "detail" && groupDirty() && !confirmBox("Nhóm này có thay đổi CHƯA LƯU (bấm «Lưu kịch bản» để giữ).\n\nBỏ thay đổi và quay về danh sách?")) return false;
+// Câu hỏi «bỏ thay đổi chưa lưu» khi rời nhóm: mỗi lúc MỘT câu — nút «quay về danh sách» và bộ định tuyến (Back / Forward) dùng chung cờ này.
+let LEAVE_ASKING = false;
+async function askLeave(msg) {
+  LEAVE_ASKING = true;
+  try { return await confirmBox(msg); } finally { LEAVE_ASKING = false; }
+}
+// Đưa địa chỉ về đúng trang ĐANG hiện (địa chỉ đã bị đổi trong lúc hỏi / người dùng chọn ở lại).
+function hashToPage() { setHash(GROUP && GROUP_PAGE === "detail" ? currentHash() : "#flows"); }
+// Trang «Nhóm» có đang ở đúng nhóm `gid` không (kiểm lại sau một câu hỏi: trong lúc hộp mở, nhóm có thể đã đổi hoặc đã bị xoá).
+function stillInGroup(gid) { return !!GROUP && GROUP.id === gid && GROUP_PAGE === "detail"; }
+async function backToList() {
+  if (LEAVE_ASKING || askPending()) return false;          // hộp khác đang mở: không xếp thêm câu hỏi (tới lượt nó thì có khi nhóm đã lưu / đã xoá)
+  if (GROUP_PAGE === "detail" && groupDirty()) {
+    const gid = GROUP.id;
+    const yes = await askLeave("Nhóm này có thay đổi CHƯA LƯU (bấm «Lưu kịch bản» để giữ).\n\nBỏ thay đổi và quay về danh sách?");
+    if (!yes || !stillInGroup(gid)) { hashToPage(); return false; }
+  }
   leaveGroup();
   return true;
 }
@@ -197,30 +212,52 @@ function renderScriptMachines() {
       <span class="script-machine-acts">${again ? `<button class="btn btn-sm btn-success" data-mrerun="${esc(n)}" title="Chạy lại CHÍNH kịch bản này trên máy đang dừng chờ kiểm tra: gỡ trạng thái đó rồi nhận đơn tiếp (kịch bản có bước đăng xuất thì máy tự đăng xuất + kiểm game sạch trước)">Chạy lại</button>` : ""}${runControlsHtml(n, st)}</span></div>`;
   }).join("");
   $$("input[data-m]", box).forEach(cb => cb.onchange = () => { SCRIPT_SEL[cb.dataset.m] = cb.checked; });
-  $$("[data-mrerun]", box).forEach(b => b.onclick = () => {
-    const n = b.dataset.mrerun, st = RUN_STATUS[n] || {};
-    if (!confirmBox(`Chạy lại kịch bản «${sc.name}» trên máy ${n}?\n\nMáy đang DỪNG CHỜ KIỂM TRA: ${st.hold || "(không rõ lý do)"}\n\nChạy lại là gỡ trạng thái đó và máy nhận ĐƠN THẬT tiếp theo của khách.\nKịch bản có bước đăng xuất: máy tự đăng xuất + kiểm game sạch trước. Kịch bản đổi tài khoản ở bước Đăng nhập (eFootball): nhận đơn ngay, đơn sau tự sang tài khoản của khách mới.`)) return;
-    runMachine(n, sc.id);
-  });
+  $$("[data-mrerun]", box).forEach(b => b.onclick = () => rerunHeld(b.dataset.mrerun, sc.id));
   bindRunControls(box);
+}
+// Kịch bản `sid` của nhóm `gid` có còn đang mở và GIỐNG HỆT bản `was` (JSON lúc hỏi) không. So nội dung chứ không so đối tượng: nhóm được nạp lại
+// (loadGroups, applyAdopted) là một bản sao mới của cùng kịch bản đó.
+function scriptUnchanged(gid, sid, was) {
+  const sc = stillInGroup(gid) ? currentScript() : null;
+  return !!sc && sc.id === sid && JSON.stringify(sc) === was;
+}
+// «Chạy lại» máy đang dừng chờ kiểm tra: gỡ trạng thái giữ + nhận ĐƠN THẬT tiếp → sau câu hỏi, máy phải vẫn giữ vì ĐÚNG lý do đã nêu.
+async function rerunHeld(n, sid) {
+  const sc = currentScript();
+  if (!GROUP || !sc || sc.id !== sid) return;
+  const gid = GROUP.id, was = JSON.stringify(sc), hold = (RUN_STATUS[n] || {}).hold;
+  if (!(await confirmBox(`Chạy lại kịch bản «${sc.name}» trên máy ${n}?\n\nMáy đang DỪNG CHỜ KIỂM TRA: ${hold || "(không rõ lý do)"}\n\nChạy lại là gỡ trạng thái đó và máy nhận ĐƠN THẬT tiếp theo của khách.\nKịch bản có bước đăng xuất: máy tự đăng xuất + kiểm game sạch trước. Kịch bản đổi tài khoản ở bước Đăng nhập (eFootball): nhận đơn ngay, đơn sau tự sang tài khoản của khách mới.`))) return;
+  if (!scriptUnchanged(gid, sid, was)) { toast(`Nhóm / kịch bản «${sc.name}» đã đổi trong lúc hỏi — CHƯA chạy máy ${n}. Mở lại kịch bản rồi bấm lại`, "warn", 10000); return; }
+  const now = RUN_STATUS[n];
+  if (!canRerunHeld(now, GROUP, currentScript()) || now.hold !== hold) { toast(`Trạng thái chờ kiểm tra của máy ${n} đã đổi trong lúc hỏi — CHƯA chạy lại. Xem lại máy rồi bấm lại`, "warn", 10000); return; }
+  await runMachine(n, sid);
+}
+// Các máy sẽ chạy khi bấm «Chạy»: được tích, đang rảnh, không bị giữ
+function scriptRunNames() {
+  return GROUP.devices.filter(n => SCRIPT_SEL[n] !== false && !(RUN_STATUS[n] && (RUN_STATUS[n].running || RUN_STATUS[n].parked)) && !isHeld(RUN_STATUS[n]));
 }
 async function runScript(btn) {
   const sc = currentScript();
   if (!GROUP || !sc) return;
-  const names = GROUP.devices.filter(n => SCRIPT_SEL[n] !== false && !(RUN_STATUS[n] && (RUN_STATUS[n].running || RUN_STATUS[n].parked)) && !isHeld(RUN_STATUS[n]));
+  const gid = GROUP.id, gname = GROUP.name, names = scriptRunNames();
   if (!GROUP.devices.length) { toast("Nhóm chưa có máy nào", "warn"); return; }
   if (!names.length) { toast("Chưa chọn máy rảnh nào để chạy", "warn"); return; }
   const orders = sc.mode === "orders";
   if (!orders && !sc.steps.length) { toast("Kịch bản chưa có bước nào", "warn"); return; }
-  if (orders && !confirmBox(`${names.length} máy đã chọn sẽ bắt đầu NHẬN ĐƠN THẬT của khách từ pool «${(sc.orders && sc.orders.pool) || "chưa chọn"}» và chạy kịch bản này cho từng đơn.\n\nBắt đầu nhận đơn?`)) return;
+  if (orders) {
+    const was = JSON.stringify(sc);
+    if (!(await confirmBox(`${names.length} máy đã chọn sẽ bắt đầu NHẬN ĐƠN THẬT của khách từ pool «${(sc.orders && sc.orders.pool) || "chưa chọn"}» và chạy kịch bản này cho từng đơn.\n\nBắt đầu nhận đơn?`))) return;
+    if (!scriptUnchanged(gid, sc.id, was)) { toast(`Nhóm / kịch bản «${sc.name}» đã đổi trong lúc hỏi — CHƯA chạy máy nào. Mở lại kịch bản, xem lại rồi bấm lại`, "warn", 10000); return; }
+    if (scriptRunNames().join("\n") !== names.join("\n")) { toast("Danh sách máy rảnh đã đổi trong lúc hỏi — CHƯA chạy máy nào. Xem lại các máy rồi bấm lại", "warn", 10000); return; }
+  }
   busy(btn, true);
   const saved = await saveGroupSilent();                 // chạy đúng bản đang hiện trên màn hình
   if (!saved) { toast("Lỗi lưu nhóm — chưa chạy", "bad"); busy(btn, false); return; }
   try {
-    const r = await API().group_run(GROUP.id, names, sc.id);
+    const r = await API().group_run(gid, names, sc.id);
     applyAdopted(r);                                     // backend vừa chép bước đời cũ từ web nạp ngay trước khi chạy (kể cả khi sau đó không chạy được) → trình sửa nạp lại bản đó
     if (r && r.ok) {
-      log(`▶ Chạy «${GROUP.name} · ${sc.name}» (${runLabel(sc)}): ${(r.started || []).join(", ") || "(không máy nào)"}`);
+      log(`▶ Chạy «${gname} · ${sc.name}» (${runLabel(sc)}): ${(r.started || []).join(", ") || "(không máy nào)"}`);
       const busyN = Object.keys(r.busy || {}), heldN = Object.keys(r.held || {});
       if (busyN.length) log(`⚠ Bỏ qua máy đang bận: ${busyN.map(n => `${n} (${r.busy[n]})`).join(", ")}`, "bad");
       if (heldN.length) log(`⚠ Bỏ qua máy đang DỪNG CHỜ KIỂM TRA: ${heldN.map(n => `${n} (${r.held[n]})`).join(", ")}`, "bad");
@@ -349,19 +386,26 @@ function bindProgRow(row, ol) {
   });
 }
 // Chạy kịch bản đang mở trên máy `name`, BẮT ĐẦU từ bước thứ i (0 = bước 1) — sau khi máy dừng vì lỗi, xử lý tay xong thì chạy tiếp.
+// (Kiểm máy rảnh hai lần: trước câu hỏi, và sau khi đồng ý — trong lúc hộp hỏi mở, máy có thể vừa chạy việc khác.)
 async function runFrom(name, i) {
   const sc = progScript();
   if (!GROUP || !sc || !(i >= 0 && i < sc.steps.length)) return;
-  const st = RUN_STATUS[name];
-  if (st && (st.running || st.parked)) { toast(`Máy ${monName(name)} đang ${st.running ? "chạy" : "dừng để xử lý tay"} — dừng / bấm Tiếp tục trên máy đó trước`, "warn"); return; }
-  if (isHeld(st)) { toast(`Máy ${monName(name)} đang dừng chờ kiểm tra — xác nhận «Đã kiểm tra xong» trước`, "warn"); return; }
-  const N = sc.steps.length;
-  if (!confirmBox(i ? `Chạy kịch bản «${sc.name}» trên máy ${monName(name)} từ bước ${i + 1}/${N}?\n\nBước ${i + 1}: ${progStepName(sc, i)}\n\nBỏ qua ${i} bước đầu — màn hình máy phải đang ở đúng chỗ của bước ${i + 1}.${sc.mode === "loop" ? `\nCác vòng sau chạy lại từ bước 1; số vòng đếm lại từ đầu${Number(sc.loops) > 0 ? ` (${Number(sc.loops)} vòng)` : ""}.` : ""}`
-                    : `Chạy lại kịch bản «${sc.name}» trên máy ${monName(name)} từ bước 1?`)) return;
+  const free = () => {
+    const st = RUN_STATUS[name];
+    if (st && (st.running || st.parked)) { toast(`Máy ${monName(name)} đang ${st.running ? "chạy" : "dừng để xử lý tay"} — dừng / bấm Tiếp tục trên máy đó trước`, "warn"); return false; }
+    if (isHeld(st)) { toast(`Máy ${monName(name)} đang dừng chờ kiểm tra — xác nhận «Đã kiểm tra xong» trước`, "warn"); return false; }
+    return true;
+  };
+  if (!free()) return;
+  const gid = GROUP.id, gname = GROUP.name, was = JSON.stringify(sc), N = sc.steps.length;
+  if (!(await confirmBox(i ? `Chạy kịch bản «${sc.name}» trên máy ${monName(name)} từ bước ${i + 1}/${N}?\n\nBước ${i + 1}: ${progStepName(sc, i)}\n\nBỏ qua ${i} bước đầu — màn hình máy phải đang ở đúng chỗ của bước ${i + 1}.${sc.mode === "loop" ? `\nCác vòng sau chạy lại từ bước 1; số vòng đếm lại từ đầu${Number(sc.loops) > 0 ? ` (${Number(sc.loops)} vòng)` : ""}.` : ""}`
+                    : `Chạy lại kịch bản «${sc.name}» trên máy ${monName(name)} từ bước 1?`))) return;
+  if (!scriptUnchanged(gid, sc.id, was)) { toast(`Nhóm / kịch bản «${sc.name}» đã đổi trong lúc hỏi — CHƯA chạy máy ${monName(name)}. Xem lại các bước rồi bấm lại`, "warn", 10000); return; }
+  if (!free()) return;
   if (!(await saveGroupSilent())) { toast("Lỗi lưu nhóm — chưa chạy", "bad"); return; }
   try {
-    const r = await API().machine_run(GROUP.id, name, sc.id, i);
-    if (r && r.ok) { log(`▶ Chạy «${GROUP.name} · ${sc.name}» trên ${name} từ bước ${i + 1}/${N}`); toast(`Máy ${monName(name)} chạy từ bước ${i + 1}`, "ok"); }
+    const r = await API().machine_run(gid, name, sc.id, i);
+    if (r && r.ok) { log(`▶ Chạy «${gname} · ${sc.name}» trên ${name} từ bước ${i + 1}/${N}`); toast(`Máy ${monName(name)} chạy từ bước ${i + 1}`, "ok"); }
     else toast((r && r.error) || "Lỗi không rõ", "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   pollStatus();
@@ -423,9 +467,17 @@ async function addScript() {
 async function delScript(id) {
   const sc = GROUP && GROUP.scripts.find(x => x.id === id);
   if (!sc) return;
-  const on = Object.keys(RUN_STATUS).filter(m => { const st = RUN_STATUS[m]; return st && st.running && st.group_id === GROUP.id && st.script_id === id; });
-  if (on.length) { toast(`Kịch bản đang chạy trên ${on.length} máy — dừng trước rồi mới xoá`, "warn"); return; }
-  if (!confirmBox(`Xoá kịch bản “${sc.name}”${scriptStepCount(sc) ? ` (${scriptStepCount(sc)} bước)` : ""}?\n\nXoá ngay và không lấy lại được.`)) return;
+  const gid = GROUP.id, was = JSON.stringify(sc);
+  const idle = () => {                                       // không máy nào đang chạy kịch bản này (kiểm cả trước lẫn SAU câu hỏi)
+    const on = Object.keys(RUN_STATUS).filter(m => { const st = RUN_STATUS[m]; return st && st.running && st.group_id === gid && st.script_id === id; });
+    if (on.length) toast(`Kịch bản đang chạy trên ${on.length} máy — dừng trước rồi mới xoá`, "warn");
+    return !on.length;
+  };
+  if (!idle()) return;
+  if (!(await confirmBox(`Xoá kịch bản “${sc.name}”${scriptStepCount(sc) ? ` (${scriptStepCount(sc)} bước)` : ""}?\n\nXoá ngay và không lấy lại được.`))) return;
+  const cur = stillInGroup(gid) ? GROUP.scripts.find(x => x.id === id) : null;
+  if (!cur || JSON.stringify(cur) !== was) { toast(`Nhóm / kịch bản “${sc.name}” đã đổi trong lúc hỏi — CHƯA xoá gì. Xem lại rồi bấm lại`, "warn", 10000); return; }
+  if (!idle()) return;
   const backup = GROUP.scripts.slice();
   GROUP.scripts = GROUP.scripts.filter(x => x.id !== id);
   const saved = await saveGroupSilent();                     // lưu ngay (như «Thêm kịch bản»): trên màn hình sao thì trong tệp vậy
@@ -435,22 +487,48 @@ async function delScript(id) {
 }
 
 // địa chỉ trang: #flows (danh sách) / #flows/<id nhóm> / #flows/<id nhóm>/<id kịch bản> — tải lại trang hoặc bấm Back vẫn đúng chỗ
-async function routeFromHash() {
-  const m = /^#flows(?:\/([\w-]+)(?:\/([\w-]+))?)?$/.exec(location.hash);
+// Nhóm còn thay đổi chưa lưu thì hỏi — hộp hỏi không chặn trang, địa chỉ vẫn đổi được (Back / Forward) trong lúc hỏi: xem routeLeave.
+const FLOW_HASH = /^#flows(?:\/([\w-]+)(?:\/([\w-]+))?)?$/;
+// Hỏi trước khi rời nhóm đang mở để tới địa chỉ `target`. true = đi tiếp tới đúng địa chỉ đó. false = đã xử lý xong: «Huỷ» → ở lại, địa chỉ về trang
+// đang hiện; «Đồng ý» mà địa chỉ (hoặc nhóm) đã đổi trong lúc hỏi → lời đồng ý cũ không mang sang, định tuyến lại từ đầu theo địa chỉ lúc này.
+async function routeLeave(target, msg) {
+  const gid = GROUP.id;
+  const yes = await askLeave(msg);
+  if (yes && location.hash === target && (!GROUP || GROUP.id === gid)) return true;
+  if (yes && FLOW_HASH.test(location.hash)) await routeFromHash();
+  else hashToPage();
+  return false;
+}
+// Một hộp KHÁC (xoá nhóm, bắt đầu nhận đơn, thông báo…) đang mở / đang xếp hàng → không điều hướng, không xếp câu hỏi: trang đứng yên, địa chỉ về lại
+// trang đang hiện (hộp của trình duyệt trước đây cũng không cho đi đâu lúc đang hỏi). Trang ngoài «Nhóm» không có địa chỉ riêng → trả đúng địa chỉ trước đó.
+function routeBlocked(e) {
+  if (!askPending()) return false;
+  if (($(".view.active") || {}).id === "view-flows") hashToPage();
+  else if (e && e.oldURL) setHash(new URL(e.oldURL).hash);
+  return true;
+}
+async function routeFromHash(e) {
+  if (LEAVE_ASKING) return;                                             // đang hỏi: không chồng câu thứ hai — có trả lời rồi routeLeave / backToList xét địa chỉ mới
+  if (routeBlocked(e)) return;
+  const target = location.hash, m = FLOW_HASH.exec(target);
   if (!m) return;
   const id = m[1] || "", sub = m[2] || "";
   const flowsOn = ($(".view.active") || {}).id === "view-flows";
   if (!flowsOn) showView("flows");
-  if (!GROUPS.length) { try { GROUPS = await API().groups_list() || []; } catch (e) {} renderGroupCards(); }
+  if (!GROUPS.length) {
+    try { GROUPS = await API().groups_list() || []; } catch (e) {}
+    renderGroupCards();
+    if (LEAVE_ASKING || routeBlocked(e)) return;                        // (một câu hỏi vừa mở trong lúc chờ danh sách nhóm)
+  }
   if (id) {
     if (GROUP_PAGE === "detail" && GROUP && GROUP.id === id) {          // cùng nhóm: chỉ đổi giữa trang nhóm ↔ trình sửa kịch bản
       if (sub) openScript(sub, false); else if (GROUP_SUB === "script") closeScript(false);
       return;
     }
-    if (GROUP_PAGE === "detail" && groupDirty() && !confirmBox("Nhóm đang mở có thay đổi CHƯA LƯU.\n\nBỏ thay đổi và chuyển nhóm?")) { setHash(currentHash()); return; }
+    if (GROUP_PAGE === "detail" && groupDirty() && !(await routeLeave(target, "Nhóm đang mở có thay đổi CHƯA LƯU.\n\nBỏ thay đổi và chuyển nhóm?"))) return;
     openGroup(id, false, sub);
   } else if (GROUP_PAGE === "detail") {
-    if (groupDirty() && !confirmBox("Nhóm đang mở có thay đổi CHƯA LƯU.\n\nBỏ thay đổi và quay về danh sách?")) { setHash(currentHash()); return; }
+    if (groupDirty() && !(await routeLeave(target, "Nhóm đang mở có thay đổi CHƯA LƯU.\n\nBỏ thay đổi và quay về danh sách?"))) return;
     leaveGroup(false);
   }
 }
@@ -530,9 +608,11 @@ async function saveGroup(btn) {
 
 async function delGroup() {
   if (!GROUP) return;
-  if (!confirmBox(`Xoá nhóm “${GROUP.name}”?\n(Chỉ bỏ nhóm — các máy vẫn giữ nguyên, kể cả ở nhóm khác; không ảnh hưởng iPhone/board.)`)) return;
+  const gid = GROUP.id, name = GROUP.name;
+  if (!(await confirmBox(`Xoá nhóm “${name}”?\n(Chỉ bỏ nhóm — các máy vẫn giữ nguyên, kể cả ở nhóm khác; không ảnh hưởng iPhone/board.)`))) return;
+  if (!stillInGroup(gid) || GROUP.name !== name) { toast(`Nhóm đang mở không còn là “${name}” — CHƯA xoá gì. Mở lại nhóm rồi bấm lại`, "warn", 10000); return; }
   try {
-    const r = await API().group_delete(GROUP.id);
+    const r = await API().group_delete(gid);
     if (r && r.ok === false) { toast(r.error || "Không xoá được nhóm", "warn"); return; }
     toast("Đã xoá nhóm", "ok");
     leaveGroup();
