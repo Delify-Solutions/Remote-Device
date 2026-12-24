@@ -72,6 +72,182 @@ def use(win, **kw):
     return gui.UI
 
 
+def pusher(on_stall=None, on_resume=None, **kw):
+    """Bộ đẩy riêng, hai hàm báo chỉ ghi lại đợt nhận được (không đẩy thêm dòng nhật ký nào vào hàng). → (bộ đẩy, các đợt đứng, các lần hết đứng)"""
+    stalls, resumes = [], []
+
+    def note(got, then):
+        def fn(ep):
+            got.append(ep)
+            if then:
+                then(ep)
+        return fn
+    return gui.UiPusher(on_stall=note(stalls, on_stall), on_resume=note(resumes, on_resume), **kw), stalls, resumes
+
+
+class Losing(Win):
+    """Trang khoẻ, nhưng câu trả lời của mọi lệnh «mat…» mất hẳn."""
+    def evaluate_js(self, js):
+        if js.startswith("mat"):
+            threading.Event().wait()
+        super().evaluate_js(js)
+
+
+def episode_tests():
+    print("\n== 7. Ranh giới của một đợt đứng ==")
+    w = Win(False)
+    ui, stalls, resumes = pusher(limit=0.2, retry=0.05, tick=0.01)
+    ui.push(w, "a")
+    until(lambda: stalls)
+    n = w.calls
+    ok(until(lambda: w.calls >= n + 2) and len(stalls) == 1 and not resumes and ui.stalled(),
+       "hàng rỗng nhưng lệnh cuối còn kẹt: vẫn là đang đứng, không báo hết đứng (qua ít nhất hai lần dò nữa)", (len(stalls), len(resumes), w.calls))
+    w.gate.set()
+    ok(until(lambda: resumes) and len(stalls) == len(resumes) == 1, "lệnh kẹt được trả lời → báo hết đứng đúng một lần", (len(stalls), len(resumes)))
+
+    # Luồng gửi vừa rảnh, một lệnh vừa vào hàng mà luồng gửi CHƯA kịp lấy: ngoài đời khe này chỉ vài micro-giây nên không thể chờ cho trúng. Vì vậy ở
+    # đây — và chỉ ở đây — nhịp canh do bài thử gọi tay (tick rất dài), và giữ khoá `_cv` để luồng gửi chưa lấy được lệnh trong lúc nhịp canh xem.
+    w = Win(False)
+    ui, stalls, resumes = pusher(limit=0.05, retry=60, tick=3600)
+    ui.push(w, "b1")
+    until(lambda: w.calls == 1)
+    until(lambda: ui._check() or stalls)
+    w.gate.set()
+    until(lambda: ui._call_at is None)
+    w.gate.clear()
+    with ui._cv:
+        ui.push(w, "b2")
+        ui._check()
+        early = len(resumes)
+    until(lambda: w.calls == 2)
+    ui._check()
+    ok(len(stalls) == 1 and early == 0 and not resumes, "còn lệnh trong hàng chưa gửi → chưa báo hết đứng", (len(stalls), early, len(resumes)))
+    w.gate.set()
+    ok(until(lambda: ui._check() or resumes) and w.got == ["b1", "b2"], "gửi hết hàng → báo hết đứng", (w.got, len(resumes)))
+
+    class Busy(Win):
+        def evaluate_js(self, js):
+            time.sleep(0.02)
+            super().evaluate_js(js)
+    w = Busy()
+    ui, stalls, resumes = pusher(limit=0.8, retry=60, tick=0.02)
+    t0 = time.monotonic()
+    for i in range(110):
+        ui.push(w, i)
+    sent = until(lambda: len(w.got) == 110, 20)
+    ok(sent and time.monotonic() - t0 > 2 * ui.limit and not stalls, "trang vẫn trả lời đều, hàng bận liên tục lâu hơn ngưỡng → không báo đứng",
+       (len(w.got), round(time.monotonic() - t0, 2), len(stalls)))
+
+    w = Win(False)
+    ui, stalls, resumes = pusher(limit=0.2, retry=60, tick=0.02, cap=2)
+    for turn, extra in ((1, 5), (2, 4)):                    # hàng chứa 2 → đợt 1 bỏ 3 lệnh, đợt 2 bỏ 2 lệnh
+        calls = w.calls
+        ui.push(w, "c")
+        until(lambda: w.calls == calls + 1)
+        for _ in range(extra):
+            ui.push(w, "c")
+        until(lambda: len(stalls) == turn)
+        w.gate.set()
+        until(lambda: len(resumes) == turn)
+        w.gate.clear()
+    ok([ep["dropped"] for ep in resumes] == [3, 2] and ui.dropped == 5, "số lệnh đã bỏ tính riêng từng đợt đứng", ([ep["dropped"] for ep in resumes], ui.dropped))
+
+    print("\n== 8. Nhịp thay luồng gửi ==")
+    w = Losing()
+    ui, stalls, resumes = pusher(limit=60, retry=0.1, tick=0.01)
+    want = []
+    for i in range(7):
+        ui.push(w, "mat%d" % i); ui.push(w, "sau%d" % i)
+        want.append("sau%d" % i)
+    # đúng: mỗi lần mất chờ 0,1 giây (cả thảy ~0,7); không trả nhịp về ban đầu thì 0,1 + 0,2 + … + 6,4 = 12,7 giây
+    ok(until(lambda: w.sent() == want, 7), "trang trả lời được thì lần kẹt sau lại được gỡ nhanh như lần đầu", w.sent())
+    w = Win(False)
+    ui, stalls, resumes = pusher(limit=60, retry=0.1, tick=0.01)
+    ok(ui.RETRY_MAX == 300, "đứng lâu: cách nhau tối đa 5 phút lại dò một lần", ui.RETRY_MAX)
+    ui.RETRY_MAX = 0.2                                      # rút ngắn trần cho bài thử
+    ui.push(w, "d")
+    # đúng: 0,1 + 7 × 0,2 = 1,5 giây; không có trần thì 0,1 + 0,2 + … + 12,8 = 25,5 giây
+    ok(until(lambda: w.calls >= 9, 8), "nhịp dò giãn dần nhưng không vượt trần", w.calls)
+    ui.close(w); w.gate.set()
+
+    print("\n== 9. Hàm báo chậm / lỗi, hết luồng, đóng cửa sổ ==")
+    for which in ("đứng", "hết đứng"):
+        inside, leave = threading.Event(), threading.Event()
+        slow = lambda ep: (inside.set(), leave.wait(20))
+        w = Win(False)
+        ui, stalls, resumes = pusher(limit=0.1, retry=60, tick=0.01, **{"on_stall" if which == "đứng" else "on_resume": slow})
+        ui.push(w, "e1")
+        until(lambda: stalls)
+        if which == "hết đứng":
+            w.gate.set()
+        came = inside.wait(5)
+        done, dt = in_time(lambda: ui.push(w, "e2"), 3)
+        ok(came and done and dt < 1, "hàm báo «%s» đang chạy lâu: push vẫn về ngay" % which, (came, done, round(dt, 2)))
+        leave.set(); w.gate.set()
+
+    def broken(ep):
+        raise ValueError("hàm báo hỏng")
+    w = Win(False)
+    ui, stalls, resumes = pusher(on_stall=broken, limit=0.1, retry=60, tick=0.01)
+    ui.push(w, "f1")
+    until(lambda: stalls)
+    w.gate.set()                                            # không đẩy thêm lệnh nào: lần đẩy sau sẽ dựng lại luồng canh, che mất lỗi
+    ok(until(lambda: resumes) and len(stalls) == 1, "hàm báo ném lỗi: việc canh vẫn chạy tiếp, vẫn báo hết đứng", (len(stalls), len(resumes)))
+
+    real_threading, spent = gui.threading, threading.Event()
+
+    class Thread(threading.Thread):
+        def start(self):
+            if spent.is_set() and self.name == "ui-push":
+                raise RuntimeError("can't start new thread")
+            super().start()
+    # chỉ thay ở module gui, và chỉ luồng gửi. limit = retry: báo đứng và thay luồng rơi vào CÙNG một nhịp canh
+    gui.threading = types.SimpleNamespace(Thread=Thread, Event=threading.Event, Condition=threading.Condition)
+    try:
+        w = Win(False)
+        ui, stalls, resumes = pusher(limit=0.2, retry=0.2, tick=0.01)
+        ui.push(w, "g1")
+        until(lambda: w.calls == 1)
+        ui.push(w, "g2")
+        spent.set()
+        ok(until(lambda: stalls) and len(stalls) == 1, "máy hết luồng, không thay được luồng gửi: vẫn báo đứng", len(stalls))
+        spent.clear(); w.gate.set()
+        ok(until(lambda: resumes) and w.sent() == ["g1", "g2"], "mở lại được luồng → gửi tiếp phần còn lại, báo hết đứng", (w.got, len(resumes)))
+    finally:
+        gui.threading = real_threading
+
+    class Who(Win):
+        def evaluate_js(self, js):
+            self.thread = threading.current_thread()
+            super().evaluate_js(js)
+    w = Who(False)
+    ui, stalls, resumes = pusher(limit=60, retry=60, tick=0.01)
+    ui.push(w, "h1"); ui.push(w, "h2")
+    until(lambda: w.calls == 1)
+    ui.close(w); w.gate.set()
+    ok(until(lambda: not w.thread.is_alive()) and w.got == ["h1"], "đóng cửa sổ lúc đang kẹt: luồng gửi cũ được nhả thì thoát hẳn, không ở lại chờ lệnh", w.got)
+
+
+def telegram_tests():
+    print("\n== 10. Tin Telegram của hai đợt đứng gần nhau ==")
+    sent = []
+    tele = notify.Telegram(lambda: {"telegram_token": "1:GIA", "telegram_chat": "1"}, clock=lambda: 1000.0,         # đồng hồ đứng yên: luôn trong hạn bỏ tin trùng
+                           opener=lambda req, timeout: sent.append(req) or b'{"ok": true}')                       # không gọi mạng
+    use(Win())
+    old_alert, off = gui.RUNNER.alert, os.environ.pop("IPF_NO_TELEGRAM")
+    results = []
+    gui.RUNNER.alert = lambda *a: results.append(tele.notify(*a))
+    try:
+        t = time.time()
+        for since in (t, t + 120, t + 120):
+            gui.UI.on_stall({"since": since, "secs": 30.0, "dropped": 0})
+        until(lambda: len(sent) == 2)
+    finally:
+        gui.RUNNER.alert = old_alert
+        os.environ["IPF_NO_TELEGRAM"] = off
+    ok(results == [True, True, False] and len(sent) == 2, "đợt đứng SAU, trong hạn bỏ tin trùng, vẫn được gửi (cùng một đợt thì không gửi lại)", (results, len(sent)))
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="ui-push-")
     store.DATA_DIR = tmp
@@ -165,6 +341,7 @@ def main():
     w = Win(False)
     ui = use(w, limit=0.4, retry=10, tick=0.02, cap=5)
     ok("KHÔNG PHẢN HỒI" not in status(), "chưa đứng: farm status không cảnh báo")
+    ok(status() == "Chưa có máy nào chạy.", "giao diện khoẻ: farm status không thêm chữ nào so với trước khi có câu cảnh báo", status())
     for i in range(8):
         gui._push("c%d" % i)
         if i == 0:
@@ -272,6 +449,8 @@ def main():
     wd._clients.append(page)
     done, dt = in_time(lambda: [wd.push("x") for _ in range(1000)])
     ok(done and dt < 1 and page.qsize() == 3, "WebDev.push không chặn khi trang web không đọc", dt)
+    episode_tests()
+    telegram_tests()
 
     print("\n%s" % ("✅ TẤT CẢ %d kiểm tra đều đạt." % PASS if not FAIL else "❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL)))
     sys.stdout.flush()
