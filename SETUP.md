@@ -259,6 +259,7 @@ App có thêm một **cầu nối điều khiển**: AI (Claude Code, Claude Des
 ./farm hold iPhoneFarm-01 636 468 --seconds 1.5
 ./farm run iPhoneFarm-01 @steps.json         # chạy một chuỗi bước (cùng dạng bước với kịch bản của app)
 ./farm run iPhoneFarm-01 @steps.json --dwell 1.0   # con trỏ đứng yên 1,0 giây trước cú bấm (0.2–3.0; thường là 0.5) — chỉ lần chạy này, để đo cú bấm
+                                             # tổng thời gian đứng yên thật = dwell + ~0,25 giây + một lần chụp màn (+ kiểm chữ / so ảnh ở tap_text, tap_image, tap_if)
 ./farm status ; ./farm groups ; ./farm start "Tên nhóm" --script "Tên kịch bản" ; ./farm stop iPhoneFarm-01
 ./farm --help                                # mọi lệnh;  thêm --json để lấy kết quả cho script
 ```

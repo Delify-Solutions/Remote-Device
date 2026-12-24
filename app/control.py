@@ -490,6 +490,8 @@ class Control:
         own = getattr(h, "__dict__", None)               # thuộc tính RIÊNG của đối tượng (không kể thuộc tính của lớp)
         if own is None:
             raise ToolError(cannot)
+        if not hasattr(h, "burst"):                      # stepexec.click() chỉ đọc CLICK_DWELL ở nhánh gửi liền mạch: đặt được mà không có tác dụng
+            raise ToolError("%s (board không có lệnh gửi liền mạch nên độ trễ không có tác dụng)" % cannot)
         had, old = name in own, own.get(name)
         try:
             try:
@@ -783,7 +785,8 @@ def build_tools(c: Control) -> list:
               "vars": {"type": "object", "description": "Values for {{placeholders}} used in step texts."},
               "dwell": {"type": "number", "minimum": Control.DWELL_MIN, "maximum": Control.DWELL_MAX,
                         "description": "Seconds the pointer rests before each tap, for this run only (default 0.5). For measuring taps on iOS "
-                                       "system dialogs; hold and swipe steps are not affected."}}, ("steps",),
+                                       "system dialogs; hold and swipe steps are not affected. Total time at rest before the click = dwell + about "
+                                       "0.25 s of settling + one screenshot (+ the text / picture re-check for tap_text, tap_image, tap_if)."}}, ("steps",),
              fn=c.run_steps, destructive=True, cli="run", positional=("device", "steps"),
              help="Chạy một chuỗi bước (JSON hoặc @tệp.json); --dwell giây = con trỏ đứng yên bao lâu trước cú bấm, chỉ lần chạy này"),
         Tool("farm_status", "Run status and log", "Show what each machine is doing right now (status, counters) and the recent run log.",

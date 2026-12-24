@@ -1083,6 +1083,23 @@ def dwell_checks(tmp):
                        and h.CLICK_DWELL == (own or DEFAULT) and host.at_done == [own] and host.held == [])
         ok(got == [True, True], "đường ra «%s»: trả lại nguyên trạng — chưa có thuộc tính riêng thì xoá, đã có (0.8) thì đặt lại 0.8" % label,
            (got, h.seen, vars(h).get("CLICK_DWELL"), body(r)))
+    for kind in (KeyboardInterrupt, SystemExit):             # không phải Exception: đi xuyên mọi chỗ bắt lỗi thường
+        got = []
+        for own in (None, 0.8):
+            host, c, server, g, h = fresh(own)
+            def boom(): raise kind("thử")
+            h.on_click = boom
+            try:
+                c.run_steps([TAP], DEV, dwell=2.0); raised = None
+            except BaseException as e:
+                raised = type(e)
+            got.append(raised is kind and [s[0] for s in h.seen] == [2.0] and vars(h).get("CLICK_DWELL") == own and h.CLICK_DWELL == (own or DEFAULT)
+                       and host.at_done == [own] and host.held == [])
+        ok(got == [True, True], "%s ném ra từ trong bước: vẫn nổi lên như cũ, thuộc tính vẫn được xoá / đặt lại 0.8" % kind.__name__, (got, vars(h).get("CLICK_DWELL")))
+    host, c, server, g, h = fresh()
+    r = go(server, h, [TAP], dwell=2)
+    ok(set(r["result"]["structuredContent"]) == {"device", "completed", "results"}, "có dwell: dữ liệu có cấu trúc vẫn chỉ có device / completed / results",
+       r["result"].get("structuredContent"))
     host, c, server, g, h = fresh()
     r = go(server, h, [TAP, {"type": "assert_text", "text": "Không có chữ này"}], dwell=2)
     ok("Độ trễ trước cú bấm: 2.0 giây (chỉ lần chạy này)" in body(r).splitlines(), "bước hỏng: lời báo lỗi cũng ghi độ trễ đã dùng", body(r))
@@ -1140,6 +1157,12 @@ def dwell_checks(tmp):
         r = go(server, h, [TAP], dwell=1.0)
         got.append(r["result"]["isError"] is True and "Không đặt được độ trễ" in body(r) and g.clicks == 0 and host.held == [])
     ok(got == [True] * 4, "phiên không có `h` / không đặt được thuộc tính / đặt mà không ăn → báo lỗi rõ, không bấm gì, máy được nhả", got)
+
+    host, c, server, g, h = fresh()
+    plain = host.navs[DEV].h = T.FakeHands(g)                # không có `burst`: stepexec.click() gửi lệnh bấm mà KHÔNG đọc CLICK_DWELL
+    r = go(server, h, [TAP], dwell=1.0)
+    ok(r["result"]["isError"] is True and "Không đặt được độ trễ" in body(r) and g.clicks == 0 and "CLICK_DWELL" not in vars(plain) and host.held == [],
+       "board không có lệnh liền mạch (dwell sẽ không có tác dụng) → báo lỗi rõ, không bấm gì, không báo đã dùng độ trễ", body(r))
 
     # --- khai báo công cụ + dòng lệnh ---
     host, c, server, g, h = fresh()
