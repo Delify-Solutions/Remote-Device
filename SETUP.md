@@ -67,10 +67,10 @@ File `.xip` gốc đã bị `xcodes` chuyển vào Thùng rác.
 ---
 
 ### WebDriverAgent (WDA): đã build được, nhưng iPhone chặn không cho chạy
-- Đã tạo chứng chỉ "Apple Development" (Team ID `X2P4FFC6G2`, Apple ID miễn phí) và cài chứng chỉ trung gian
+- Đã tạo chứng chỉ "Apple Development" (Team ID `<TEAM_ID>`, Apple ID miễn phí) và cài chứng chỉ trung gian
   Apple WWDR G3 (thiếu cái này thì chứng chỉ bị báo không hợp lệ).
 - Đã tải thành phần iOS 26.5 cho Xcode: `xcodebuild -downloadPlatform iOS` (8,5 GB).
-- Build: `xcodebuild build-for-testing ... DEVELOPMENT_TEAM=X2P4FFC6G2 PRODUCT_BUNDLE_IDENTIFIER=com.x2p4ffc6g2.WebDriverAgentRunner`
+- Build: `xcodebuild build-for-testing ... DEVELOPMENT_TEAM=<TEAM_ID> PRODUCT_BUNDLE_IDENTIFIER=com.<team>.WebDriverAgentRunner`
   → thành công, output ở `.wda-build/`.
 - `xcodebuild test-without-building` lỗi "Logic Testing Unavailable" → cài bằng
   `pymobiledevice3 apps install .wda-build/Build/Products/Debug-iphoneos/WebDriverAgentRunner-Runner.app`
@@ -212,7 +212,7 @@ Kết quả research về hướng A (khả năng cao là chạy được, chưa
 
 ## 7. KẾT LUẬN QUYẾT ĐỊNH (2026-11-22) — máy bypass không tự động hoá input được
 
-Đã test đến tận cùng với **tài khoản Apple Developer TRẢ PHÍ thật** (`contact@delify.vn`, team `82BTLA9574`, Individual).
+Đã test đến tận cùng với **tài khoản Apple Developer TRẢ PHÍ thật** (`<Apple ID của tài khoản trả phí — hỏi chủ dự án>`, team `<TEAM_ID>`, Individual).
 
 ### Đã làm
 - Đăng ký UDID máy test (`68b6f24f…`) trong developer.apple.com.
@@ -232,7 +232,7 @@ Kết quả research về hướng A (khả năng cao là chạy được, chưa
 ### Chốt
 - **20 iPhone 8 bypass: KHÔNG tự động hoá được input** (không WDA, không inject tap/gõ). Jailbreak palera1n thì tắt Apple Pay → vô nghĩa cho mục đích thanh toán.
 - Máy bypass **chỉ** làm được: đọc thông số (`ideviceinfo`, `devices.py`) + đọc màn hình AX (giám sát), không điều khiển.
-- **Tự động hoá login + Apple Pay CHỈ chạy trên máy SẠCH/đã kích hoạt + tài khoản trả phí** (như XS Max). Tài khoản `contact@delify.vn` vẫn dùng tốt cho máy sạch.
+- **Tự động hoá login + Apple Pay CHỈ chạy trên máy SẠCH/đã kích hoạt + tài khoản trả phí** (như XS Max). Tài khoản `<Apple ID của tài khoản trả phí — hỏi chủ dự án>` vẫn dùng tốt cho máy sạch.
 
 ## 8. Điều khiển bằng AI (MCP) và dòng lệnh `farm` (2026-11-24)
 
