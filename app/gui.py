@@ -8,7 +8,7 @@ Cấu trúc: Manager giữ phiên điều khiển từng board; Api là cầu n�
 (web/index.html) gọi xuống Python; webview hiển thị giao diện trong cửa sổ native.
 """
 from __future__ import annotations
-import os, sys, base64, threading, json, pathlib, re, time
+import os, sys, base64, collections, threading, json, pathlib, re, time
 sys.path.insert(0, os.path.dirname(__file__))
 
 import cv2
@@ -107,16 +107,181 @@ class Manager:
 HISTORY = history.History(lambda: os.path.join(store.DATA_DIR, "history"))
 MGR = Manager()
 
+
+class UiPusher:
+    """Đưa lệnh JS lên cửa sổ app mà KHÔNG luồng làm việc nào phải chờ giao diện. `Window.evaluate_js` chặn tới khi trang chạy xong đoạn JS; WebView2
+    ngừng trả lời thì nó chặn MÃI (2026-12-24: luồng nhận đơn đứng im 15 phút ngay ở một dòng nhật ký). Ở đây `push` chỉ xếp hàng rồi về ngay;
+    MỘT luồng nền gọi evaluate_js lần lượt, đúng thứ tự.
+      • Hàng có giới hạn `cap`; đầy thì bỏ lệnh CŨ NHẤT: lúc giao diện sống lại, dòng nhật ký / trạng thái mới nhất mới là thứ cần thấy.
+      • Lệnh kẹt quá `retry` giây: bỏ mặc luồng đang kẹt, luồng thay thế gửi một câu dò vô hại trước, trả lời được thì gửi tiếp hàng đợi — pywebview có
+        đường làm mất hẳn câu trả lời của MỘT lệnh dù trang vẫn khoẻ, không được để lệnh đó khoá mọi lệnh sau. Các lần thay giãn dần tới RETRY_MAX.
+      • Không lệnh nào được trả lời suốt `limit` giây = một ĐỢT ĐỨNG: gọi `on_stall(đợt)` một lần; gửi hết hàng đợi thì gọi `on_resume(đợt)`."""
+    PROBE = "0"
+    RETRY_MAX = 300.0
+
+    def __init__(self, on_stall=None, on_resume=None, limit=30.0, retry=15.0, cap=1000, tick=1.0):
+        self.on_stall, self.on_resume = on_stall, on_resume
+        self.limit, self.retry, self.cap, self.tick = limit, retry, cap, tick
+        self.dropped = 0                # tổng số lệnh đã bỏ vì hàng đầy
+        self._cv = threading.Condition()
+        self._q = collections.deque()   # (cửa sổ, js)
+        self._gen = 0                   # luồng gửi hiện hành; luồng cũ đang kẹt mang số cũ, sống lại thì tự thoát
+        self._sender = self._watcher = None
+        self._window = self._closed = None
+        self._call_at = None            # lệnh đang gửi bắt đầu lúc nào (None = luồng gửi đang rảnh)
+        self._wait_from = None          # chờ giao diện trả lời từ lúc nào (qua cả các lần thay luồng)
+        self._delay = retry             # lệnh đang gửi kẹt chừng này thì thay luồng gửi
+        self._drop0 = 0                 # `dropped` lúc bắt đầu chờ
+        self._stall = None              # đợt đứng đang diễn ra: {"since": giờ, "t0": đồng hồ đơn điệu, "drop0"}
+
+    def push(self, window, js):
+        """Xếp một lệnh JS cho `window`. Không bao giờ chờ giao diện."""
+        with self._cv:
+            if window is self._closed:
+                return
+            if len(self._q) >= self.cap:
+                self._q.popleft()
+                self.dropped += 1
+            self._q.append((window, js))
+            if self._sender is None or not self._sender.is_alive():
+                self._start_sender()
+            if self._watcher is None or not self._watcher.is_alive():
+                self._watcher = threading.Thread(target=self._watch_loop, name="ui-watch", daemon=True)
+                self._watcher.start()
+            self._cv.notify()
+
+    def close(self, window):
+        """Cửa sổ đã đóng: bỏ mọi lệnh còn lại của nó, từ nay không nhận lệnh cho nó, không báo «đứng»."""
+        with self._cv:
+            self._closed = window
+            self._q = collections.deque(x for x in self._q if x[0] is not window)
+            if self._window is window and self._call_at is not None:
+                self._gen += 1                          # luồng đang kẹt với cửa sổ này: bỏ mặc (daemon)
+                self._sender, self._call_at, self._delay = None, None, self.retry
+            self._wait_from = self._stall = None
+
+    def stalled(self):
+        """Đợt đứng đang diễn ra {"since", "secs", "dropped"}, hoặc None."""
+        with self._cv:
+            return self._episode() if self._stall is not None else None
+
+    # ---------- bên trong ----------
+    def _episode(self):
+        s = self._stall
+        return {"since": s["since"], "secs": time.monotonic() - s["t0"], "dropped": self.dropped - s["drop0"]}
+
+    def _start_sender(self, probe=None):
+        """(đang giữ khoá) Luồng gửi mới; `probe` = cửa sổ phải dò trước khi gửi tiếp hàng đợi."""
+        self._gen += 1
+        self._sender = threading.Thread(target=self._send_loop, args=(self._gen, probe), name="ui-push", daemon=True)
+        self._sender.start()
+
+    def _send_loop(self, gen, probe):
+        answered = window = None
+        while True:
+            with self._cv:
+                if gen != self._gen:                    # đã bị thay trong lúc kẹt: không gửi tiếp, không đụng trạng thái của luồng mới
+                    return
+                if answered:
+                    probe, self._wait_from, self._delay = None, None, self.retry
+                elif answered is False:
+                    probe = window
+                answered = None
+                while probe is None and not self._q:
+                    self._call_at = self._wait_from = None
+                    self._cv.wait()
+                window, js = (probe, self.PROBE) if probe is not None else self._q.popleft()
+                if window is self._closed:
+                    probe = None
+                    continue
+                t0 = time.monotonic()
+                self._window, self._call_at = window, t0
+                if self._wait_from is None:
+                    self._wait_from, self._drop0 = t0, self.dropped
+            answered = True
+            try:
+                window.evaluate_js(js)
+            except Exception:
+                # lỗi JS / cửa sổ đã huỷ thì có ngay; lỗi sau khi chờ lâu («Main window failed to start», pywebview chờ 20 giây) = trang không trả lời
+                answered = time.monotonic() - t0 < self.retry
+
+    def _watch_loop(self):
+        tick = threading.Event()
+        while True:
+            tick.wait(self.tick)
+            try:
+                self._check()
+            except Exception:
+                pass
+
+    def _check(self):
+        call, episode = None, None
+        with self._cv:
+            now = time.monotonic()
+            if self._stall is None:
+                if self._wait_from is not None and now - self._wait_from >= self.limit:
+                    self._stall = {"since": time.time() - (now - self._wait_from), "t0": self._wait_from, "drop0": self._drop0}
+                    call, episode = self.on_stall, self._episode()
+            elif self._call_at is None and not self._q:
+                call, episode = self.on_resume, self._episode()
+                self._stall = None
+            if self._call_at is not None and now - self._call_at >= self._delay:
+                self._call_at, self._delay = now, min(self._delay * 2, self.RETRY_MAX)
+                try:
+                    self._start_sender(probe=self._window)
+                except RuntimeError:                    # không mở được luồng lúc này: lần xem sau thử lại, thông báo bên dưới vẫn phải đi
+                    pass
+        if call is not None:
+            call(episode)                               # ngoài khoá: bên nhận có thể gọi lại push()
+
+
+UI_NAME = "Giao diện app"       # «tên máy» của các dòng nhật ký / thông báo về chính cửa sổ app
+
+
+def _ui_log(text, kind):
+    """Dòng nhật ký về cửa sổ app. Không qua RUNNER._log: nó mở lịch sử theo máy → hiện thêm một «máy» không có thật."""
+    entry = {"t": time.strftime("%H:%M:%S"), "name": UI_NAME, "text": text, "kind": kind}
+    RUNNER.logs.append(entry)
+    RUNNER.on_log(entry)
+
+
+def _ui_span(ep):
+    secs = int(ep["secs"])
+    return "từ %s (%s)" % (time.strftime("%H:%M:%S", time.localtime(ep["since"])), "%d phút" % (secs // 60) if secs >= 60 else "%d giây" % secs)
+
+
+def _ui_stalled(ep):
+    # giờ bắt đầu nằm trong nội dung: notify bỏ tin trùng trong 10 phút, đợt đứng SAU phải là tin khác
+    text = ("giao diện app không phản hồi từ %s — các máy vẫn chạy / nhận đơn, nhưng cửa sổ app đứng hình. Xem bằng `farm status`; khi không còn đơn dở "
+            "thì đóng app rồi mở lại" % time.strftime("%H:%M:%S", time.localtime(ep["since"])))
+    _ui_log(text, "bad")
+    if RUNNER.alert is not None:
+        RUNNER.alert("failed", UI_NAME, ["Lý do: " + text])
+
+
+def _ui_resumed(ep):
+    _ui_log("giao diện app đã phản hồi trở lại sau khi đứng %s%s" % (
+        _ui_span(ep), "; đã bỏ %d lần cập nhật giao diện cũ" % ep["dropped"] if ep["dropped"] else ""), "ok")
+
+
+def _ui_note():
+    """Câu cho `farm status` khi giao diện đang đứng, hoặc None."""
+    ep = UI.stalled()
+    return ep and "CẢNH BÁO: giao diện app KHÔNG PHẢN HỒI %s — các máy vẫn chạy / nhận đơn; khi không còn đơn dở thì đóng app rồi mở lại." % _ui_span(ep)
+
+
+UI = UiPusher(on_stall=_ui_stalled, on_resume=_ui_resumed)
+
 # Cửa sổ pywebview (đặt trong main) để đẩy cập nhật streaming về giao diện.
 WINDOW = None
 WEBDEV = None           # chế độ web (`--web`): máy chủ web thay cửa sổ pywebview (xem webdev.py)
 def _push(js):
-    """Gọi 1 hàm JS trên giao diện (an toàn khi gọi từ thread nền)."""
+    """Gọi 1 hàm JS trên giao diện. Về NGAY, không bao giờ chờ giao diện (luồng nhận đơn / chạy kịch bản gọi hàm này)."""
     try:
         if WEBDEV is not None:
-            WEBDEV.push(js)
+            WEBDEV.push(js)                 # không chặn: put_nowait vào hàng của từng trang đang mở
         elif WINDOW is not None:
-            WINDOW.evaluate_js(js)
+            UI.push(WINDOW, js)
     except Exception:
         pass
 
@@ -2130,7 +2295,9 @@ def main(argv=None):
     # Xem board / Bluetooth của các máy ĐANG MỞ trong tiến trình này (cổng serial mở độc quyền: mỗi board chỉ một tiến trình hỏi được → không báo trùng)
     _start_link_watch()
     # Máy chủ điều khiển cho AI (MCP) + lệnh `farm`: chỉ nghe trên máy này (127.0.0.1), cần khoá.
-    CONTROL = control.AppServer(control.AppHost(MGR, RUNNER, api, CLAIMS))
+    host = control.AppHost(MGR, RUNNER, api, CLAIMS)
+    host.ui_note = _ui_note
+    CONTROL = control.AppServer(host)
     settings = store.get_settings()
     if settings.get("ai_enabled", True) is not False:
         CONTROL.start(int(settings.get("ai_port") or control.DEFAULT_PORT))
@@ -2158,7 +2325,10 @@ def main(argv=None):
         os.path.join(WEB_DIR, "index.html"),
         js_api=api, width=1280, height=840, min_size=(1024, 640),
     )
-    webview.start()
+    try:
+        webview.start()
+    finally:
+        UI.close(WINDOW)
 
 
 if __name__ == "__main__":

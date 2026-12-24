@@ -1026,6 +1026,7 @@ class AppHost:
         self.mgr, self.runner, self.api = mgr, runner, api
         self.claims = claims or Claims(running=runner.is_running)
         self._scan = threading.Lock()
+        self.ui_note = None             # () -> câu cảnh báo khi cửa sổ app đang đứng hình, hoặc None (gui gắn) — hiện ở farm_status
 
     def names(self):
         return [d["name"] for d in store.get_devices()]
@@ -1101,7 +1102,7 @@ class AppHost:
         machines = self.runner.status()
         for n, m in machines.items():
             m["hold"] = self._hold(n)
-        return {"machines": machines, "log": self.runner.log_tail(200)}
+        return {"machines": machines, "log": self.runner.log_tail(200), "note": self.ui_note() if self.ui_note else None}
 
     def groups(self):
         return [group_view(g) for g in store.get_groups()]

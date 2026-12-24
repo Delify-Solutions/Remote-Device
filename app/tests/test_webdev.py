@@ -364,6 +364,9 @@ def main():
             gui._push("window.__x(2)")
         finally:
             gui.WEBDEV, gui.WINDOW = old_web, old_win
+        end = time.time() + 2
+        while not got and time.time() < end:                          # đẩy lên giao diện nay không chặn người gọi: lệnh tới cửa sổ SAU khi _push đã về
+            time.sleep(0.01)
         ok(got == ["CUA SO:window.__x(2)"], "không có WEBDEV → vẫn đẩy qua cửa sổ pywebview như cũ", got)
 
         print("\n== 7. Chế độ web: máy của khách (đang làm đơn / đang giữ chờ đối soát) ==")
