@@ -4180,6 +4180,378 @@ def apple_box_tests():
         stepexec.time, jobflow.time, stepexec._sleep = real
 
 
+class ProofNav(SheetNav):
+    """SheetNav chạy ĐỦ các bước mua của kịch bản mặc định (bảng mua → hộp mật khẩu → gõ → «Sign In»), máy trả lời được cả việc gõ. Các mốc hộp Apple:
+      apple: hộp Apple của CHÍNH lần mua — "box" = hiện sau «Sign In», bấm OK thì đóng, game báo xong · None = không bao giờ hiện, game báo xong luôn ·
+             "read" = chỉ lộ ở lần nhìn ĐẦU lúc đọc kết quả · "both" = lúc đọc kết quả hiện cùng màn với chữ của game;
+      game_ok=False: game không bao giờ báo xong; label: nhãn khớp luật ÂM có trên màn sau khi mua;
+             "last" = chữ của game có trước, hộp Apple chỉ hiện từ lần nhìn THỨ HAI lúc đọc kết quả (= lần nhìn cuối);
+      old: hộp Apple CŨ hiện ở trạng thái đó ("list" / "opening" / "detail" / "pw"); old_looks: hộp cũ ở "list" tự đóng sau chừng này lần chụp;
+      old_after: hộp cũ chỉ hiện sau chừng này lần chụp; old_game: hộp «Purchase Successful» CŨ của game hiện ngay sau cú bấm «Purchase», hộp mật khẩu
+      tới sau chừng này lần chụp; reject: board TỪ CHỐI lệnh bấm nút của bảng mua, đúng lúc đó cả hai hộp cũ hiện ra."""
+    PW = {"Password": (667, 380), "Sign In": (760, 440)}
+    BOX = [("You're all set.", 667, 300, 200, 34), ("Your purchase was successful.", 667, 350, 380, 30), ("OK", 667, 430, 60, 34)]
+
+    def __init__(self, clock, apple="box", game_ok=True, label=False, old=None, old_looks=None, old_after=0, old_game=0, reject=False, **kw):
+        super().__init__(clock, ok_after=None, look=1.0, **kw)
+        self.apple, self.game_ok, self.label, self.old, self.old_looks = apple, game_ok, label, old, old_looks
+        self.old_after, self.old_game, self.reject, self.shots = old_after, old_game, reject, 0
+        self.reading, self.reads, self.cmds = False, 0, []
+        self.e.find_text = lambda needle, img=None, **k: next(((x, y) for t, x, y, *_r in self.lines() if norm_text(t) == norm_text(needle)), None) or next(
+            ((x, y) for t, x, y, *_r in self.lines() if norm_text(needle) in norm_text(t)), None)
+        send = self.h.send
+
+        def sent(cmd, wait=0.5):
+            self.cmds.append(cmd)
+            if self.reject and cmd == "click" and self.state == "sheet":
+                self.state = "refused"
+                return "ERR busy"
+            return send(cmd, wait)
+        self.h.send = sent
+
+    def read_started(self):
+        self.reading = True
+
+    def tick(self):
+        super().tick()
+        self.shots += 1
+        if self.state == "pwwait":
+            self.countdown -= 1
+            if self.countdown <= 0:
+                self.state = "pw"
+        if self.reading:
+            self.reads += 1
+        if self.old == "list" and self.old_looks is not None and self.state == "list":
+            self.old_looks -= 1
+            if self.old_looks < 0:
+                self.old = None
+
+    def lines(self):
+        if self.state in ("pwwait", "refused"):
+            return [("Starter Set: Luis Suá", 407, 70, 520, 57), ("Purchase Successful", 400, 200, 330, 40)] + (self.BOX if self.state == "refused" else [])
+        if self.state in ("apple", "end"):
+            ls = [("Starter Set: Luis Suá", 407, 70, 520, 57)]
+            game = [("Purchase Successful", 400, 200, 330, 40)] if self.game_ok else []
+            if self.state == "apple":
+                ls += self.BOX
+            elif self.apple == "read":
+                ls += [] if not self.reading else self.BOX if self.reads <= 1 else game
+            elif self.apple == "both":
+                ls += (game + self.BOX) if self.reading else []
+            elif self.apple == "last":
+                ls += game + (self.BOX if self.reads >= 2 else [])
+            else:
+                ls += game
+            return ls + ([("Already purchased", 200, 650, 200, 30)] if self.label else [])
+        ls = super().lines()
+        if self.state == "pw":
+            ls = ls + [("Password", 667, 380, 120, 30)]
+        return ls + (self.BOX if self.old == self.state and self.shots >= self.old_after else [])
+
+    def click(self, x, y, label):
+        if self.state == "sheet" and self.old_game:
+            super().click(x, y, label)
+            if self.state == "pw":
+                self.state, self.countdown = "pwwait", self.old_game
+        elif self.state == "pw":
+            hit = next((n for n, at in self.PW.items() if at == (x, y)), "other")
+            self.taps.append(hit)
+            if hit == "Sign In":
+                self.state = "apple" if self.apple == "box" else "end"
+        elif self.state == "apple" and (x, y) == (667, 430):
+            self.taps.append("apple_ok")
+            self.state = "end"
+        elif self.state == "detail" and (x, y) == (1150, 690):
+            self.taps.append("purchase")
+            self.state = "apple" if self.apple == "box" else "end"
+        else:
+            super().click(x, y, label)
+
+
+def store_proof_tests():
+    """«BỊT HẲN» (chủ dự án chốt 2026-12-23): kịch bản có trường hợp `shot: store` → chỉ tính «đã nạp» khi ĐÃ THẤY hộp Apple «You're all set» của chính
+    lần mua; không thấy → đối soát. Kịch bản không có trường hợp đó → như trước giờ."""
+    print("== Bằng chứng mua: chỉ «đã nạp» khi đã thấy hộp Apple «You're all set» của chính lần mua (kịch bản có `shot: store`) ==")
+    import types
+    full = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]["purchase"]
+    full = [{"type": "tap_text", "text": "{{package.ocr_text}}"}] + full[1:]              # (máy giả không có ô gói ghép giá)
+    noshot = json.loads(json.dumps(full))
+    for st in noshot:
+        for c in st.get("cases") or []:
+            c.pop("shot", None)
+    pv = {"package.ocr_text": "Starter Set: Luis Suárez", "package.price_text": "$0.99", "package.price": "99", "package.currency": "USD",
+          "package.name": "Starter Set", "package.code": "s", "apple.password": "pw-test"}
+    said = "game báo «nạp thành công» nhưng chưa thấy hộp xác nhận của Apple («You're all set») của lần mua này"
+
+    class Clock:
+        t = 0.0
+    real = (stepexec.time, jobflow.time, stepexec._sleep)
+    stepexec.time = jobflow.time = types.SimpleNamespace(time=lambda: Clock.t, sleep=lambda s: setattr(Clock, "t", Clock.t + max(0.01, s)),
+                                                         strftime=time.strftime, monotonic=lambda: Clock.t)
+    stepexec._sleep = lambda sec, abort=None: setattr(Clock, "t", Clock.t + max(0.0, sec))
+
+    def buy(nv, plist=full, rules=SHEET_RULES, name="Starter Set", lazy=True, tweak=None):
+        Clock.t, marks = 0.0, []
+        fl = jobflow.JobFlow(nv, None, {"id": "J", "items": [{"code": "s", "qty": 1}]}, {"rules": rules},
+                             {"login": [], "otp": [], "nav": [], "purchase": plist, "after": [], "finish": []},
+                             opts={"purchase_wait": 60, "clear_wait": 8}, log=lambda *a, **k: None)
+        nv.evidence = fl._on_shot                         # như JobFlow.run
+        read = fl._read_result
+        fl._read_result = lambda fresh: (nv.read_started(), read(fresh))[1]
+        fl.success_looks, look = 0, fl._success_look
+
+        def counted(store):
+            fl.success_looks += 1
+            return look(store)
+        fl._success_look = counted
+        if tweak:
+            tweak(fl)
+        with stepexec.careful_ocr(nv):
+            v, why = fl._buy_one({"code": "s", "name": name, "qty": 1}, dict(pv), (lambda: marks.append(1)) if lazy else None)
+        return v, why, marks, fl
+    whole = ["card", "purchase", "Password", "Sign In"]
+    try:
+        # (i) hộp Apple + chữ thành công → đã mua
+        nv = ProofNav(Clock)
+        v, why, marks, fl = buy(nv)
+        ok(v == "ok" and nv.taps == whole + ["apple_ok"] and fl.risky is False and len(marks) == 1, "đã thấy hộp Apple + game báo thành công → ĐÃ MUA", (v, why, nv.taps))
+        # (ii) hộp mật khẩu đã hiện, các bước chạy đủ, game báo thành công, KHÔNG có hộp Apple → đối soát với lời mới
+        nv = ProofNav(Clock, apple=None)
+        v, why, marks, fl = buy(nv)
+        out = fl._finalize(why)
+        ok(v == "uncertain" and nv.taps == whole and fl.risky is True and why.startswith(said) and "kiểm coin trong game" in why and len(why) <= fl.WHY_MAX
+           and out.result == "review" and out.message == why,
+           "hộp mật khẩu đã hiện, đủ bước, game báo thành công nhưng KHÔNG thấy hộp Apple → ĐỐI SOÁT, lời nói thẳng điều đó", (v, why, nv.taps))
+        v, why, marks, fl = buy(ProofNav(Clock, apple=None), name="Gói dài " * 80)
+        ok(v == "uncertain" and len(why) == fl.WHY_MAX and why.startswith(said), "tên gói rất dài → lời ≤ WHY_MAX, câu chính còn nguyên", why)
+        for neg in ("package_unavailable", "purchase_fail", "payment_problem"):
+            v, why, marks, fl = buy(ProofNav(Clock, apple=None, label=True), rules=SHEET_RULES + [{"when": neg, "value": "Already purchased"}])
+            ok(v == "uncertain" and fl.risky is True and why.startswith(said), "…thêm nhãn «%s» trên màn → vẫn ĐỐI SOÁT, không kết luận âm" % neg, (v, why))
+        # (iii) cùng cảnh, kịch bản KHÔNG có trường hợp `shot: store` → như trước giờ (hộp mật khẩu + đủ bước là đủ)
+        for apple in (None, "box"):
+            nv = ProofNav(Clock, apple=apple)
+            v, why, marks, fl = buy(nv, plist=noshot)
+            ok(v == "ok" and fl.risky is False and fl._store_alts(noshot) == [] and fl._proof_means(noshot),
+               "kịch bản không có `shot: store` (hộp Apple %s) → như trước giờ: đã mua" % ("có hiện" if apple else "không hiện"), (v, why, nv.taps))
+        # (iv) hộp Apple chỉ thấy lúc đọc kết quả
+        for apple, label in (("read", "một lần nhìn TRƯỚC chữ của game"), ("both", "CÙNG lần nhìn với chữ của game")):
+            nv = ProofNav(Clock, apple=apple)
+            v, why, marks, fl = buy(nv)
+            ok(v == "ok" and nv.taps == whole and fl.risky is False, "hộp Apple chỉ thấy lúc đọc kết quả, %s → ĐÃ MUA" % label, (v, why, nv.taps))
+        # (v) hộp Apple của lần mua TRƯỚC còn mở lúc bắt đầu mua → không mua; tự đóng kịp thì mua như thường
+        nv = ProofNav(Clock, old="list")
+        v, why, marks, fl = buy(nv)
+        ok(v == "stale" and nv.taps == [] and set(nv.cmds) <= {"home"} and marks == [] and not fl.money_touched() and "của Apple" in why and "lần mua trước" in why,
+           "hộp Apple cũ còn mở tới hết giờ chờ → KHÔNG mua, chưa một lệnh bấm / gõ nào xuống board (chỉ cất con trỏ), chưa báo mốc tiền", (v, why, nv.cmds))
+        # …trên đường chạy thật (web có «login_hold»): đơn TREO, lời treo nói đúng là hộp của Apple
+        nv, gw = ProofNav(Clock, old="list"), HoldGw()
+        fl = jobflow.JobFlow(nv, gw, {"id": "J", "run": 1, "items": [{"code": "s", "name": "Starter Set", "ocr_text": pv["package.ocr_text"], "qty": 1}]},
+                             {"rules": SHEET_RULES}, {"login": [], "otp": [], "nav": [], "purchase": full[:3] + full[-1:], "after": [], "finish": []},
+                             opts={"purchase_wait": 60, "clear_wait": 8}, log=lambda *a, **k: None, features=frozenset(("login_hold",)))
+        fl.session, fl.reached_nav = "in", True
+        fl._flow = lambda: fl._after_login({})
+        out = fl.run()
+        ok(len(gw.holds) == 1 and "hộp xác nhận mua của Apple" in gw.holds[0]["message"] and gw.stages == [] and nv.taps == [] and not fl.money_touched(),
+           "hộp Apple cũ còn mở, web có «login_hold» → TREO, lời treo nói rõ hộp xác nhận mua của Apple còn mở; chưa bấm gì", (gw.holds, out.result, nv.taps))
+        nv = ProofNav(Clock, old="list", old_looks=2)
+        v, why, marks, fl = buy(nv)
+        ok(v == "ok" and nv.taps == whole + ["apple_ok"], "hộp Apple cũ tự đóng trong lúc chờ → mua như thường", (v, why, nv.taps))
+        v, why, marks, fl = buy(ProofNav(Clock, old="list"), plist=noshot)
+        ok(v == "ok", "(đối chứng) kịch bản không có `shot: store` → không biết hộp Apple, như trước giờ", (v, why))
+        # hộp Apple cũ trượt vào SAU vòng kiểm màn sạch: thấy trước cú trả tiền thì không bao giờ là bằng chứng của lần mua này
+        nv = ProofNav(Clock, old="pw")
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and fl.risky is True and why.startswith(said) and "TRƯỚC cú trả tiền" in why and len(why) <= fl.WHY_MAX and fl._finalize(why).message == why,
+           "hộp Apple đã có ngay TRƯỚC cú «Sign In» → không nhận hộp Apple nào làm bằng chứng → ĐỐI SOÁT", (v, why, nv.taps))
+        peek = [full[0], {"type": "wait_text", "text": "You're all set", "timeout": 3, "shot": "store", "optional": True}] + full[1:]
+        nv = ProofNav(Clock, apple=None, old="opening", appear=4)
+        v, why, marks, fl = buy(nv, plist=peek)
+        ok(v == "uncertain" and fl._store_ok is True and fl._store_mine is False and why.startswith(said) and fl._finalize(why).message == why,
+           "bước chụp `store` TRƯỚC mốc tiền thấy hộp cũ, mua xong không có hộp mới → ĐỐI SOÁT", (v, why, nv.taps))
+        nv = ProofNav(Clock, apple=None, game_ok=False, label=True, old="opening", appear=4)
+        v, why, marks, fl = buy(nv, plist=peek, rules=SHEET_RULES + [{"when": "purchase_fail", "value": "Already purchased"}])
+        ok(v == "uncertain", "…và hộp cũ đó vẫn chặn kết luận âm như trước giờ (không thành «thất bại»)", (v, why))
+        plain = [full[0], {"type": "wait_text", "text": "Product Details", "timeout": 10}, {"type": "tap_text", "text": "Purchase", "money": True, "timeout": 3}, full[-1]]
+        nv = ProofNav(Clock, old="detail", detail_button=True)
+        v, why, marks, fl = buy(nv, plist=plain)
+        ok(v == "failed_tool" and nv.taps == ["card"] and marks == [] and not fl.money_touched() and "của Apple" in why,
+           "mốc tiền ở bước «bấm chữ» thường: hộp Apple cũ có trên màn ngay trước bước mốc → không bấm", (v, why, nv.taps))
+        # hộp hiện GIỮA chính bước trả tiền (bước «nếu thấy» vừa bấm mua vừa đóng hộp) vẫn là của lần mua này
+        both = [full[0], {"type": "tap_if", "money": True, "timeout": 10, "cases": [{"text": "Buy now?", "tap": "Purchase"}] + full[-1]["cases"][-1:]}]
+        nv = ProofNav(Clock, detail_button=True)
+        base = nv.lines
+        nv.lines = lambda: [("Buy now?", 667, 300, 200, 30), ("Purchase", 1150, 690, 160, 40)] if nv.state == "detail" else base()
+        v, why, marks, fl = buy(nv, plist=both)
+        ok(v == "ok" and nv.taps == ["card", "purchase", "apple_ok"], "hộp Apple hiện ngay trong bước trả tiền, SAU cú bấm của nó → tính là của lần mua này", (v, why, nv.taps))
+        # (vi) đã thấy hộp Apple mà game không xác nhận → như trước giờ
+        nv = ProofNav(Clock, game_ok=False)
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and fl.risky is True and why.startswith("Apple ĐÃ báo mua thành công") and said not in why,
+           "đã thấy hộp Apple mà game không xác nhận → vẫn ĐỐI SOÁT với lời «Apple ĐÃ báo…»", (v, why, nv.taps))
+        # không có bước thấy hộp mật khẩu + hộp Apple chỉ lộ lúc đọc kết quả: trước giờ đối soát → GIỮ đối soát (không ca nào được nâng thành «đã mua»)
+        nopw = [st for st in full if st.get("type") != "wait_text"]
+        nopw[1] = {k: x for k, x in nopw[1].items() if k not in ("confirm", "confirm_wait", "retry")}
+        nv = ProofNav(Clock, apple="both")
+        v, why, marks, fl = buy(nv, plist=nopw)
+        ok(v == "uncertain" and fl.risky is True, "không có bước thấy hộp mật khẩu, hộp Apple chỉ lộ lúc đọc kết quả → vẫn ĐỐI SOÁT như trước giờ", (v, why, nv.taps))
+        # --- lời báo + ảnh của lần nhìn CUỐI: chữ của game có trước, hộp Apple THẬT hiện đúng lúc đó
+        told, red = lambda fl, why: fl._finalize(why).message, "Apple ĐÃ báo mua thành công"       # (`red`: chuỗi web shop dựa vào để hiện cảnh báo)
+        ref = ProofNav(Clock, apple=None)
+        buy(ref)
+        nv = ProofNav(Clock, apple="last")
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and fl.risky is True and why.startswith(red) and "còn trên màn" in why and "không tự tính là đã nạp" in why and "kiểm coin trong game" in why
+           and said not in why and "chưa thấy game xác nhận" not in why and len(why) <= fl.WHY_MAX,
+           "hộp Apple hiện ở lần nhìn cuối → vẫn ĐỐI SOÁT, lời mở đầu «Apple ĐÃ báo mua thành công», hộp còn trên màn, không câu nào mâu thuẫn", (v, why))
+        ok([k for k, _d in fl._shots] == ["store"] and nv.cmds == ref.cmds and nv.shots == ref.shots,
+           "…ảnh `store` gắn vào đơn từ CHÍNH lần chụp đó: không chụp thêm, không lệnh nào ra board", (fl._shots and fl._shots[0][0], nv.shots, ref.shots))
+        ok(told(fl, why) == why, "…lời kết quả của đơn giữ nguyên, không ghép thêm câu nào", why)
+        v, why, marks, fl = buy(ProofNav(Clock, apple="last"), tweak=lambda f: setattr(f, "_room", lambda extra=1: False))
+        ok(v == "uncertain" and why.startswith(red) and fl._shots == [], "…hết chỗ cho ảnh → bỏ ảnh, lời báo vẫn đúng", (v, why))
+        nv = ProofNav(Clock, apple="last")
+        real_shot = nv.e.screenshot
+        nv.e.screenshot = lambda: real_shot() if nv.reads < 1 else (nv.tick(), (_ for _ in ()).throw(RuntimeError("chụp lỗi")))[1]
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and why.startswith(said) and fl._shots == [], "…lần nhìn cuối chụp lỗi → như không thấy hộp, không lỗi gì thêm", (v, why))
+        nv = ProofNav(Clock, apple="last", old="pw")
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and why.startswith(said) and "TRƯỚC cú trả tiền" in why and red not in told(fl, why), "hộp Apple đã có trước «Sign In» rồi còn ở lần nhìn cuối → KHÔNG nói «Apple ĐÃ báo»", why)
+        nv = ProofNav(Clock, game_ok=False, old="pw")
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and why.startswith("Có thấy hộp «You're all set» của Apple nhưng nó đã có từ TRƯỚC") and red not in told(fl, why) and said not in why,
+           "…và game không báo gì → nói đúng là chỉ có hộp cũ, không nói game đã báo thành công", why)
+        # chưa cú bấm trả tiền nào chạy: giữ câu cũ «có thể của lần mua trước»
+        nv = ProofNav(Clock, reject=True)
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and nv.taps == ["card"] and "có thể của lần mua trước" in why and "chưa có cú bấm trả tiền nào" in why and said not in why and red not in told(fl, why),
+           "board từ chối cú bấm «Purchase», hai hộp cũ hiện ra → ĐỐI SOÁT, lời giữ ý «có thể của lần mua trước», không nói Apple đã báo", (v, why, nv.taps))
+        # --- lần nhìn trước «Sign In»: chữ của game đã thấy từ trước → kịch bản không có hộp Apple để tìm thì KHÔNG nhìn thêm (như trước giờ)
+        for plist, n, label in ((noshot, 0, "không có `shot: store` → không nhìn thêm"), (full, 1, "có `shot: store` → vẫn nhìn để tìm hộp Apple cũ")):
+            nv = ProofNav(Clock, apple=None, old_game=3)
+            v, why, marks, fl = buy(nv, plist=plist)
+            ok(v == "uncertain" and nv.taps == whole and fl.success_looks == n, "chữ của game có trước hộp mật khẩu, kịch bản " + label, (v, why, fl.success_looks))
+        v, why, marks, fl = buy(ProofNav(Clock), plist=noshot)
+        ok(v == "ok" and fl.success_looks == 1, "(đối chứng) chưa thấy chữ của game → kịch bản nào cũng nhìn một lần trước «Sign In»", (v, fl.success_looks))
+        # --- bước chỉ CHỜ / NHÌN chen giữa gõ mật khẩu và «Sign In» không làm lọt hộp Apple cũ
+        at = next(i for i, st in enumerate(full) if st.get("text") == "Sign In")
+        for gap in ([{"type": "wait", "seconds": 1}], [{"type": "wait", "seconds": 1}, {"type": "assert_text", "text": "Sign In"}, {"type": "wait_text", "text": "Cancel", "timeout": 3}]):
+            nv = ProofNav(Clock, old="pw")
+            v, why, marks, fl = buy(nv, plist=full[:at] + gap + full[at:])
+            ok(v == "uncertain" and fl._store_old is True and why.startswith(said), "gõ mật khẩu → %d bước chờ / kiểm chữ → hộp Apple cũ có trước «Sign In» → ĐỐI SOÁT" % len(gap), (v, why, nv.taps))
+        hard = full[:-1] + [{k: x for k, x in full[-1].items() if k != "optional"}]
+        v, why, marks, fl = buy(ProofNav(Clock), plist=hard)
+        ok(v == "ok" and fl._store_old is False, "bước có thao tác gần nhất là cú «Sign In» (không phải bước gõ) → hộp Apple thấy lúc đó là hộp THẬT: đã mua", (v, why))
+        # --- hộp thấy ở đúng bước có thể trả tiền nhưng TRƯỚC lệnh đầu tiên ra board → không phải của lần mua này
+        first = [{"type": "wait_text", "text": "You're all set", "timeout": 6, "shot": "store", "optional": True}, full[0], {"type": "tap_text", "text": "Purchase", "timeout": 5}]
+        nv = ProofNav(Clock, apple=None, detail_button=True, old="list", old_after=5)
+        v, why, marks, fl = buy(nv, plist=first, lazy=False)
+        ok(v == "uncertain" and nv.taps == ["card", "purchase"] and fl._store_ok is True and fl._store_mine is False and why.startswith(said) and red not in told(fl, why),
+           "hộp Apple thấy ở bước đầu, chưa lệnh nào ra board; bấm mua xong không có hộp mới → ĐỐI SOÁT", (v, why, nv.taps))
+        # --- `shot: store` ở CẤP BƯỚC của «nếu thấy…» nhiều trường hợp: trường hợp thừa hưởng (đúng như stepexec.evidence)
+        cases = [{"text": "You're all set|Bạn Đã Hoàn Tất", "tap": "OK"}, {"text": "Your purchase was successful", "tap": "OK"}]
+        level = full[:-1] + [{"type": "tap_if", "timeout": 40, "optional": True, "until": "Purchase Successful", "shot": "store", "cases": cases}]
+        alts = jobflow.JobFlow._store_alts
+        ok(alts(level) == ["You're all set", "Bạn Đã Hoàn Tất", "Your purchase was successful"] and stepexec.shot_problem(level[-1], "purchase") == ""
+           and alts([dict(level[-1], cases=[cases[0], dict(cases[1], shot="bill")])]) == ["You're all set", "Bạn Đã Hoàn Tất"]
+           and alts([dict(full[-1], cases=[])]) == [] and alts([{"type": "wait_text", "text": "You're all set", "shot": "store"}]) == ["You're all set"],
+           "chữ hộp Apple: trường hợp không khai `shot` thừa hưởng của bước, khai loại khác thì theo nó; bước không có trường hợp như cũ", alts(level))
+        for apple, want in ((None, "uncertain"), ("box", "ok")):
+            v, why, marks, fl = buy(ProofNav(Clock, apple=apple), plist=level)
+            ok(v == want and (want == "ok" or why.startswith(said)), "`shot: store` ở cấp bước, hộp Apple %s → %s" % ("có" if apple else "không hiện", want), (v, why))
+        # --- `shot: store` neo vào chữ của GAME: từ chối trước khi nhận đơn / trước khi đăng nhập
+        pool = {"code": "p", "rules": SHEET_RULES + [{"when": "logged_out", "value": "Log in"}, {"when": "login_success", "value": "Home"}]}
+        steps = lambda buy_steps: {"login": [{"type": "wait", "seconds": 1}], "nav": [], "purchase": buy_steps, "after": [], "finish": [{"type": "wait", "seconds": 1}]}
+        shot = lambda text, kind="store": full[:-1] + [{"type": "wait_text", "text": text, "timeout": 5, "shot": kind, "optional": True}]
+        good = {"kịch bản mặc định": full, "không có `shot: store`": noshot, "cấp bước": level, "ảnh `bill` neo chữ của game": shot("Purchase Successful", "bill")}
+        ok(all(jobflow.validate(pool, steps(p)) == [] for p in good.values()), "kịch bản đúng → máy vẫn nhận đơn", {k: jobflow.validate(pool, steps(p)) for k, p in good.items()})
+        bad = [shot("Purchase Successful"), shot("PURCHASE  successful"), shot("Purchase Successful eFootball Coins"), shot("You're all set|Purchase Successful"),
+               full[:-1] + [dict(level[-1], cases=cases + [{"text": "Purchase Successful", "tap": "OK"}])],
+               full[:-1] + [dict(full[-1], cases=full[-1]["cases"] + [{"text": "Purchase Successful", "tap": "OK", "shot": "store"}])]]
+        said_bad = [jobflow.validate(pool, steps(p)) for p in bad]
+        ok(all(len(m) == 1 and "GAME" in m[0] and "Purchase Successful".lower() in " ".join(m[0].lower().split()) and "`bill`" in m[0] and "You're all set" in m[0] for m in said_bad),
+           "ảnh `store` neo vào chữ «nạp thành công» của game (cả viết dài hơn, một trong các cách viết, thừa hưởng từ bước) → KHÔNG nhận đơn, lời nói rõ cách sửa", said_bad)
+        longer = dict(pool, rules=[{"when": "purchase_success", "value": "Your purchase was successful, coins added"}] + pool["rules"][1:])
+        ok(len(jobflow.validate(longer, steps(shot("Your purchase was successful")))) == 1 and len(jobflow.validate(pool, steps(shot("You're all set {{package.name}}")))) == 1,
+           "luật của game DÀI hơn mà chứa chữ neo → từ chối; chữ neo có {{biến}} (không so được trên màn) → từ chối")
+        fl = jobflow.JobFlow(ProofNav(Clock), None, {"id": "J", "items": []}, pool, steps(bad[0]), opts={}, log=lambda *a, **k: None)
+        try:
+            fl._check_config({"apple.password": "pw-test"})
+            err = ""
+        except stepexec.ConfigError as e:
+            err = str(e)
+        ok("neo vào chữ «Purchase Successful»" in err and fl.nav.cmds == [], "bộ chạy đơn cũng từ chối, TRƯỚC khi đăng nhập tài khoản khách, chưa lệnh nào ra board", err)
+        # lời của gói bị chặn vì hộp Apple cũ: không bảo «chạy lại»
+        left = jobflow.JobFlow.STORE_LEFT
+        ok("chạy lại" not in left and "gói này CHƯA mua" in left and "trước khi cho mua tiếp" in left and len(left) <= jobflow.HOLD_MSG_MAX, "lời «hộp Apple cũ còn mở» nói rõ gói này chưa mua, không bảo chạy lại", left)
+
+        # --- CẢ ĐƠN trên đường chạy thật (JobFlow.run): bằng chứng của lần mua này không lan sang lần khác, dừng tay không làm mất lời báo
+        class SeqNav(ProofNav):
+            """ProofNav mua NHIỀU lần: `seq` = hộp Apple của từng lần mua; bước «Sau khi mua» bấm vào thông báo của game → về danh sách gói."""
+            def __init__(self, clock, seq, **kw):
+                super().__init__(clock, apple=seq[0], **kw)
+                self.rest = list(seq[1:])
+
+            def click(self, x, y, label):
+                if self.state == "end" and (x, y) == (400, 200):
+                    self.taps.append("game_ok")
+                    self.state, self.reading, self.reads, self.pw_shots, self.button_taps = "list", False, 0, 0, 0
+                    self.apple = self.rest.pop(0) if self.rest else self.apple
+                else:
+                    super().click(x, y, label)
+
+        def order(nv, qtys=(1,), abort=None):
+            Clock.t = 0.0
+            items = [{"code": "s%d" % k, "name": "Starter Set %d" % (k + 1), "ocr_text": pv["package.ocr_text"], "price_text": "$0.99", "price": 99, "currency": "USD",
+                      "qty": q} for k, q in enumerate(qtys)]
+            fl = jobflow.JobFlow(nv, HoldGw(), {"id": "J", "run": 1, "items": items}, {"rules": SHEET_RULES},
+                                 {"login": [], "otp": [], "nav": [], "purchase": full, "after": [{"type": "tap_text", "text": "Purchase Successful", "timeout": 5}], "finish": []},
+                                 opts={"purchase_wait": 60, "clear_wait": 8}, log=lambda *a, **k: None, abort=abort)
+            read = fl._read_result
+            fl._read_result = lambda fresh: (nv.read_started(), read(fresh))[1]
+            fl.session, fl.reached_nav = "in", True
+            fl._flow = lambda: fl._after_login({"apple.password": "pw-test"})
+            return fl.run(), fl
+        for qtys, label in (((2,), "một gói số lượng 2"), ((1, 1), "hai gói")):
+            nv = SeqNav(Clock, ("box", "box"))
+            out, fl = order(nv, qtys)
+            ok(out.result == "done" and fl.bought == 2 and nv.taps == (whole + ["apple_ok", "game_ok"]) * 2, "(đối chứng) đơn %s, lần nào cũng có hộp Apple → nạp đủ" % label,
+               (out.result, out.message, nv.taps))
+            nv = SeqNav(Clock, ("box", None))
+            out, fl = order(nv, qtys)
+            ok(out.result == "review" and fl.bought == 1 and fl.risky is True and nv.taps == whole + ["apple_ok", "game_ok"] + whole and out.message.startswith(said) and red not in out.message
+               and sum(i["qty_done"] for i in out.items) == 1,
+               "đơn %s: lần 1 có hộp Apple, lần 2 KHÔNG có hộp nào → ĐỐI SOÁT, chỉ tính 1 lần, hộp của lần 1 không làm bằng chứng cho lần 2" % label,
+               (out.result, out.message, out.items, nv.taps))
+        # dừng tay SAU khi đã thấy hộp Apple của chính lần mua này (game chưa kịp báo) → lời báo vẫn có câu web dựa vào để cảnh báo «đã trừ tiền»
+        nv = ProofNav(Clock, game_ok=False)
+        out, fl = order(nv, abort=lambda: "apple_ok" in nv.taps)
+        ok(out.result == "review" and fl.risky is True and nv.taps == whole + ["apple_ok"] and out.message.startswith(red) and "dừng máy" in out.message,
+           "đã trả tiền + đã thấy hộp Apple, người vận hành dừng máy → ĐỐI SOÁT, lời mở đầu «Apple ĐÃ báo mua thành công» và nêu lý do dừng", (out.result, out.message, nv.taps))
+        nv = ProofNav(Clock, apple=None, game_ok=False)
+        out, fl = order(nv, abort=lambda: "Sign In" in nv.taps)
+        ok(out.result == "review" and red not in out.message and "dừng máy" in out.message, "(đối chứng) dừng máy khi chưa thấy hộp Apple nào → ĐỐI SOÁT, không nói Apple đã báo",
+           (out.result, out.message))
+        nv = ProofNav(Clock, game_ok=False, old="pw")
+        out, fl = order(nv, abort=lambda: "apple_ok" in nv.taps)
+        ok(out.result == "review" and red not in out.message and "dừng máy" in out.message, "(đối chứng) dừng máy khi hộp Apple đã có từ trước «Sign In» → không nói Apple đã báo",
+           (out.result, out.message))
+        # --- kịch bản có bảng mua mà KHÔNG khai mốc tiền: «từ bước trả tiền» tính từ bước BẢNG MUA, không phải từ ô gói (ô gói chỉ mở bảng)
+        nomark = [full[0], peek[1]] + [{k: x for k, x in st.items() if k != "money"} for st in full[1:]]
+        nv = ProofNav(Clock, apple=None, old="opening", appear=4)
+        v, why, marks, fl = buy(nv, plist=nomark, lazy=False)
+        ok(stepexec.money_index(nomark) is None and v == "uncertain" and nv.taps == whole and fl._store_ok is True and fl._store_mine is False and why.startswith(said)
+           and red not in told(fl, why), "không khai mốc: hộp Apple thấy SAU cú bấm ô gói nhưng TRƯỚC bước bảng mua, mua xong không có hộp mới → ĐỐI SOÁT", (v, why, nv.taps))
+        nv = ProofNav(Clock)
+        v, why, marks, fl = buy(nv, plist=nomark, lazy=False)
+        ok(v == "ok" and nv.taps == whole + ["apple_ok"] and fl._store_mine is True, "không khai mốc: hộp Apple hiện SAU bước bảng mua → là của lần mua này: đã mua", (v, why, nv.taps))
+        # --- `store` neo vào chữ không phải màn mua thành công: validate tự từ chối (không trông vào check_shots chạy trước đó)
+        odd = jobflow.validate(pool, steps(shot("Confirmation")))
+        ok(len(odd) == 1 and "«Confirmation»" in odd[0] and "không phải chữ cố định của màn mua thành công" in odd[0] and "`bill`" in odd[0],
+           "ảnh `store` neo vào chữ không phải màn mua thành công → KHÔNG nhận đơn, lời nói rõ", odd)
+    finally:
+        stepexec.time, jobflow.time, stepexec._sleep = real
+
+
 OK_RULE = {"text": "OK|0K", "tap": "OK|0K", "in_nav": True}
 OLD_BOX = ["Purchase Successful", "1,234 eFootball Coins", "01/02/2030 03:04 (UTC)", "Information regarding purchases can be found under",
            "[Shop] > [eFootball Coins] > [Details]."]
@@ -4457,6 +4829,7 @@ def main():
     old_success_tests()
     ok_box_tests()
     apple_box_tests()
+    store_proof_tests()
     sar_tests()
     gamecenter_tests()
     banner_tests()

@@ -13,6 +13,8 @@ NGUYÊN TẮC TIỀN (khớp với web nạp — đừng nới):
   * Không bao giờ tự mua lại; lệnh bấm/gõ không được gửi lại khi không rõ đã chạy hay chưa.
   * Một lần mua chỉ được tính khi chữ «nạp thành công» XUẤT HIỆN MỚI sau khi bấm mua: trước mỗi lần
     mua màn hình phải sạch chữ đó (hộp thoại lần trước chưa đóng thì dừng, không đếm nhầm).
+  * Kịch bản có trường hợp `shot: store` (hộp Apple «You're all set»): lần mua chỉ được tính khi ĐÃ THẤY hộp đó
+    của CHÍNH lần mua; game báo thành công mà không thấy hộp → `review` (chủ dự án chốt 2026-12-23).
   * Chỉ gõ tài khoản của khách khi THẤY màn hình chưa đăng nhập (luật `logged_out`) — không bao giờ
     nạp vào tài khoản của khách trước còn đăng nhập sót.
   * Mật khẩu / OTP không bao giờ xuất hiện trong nhật ký (chỉ ghi tên biến {{password}}).
@@ -714,7 +716,45 @@ def validate(pool: dict, steps: dict) -> list:
     for ph in REQUIRED_PHASES:
         if not steps.get(ph):
             out.append("chưa có bước «%s»" % PHASE_LABEL[ph])
-    return out + money_problems(steps)
+    return out + money_problems(steps) + store_problems(pool, steps)
+
+
+def store_anchors(plist) -> list:
+    """[(bước, chữ neo)] của mọi chỗ trong `plist` sẽ chụp ảnh loại `store` — ĐÚNG quy tắc của stepexec.evidence: bước «nếu thấy…» có `cases` thì xét từng
+    trường hợp, loại ảnh = `shot` của trường hợp, không khai thì THỪA HƯỞNG `shot` của bước; các bước khác: `shot` + chữ của chính bước."""
+    kind = lambda d: str(d.get("shot") or "").strip().lower()
+    out = []
+    for st in plist or []:
+        if not isinstance(st, dict):
+            continue
+        cases = st.get("cases") if st.get("type") == "tap_if" and isinstance(st.get("cases"), list) else None
+        if cases:
+            out += [(st, str(c.get("text") or "")) for c in cases if isinstance(c, dict) and (kind(c) or kind(st)) == "store"]
+        elif kind(st) == "store":
+            out.append((st, str(st.get("text") or "")))
+    return out
+
+
+def store_problems(pool: dict, steps: dict) -> list:
+    """Chặng mua khai ảnh `store` (hộp xác nhận mua của Apple) ở chỗ KHÔNG nhận ra được hộp đó → máy không nhận đơn. Ảnh này là BẰNG CHỨNG đã trả tiền
+    (JobFlow._buy_one chỉ tính «đã mua» khi đã thấy hộp Apple): neo sai thì bộ lọc đó tắt mà không ai biết. Không phân biệt được với chữ «nạp thành
+    công» của game = màn chỉ có chữ của game mà khớp chữ neo, hoặc màn chỉ có chữ neo mà khớp luật của game (cùng phép so text_has như lúc chạy)."""
+    rules = [r for r in (pool or {}).get("rules") or [] if isinstance(r, dict)]
+    if "purchase_success" in BUILTIN_RULES:
+        rules = rules + [{"when": "purchase_success", "value": BUILTIN_RULES["purchase_success"]}]
+    game = [a for r in rules if r.get("when") == "purchase_success" for a in stepexec.alternatives(str(r.get("value") or ""))]
+    fix = "Sửa: ảnh hộp của game dùng loại `bill`; `store` chỉ neo vào chữ hộp xác nhận của Apple (vd «You're all set»)"
+    out = []
+    for st, text in store_anchors((steps or {}).get("purchase")):
+        where = "chặng «%s», bước «%s»: ảnh `store` neo vào chữ «%s»" % (PHASE_LABEL["purchase"], stepexec.said(st, {}), text)
+        if stepexec.PLACEHOLDER.search(text) or not stepexec.success_anchor(text):
+            out.append("%s — không phải chữ cố định của màn mua thành công nên không nhận ra được hộp Apple. %s" % (where, fix))
+            continue
+        same = next(((a, g) for a in stepexec.alternatives(text) for g in game if text_has(norm_text(g), a) or text_has(norm_text(a), g)), None)
+        if same:
+            out.append("%s — «%s» không phân biệt được với chữ «nạp thành công» của GAME (luật của pool: «%s»), game báo xong sẽ bị nhận nhầm là Apple đã "
+                       "trừ tiền. %s" % (where, same[0], same[1], fix))
+    return out
 
 
 # Trước bước MỐC TIỀN (`money: true`) chỉ được: bước BẤM Ô GÓI (bấm chữ có {{package.ocr_text}} — mở bảng mua, không tự trả tiền) và các
@@ -999,7 +1039,7 @@ class JobFlow:
         self.bills = 0                # số ảnh BILL đã gửi được lên web nạp (xem _finalize)
         self.results = []
         self._marked = False
-        self.clear_wait = float(opts.get("clear_wait", 8))      # chờ hộp thoại «nạp thành công» cũ biến mất
+        self.clear_wait = float(opts.get("clear_wait", 8))      # chờ hộp thoại «nạp thành công» / hộp Apple cũ biến mất
         # số lần đã xin OTP cho đơn này (đơn nhận lại sau khi tool khởi động lại thì đếm tiếp, không đếm lại)
         self.otp_n = int((job.get("otp") or {}).get("seq") or 0)
         self.otp_max = 0                  # số lần xin OTP tối đa của đơn theo WEB NẠP (0 = web bản cũ không cho biết → cứ xin, web tự chặn «otp_limit»)
@@ -1318,7 +1358,8 @@ class JobFlow:
         ném lỗi, không thao tác gì tới máy. Ảnh «login» (màn «Data Transferred»): đọc số lượt chuyển dữ liệu còn trong tháng."""
         try:
             kind = str(kind or "").strip().lower()
-            self._store_ok = self._store_ok or kind == "store"      # Apple đã báo mua xong (kể cả khi hết chỗ cho ảnh) — lời đối soát (_buy_one)
+            if kind == "store":
+                self._saw_store()                    # Apple đã báo mua xong (kể cả khi hết chỗ cho ảnh) — bằng chứng mua + lời đối soát (_buy_one)
             key =(self._shot_scope, kind)
             if not kind or key in self._shot_keys:
                 return
@@ -1387,7 +1428,8 @@ class JobFlow:
         done = sum(i["qty_done"] for i in items)
         if self.risky:
             reason = reason or "Không xác nhận được kết quả mua"
-            if self._store_ok and "Apple ĐÃ báo" not in reason:      # dừng ngay / rớt cổng / web lỗi… SAU khi Apple đã báo mua xong
+            # dừng ngay / rớt cổng / web lỗi… SAU khi Apple đã báo mua xong. Hộp thấy được không phải của lần mua này thì KHÔNG nói vậy
+            if self._store_mine and not self._store_old and "Apple ĐÃ báo" not in reason:
                 reason = self.STORE_SAID % "" + reason
             return Outcome("review", reason, items)
         if skipped and total == 0 and not self.bought:
@@ -2287,7 +2329,8 @@ class JobFlow:
                     out = self._finalize("%s: %s" % (name, why), fault=verdict in ("failed_tool", "stale"))
                 if not self.money_touched():
                     # hỏng TRƯỚC mốc tiền, vì bất cứ lý do gì (kể cả game / Apple báo) → treo được (_after_login)
-                    out.premark, out.hold_kind = True, PREMARK_KIND.get(verdict, "")
+                    # (STORE_LEFT là câu cố định của tool, không có chữ đọc từ màn hình → dùng thẳng làm lời treo)
+                    out.premark, out.hold_kind = True, self.STORE_LEFT if why == self.STORE_LEFT else PREMARK_KIND.get(verdict, "")
                 return out
         return self._finalize()
 
@@ -2634,6 +2677,8 @@ class JobFlow:
         #       • chữ «thành công» phải VẮNG ở PRE_LOOKS lần nhìn LIỀN NHAU mới coi là sạch;
         #       • chữ «thất bại» / «không mua được» thấy ở BẤT KỲ lần nhìn nào đều tính là có SẴN (vd nhãn in
         #         trên ô gói khác) → không dùng nó để kết luận cho lần mua này.
+        #       • chữ hộp xác nhận mua của APPLE (_store_alts) cũng phải VẮNG như chữ «thành công»: hộp của lần mua TRƯỚC còn mở mà mua tiếp thì
+        #         nó thành «bằng chứng» của lần mua này.
         # (0) hộp «trước khi mua» (luật `before_buy`) còn đè lên danh sách gói → KHÔNG mua (giai đoạn mua không tự bấm hộp nào; tìm ô gói lúc
         #     hộp che có thể chọn ô mờ phía sau). Chưa chạm gì → «lỗi tool», không mất tiền.
         hit = self._blocker_on_screen()
@@ -2643,6 +2688,7 @@ class JobFlow:
         stepexec.park(self.nav)          # con trỏ còn nằm trên nút vừa bấm có thể che đúng chữ cần đọc
         stepexec._sleep(stepexec.LOOK_SETTLE, self.abort)
         preset, clean = set(), 0
+        store = self._store_alts(self.steps["purchase"])
         while True:
             try:
                 txt = stepexec._screen_text(self.nav)
@@ -2659,6 +2705,10 @@ class JobFlow:
                 if time.time() >= end:
                     return "stale", ("màn hình vẫn còn chữ «nạp thành công» của lần mua trước — hộp thoại chưa đóng "
                                      "(thêm bước đóng ở «Sau mỗi lần mua») hoặc chữ của luật có sẵn trên màn hình")
+            elif any(text_has(txt, a) for a in store):
+                clean = 0
+                if time.time() >= end:
+                    return "stale", self.STORE_LEFT
             else:
                 clean += 1
                 if clean >= self.PRE_LOOKS:
@@ -2711,17 +2761,29 @@ class JobFlow:
         #   • `paid`: đã có cú chạm CÓ THỂ trả tiền của lần mua này; VÀ
         #   • có BẰNG CHỨNG của chính lần mua này thấy sau cú chạm đó (kịch bản có phương tiện — _proof_means): hộp xác nhận của Apple («You're all
         #     set» — _store_ok), hoặc hộp mật khẩu đã hiện (`asked`), các bước sau đó chạy đủ, và chữ «nạp thành công» CHƯA có trên màn trước khi
-        #     xác nhận mật khẩu (`early` — có rồi thì chỉ hộp của Apple mới phân biệt được).
+        #     xác nhận mật khẩu (`early` — có rồi thì chỉ hộp của Apple mới phân biệt được); VÀ
+        #   • kịch bản có trường hợp `shot: store` (_store_alts — kịch bản máy thật): ĐÃ THẤY hộp xác nhận của Apple của CHÍNH lần mua này (_store_mine,
+        #     xét LÚC KẾT LUẬN, sau khi đọc kết quả xong). Riêng hộp mật khẩu + các bước chạy đủ KHÔNG còn đủ (chủ dự án chốt 2026-12-23: 5/5 lần mua
+        #     thật đều có hộp này). Đây là bộ lọc THÊM sau hai điều trên: chỉ hạ «đã mua» xuống «không chắc», không bao giờ nâng kết luận nào.
+        # Hộp «của chính lần mua này» = thấy sau khi đã có lệnh bấm / phím ra board từ bước trả tiền trở đi (`_pay_sent`, xem _saw_store), và không phải
+        # hộp đã có sẵn ngay trước cú xác nhận mật khẩu («Sign In» — lúc đó Apple chưa thể báo xong). `_store_ok` (thấy hộp, bất kể lúc nào) vẫn
+        # riêng: nó chặn các luật âm như trước giờ. Lời đối soát chỉ nói «Apple ĐÃ báo…» khi hộp là của chính lần mua này.
         # Đã qua mốc mà thiếu bằng chứng → «không chắc» (đối soát); chữ «nạp thành công» đã / đang thấy thì vẫn CHẶN mọi kết luận âm («thất bại» /
         # «không mua được» — có thể đã trừ tiền), chỉ là không đổi thành «đã mua». Máy KHÔNG «Always Require» (không có hộp mật khẩu) mà Apple
         # cũng không hiện «You're all set» → đối soát dù đã mua thật (sai về phía an toàn). CÒN HỞ: (a) kịch bản không có phương tiện nào (không bảng mua có `confirm`, không
-        # trường hợp `shot: store`, không bước chờ hộp mật khẩu) → chỉ dựa vào `paid` như trước giờ, hộp cũ hiện sau cú chạm vẫn bị tính nhầm; (b) hộp
-        # cũ trượt vào SAU cú bấm xác nhận mật khẩu («Sign In») mà Apple từ chối / chưa báo xong, hoặc chính cú bấm «Sign In» KHÔNG ăn (board báo đã
-        # bấm, mật khẩu chưa hề được gửi) → chữ đó vẫn bị nhận là «đã mua».
+        # trường hợp `shot: store`, không bước chờ hộp mật khẩu) → chỉ dựa vào `paid` như trước giờ, hộp cũ hiện sau cú chạm vẫn bị tính nhầm; (b) kịch
+        # bản KHÔNG có trường hợp `shot: store` mà có hộp mật khẩu: hộp cũ của game trượt vào SAU cú bấm «Sign In» mà Apple từ chối / chưa báo xong,
+        # hoặc chính cú bấm «Sign In» KHÔNG ăn (mật khẩu chưa hề được gửi) → vẫn bị nhận là «đã mua». Kịch bản CÓ `shot: store` thì (b) đã bịt; chỉ còn
+        # cảnh CẢ hộp Apple cũ LẪN hộp game cũ cùng trượt vào sau cú bấm trả tiền mà lần nhìn ngay trước «Sign In» không thấy; (c) chỉ là LỜI BÁO (kết
+        # luận vẫn đúng là «không chắc»): hộp Apple thật hiện SAU khi tool đã kết luận xong thì lời vẫn là «chưa thấy hộp» — đúng tại lúc kết luận.
+        # Tool hạ ngay ở lần đầu thấy chữ của game (+ một lần nhìn cuối), không chờ thêm hộp Apple.
         paid = asked = early = False
         means = self._proof_means(self.steps["purchase"])
         submit = max((k for k, s in enumerate(plist) if s.get("type") in stepexec.INPUT_TYPES and not s.get("optional")), default=-1)
-        self._store_ok = False
+        self._store_ok = self._store_mine = self._store_old = False
+        self._pay_sent = None
+        # bước sớm nhất có thể trả tiền: mốc tiền; kịch bản không khai mốc thì bước bảng mua (ô gói chỉ mở bảng), không có bảng thì bước đầu như `paid`
+        pay_at = mi if mi is not None else next((k for k, s in enumerate(plist) if stepexec.is_sheet(s)), 0)
         self.nav.sheet_early = False
         # chữ kết quả MỚI của luật pool: bước bảng mua thấy thì dừng chờ / không bấm lại (stepexec.sheet_tap)
         self.nav.purchase_stops = {"ok": self._rule_alts("purchase_success") if "purchase_success" in fresh else [],
@@ -2731,8 +2793,10 @@ class JobFlow:
         try:
             for i, st in enumerate(plist):
                 if i == mi and not stepexec.is_sheet(st):
-                    if "purchase_success" in fresh and self._fresh_on_screen(["purchase_success"]):
-                        failed, fail_why = True, "%s — màn hình đã có chữ «nạp thành công» trước khi bấm" % stepexec.said(st, pv)
+                    won, boxed = self._success_look(store)
+                    if won or boxed:                    # hộp của lần mua TRƯỚC trượt vào sau vòng kiểm «màn sạch» ở trên
+                        failed, fail_why = True, "%s — màn hình đã có %s trước khi bấm" % (
+                            stepexec.said(st, pv), "chữ «nạp thành công»" if won else "hộp xác nhận mua của Apple («You're all set»)")
                         break                           # (bước bảng mua tự kiểm ở mỗi lần nhìn — stepexec.sheet_tap)
                     at_mark()                        # bước mốc thường: mốc ngay TRƯỚC bước (cả lúc bước còn chờ chữ — như cách cũ)
                     touched = True
@@ -2766,8 +2830,17 @@ class JobFlow:
                     break
                 if i == mi:
                     self.nav.money_mark = at_mark       # bước bảng mua gọi mốc ngay trước cú bấm nút của bảng (stepexec.sheet_tap)
-                if asked and i == submit and "purchase_success" in fresh:       # ngay trước bước xác nhận cuối (gõ xong mật khẩu → «Sign In»)
-                    early = early or self._fresh_on_screen(["purchase_success"]) is not None
+                # ngay trước bước xác nhận cuối (gõ xong mật khẩu → «Sign In»): một lần nhìn. Đã `early` mà kịch bản không có hộp Apple để tìm thì khỏi nhìn
+                if asked and i == submit and "purchase_success" in fresh and (store or not early):
+                    won, boxed = self._success_look(store)
+                    early = early or won
+                    # vừa gõ xong mật khẩu, CHƯA xác nhận: hộp Apple đang có chắc chắn là của lần mua trước → lần mua này không nhận hộp Apple nào làm
+                    # bằng chứng nữa (không phân biệt được cũ / mới — đối soát). «Vừa gõ xong» = bước CÓ THAO TÁC gần nhất là bước gõ (bỏ qua các bước
+                    # chỉ chờ / nhìn ở giữa); là bước khác (đã có thể là cú xác nhận) thì chưa chắc hộp là cũ → không kết luận.
+                    last = next((s.get("type") for s in reversed(plist[:i]) if s.get("type") in stepexec.INPUT_TYPES), "")
+                    self._store_old = self._store_old or (boxed and last == "type")
+                if self._pay_sent is None and i >= pay_at:
+                    self._pay_sent = getattr(self.nav, "_hid_sent", 0)       # hộp Apple chỉ là bằng chứng khi thấy SAU một lệnh ra board từ đây (_saw_store)
                 do = st
                 if early and st.get("type") == "tap_if" and st.get("until") and self._store_alts([st]):
                     do = {k: v for k, v in st.items() if k != "until"}          # `until` đã có sẵn từ hộp cũ → không được kết thúc sớm, phải chờ hộp của Apple
@@ -2834,7 +2907,9 @@ class JobFlow:
         # Từ mốc tiền trở đi, chữ «nạp thành công» THIẾU bằng chứng (đã thấy, hoặc thấy ở bất cứ lần nhìn nào lúc đọc kết quả — `fresh` vẫn giữ nó để
         # nó thắng các luật âm) → LUÔN là «không chắc»: không «đã mua», cũng không «thất bại» / «không mua được»; `risky` giữ nguyên bật.
         w, rule = self._read_result(fresh) if not (touched and stale_ok) else (None, None)
-        if w == "purchase_success" and unproven:
+        # BỘ LỌC CUỐI (kịch bản có `shot: store`): xét hộp Apple của chính lần mua này SAU khi đọc kết quả xong (_read_result còn có thể thấy hộp)
+        no_box = bool(store) and (self._store_old or not self._store_mine)
+        if w == "purchase_success" and (unproven or no_box):
             w, stale_ok = None, True
         if w == "purchase_success":   # (chỉ được xét khi đã có cú chạm trả tiền + bằng chứng — xem `paid` ở trên)
             self.risky = False
@@ -2852,24 +2927,57 @@ class JobFlow:
         if not touched:                                  # trước mốc tiền: game báo chữ của luật nhưng chưa kết luận được — chưa thể trừ tiền
             return "failed_tool", "không bắt đầu mua được (%s); game hiện chữ của luật nhưng không kết luận được — chưa tới nút mua" % fail_why
         self.risky = True
+        old_game = " — màn hình có chữ «nạp thành công» nhưng không có bằng chứng là của lần mua này (có thể của lần mua trước), không tính" if stale_ok else ""
         why = "Không xác nhận được kết quả mua «%s»%s%s%s" % (
-            item.get("name") or item.get("code"), "" if stale_ok else " sau %d giây" % self.purchase_wait, (" (" + fail_why + ")") if failed else "",
-            " — màn hình có chữ «nạp thành công» nhưng không có bằng chứng là của lần mua này (có thể của lần mua trước), không tính" if stale_ok else "")
+            item.get("name") or item.get("code"), "" if stale_ok else " sau %d giây" % self.purchase_wait, (" (" + fail_why + ")") if failed else "", old_game)
+        # Lần nhìn CUỐI: hộp Apple đang còn trên màn → ghi nhận + ảnh `store` của đơn. Chỉ quyết LỜI báo — kết luận ở dưới luôn là «không chắc», không
+        # bao giờ nâng thành «đã mua». Người đối soát (và cảnh báo của web) dựa vào câu «Apple ĐÃ báo mua thành công» → chỉ nói khi đúng là của lần này.
         still = self._store_on_screen(plist)
-        if self._store_ok or still:
+        if not paid:                                     # chưa cú bấm trả tiền nào chạy (vd board từ chối lệnh): không hộp nào là của lần mua này
+            self._store_mine = False
+        apple = self._store_mine and not self._store_old
+        # (câu chính đứng ĐẦU ở mọi nhánh — WHY_MAX chỉ cắt đuôi)
+        pkg = " Gói «%s»%s" % (item.get("name") or item.get("code"), (" (" + fail_why + ")") if failed else "")
+        if apple and stale_ok:                           # có hộp Apple; chữ của game cũng có mà không gán được cho lần mua này
+            why = self.STORE_GAME % (" — hộp đang còn trên màn, chưa đóng" if still else "") + pkg
+        elif apple:
             # Apple đã báo mua XONG mà game chưa xác nhận: vẫn đối soát (không tự coi là đã mua), nhưng người đối soát phải biết điều đó
             why = self.STORE_SAID % ("hộp không đóng nên " if still else "") + why
+        elif store and stale_ok and paid:                # game báo thành công mà không có hộp Apple của lần mua này: nói thẳng
+            why = self.NO_STORE + (" " + self.OLD_BOX if self._store_ok or self._store_old else "") + pkg
+        elif self._store_ok and paid:                    # chỉ thấy hộp Apple CŨ, game không báo gì
+            why = self.OLD_BOX + " " + why
+        elif self._store_ok:                             # chưa bấm trả tiền: chữ của game / hộp Apple trên màn đều là của lần mua trước (lý do bước hỏng đứng cuối)
+            why = "Không xác nhận được kết quả mua%s. %s%s" % (old_game, self.UNPAID_BOX, pkg)
         return "uncertain", why[:self.WHY_MAX]
 
     WHY_MAX = 400           # lời đối soát của một lần mua (web nhận ≤ 500 ký tự cho lời kết quả — gateway.result)
     STORE_SAID = "Apple ĐÃ báo mua thành công («You're all set») nhưng %schưa thấy game xác nhận — kiểm coin trong game. "
-    _store_ok = False       # lần mua này đã thấy hộp xác nhận của Apple (trường hợp có `shot: store` khớp — _on_shot)
+    NO_STORE = ("game báo «nạp thành công» nhưng chưa thấy hộp xác nhận của Apple («You're all set») của lần mua này — không tự tính là đã nạp; "
+                "kiểm coin trong game.")
+    STORE_GAME = ("Apple ĐÃ báo mua thành công («You're all set»%s). Có chữ «nạp thành công» của game nhưng không gán được cho lần mua này (có thể của "
+                  "lần mua trước) — không tự tính là đã nạp; kiểm coin trong game.")
+    OLD_BOX = "Có thấy hộp «You're all set» của Apple nhưng nó đã có từ TRƯỚC cú trả tiền — không phân biệt được với hộp của lần mua này."
+    UNPAID_BOX = "Có thấy hộp «You're all set» của Apple nhưng chưa có cú bấm trả tiền nào — không phải của lần mua này."
+    STORE_LEFT = ("hộp xác nhận mua của Apple («You're all set») của lần mua trước còn mở trên máy: gói này CHƯA mua, chưa chạm gì. Đóng hộp đó trên máy "
+                  "trước khi cho mua tiếp")
+    _store_ok = False       # đã thấy hộp xác nhận của Apple từ khi bắt đầu lần mua này (trường hợp `shot: store` khớp / lúc đọc kết quả): chặn luật âm
+    _store_mine = False     # … và thấy SAU một lệnh bấm / phím từ bước trả tiền trở đi → bằng chứng của CHÍNH lần mua này
+    _store_old = False      # hộp Apple đã có sẵn ngay trước cú «Sign In» → không hộp nào của lần mua này còn làm bằng chứng được
+    _pay_sent = None        # nav._hid_sent ngay trước bước trả tiền của lần mua này (None = chưa tới bước đó)
+
+    def _saw_store(self):
+        """Vừa thấy hộp xác nhận mua của Apple. Tính là của chính lần mua này chỉ khi đã có lệnh bấm / phím RA BOARD kể từ bước trả tiền — so số đếm
+        lệnh chứ không chờ bước xong: hộp có thể hiện (và được chụp) ngay GIỮA bước trả tiền, sau cú bấm của nó. Cất con trỏ không tính là lệnh."""
+        self._store_ok = True
+        if self._pay_sent is not None and getattr(self.nav, "_hid_sent", 0) > self._pay_sent:
+            self._store_mine = True
 
     @staticmethod
     def _store_alts(plist) -> list:
-        """Chữ hộp xác nhận mua của Apple: của trường hợp / bước có `shot: store` trong các bước mua."""
-        return [a for st in plist for c in [st] + [c for c in (st.get("cases") or []) if isinstance(c, dict)]
-                if str(c.get("shot") or "").strip().lower() == "store" and stepexec.success_anchor(c.get("text")) for a in stepexec.alternatives(str(c.get("text")))]
+        """Chữ hộp xác nhận mua của Apple: của trường hợp / bước sẽ chụp ảnh `store` trong các bước mua (store_anchors — kể cả trường hợp thừa hưởng
+        `shot` của bước). Kiểu khai không nhận ra được hộp Apple đã bị từ chối trước khi nhận đơn (store_problems)."""
+        return [a for _st, text in store_anchors(plist) if stepexec.success_anchor(text) for a in stepexec.alternatives(text)]
 
     @staticmethod
     def _asks_password(st: dict) -> bool:
@@ -2880,21 +2988,31 @@ class JobFlow:
         return bool(alts) and all(any(text_has(norm_text(a), w) for w in stepexec.alternatives(MANUAL_GUARD["confirm"])) for a in alts)
 
     def _proof_means(self, plist) -> bool:
-        """Kịch bản có phương tiện cho BẰNG CHỨNG «chính lần mua này đã trả tiền» không (xem _buy_one)."""
+        """Kịch bản có phương tiện cho BẰNG CHỨNG «chính lần mua này đã trả tiền» không (xem _buy_one): trường hợp `shot: store` hoặc bước thấy hộp
+        mật khẩu. KHÔNG thu hẹp thành «chỉ hộp Apple»: kịch bản chỉ có bước hộp mật khẩu sẽ rơi vào nhánh «không phương tiện» và được tính «đã
+        mua» dễ hơn. Đòi hộp Apple khi kịch bản có `shot: store` là bộ lọc riêng ở cuối _buy_one."""
         return bool(self._store_alts(plist)) or any(self._asks_password(st) for st in plist)
 
     def _store_on_screen(self, plist) -> bool:
-        """Màn hình đang còn hộp xác nhận mua của Apple (_store_alts). Chỉ nhìn; lỗi đọc → False."""
+        """Màn hình đang còn hộp xác nhận mua của Apple (_store_alts) — MỘT lần chụp, không lệnh nào ra board; lỗi đọc → False. Thấy thì ghi nhận hộp và
+        xếp chính ảnh đó làm ảnh `store` của đơn, qua đường ảnh bằng chứng thường (_on_shot: chống trùng, giữ chỗ cho bill, lỗi thì bỏ qua)."""
         alts = self._store_alts(plist)
         if not alts:
             return False
         try:
-            txt = stepexec._screen_text(self.nav)
+            img = self.nav.e.screenshot()
+            txt = norm_text(self.nav.e.read_text(img))
         except stepexec.Aborted:
             raise
         except Exception:
             return False
-        return any(text_has(txt, a) for a in alts)
+        if not any(text_has(txt, a) for a in alts):
+            return False
+        if img is None:                                  # (không có ảnh để gắn — đừng để _on_shot chụp thêm lần nữa)
+            self._saw_store()
+        else:
+            self._on_shot("store", img)
+        return True
 
     def _rule_alts(self, when: str) -> list:
         """Mọi cách viết của luật pool `when` (kể cả luật có sẵn của tool — BUILTIN_RULES)."""
@@ -2911,7 +3029,17 @@ class JobFlow:
             return None
         return next((k for k in fresh if match_rule(txt, self.rules, k)), None)
 
-    PRE_LOOKS = 3           # số lần nhìn LIỀN NHAU phải sạch chữ «nạp thành công» trước khi được mua
+    def _success_look(self, store: list) -> tuple:
+        """MỘT lần nhìn: (thấy chữ «nạp thành công» của game?, thấy hộp xác nhận mua của Apple — chữ `store`?); lỗi đọc → (False, False)."""
+        try:
+            txt = stepexec._screen_text(self.nav)
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return False, False
+        return bool(match_rule(txt, self.rules, "purchase_success")), any(text_has(txt, a) for a in store)
+
+    PRE_LOOKS = 3           # số lần nhìn LIỀN NHAU phải sạch chữ «nạp thành công» + hộp Apple cũ trước khi được mua
     NEG_LOOKS = 2           # chữ «thất bại» / «không mua được» phải thấy ở bấy nhiêu lần nhìn LIỀN NHAU…
     NEG_GRACE = 30.0        # …và đã hiện ít nhất bấy nhiêu giây mà vẫn không thấy «thành công» thì mới kết luận.
                             # Dài có chủ ý: game / mạng chậm có thể hiện «thành công» tới 15–20 s sau khi bấm, trong khi một
@@ -2929,7 +3057,9 @@ class JobFlow:
         một đơn thật ra ĐÃ trừ tiền là sai lầm đắt nhất — một nhãn có sẵn bị đọc hụt lúc kiểm trước khi mua, hay
         một lần OCR đọc nhầm, không được phép quyết định thay cho kết quả thật đang hiện ra chậm.
         Đã thấy hộp «You're all set» của lần mua này (`_store_ok` — bước mua đã bấm nó, hoặc thấy ở bất cứ lần nhìn nào tại đây) = Apple ĐÃ trừ tiền →
-        không luật âm nào được kết luận nữa: chỉ còn chờ chữ thành công của game, hết giờ thì (None, None) → đối soát."""
+        không luật âm nào được kết luận nữa: chỉ còn chờ chữ thành công của game, hết giờ thì (None, None) → đối soát.
+        Mỗi lần nhìn ghi nhận hộp Apple TRƯỚC khi xét chữ thành công (cùng một màn có cả hai thì hộp vẫn được tính). Trả «purchase_success» CHƯA phải là
+        «đã mua»: bên gọi (_buy_one) còn xét bằng chứng, trong đó có hộp Apple khi kịch bản có `shot: store`."""
         store = self._store_alts((self.steps or {}).get("purchase") or [])
         end = time.time() + self.purchase_wait
         grace = self.NEG_GRACE
@@ -2942,11 +3072,12 @@ class JobFlow:
             except Exception:
                 txt = None                      # chụp/OCR lỗi tạm thời → coi như chưa nhìn được, thử lại
             if txt is not None:
+                if any(text_has(txt, a) for a in store):
+                    self._saw_store()
                 if "purchase_success" in fresh:
                     r = match_rule(txt, self.rules, "purchase_success")
                     if r:
                         return "purchase_success", r
-                self._store_ok = self._store_ok or any(text_has(txt, a) for a in store)
                 hit = None if self._store_ok else next(((k, match_rule(txt, self.rules, k)) for k in fresh
                                                         if k != "purchase_success" and match_rule(txt, self.rules, k)), None)
                 if hit is None:
