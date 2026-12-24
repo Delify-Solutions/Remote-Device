@@ -32,7 +32,72 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-24 ~16:50 — ĐÍNH CHÍNH MỤC «16:25» + SỰ CỐ: GIAO DIỆN APP ĐỨNG LÀM LUỒNG NHẬN ĐƠN TREO 15 PHÚT (đọc mục này TRƯỚC NHẤT):**
+- **2026-12-24 ~19:50 — BẢN SỬA «GIAO DIỆN ĐỨNG KHÔNG CÒN LÀM TREO LUỒNG NHẬN ĐƠN» `5397af8` ĐÃ CÀI; MÁY 04 ĐANG NHẬN ĐƠN THẬT TRÊN
+  `v2026.12.19.1-85-g5397af8`; KÊNH ĐIỀU KHIỂN QUA BỘ NHỚ TẠM ĐÃ ĐÓNG (đọc mục này TRƯỚC NHẤT):**
+  - **Bản sửa = commit `5397af8`** (`app/gui.py` lớp `UiPusher`; `app/control.py` thêm dòng cảnh báo ở `farm status`; `app/tests/test_ui_push.py`
+    mới; `app/tests/test_webdev.py` +3 dòng chờ): `_push` chỉ xếp hàng rồi về ngay, MỘT luồng nền gọi `evaluate_js` lần lượt đúng thứ tự. Hàng
+    tối đa 1000, đầy thì bỏ lệnh CŨ NHẤT (có đếm). Lệnh kẹt quá 15 giây → luồng thay thế gửi câu dò `0` trước, có trả lời mới gửi tiếp (các lần
+    thay giãn dần tới 5 phút). 30 giây không lệnh nào được trả lời = MỘT ĐỢT ĐỨNG: một dòng nhật ký «Giao diện app», Telegram một lần / đợt
+    (đi dưới nhãn «Bước lỗi / kịch bản dừng» — tắt loại đó là tắt luôn báo đứng), dòng «CẢNH BÁO: giao diện app KHÔNG PHẢN HỒI…» nằm NGAY DƯỚI
+    dòng máy ở `farm status`; sống lại thì ghi một dòng. Đóng cửa sổ thì ngừng đẩy. `runner.py` không đổi.
+  - **Kiểm độc lập: ĐẠT CÓ GHI CHÚ, không CRITICAL.** Đơn 2 gói trên web nạp giả với cửa sổ bị chặn từ đầu / lúc vừa nhận đơn / đúng lúc mua:
+    kết quả TRÙNG ca khoẻ (trạng thái, số lần mua, sổ đơn, nhật ký) — bản cũ treo sau 1 lần mua. 100.000 lần đẩy từ 20 luồng: chậm nhất 9,5 ms.
+    Cửa sổ pywebview thật: 8 luồng × 300 lệnh đúng thứ tự; cửa sổ đang kẹt vẫn đóng được ~1 giây. 12 lượt chập chờn 4.424 lệnh / 329 lần thay
+    luồng: 0 mất, 0 trùng, 0 sai thứ tự. 24 bộ test 0 phép kiểm hỏng (`test_ui_push` 35, `test_webdev` 106, `test_mcp` 230, `test_api_mode`
+    1290 / `--old-shop` 974). 40 bản phá: 27 bị bắt, 13 lọt (mã hiện tại đúng ở cả 13 điểm — đang bổ sung phép kiểm, chỉ sửa tệp test).
+  - **Cài lên máy phụ 19:31–19:36** (qua kênh không gõ phím, theo CLAUDE.md §5): `farm stop` lúc «Chờ đơn» → kiểm web KHÔNG có đơn chen vào
+    (đơn mới nhất vẫn #30, `farm_devices.job_id` rỗng) → đóng app êm → mã băm bộ cài khớp (`9f18a251…` / `0b554e3e…`) → chạy thử ra đúng 7 tệp
+    `app/` (`control.py`, `gui.py`, `jobflow.py`, 4 tệp test) → cài, sao lưu `backup-v2026.12.19.1-79-g18ede05-20261224-193226` → bộ vá dữ liệu
+    0 chỗ sửa; code mới soát kịch bản đang cài: `store_anchors` = [«You're all set|Bạn Đã Hoàn Tất»], `store_problems` = [], `money_problems`
+    = [] (luật mới của `97af778` «`shot: store` ngoài chặng mua thì không nhận đơn» KHÔNG vướng) → mở app → `farm start` 19:34:33 →
+    **19:36 dòng đầu `farm status` = «Chờ đơn»**, web thấy máy xin đơn cách 1 giây; không có dòng «KHÔNG PHẢN HỒI». Bản này gồm cả `97af778`
+    («bịt hẳn» B + C + D) và `993d048` (`--dwell` báo lỗi khi board không có lệnh gửi liền mạch). Lùi = chép ngược thư mục sao lưu trên (chỉ
+    code, đợt này không vá dữ liệu).
+  - **Đã thấy trên máy thật là giao diện NHẬN ĐƯỢC lệnh đẩy của bản mới** (máy phụ: Python 3.12.16, pywebview 6.2.1 — người kiểm chỉ thử Python
+    3.10): trang «Quản lý ESP32» hiện «Tìm thấy 5 board trên USB.» và 4 thẻ board có đủ tên / Bluetooth / RAM / giờ chạy — các thứ đó CHỈ tới
+    trang qua lệnh đẩy `__espUpdate` (lệnh gọi `esp_scan` chỉ trả về danh sách cổng «đang dò»). App mở 19:32:49, lúc 19:46 có 43 luồng (mốc để
+    so khi nghi dồn luồng).
+  - **Cách đọc / bấm giao diện app bên máy phụ KHÔNG cần chuột, phím hay cửa sổ Remio ở trước:** UI Automation trong PowerShell máy phụ
+    (`AutomationElement.FromHandle(<cửa sổ app>)`, tìm theo tên, `InvokePattern.Invoke()` trên mục menu / nút; đọc `Name` của mọi phần tử) —
+    WebView2 lộ đủ cây giao diện (scratchpad `real2lang\x_uia1.ps1`, `x_uia2.ps1`). Dùng vì lúc 19:40 laptop có cửa sổ CrystalDiskInfo (chạy
+    quyền quản trị) nằm trước → Windows không cho đưa Remio lên → `orca … click` từ chối, không gửi cú bấm nào (`fg.ps1` in `fg=False`).
+  - **CÒN MỞ của bản sửa (chưa cái nào chặn việc chạy đơn):**
+    (W1) **báo nhầm «không phản hồi»**: người vận hành để MỞ một hộp xác nhận của app (`confirm()` của trình duyệt — `core.js` `confirmBox`,
+    ~27 chỗ gọi; `ai.js`; `alert()` ở `devices.js`) quá 30 giây trong lúc máy có nhật ký → nhật ký / Telegram / `farm status` báo đứng dù app
+    khoẻ; bấm hộp xong thì tự hết. Đơn không bị ảnh hưởng (bản CŨ thì cùng tình huống này CHẶN LUÔN luồng nhận đơn). Sửa tận gốc = thay hộp
+    `confirm()` bằng hộp HTML của app (`askForm`) — đổi ~27 chỗ gọi sang `await`, CHƯA làm, chờ chủ dự án.
+    (W2) khi đứng thật, pywebview vẫn dồn ~20 luồng `js_bridge_call` mỗi phút (trang vẫn gọi API mà không nhận được trả lời) — có sẵn từ
+    trước; đứng nhiều giờ có thể cạn tài nguyên → **thấy cảnh báo đứng thì xử lý trong vài giờ**: máy hết đơn dở → đóng app → mở lại →
+    `farm start`. Hướng sửa sau: trang ngừng hỏi định kỳ khi các lời gọi trước chưa có trả lời.
+    (W3) 13 bản phá lọt bộ test (hết đứng báo sớm, độ giãn không trả về 15 giây, tin Telegram thiếu giờ bắt đầu, luồng canh chết khi hàm
+    báo ném lỗi, số lệnh đã bỏ ở đợt sau…) — agent đang bổ sung phép kiểm.
+    Ghi chú khác: không báo khi chỉ lệnh thật mất trả lời còn câu dò vẫn sống (khó xảy ra; hướng sửa: đếm số lần thay luồng liên tiếp);
+    `farm status --json` / dữ liệu có cấu trúc của MCP KHÔNG có trường `note` (phần chữ thì có); trang chưa sẵn sàng quá 20 giây thì lệnh
+    đầu mất mà không được đếm; đóng app lúc đang đứng ghi một dòng «đã phản hồi trở lại» sai; sau khi đứng lâu có thể mất tới 5 phút mới
+    biết giao diện sống lại. **Chưa kiểm được:** vì sao WebView2 ngừng trả lời hôm nay (không tái hiện được đúng ca «trang còn chạy mà mất
+    trả lời»), đứng nhiều giờ thật, máy ngủ rồi thức, gửi Telegram thật.
+  - **Kết quả giả lập «cú bấm OK bị nuốt» trên đúng cấu hình đang cài** (việc treo từ mục «16:50»): hộp «You're all set» → «OK» chịu được
+    tới 6 cú bấm bị nuốt mà lần mua vẫn ra `ok` (`repeat: 7` = 7 cú; mỗi lần bấm lại cách 35–40 giây) → KHÔNG cần sửa. «Require password
+    for…» → «Always Require» và «Confirmation» → «Buy» chỉ được 2 cú: hụt cả hai → `uncertain` → đối soát + dừng máy; riêng «Always Require»
+    hụt đôi thì không có dấu đỏ dù tiền có thể đã trừ. Bấm lại «Buy» có rủi ro mua đôi nếu hộp còn nấn ná 20–30 giây sau cú bấm đã ăn →
+    KHÔNG tăng số lần bấm «Buy» khi chưa đo. «Sign In» vẫn là MỘT cú bấm không kiểm lại (lịch sử thật 7/7) — theo dõi đơn thật.
+  - **Kênh điều khiển máy phụ qua bộ nhớ tạm ĐÃ ĐÓNG lúc 19:47:** vòng nhận lệnh đã thoát (gọi thử 14 giây không trả lời); lịch sử Win+V đã
+    gỡ sạch mục có dấu `IPF…:` ở CẢ HAI máy (25 mục mỗi máy); bên máy phụ đã ghi đè + xoá 35 tệp bước trong `%TEMP%` và 6 tệp phụ
+    (`ipf_update.py`, `ipf_patch_data.py`, `ipf_chk.py`, `ipf_dump.txt`…). **Còn để lại bên máy phụ:** `%TEMP%\ipf_pyspy\` (py-spy — chụp
+    ngăn xếp các luồng khi app đứng: `py-spy dump --pid <pid app>`), và cửa sổ PowerShell đang ở dấu nhắc. Cần kênh lại (buổi thử OTP, đợt cài
+    sau) thì dán lại vòng nhận `real2lang\rcv_loop2.txt` với mã phiên MỚI theo cách cũ (`rpaste.sh`, Remio phải ở trước).
+  - **Theo dõi:** `real2lang\watch04.sh` (hỏi web 2 phút một lần) đã bật lại 19:46. **CHƯA có đơn mua thật nào chạy trên các bản từ
+    `07a709e` tới nay** — đơn mua thật đầu tiên sẽ thử cùng lúc bước bảng mua, bấm lại «OK» và «bịt hẳn»; đọc kỹ nhật ký đơn đó.
+  - **Đã commit thêm trong ngày (đều nằm trong bản đang cài, trừ tài liệu):** `993d048` (`--dwell`: báo lỗi khi board không có lệnh `burst`;
+    cách đọc số đo — kiểm phần chênh: đạt, `test_mcp` 230), `9ce9d6d` (`SETUP.md`: gỡ địa chỉ Apple ID của tài khoản Apple Developer + mã
+    team Apple, thay bằng chỗ giữ chỗ — giá trị cũ VẪN còn trong lịch sử git; chủ dự án đã chốt «để nguyên» lịch sử).
+  - **Chờ chủ dự án:** (1) nói «gửi mã» để thử gõ mã OTP ĐÚNG bằng tài khoản thử (phải dừng máy 04 ~15 phút, tốn 1 lượt Data Transfer / tháng
+    của tài khoản đó; phải dựng lại kênh); (2) bấm «Huỷ & hoàn tiền» đơn thử `NG261224904BF`; (3) chỉnh ví máy 04 trên web (đơn 84, ít nhất
+    −$0.89); (4) token bot Telegram ở `/admin/telegram`; (5) có muốn thay hộp `confirm()` bằng hộp của app (W1) không; (6) nếu lần đăng nhập
+    Apple bị từ chối 12:31 không phải của chủ dự án thì đổi mật khẩu Apple ID.
+
+- **2026-12-24 ~16:50 — ĐÍNH CHÍNH MỤC «16:25» + SỰ CỐ: GIAO DIỆN APP ĐỨNG LÀM LUỒNG NHẬN ĐƠN TREO 15 PHÚT (đọc sau mục «19:50» ở trên —
+  bản sửa đã commit `5397af8` và đã cài; kênh bộ nhớ tạm đã đóng):**
   - **Đính chính 1 — máy 04 KHÔNG nhận đơn từ 15:53 tới 16:37.** Lệnh `farm start` lúc 16:22:57 ghi được «Bắt đầu nhận đơn…» rồi luồng nhận
     đơn ĐỨNG IM ở trạng thái «chuẩn bị» (không xin đơn, app 0% CPU, không lỗi nào). Mục «16:25» ghi «bật lại 16:22:57» là viết khi CHƯA đọc lại
     dòng trạng thái. Phát hiện lúc 16:30 (advisor nhắc), gỡ lúc 16:35 bằng cách đóng app êm (`CloseMainWindow` — đóng được) rồi mở lại +
