@@ -32,8 +32,57 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-24 ~12:00 — «BỊT HẲN» ĐÃ COMMIT `07a709e` NHƯNG CHƯA ĐƯỢC CÀI (còn một điểm lùi về cảnh báo web, đang sửa); MÁY 04 VẪN HIỆN
+  HỘP ID APPLE (đọc mục này TRƯỚC NHẤT):**
+  - **Commit `07a709e`** (`app/jobflow.py`, `app/tests/test_api_mode.py`) + `e49611d` (`ops/remio/rpaste.sh`: nhấn Escape trước khi dán):
+    kịch bản có trường hợp `shot: store` chỉ tính «đã nạp» khi thấy hộp «You're all set» của CHÍNH lần mua — thấy SAU một lệnh ra board kể
+    từ bước trả tiền (mốc tiền; không khai mốc thì bước bảng mua) và không phải hộp có sẵn ngay trước «Sign In». Game báo thành công mà
+    thiếu hộp đó → `review` (lời nói rõ); hộp Apple của lần mua TRƯỚC còn mở → không mua gói kế (`stale`, lời `STORE_LEFT`); lần nhìn cuối
+    thấy hộp còn trên màn → ghi nhận + ảnh `store`; câu «Apple ĐÃ báo mua thành công» chỉ nói khi hộp đúng là của lần mua này (kể cả lúc
+    người vận hành dừng máy). `validate` từ chối nhận đơn khi ảnh `store` neo vào chữ không phải màn mua thành công / có `{{biến}}` / trùng
+    chữ «nạp thành công» của game trong luật pool (`store_problems`). Kịch bản KHÔNG khai `shot: store`: không đổi gì.
+  - **Kiểm độc lập vòng 2: đạt, không CRITICAL.** 18.000 lượt mua giả lập cùng hạt giống so với bản trước: «đã nạp mà CHƯA trả tiền» 47 →
+    21 (một gói; chỉ 1 ca thuộc kịch bản có `shot: store`) và 12 → 4 (đơn nhiều gói), không ca sai mới; kết luận âm mà đã trả tiền giữ
+    nguyên tập cũ (17 / 13); 9.000 đơn nhiều gói không đơn nào đã mua mà báo thất bại; 409 ca `ok` → `uncertain` (383 ca đã trả tiền —
+    tức «bịt hẳn» đổi lấy an toàn bằng việc đơn chuyển đối soát khi KHÔNG chụp được hộp Apple). Kịch bản không có `shot: store`: 1.844 ca mỗi
+    chế độ trùng từng lệnh / lời / số lần chụp / thời gian. Phá thử 37 chỗ, 6 chỗ lọt → đã thêm test canh 4 chỗ trước khi commit (đặt lại
+    `_store_mine` giữa hai lần mua; `pay_at` khi không khai mốc; `_finalize` mất câu «Apple ĐÃ báo» lúc dừng tay; nhánh chữ neo sai của
+    `store_problems`). `test_api_mode` 1266 / `--old-shop` 950 đạt hết; 24 bộ test khác không hỏng ca nào.
+  - **KHÔNG CÀI `07a709e` LÊN MÁY PHỤ — bản cài được đầu tiên là commit có bản sửa (A) dưới đây.** Đang sửa (agent apply; xong thì kiểm độc
+    lập lại rồi mới commit): **(A) [chặn cài — lùi so với bản trước]** hộp Apple cũ có trước «Sign In», máy trả tiền thật, hộp thật chỉ lộ
+    ra lúc đọc kết quả (`_read_result`) → lời chỉ nói «hộp đã có từ trước» và không có ảnh `store` → web KHÔNG hiện cảnh báo đỏ dù đã trả
+    tiền (1 trong 7.156 ca giả lập). Sửa: hộp thấy trong `_read_result` cũng được xếp ảnh `store`. **(B)** bước chèn KHÔNG gửi lệnh nào
+    (một «nếu thấy…» không khớp, một «bấm vào chữ» tuỳ chọn không thấy chữ) đứng giữa gõ mật khẩu và «Sign In» làm mất dấu «vừa gõ xong» →
+    hộp Apple cũ được nhận là của lần này (bản trước cũng sai y vậy; kịch bản mặc định không dính vì gõ đứng ngay trước «Sign In»). Sửa:
+    xét bước thật sự gửi lệnh, không xét loại bước. **(C)** `shot: store` khai ngoài chặng mua thì bộ lọc tắt mà không ai báo → cho
+    `store_problems` từ chối. **(D)** test canh còn thiếu (`_store_old` giữa hai lần mua, nhánh `BUILTIN_RULES`).
+  - **Chỗ hở đã biết, chấp nhận (ghi để người đối soát biết):** (1) hộp Apple cũ VÀ hộp game cũ cùng trượt vào sau «Sign In» mà lần nhìn
+    ngay trước đó không thấy → vẫn `ok` (1 ca giả lập, bản trước cũng vậy); (2) hộp Apple cũ hiện SAU cú trả tiền vẫn sinh câu «Apple ĐÃ
+    báo…» dù chưa trả tiền (193 ca, bản trước 355) — **đừng dùng riêng câu đó để cho máy tự chạy tiếp**; (3) hộp bị coi là cũ vẫn có thể
+    kèm ảnh `store` → web đỏ trong khi lời nói «hộp cũ» (hướng an toàn; người đối soát kiểm coin trong game).
+  - **Đã kiểm trước cho đợt cài sau (chỉ đọc):** kịch bản ĐANG CÀI trên máy phụ («nạp Efootball») có `shot: store` duy nhất ở trường hợp
+    thứ ba của bước cuối chặng mua, neo «You're all set|Bạn Đã Hoàn Tất», bước gõ mật khẩu đứng ngay trước «Sign In», không có `shot: store`
+    ở chặng khác → bản mới không từ chối nhầm và bộ lọc có hiệu lực. Câu «Apple ĐÃ báo mua thành công» ở tool và hằng `APPLE_PAID_TEXT` của
+    web đã so TỪNG BYTE: trùng (cùng dạng NFC). Dữ liệu thật (`tool_jobs`, chỉ đọc): từ khi kịch bản có `shot: store` (2026-12-22) có 4 đơn
+    mua tự động thành công, cả 4 đều có ảnh `store` kèm ảnh bill; đơn 84 có ảnh `store`, không có bill (đúng ca «Apple báo xong, game chưa
+    xác nhận»). Mẫu nhỏ, nhưng chưa thấy đơn mua được nào thiếu hộp Apple.
+  - **«Máy chạy tiếp sau đơn đối soát» (vòng 2 của kế hoạch chặng mua): CHƯA LÀM, chờ chủ dự án quyết lại.** Lý do đổi khuyến nghị: sau
+    đơn đối soát, đơn kế mở lại game từ đầu rồi chuyển sang tài khoản KONAMI của khách KHÁC; nếu Apple đã trừ tiền mà game chưa kịp cộng
+    coin (giao dịch còn treo) thì game có thể cộng coin đó SAU khi đổi tài khoản → coin rơi vào khách sau. Ca «hộp Apple còn mở» (đơn 84)
+    đằng nào cũng phải dừng máy; các ca còn lại hiếm và không ca nào chứng minh game đã cộng coin. Gốc của đơn 84 là cú bấm trên hộp hệ
+    thống → nên đo độ trễ bấm (núm `--dwell`) trước rồi mới quyết có cần «chạy tiếp» không.
+  - **Núm `--dwell` cho `farm run`** (đo cú bấm trên hộp hệ thống, chủ dự án đã duyệt): thiết kế đã chốt (tham số tuỳ chọn 0,2–3,0 giây,
+    chỉ cho lệnh chạy tay, đặt trên phiên của lần chạy đó rồi trả lại; không bao giờ áp cho kịch bản nhận đơn). Làm SAU vòng sửa (A)–(D).
+  - **Máy 04:** hộp «yêu cầu đăng nhập bằng ID Apple» VẪN còn (lần nhìn 11:53); nội dung hộp nói ID Apple của máy đang được dùng để đăng
+    nhập trên một iPhone khác (hộp có ghi khu vực — đã báo chủ dự án trong phiên, không chép vào đây). Tool / AI không bấm. Vòng theo dõi chỉ
+    đọc đổi sang `real2lang\poll3.sh` (30 phút / lần, tự thử lại khi cú dán lệnh qua Remio hỏng — vòng trước dừng lúc 10:19 vì một cú dán
+    hỏng), chạy tới khoảng 17:20.
+  - **Chờ chủ dự án:** hộp ID Apple trên máy 04; quyết lại «chạy tiếp sau đối soát»; khung giờ vắng đơn để đo cú bấm; hộp thư tài khoản thử
+    có nhận thư mã lúc ~01:53 / ~02:01 không; bấm «Huỷ & hoàn tiền» đơn thử `NG261224904BF`; quyết về mã thiết bị còn trong lịch sử git và
+    trong `app/fleet.py`.
+
 - **2026-12-24 ~07:30 — MÁY 04 ĐANG HIỆN HỘP «YÊU CẦU ĐĂNG NHẬP BẰNG ID APPLE» (chờ chủ dự án xử lý); «BỊT HẲN» ĐANG SỬA VÒNG 2, CHƯA
-  COMMIT (đọc mục này TRƯỚC NHẤT):**
+  COMMIT (đọc sau mục «12:00» ở trên — «bịt hẳn» nay đã commit):**
   - **Hộp của Apple trên máy 04:** hiện ra trong khoảng 05:50–06:10, tới 07:04 vẫn còn. iOS (tiếng Việt) báo ID Apple của máy đang được dùng
     để đăng nhập trên một iPhone khác ở gần, hai nút «Cho Phép» / «Không Cho Phép». **Tool / AI KHÔNG bấm nút nào và không được bấm** (việc
     của tài khoản Apple là của chủ dự án; không bao giờ gõ mật khẩu Apple ID). Không rõ nguồn: đêm nay chỉ mở game + Safari, không đăng nhập
