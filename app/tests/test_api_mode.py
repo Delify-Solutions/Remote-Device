@@ -4548,6 +4548,78 @@ def store_proof_tests():
         odd = jobflow.validate(pool, steps(shot("Confirmation")))
         ok(len(odd) == 1 and "«Confirmation»" in odd[0] and "không phải chữ cố định của màn mua thành công" in odd[0] and "`bill`" in odd[0],
            "ảnh `store` neo vào chữ không phải màn mua thành công → KHÔNG nhận đơn, lời nói rõ", odd)
+
+        # --- ảnh `store` của hộp Apple thấy LÚC ĐỌC KẾT QUẢ (web dựa vào ảnh này / câu «Apple ĐÃ báo…» để cảnh báo «máy đã trả tiền»)
+        def sent(fl, why):
+            """Kết thúc đơn với web giả: [(số thứ tự, loại)] của các ảnh đã gửi."""
+            got = []
+            fl.gw = types.SimpleNamespace(upload_image=lambda jid, seq, kind, data, **k: got.append((seq, kind)) or {"ok": True})
+            fl._finalize(why)
+            return got
+        ref = ProofNav(Clock, apple=None, game_ok=False)
+        buy(ref)
+        t_ref = Clock.t
+        nv = ProofNav(Clock, apple="read", game_ok=False)
+        v, why, marks, fl = buy(nv)
+        same = (nv.cmds, nv.shots, Clock.t) == (ref.cmds, ref.shots, t_ref)
+        got = sent(fl, why)
+        ok(v == "uncertain" and why.startswith(red) and got == [(1, "store")] and same,
+           "hộp Apple chỉ thoáng hiện lúc đọc kết quả, lần nhìn cuối không còn → đúng MỘT ảnh `store`; không thêm lần chụp, lệnh, thời gian nào", (v, why, got, same))
+        nv = ProofNav(Clock, apple="read", game_ok=False, old="pw")
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and red not in why and sent(fl, why) == [(1, "store")],
+           "…hộp Apple cũ có trước «Sign In» (lời không nói «Apple ĐÃ báo») → vẫn có ảnh `store`, web không mất cảnh báo", (v, why))
+        nv = ProofNav(Clock, apple="both", game_ok=False)
+        v, why, marks, fl = buy(nv)
+        room, got = fl._room(), sent(fl, why)
+        bill = fl._upload("bill", data=b"x")
+        ok(v == "uncertain" and nv.reads > 5 and got == [(1, "store"), (2, "bill")] and room and bill, "đọc kết quả nhìn thấy cùng một hộp nhiều lần → vẫn một ảnh, ảnh bill lấy số kế tiếp",
+           (nv.reads, got, room))
+        nv = ProofNav(Clock, game_ok=False)
+        stuck = nv.click
+        nv.click = lambda x, y, label: nv.taps.append("apple_ok") if nv.state == "apple" else stuck(x, y, label)
+        v, why, marks, fl = buy(nv)
+        got = sent(fl, why)
+        ok(v == "uncertain" and "apple_ok" in nv.taps and nv.state == "apple" and got == [(1, "store")], "bước mua đã chụp hộp Apple, hộp không đóng nên lúc đọc kết quả còn thấy → không thêm ảnh thứ hai",
+           (v, got, nv.taps))
+        enc = jobflow.cv2.imencode
+        jobflow.cv2.imencode = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("mã hoá lỗi"))
+        try:
+            v, why2, marks, fl = buy(ProofNav(Clock, apple="read", game_ok=False))
+            v3, why3, marks, fl3 = buy(ProofNav(Clock, apple="read"))
+        finally:
+            jobflow.cv2.imencode = enc
+        ok(v == "uncertain" and why2.startswith(red) and v3 == "ok" and fl._shots == fl3._shots == [], "mã hoá ảnh lỗi lúc đọc kết quả → không ném lỗi, kết luận + lời như thường", (v, why2, v3))
+        nv = ProofNav(Clock, apple="read", game_ok=False)
+        snap = nv.e.screenshot
+        nv.e.screenshot = lambda: (_ for _ in ()).throw(RuntimeError("chụp lỗi")) if nv.reading and nv.reads == 0 and not nv.cmds.append("lỗi") and nv.cmds.count("lỗi") < 3 else snap()
+        v, why, marks, fl = buy(nv)
+        ok(v == "uncertain" and nv.cmds.count("lỗi") == 3 and why.startswith(red) and [k for k, _d in fl._shots] == ["store"], "chụp lỗi vài lần lúc đọc kết quả → nhìn lại, vẫn nhận ra hộp + có ảnh", (v, why))
+        nv = ProofNav(Clock, apple="read", game_ok=False)
+        snap2 = nv.e.screenshot
+        nv.e.screenshot = lambda: (_ for _ in ()).throw(stepexec.Aborted()) if nv.reading else snap2()
+        try:
+            buy(nv)
+            stopped = False
+        except stepexec.Aborted:
+            stopped = True
+        ok(stopped, "«Dừng ngay» giữa lúc đọc kết quả → Aborted đi thẳng lên, không bị coi là chụp lỗi")
+        # máy tạm dừng chờ người vận hành ngay trước bước trả tiền, họ TỰ TAY bấm mua: tiền đã trừ mà tool chưa gửi lệnh nào → vẫn phải có ảnh
+        nv = ProofNav(Clock, apple="read", game_ok=False, detail_button=True)
+        gate = stepexec.screen_gate
+
+        def by_hand(nav, st, abort=None, *a):
+            if st.get("money"):
+                nv.state = "end"
+                return False, "màn hình khác ảnh mẫu"
+            return gate(nav, st, abort, *a)
+        stepexec.screen_gate = by_hand
+        try:
+            v, why, marks, fl = buy(nv, plist=plain)
+        finally:
+            stepexec.screen_gate = gate
+        ok(v == "uncertain" and nv.taps == ["card"] and fl._store_mine is False and red not in why and sent(fl, why) == [(1, "store")],
+           "người vận hành tự tay bấm mua lúc máy tạm dừng (tool chưa gửi lệnh trả tiền nào) + hộp Apple hiện → ĐỐI SOÁT, có ảnh `store`", (v, why, nv.taps))
     finally:
         stepexec.time, jobflow.time, stepexec._sleep = real
 

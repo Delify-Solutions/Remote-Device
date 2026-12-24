@@ -84,6 +84,21 @@ REQUIRED_RULES = {"logged_out": "Màn hình CHƯA đăng nhập", "login_success
 REQUIRED_PHASES = ("login", "purchase", "finish")
 
 
+class _KeepShot:
+    """Mặt `nav` tối thiểu cho stepexec._screen_text: đọc chữ y như máy thật nhưng GIỮ LẠI ảnh vừa chụp (`img`) — ai cần cả chữ lẫn ảnh của CÙNG một
+    lần nhìn thì khỏi chụp hai lần (JobFlow._store_look)."""
+
+    def __init__(self, nav):
+        self.nav, self.e, self.img = nav, self, None
+
+    def screenshot(self):
+        self.img = self.nav.e.screenshot()
+        return self.img
+
+    def read_text(self, img):
+        return self.nav.e.read_text(img)
+
+
 class JobGone(Exception):
     """Web nạp không còn coi đơn này là đang chạy (đã đối soát/quá hạn) → dừng, không báo kết quả."""
 
@@ -2993,26 +3008,32 @@ class JobFlow:
         mua» dễ hơn. Đòi hộp Apple khi kịch bản có `shot: store` là bộ lọc riêng ở cuối _buy_one."""
         return bool(self._store_alts(plist)) or any(self._asks_password(st) for st in plist)
 
-    def _store_on_screen(self, plist) -> bool:
-        """Màn hình đang còn hộp xác nhận mua của Apple (_store_alts) — MỘT lần chụp, không lệnh nào ra board; lỗi đọc → False. Thấy thì ghi nhận hộp và
-        xếp chính ảnh đó làm ảnh `store` của đơn, qua đường ảnh bằng chứng thường (_on_shot: chống trùng, giữ chỗ cho bill, lỗi thì bỏ qua)."""
-        alts = self._store_alts(plist)
-        if not alts:
-            return False
+    def _store_look(self, store: list) -> tuple:
+        """MỘT lần nhìn SAU các bước mua: (chữ cả màn đã chuẩn hoá — None nếu chụp / đọc lỗi, có hộp xác nhận mua của Apple — chữ `store` — không).
+        Thấy hộp thì ghi nhận (_saw_store) và xếp CHÍNH ảnh của lần nhìn này làm ảnh `store` của đơn, qua đường ảnh bằng chứng thường (_on_shot: mỗi
+        lần mua một ảnh, giữ chỗ cho bill, lỗi thì bỏ qua) — không chụp thêm, không lệnh nào ra board. Web dựa vào ảnh này (hoặc câu «Apple ĐÃ báo mua
+        thành công») để cảnh báo «máy đã trả tiền».
+        Xếp ảnh KHÔNG đòi điều kiện «đã có lệnh ra board từ bước trả tiền»: lúc kiểm màn hình trước chính bước đó (screen_gate) máy có thể tạm dừng chờ
+        người vận hành, họ tự tay bấm mua thì tiền đã trừ mà tool không gửi lệnh nào. Thừa một cảnh báo nhẹ hơn nhiều so với mất nó khi đã trả tiền."""
+        look = _KeepShot(self.nav)
         try:
-            img = self.nav.e.screenshot()
-            txt = norm_text(self.nav.e.read_text(img))
+            txt = stepexec._screen_text(look)
         except stepexec.Aborted:
             raise
         except Exception:
-            return False
-        if not any(text_has(txt, a) for a in alts):
-            return False
-        if img is None:                                  # (không có ảnh để gắn — đừng để _on_shot chụp thêm lần nữa)
+            return None, False
+        if not any(text_has(txt, a) for a in store):
+            return txt, False
+        if look.img is None:                             # (không có ảnh để gắn — đừng để _on_shot chụp thêm lần nữa)
             self._saw_store()
         else:
-            self._on_shot("store", img)
-        return True
+            self._on_shot("store", look.img)
+        return txt, True
+
+    def _store_on_screen(self, plist) -> bool:
+        """Lần nhìn CUỐI: màn hình đang còn hộp xác nhận mua của Apple không (_store_look). Kịch bản không khai hộp đó → không nhìn."""
+        alts = self._store_alts(plist)
+        return bool(alts) and self._store_look(alts)[1]
 
     def _rule_alts(self, when: str) -> list:
         """Mọi cách viết của luật pool `when` (kể cả luật có sẵn của tool — BUILTIN_RULES)."""
@@ -3058,7 +3079,8 @@ class JobFlow:
         một lần OCR đọc nhầm, không được phép quyết định thay cho kết quả thật đang hiện ra chậm.
         Đã thấy hộp «You're all set» của lần mua này (`_store_ok` — bước mua đã bấm nó, hoặc thấy ở bất cứ lần nhìn nào tại đây) = Apple ĐÃ trừ tiền →
         không luật âm nào được kết luận nữa: chỉ còn chờ chữ thành công của game, hết giờ thì (None, None) → đối soát.
-        Mỗi lần nhìn ghi nhận hộp Apple TRƯỚC khi xét chữ thành công (cùng một màn có cả hai thì hộp vẫn được tính). Trả «purchase_success» CHƯA phải là
+        Mỗi lần nhìn ghi nhận hộp Apple + xếp ảnh `store` của chính lần nhìn đó (_store_look) TRƯỚC khi xét chữ thành công (cùng một màn có cả hai thì
+        hộp vẫn được tính; hộp thoáng hiện rồi đóng trước lần nhìn cuối thì đơn vẫn có ảnh). Trả «purchase_success» CHƯA phải là
         «đã mua»: bên gọi (_buy_one) còn xét bằng chứng, trong đó có hộp Apple khi kịch bản có `shot: store`."""
         store = self._store_alts((self.steps or {}).get("purchase") or [])
         end = time.time() + self.purchase_wait
@@ -3067,13 +3089,8 @@ class JobFlow:
         while True:
             if self.abort and self.abort():
                 raise stepexec.Aborted()
-            try:
-                txt = stepexec._screen_text(self.nav)
-            except Exception:
-                txt = None                      # chụp/OCR lỗi tạm thời → coi như chưa nhìn được, thử lại
+            txt, _boxed = self._store_look(store)       # None = chụp/OCR lỗi tạm thời → coi như chưa nhìn được, thử lại
             if txt is not None:
-                if any(text_has(txt, a) for a in store):
-                    self._saw_store()
                 if "purchase_success" in fresh:
                     r = match_rule(txt, self.rules, "purchase_success")
                     if r:
