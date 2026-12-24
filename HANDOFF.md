@@ -32,8 +32,39 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-24 ~16:25 — MÁY 04 ĐANG NHẬN ĐƠN THẬT trên bản `v2026.12.19.1-79-g18ede05` («bịt hẳn» + bản sửa (A) + `--dwell`); ĐO CÚ BẤM XONG:
+  ĐỘ TRỄ KHÔNG GIÚP, hộp hệ thống iOS hụt ~1/5 cú bấm đầu, không nhận phím (đọc mục này TRƯỚC NHẤT):**
+  - **Bản sửa (A) = commit `18ede05`** (`app/jobflow.py`, `app/tests/test_api_mode.py`): hộp «You're all set» thấy lúc đọc kết quả cũng được xếp
+    ảnh `store` (`_store_look` dùng chung cho `_read_result` và lần nhìn cuối). Kiểm độc lập mốc A: đạt, không CRITICAL — 9.000 ca + 9.000 đơn
+    giả lập trùng bản trước về kết luận / lời / lệnh / số lần chụp; `test_api_mode` 1274 / `--old-shop` 958. Đổi hành vi đã biết: hộp Apple CŨ
+    lộ ra lúc đọc kết quả nay cũng thành ảnh `store` (chưa trả tiền mà có ảnh: 281 → 327 ca giả lập — hướng an toàn); hộp cũ lộ ra TRƯỚC mốc
+    tiền thì web nhận ảnh trước → đơn vào đối soát thay vì treo (không kẹt, không tự hoàn sai). Còn 90 ca giả lập «đã trả tiền, hộp có trên
+    ảnh chụp lúc chạy BƯỚC MUA rồi tự đóng trước khi đọc kết quả → không dấu đỏ» (bản trước cũng 90). Commit bằng cách xếp thẳng bản lưu mốc A
+    vào chỉ mục git (cây làm việc vẫn giữ bản cuối B + C + D đang kiểm).
+  - **Cài lên máy phụ 15:41** (qua kênh không gõ phím): sao lưu `backup-v2026.12.19.1-77-gb6a44cb-20261224-154148`, 2 tệp, bộ vá dữ liệu 0 chỗ
+    sửa, code mới soát kịch bản đang cài không lỗi. **`farm start` máy 04 lúc 15:44.**
+  - **Đơn thử `NG261224BAA27`** (tài khoản web thử, tài khoản game giả, 40.000đ): máy nhận 15:45:49 → «Trang KONAMI không phải tiếng Anh —
+    chạy theo cấu trúc» → 15:49:05 «form mật khẩu hiện lại kèm hộp báo lỗi (nền hồng) → sai email / mật khẩu» → đơn «tạm dừng chờ khách», máy
+    về «Chờ đơn» (3 phút 16 giây). Đã huỷ bằng vai khách thử 15:51 — **40.000đ đã hoàn về ví thử, không còn gì treo**. (Đơn thử cũ
+    `NG261224904BF` vẫn chờ quản trị «Huỷ & hoàn tiền».)
+  - **Kết quả đo cú bấm (14:43–15:40, 59 lượt hợp lệ, hộp hệ thống «"eFootball" Wants to Use "konami.net" to Sign In», bấm «Cancel» MỘT lần
+    theo toạ độ):** `--dwell` 0,5 → 16/20 ăn; 1,0 → 16/20; 1,5 → 15/19. **Độ trễ không ảnh hưởng; ~20% cú bấm đầu vào hộp hệ thống không ăn.**
+    Cùng các lượt đó cú bấm (một lần, không bấm lại) vào NÚT CỦA GAME «Transfer data linked to KONAMI ID account» ăn 59/59 → lỗi riêng ở hộp
+    hệ thống. 12 lần hụt: bấm lại một lần là ăn 11, hai lần 1. Chuỗi ăn / hụt không theo quy luật thời gian. → **Giữ `CLICK_DWELL` = 0,5.**
+  - **Thử phím cứng trên cùng hộp đó (15:56–16:22):** Esc 0/10, Enter 0/5 — hộp kiểu này (do hệ thống dựng, không phải của app) KHÔNG nhận
+    phím → không thay con trỏ bằng phím được. Hộp mật khẩu Apple lúc mua có ô nhập nên CÓ THỂ nhận Enter — chưa đo (phải mua thật).
+  - **Hệ quả cho đơn thật:** bước «Continue» lúc đăng nhập là «nếu thấy… thì bấm» có kiểm + bấm lại → không sao. Bước `tap_text «Sign In»`
+    ở hộp mật khẩu Apple (chặng mua) bấm MỘT lần, không kiểm lại — hụt thì 40 giây sau thành «không chắc» → đối soát + dừng máy. Đề xuất (CHƯA
+    làm, đụng chặng mua nên phải hỏi chủ dự án): bấm lại «Sign In» có kiểm, tối đa 1 lần, chỉ khi hộp mật khẩu còn NGUYÊN trên màn sau N giây
+    (cùng kiểu chốt với bước bảng mua «Purchase»). Nên đọc nhật ký các đơn đối soát cũ để xem bao nhiêu đơn dừng ở đúng chỗ này trước khi làm.
+  - **Máy 04 dừng nhận đơn 15:53–16:22** để thử phím; bật lại 16:22:57. Tệp đo ở scratchpad `dwm\` (`trials.log`, `keys.log`).
+  - **Còn dở:** (1) bản cuối B + C + D của «bịt hẳn» — giả lập đã đạt (A → B và B → cuối 0 ca khác; chèn bước không bấm: chỉ `ok` →
+    `uncertain`), đang chờ agent kiểm chạy hồi quy đủ bộ rồi commit; (2) việc nối tiếp nhỏ của `--dwell` (chưa commit, chờ kiểm phần chênh);
+    (3) cả hai xong thì cài lúc máy không có đơn dở (`farm stop` → cài → `farm start`); (4) gõ mã OTP ĐÚNG bằng tài khoản thử — chờ chủ dự án
+    gửi mã 6 số, phải `farm stop` máy 04 trong lúc thử.
+
 - **2026-12-24 ~14:50 — MÁY PHỤ ĐANG CHẠY BẢN TẠM `b6a44cb` ĐỂ ĐO CÚ BẤM — CHƯA ĐƯỢC BẬT NHẬN ĐƠN; BẢN ĐĂNG NHẬP «2 NGÔN NGỮ» ĐÃ THỬ XONG
-  TRÊN MÁY THẬT (đọc mục này TRƯỚC NHẤT):**
+  TRÊN MÁY THẬT (đọc sau mục «16:25» ở trên — bản tạm đã được thay bằng `18ede05`, máy 04 đã bật):**
   - **⚠ Trước khi `farm start` máy 04 phải cài bản có bản sửa (A) của «bịt hẳn»** (mục «12:00»; đang kiểm độc lập, mốc A báo tạm «đạt, chưa
     thấy CRITICAL»). Bản đang cài `v2026.12.19.1-77-gb6a44cb` = `07a709e` («bịt hẳn» chưa có (A)) + núm `--dwell`; chủ dự án dặn «xong thì cài
     lên máy phụ luôn» và chọn đo cú bấm TRƯỚC khi bật nhận đơn, nên mình cài tạm để đo trong lúc chờ kiểm. Cài 14:33: sao lưu
