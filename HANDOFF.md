@@ -32,8 +32,27 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-24 ~12:40 — CHỦ DỰ ÁN CHỐT 4 VIỆC; HỘP ID APPLE TRÊN MÁY 04 ĐÃ ĐÓNG; eFOOTBALL ĐANG BẢO TRÌ (đọc mục này TRƯỚC NHẤT):**
+  - **Bốn quyết định (trả lời qua hộp chọn, 12:25):** (1) hộp «yêu cầu đăng nhập bằng ID Apple» → cho tool bấm «Không Cho Phép» (chỉ cho
+    LẦN đó; hộp hiện lại thì không tự bấm, báo chủ dự án); (2) **sau đơn đối soát máy LUÔN DỪNG** như hiện nay — BỎ việc «máy tự chạy tiếp»
+    (lý do ở mục «12:00»); nếu sau khi đo / sửa cú bấm vẫn hay đối soát thì làm nút «Chạy lại» từ xa (web / Telegram); (3) **buổi đo cú bấm
+    làm NGAY KHI máy 04 dùng được, trước khi bật nhận đơn lại** — chấp nhận đơn thật đầu tiên chạy trên bản mới; (4) mã thiết bị còn trong
+    lịch sử git và `app/fleet.py` → **để nguyên** (không chuyển private, không viết lại lịch sử; vẫn không thêm mã mới vào repo).
+  - **Máy 04:** 12:31 bấm «Không Cho Phép» qua `farm tap` — ăn ngay lần đầu, hộp đóng (chụp trước / sau). Sau hộp là hộp của game «An
+    unexpected problem has occurred while communicating with the eFootballM server» → «Retry» → **«Server Maintenance Underway»**: eFootball
+    đang bảo trì máy chủ (lịch thường lệ thứ Năm, khoảng 09:00–15:00 giờ VN). Trong giờ bảo trì màn tiêu đề VẪN hiện, nhưng bấm «Transfer
+    data linked to KONAMI ID account» thì báo bảo trì → không tới được hộp «konami.net»: chưa thử đăng nhập, chưa đo cú bấm được. Máy đã về
+    màn chính. Vòng theo dõi mới `real2lang\poll4.sh` (scratchpad của phiên): 20 phút / lần mở game → menu → Data Transfer → chuyển dữ liệu
+    KONAMI ID; thấy hộp «konami.net» = hết bảo trì (bấm Cancel, về màn chính, dừng vòng); thấy hộp ID Apple thì không chạm.
+  - **Thứ tự việc khi hết bảo trì:** (a) thử bấm tay bản đăng nhập `344ac10` theo mục «04:30» (bước 15 hai ca, bước 19, trang mã tiếng Nhật
+    bằng tài khoản thử của chủ dự án — mã sai; lần mã ĐÚNG chỉ khi chủ dự án gửi mã 6 số); (b) cài bản mới (phải gồm bản sửa (A) của mục
+    «12:00» + núm `--dwell`) — chỉ khi cả hai đã kiểm độc lập và commit; (c) đo cú bấm trên hộp «konami.net» ~1 giờ (0,5 / 1,0 / 1,5 giây);
+    (d) rồi mới `farm start` máy 04 + một đơn thử (đơn `NG261224904BF` đang chờ sẵn trên web sẽ được máy nhận).
+  - **Đang làm song song:** agent apply sửa (A)–(D) của «bịt hẳn» (`app/jobflow.py`, `app/tests/test_api_mode.py`); agent apply khác làm núm
+    `--dwell` (`app/control.py`, `app/tests/test_mcp.py`). Cả hai CHƯA commit; xong thì kiểm độc lập rồi mới commit.
+
 - **2026-12-24 ~12:00 — «BỊT HẲN» ĐÃ COMMIT `07a709e` NHƯNG CHƯA ĐƯỢC CÀI (còn một điểm lùi về cảnh báo web, đang sửa); MÁY 04 VẪN HIỆN
-  HỘP ID APPLE (đọc mục này TRƯỚC NHẤT):**
+  HỘP ID APPLE (đọc sau mục «12:40» ở trên — hộp ID Apple đã đóng, «chạy tiếp sau đối soát» đã chốt là KHÔNG làm):**
   - **Commit `07a709e`** (`app/jobflow.py`, `app/tests/test_api_mode.py`) + `e49611d` (`ops/remio/rpaste.sh`: nhấn Escape trước khi dán):
     kịch bản có trường hợp `shot: store` chỉ tính «đã nạp» khi thấy hộp «You're all set» của CHÍNH lần mua — thấy SAU một lệnh ra board kể
     từ bước trả tiền (mốc tiền; không khai mốc thì bước bảng mua) và không phải hộp có sẵn ngay trước «Sign In». Game báo thành công mà
