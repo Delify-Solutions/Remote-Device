@@ -44,7 +44,8 @@
     kết quả TRÙNG ca khoẻ (trạng thái, số lần mua, sổ đơn, nhật ký) — bản cũ treo sau 1 lần mua. 100.000 lần đẩy từ 20 luồng: chậm nhất 9,5 ms.
     Cửa sổ pywebview thật: 8 luồng × 300 lệnh đúng thứ tự; cửa sổ đang kẹt vẫn đóng được ~1 giây. 12 lượt chập chờn 4.424 lệnh / 329 lần thay
     luồng: 0 mất, 0 trùng, 0 sai thứ tự. 24 bộ test 0 phép kiểm hỏng (`test_ui_push` 35, `test_webdev` 106, `test_mcp` 230, `test_api_mode`
-    1290 / `--old-shop` 974). 40 bản phá: 27 bị bắt, 13 lọt (mã hiện tại đúng ở cả 13 điểm — đang bổ sung phép kiểm, chỉ sửa tệp test).
+    1290 / `--old-shop` 974). 40 bản phá: 27 bị bắt, 13 lọt (mã hiện tại đúng ở cả 13 điểm) — **đã bổ sung phép kiểm ở commit `5e805e1`** (`test_ui_push` 35 → 52: bắt 12
+    bản; bản thứ 13 «không xoá mốc chờ khi rảnh» tương đương mã đúng). Chỉ sửa tệp test, KHÔNG cần cài lại máy phụ.
   - **Cài lên máy phụ 19:31–19:36** (qua kênh không gõ phím, theo CLAUDE.md §5): `farm stop` lúc «Chờ đơn» → kiểm web KHÔNG có đơn chen vào
     (đơn mới nhất vẫn #30, `farm_devices.job_id` rỗng) → đóng app êm → mã băm bộ cài khớp (`9f18a251…` / `0b554e3e…`) → chạy thử ra đúng 7 tệp
     `app/` (`control.py`, `gui.py`, `jobflow.py`, 4 tệp test) → cài, sao lưu `backup-v2026.12.19.1-79-g18ede05-20261224-193226` → bộ vá dữ liệu
@@ -69,8 +70,9 @@
     (W2) khi đứng thật, pywebview vẫn dồn ~20 luồng `js_bridge_call` mỗi phút (trang vẫn gọi API mà không nhận được trả lời) — có sẵn từ
     trước; đứng nhiều giờ có thể cạn tài nguyên → **thấy cảnh báo đứng thì xử lý trong vài giờ**: máy hết đơn dở → đóng app → mở lại →
     `farm start`. Hướng sửa sau: trang ngừng hỏi định kỳ khi các lời gọi trước chưa có trả lời.
-    (W3) 13 bản phá lọt bộ test (hết đứng báo sớm, độ giãn không trả về 15 giây, tin Telegram thiếu giờ bắt đầu, luồng canh chết khi hàm
-    báo ném lỗi, số lệnh đã bỏ ở đợt sau…) — agent đang bổ sung phép kiểm.
+    (W3) ~~13 bản phá lọt bộ test~~ ĐÃ XONG ở `5e805e1` (hết đứng báo sớm, nhịp thay luồng không trả về 15 giây / vượt trần 5 phút, tin
+    Telegram của đợt đứng sau bị bỏ vì trùng, luồng canh chết khi hàm báo ném lỗi, hết luồng thì mất báo, số lệnh đã bỏ ở đợt sau… nay đều
+    có phép kiểm).
     Ghi chú khác: không báo khi chỉ lệnh thật mất trả lời còn câu dò vẫn sống (khó xảy ra; hướng sửa: đếm số lần thay luồng liên tiếp);
     `farm status --json` / dữ liệu có cấu trúc của MCP KHÔNG có trường `note` (phần chữ thì có); trang chưa sẵn sàng quá 20 giây thì lệnh
     đầu mất mà không được đếm; đóng app lúc đang đứng ghi một dòng «đã phản hồi trở lại» sai; sau khi đứng lâu có thể mất tới 5 phút mới
