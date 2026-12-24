@@ -80,8 +80,9 @@
     giây (< 1 giây), +80 giây (lượt này mất ~40 giây: 02:02:16 → 02:02:56), +110 giây (< 1 giây), +167 giây (mất ~27 giây: 02:03:56 →
     02:04:23). Lệnh đẩy mất trả lời từ 02:03:43, tức TRƯỚC khi lượt đọc thứ tư bắt đầu ~13 giây và đúng quanh nhịp «tự đọc lại 60 giây» thứ
     hai (trang «Theo dõi» → `espScan()` quét lại 5 board); hết đứng đúng lúc lượt đọc thứ tư xong. Lần mở app đầu (01:55:55, cũng bản mới,
-    đọc cây giao diện từ giây thứ 98) không có đợt nào trong 150 giây đầu; phiên bản cũ 19:32 → 01:55 (6 giờ, ~380 lượt tự quét, có đọc cây
-    giao diện lúc 19:40) không có đợt nào. Sau 02:04:23: tới 02:14 không thêm đợt nào (máy 04 đang chạy, ~10 lượt tự quét); số luồng app
+    đọc cây giao diện từ giây thứ 98) không ghi nhận đợt nào trong 150 giây đầu — nhưng đó KHÔNG phải số liệu sạch: không máy nào chạy, và
+    nếu khởi động của phiên đó hỏng (điểm «số đếm nhóm = 0» bên dưới) thì cũng không có lệnh đẩy của lượt quét, bộ canh không có gì để đo.
+    Phiên bản cũ 19:32 → 01:55 (6 giờ, máy 04 chạy, ~380 lượt tự quét, có đọc cây giao diện lúc 19:40) không có đợt nào. Sau 02:04:23: tới 02:14 không thêm đợt nào (máy 04 đang chạy, ~10 lượt tự quét); số luồng app
     43 → 48 (02:07) → 40 (02:14). Đơn không phụ thuộc cửa sổ (5397af8). **Tin Telegram báo đứng có thể đã được gửi lúc 02:04** (nếu tool đã
     cấu hình). **Thử lại trong phòng thử (cửa sổ pywebview thật trên laptop, API giả, ~185 giây, đọc cây giao diện 8 lượt từ giây thứ 5):
     KHÔNG tái hiện được** — 221/221 lệnh đẩy được trả lời, chậm nhất 7,9 ms (đối chứng không đọc cây: 11,6 ms), mỗi lượt đọc cây 54–85 ms;
@@ -94,16 +95,21 @@
     này chắc hơn theo chữ). «Invoke» có vẻ kéo cửa sổ app lên trước.
   - **Số đếm «Nhóm & Kịch bản» = 0 suốt ≥ 3 phút ở lần mở app đầu (01:55:55); vào trang thì nhóm hiện đủ và số thành 1; lần mở thứ hai số
     đúng từ giây 20.** Không phải do `bb09d31`: đoạn khởi động (`main.js` `init`) không đổi, trang thử bản cũ / bản mới cho cùng số đếm.
-    Giả thuyết (CHƯA xác minh trên máy thật): `__tryInit` chạy `init()` ngay khi có `window.pywebview.api`, nhưng pywebview tạo `api: {}`
-    RỖNG trước rồi mới nạp các hàm (`_createApi` trong `finish.js`) → `API().groups_list` chưa có → `init()` ném lỗi ở dòng đó → phiên ấy
-    không gắn `hashchange`, không chạy `espScan()` / `renderSteps()` lúc đầu (cờ «đang quét» có thể kẹt). Hướng sửa nhỏ: chỉ `init()` khi
-    hàm API đã có (hoặc theo sự kiện `pywebviewready`) + test. Gặp lại thì đóng app mở lại là hết.
+    **Nguyên nhân CHƯA rõ — hai giả thuyết, chưa cái nào được xác minh trên máy thật:** (A) `__tryInit` chạy `init()` ngay khi có
+    `window.pywebview.api`, mà pywebview tạo `api: {}` RỖNG trước rồi mới nạp các hàm (`_createApi` trong `finish.js`, đã đọc mã pywebview
+    6.2.1) → `API().groups_list` chưa có → `init()` ném lỗi ở dòng đó → phiên ấy không gắn `hashchange`, không chạy `espScan()` /
+    `renderSteps()` lúc đầu; «Máy & board 5» của phiên đó vẫn giải thích được vì danh sách máy còn được nạp qua lệnh đẩy `__devBoard` /
+    `__scanDone` của lượt quét phía Python. (B) lời gọi `groups_list` có đi nhưng câu trả lời không bao giờ về trang — cùng họ với các đợt
+    «giao diện không phản hồi». **Cách phân định khi gặp lại (đừng mở lại app chỉ để thử):** trong phiên bị 0, nút Back có đổi trang nhóm
+    không và trang «Quản lý ESP32» có tự quét lúc mở app không — không = (A), có = (B). Gặp lại thì đóng app mở lại là hết. CHƯA sửa.
   - **CÒN MỞ — việc đầu của đợt sửa sau (chưa cái nào chặn việc chạy đơn):**
     (1) **Các cờ «đang chạy» mới nhả trong `finally`** (`STOP_ALL_ASKING`, cờ «Danh mục», `ESP_WORK`, `BUSY_KEYS`): một lệnh Python KHÔNG
     BAO GIỜ trả lời (đúng ca giao diện / backend đứng) thì nút đó chết tới khi mở lại app — riêng «Dừng tất cả» thì im lặng. Bản cũ cho lần
     bấm sau gọi lệnh mới. Lúc đó dùng `farm stop <máy>` (dòng lệnh) hoặc nút dừng của từng máy; mở lại app là hết.
     (2) **Hai chỗ liên quan bước MUA, có sẵn từ trước, CHỜ CHỦ DỰ ÁN QUYẾT (chưa sửa):** nút «Chạy thử bước này» của TỪNG bước trong giai
-    đoạn «Mua» chạy thẳng không hỏi (chỉ nút «Thử» cả giai đoạn mới hỏi «BẤM MUA THẬT»); `holdResume` («Tiếp tục từ bước…», máy sẽ tự mua)
+    đoạn «Mua» chạy thẳng không hỏi (chỉ nút «Thử» cả giai đoạn mới hỏi «BẤM MUA THẬT») — đã đọc mã: `steps.js`, nút `data-op=test` của
+    từng bước gọi `runApiSteps([bước])` → `test_api_steps` không qua `confirmBox`; backend (`gui._Using`) vẫn từ chối khi máy đang chạy /
+    đang giữ chờ kiểm tra / đang dừng xử lý tay / đang bị AI hay dòng lệnh điều khiển, tức chỉ chạy được trên máy RẢNH; `holdResume` («Tiếp tục từ bước…», máy sẽ tự mua)
     dùng hộp `askForm` và không kiểm lại đơn treo sau khi người dùng xác nhận.
     (3) «Dừng tất cả» dừng mọi máy đang chạy LÚC ĐỒNG Ý, không so lại danh sách đã liệt kê (dừng êm: làm nốt đơn). Trạng thái máy trên giao
     diện chậm tối đa ~2,5 giây (máy đổi đơn ngay trước lúc bấm «Đồng ý» thì giao diện chưa biết — bịt hẳn phải gửi mã đơn kèm lệnh dừng,
@@ -121,11 +127,11 @@
     đang ở TRƯỚC cửa sổ app. Script mới ở scratchpad `real2lang\`: `w_inst1..3` (cài), `x_uia3` / `x_uia4` (mở hộp «Khởi động lại» / bấm
     «Huỷ»), `x_uia5` (mở trang nhóm), `x_status2` (trạng thái + số luồng), `x_nav0` (mở lại app + đọc thanh bên — ĐỪNG dùng lại khi chưa rõ
     đợt đứng 02:03). Điều kiện dán lại vòng nhận như mục «19:50».
-  - **Theo dõi:** `real2lang\watch04.sh` bật lại 02:06. **Kênh đã đóng = chỉ XEM được máy 04 qua web, KHÔNG sửa được từ xa** (báo «máy 04
+  - **Theo dõi:** `real2lang\watch04.sh` bật lại 02:07. **Kênh đã đóng = chỉ XEM được máy 04 qua web, KHÔNG sửa được từ xa** (báo «máy 04
     ngừng xin đơn» thì báo chủ dự án, không dán lệnh mù). Lúc đóng kênh (02:18): «Chờ đơn», app 41 luồng, còn trả lời, không thêm đợt đứng
     nào sau 02:04:23. **Vẫn CHƯA có đơn MUA thật nào chạy trên các bản từ `07a709e` tới nay** — đọc kỹ nhật ký đơn mua đầu tiên.
-  - **Chờ chủ dự án (mới):** (a) có sửa lỗi khởi động «số đếm nhóm = 0» (vài dòng `main.js` + test + một lần cài) không; (b) có sửa các cờ
-    «đang chạy» kẹt khi backend không trả lời không (gộp cùng (a)); (c) nút «Chạy thử bước này» trong giai đoạn «Mua» có cần hỏi trước
+  - **Chờ chủ dự án (mới):** (a) có cho tìm nguyên nhân rồi sửa lỗi khởi động «số đếm nhóm = 0» không (chưa rõ nguyên nhân — hai giả thuyết ở
+    trên; sửa xong cần một lần cài); (b) có sửa các cờ «đang chạy» kẹt khi backend không trả lời không (gộp cùng (a)); (c) nút «Chạy thử bước này» trong giai đoạn «Mua» có cần hỏi trước
     không, và `holdResume` có cần kiểm lại đơn treo sau khi xác nhận không (đường tiền — không tự sửa). Các mục chờ cũ ở mục «19:50» vẫn
     nguyên, trừ điểm (5) «hộp xác nhận» nay đã xong.
 
