@@ -32,8 +32,94 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-25 ~02:30 — HỘP HỎI «CÓ CHẮC KHÔNG» NAY LÀ HỘP THOẠI RIÊNG CỦA APP (`bb09d31`), ĐÃ CÀI; MÁY 04 NHẬN ĐƠN THẬT TRÊN
-  `v2026.12.19.1-90-gbb09d31` TỪ 02:04:44 (đọc mục này TRƯỚC NHẤT):**
+- **2026-12-25 ~18:40 — ĐỢT GIAO DIỆN THỨ HAI `0cfdb33` ĐÃ CÀI: MÁY 04 NHẬN ĐƠN THẬT TRÊN `v2026.12.19.1-93-g0cfdb33` TỪ 18:28:52. TẦNG
+  ĐỌC / GHI DỮ LIỆU PYTHON CÓ LỖI TIỀM ẨN TRÊN ĐƯỜNG TIỀN — CHỦ DỰ ÁN ĐÃ DUYỆT SỬA, CHƯA CÀI (đọc mục này TRƯỚC NHẤT):**
+  - **QUY TẮC TẠM cho tới khi cài xong đợt Python:** KHÔNG đổi tên máy, KHÔNG nạp firmware với tên mới cho máy đang có ví (xem «đổi tên máy»
+    bên dưới). Không sửa tay các tệp trong `app\data` bằng Notepad / PowerShell (tệp có BOM bị đọc thành rỗng).
+  - **Chủ dự án chốt 2026-12-25:** ~10:25 «ok làm hết» = ba việc tôi nêu (lỗi «số đếm nhóm = 0», nút bị khoá khi Python không trả lời, hai
+    chỗ ở bước mua). ~15:00 (AskUserQuestion) về lỗi tầng dữ liệu: **«Sửa cả hai, cài riêng»** = sửa cả phần nhóm / máy / cài đặt lẫn phần
+    ví / sổ đơn, thành đợt riêng SAU đợt giao diện, kiểm độc lập kỹ rồi cài lần hai. Bốn câu hỏi về cách xử lý (tôi gửi ~16:00, CHƯA có trả
+    lời → làm theo phương án ★ và HỎI LẠI trước khi cài): (1) sổ ví có dòng hỏng ở GIỮA tệp → ★ dừng ví (máy có ví ngừng nhận đơn tới khi
+    sửa tay) / bỏ qua + báo động; (2) không ghi được mốc «đang mua» ngay trước cú bấm mua → ★ không bấm, đơn thất bại + hoàn tiền như hiện
+    nay / dừng giữ máy; (3) sổ đơn hỏng → ★ cất tệp, dừng giữ máy gặp đầu tiên, máy khác chạy sổ mới / dừng mọi máy; (4) nạp firmware đổi
+    tên khi máy còn đơn dở hoặc tên mới đã có ví / iPhone → ★ từ chối / cho ghi đè sau khi xác nhận. Bộ đệm (`catalog`, phiên game) hỏng
+    thì cất tệp rồi làm mới (tôi tự chọn — không phải tiền). **CHƯA được duyệt, KHÔNG làm:** «máy từng có ví mà nay không có thì không
+    nhận đơn»; «giữ bản `.bak` của `groups.json` trước mỗi lần ghi».
+  - **Đợt giao diện thứ hai = commit `0cfdb33`** (chỉ `app/web/` + test giao diện; `gui.py` / `control.py` / `store.py` / `runner.py`
+    KHÔNG đổi):
+    • **Thử bước mua luôn hỏi:** nút «Chạy thử bước này» của TỪNG bước trong giai đoạn «Mua» trước đây chạy thẳng `test_api_steps` không hỏi;
+      nay đi chung hàm `askBuy` (`orders.js`) với nút «Thử» cả giai đoạn — hỏi «… sẽ BẤM THẬT trên máy đang chọn (<máy>) …», mọi bước của
+      giai đoạn mua đều hỏi. Thứ gửi lên máy là BẢN SAO các bước lúc đồng ý; máy đang chọn / bước đổi (kể cả lúc hộp nhập `{{biến}}` mở) →
+      không gửi. Các đường khác KHÔNG tới được bước mua (`testFlow` chỉ gửi «Đăng nhập», `runFrom` bỏ qua kịch bản nhận đơn, `run_step` chỉ
+      cho kịch bản thường — có test tĩnh khoá danh sách chỗ gọi). Khung «Xử lý tay» không đổi.
+    • **«Tiếp tục từ bước…» (`holdResume`)**: sau khi xác nhận, kiểm lại đơn treo còn, `can_resume`, đúng `job` + `ref` đã hiện, bước còn
+      trong danh sách, và không vừa có thao tác tay mà hộp chưa có ô tích; sai → không gửi lệnh. Python chưa nhận mã đơn ở lệnh này (trạng
+      thái trên trang chậm tối đa ~2,5 giây) — bịt hẳn phải thêm tham số ở `machine_hold_resume`, CHƯA làm.
+    • **Cờ «đang chạy»:** mọi lần chờ Python đi qua `holdWork` (`core.js`), giới hạn theo loại việc ở bảng `WORK`. Quá hạn → toast lỗi ở
+      lại; chỉ NHẢ cờ ở việc phía Python có chốt từ chối chạy trùng (`_Using` / `Claims`, `sysinfo._exclusive`, `HoldRequests.enter`…);
+      GIỮ cờ ở nạp / xoá firmware, đọc chip, ghép nối / Developer Mode / Mount, dò máy, dọn dữ liệu, lưu nhóm, Telegram / AI (không có chốt)
+      — gỡ bằng «Tải lại GD». Trả lời muộn không phá lần chạy mới và vẫn hiện đủ kết quả. Lần bấm bị chặn luôn có toast.
+    • **«Dừng tất cả»**: gắn ngay lúc nạp trang; app không trả lời lần đọc trạng thái (3 giây) → vẫn hỏi theo trạng thái đọc gần nhất (nói
+      rõ trong hộp); lệnh dừng không được trả lời (10 giây) → báo «CHƯA chắc các máy đã dừng» + gửi lại được; chưa nối được app → chỉ cách
+      `farm stop <máy>`.
+    • **Khởi động:** `init()` chỉ chạy khi `window.pywebview.api.groups_list` đã là hàm, đúng một lần; hỏng / chờ quá 15 giây → dải đỏ đầu
+      trang (chỉ nút «Tải lại GD»); lần tải danh sách nhóm đầu lỗi / im / rỗng → hỏi lại, hết lượt thì báo; danh sách về muộn không kéo
+      người dùng khỏi trang đã mở.
+    • **Lưu nhóm:** xếp hàng trong `saveGroupSilent`; lưu xong muộn → không chạy máy, yêu cầu bấm lại; phần sửa thêm lúc đang lưu vẫn «chưa
+      lưu»; mở lại nhóm lúc đang lưu → hiện đúng bản đang lưu. `askForm`: hộp mới thay hộp cũ → hộp cũ về «huỷ». Vùng toast cuộn, không che
+      thanh trên cùng; chạy thử có bước hỏng → «Xong (có lỗi)».
+  - **Kiểm độc lập BA vòng, không CRITICAL** (soát mã + Chrome không giao diện; cửa sổ pywebview thật + `UiPusher` thật). Cửa sổ thật: nới
+    khe nạp API 0,8 giây → bản cũ khởi động hỏng 12/12 (hai số đếm 0, không `hashchange`, không quét board, lỗi `groups_list is not a
+    function`), bản mới đúng 12/12; khe tự nhiên khi nạp lại 3–12 ms, khi mở nguội 46–53 ms (bản cũ hỏi mỗi 100 ms nên CÓ THỂ trúng).
+    «Dừng tất cả» khi `run_status` treo: bản cũ im lặng, bản mới ra hộp sau 3,0 giây. Thử bước mua: bản cũ chạy thẳng, bản mới hỏi, «Huỷ»
+    không gọi lệnh. 13 toast dồn: 0 điểm của ba nút thanh trên bị che (trước khi sửa: che hết). Hộp hỏi mở 47 giây: 47/47 lệnh đẩy trả lời.
+    `test_ui_confirm` 231, `test_ui_init` 50 (mới), `test_ui_holds` 298 (mới, ~2–3 phút / lần), `test_ui_boot` 11, `test_ui_steps` 184,
+    `test_ui_controls` 20, `test_webdev` 106, `test_ui_push` 52, `test_mcp` 230, `test_install` 29, `test_portable` 19, `test_groups` 189,
+    `test_presence` 123, `test_wallets` 102, `test_iphonesetup` 127, `test_api_mode` 1290 — 0 phép kiểm hỏng. Vòng 2 phát hiện hai lỗi do
+    chính lượt sửa sinh ra (mở lại nhóm lúc đang lưu → ghi bản cũ đè bản mới; toast dồn che «Dừng tất cả») — đã sửa và kiểm lại ở vòng 3.
+  - **Cài lên máy phụ 18:24–18:34:** mở kênh lúc chủ máy ngừng gõ 20 giây (cửa sổ app đang ở trước bên máy phụ → bấm Terminal → chọn
+    «Windows PowerShell») → web không đơn dở → `farm stop` 18:25:55 → đóng app → mã băm bộ cài khớp → **đếm tệp dữ liệu lúc app đóng (chỉ
+    số đếm):** mọi tệp `.json` đọc được, không BOM; `wallet-ledger.jsonl` 13 dòng, `api_journal.jsonl` 27 dòng — 0 dòng hỏng, đều kết thúc
+    bằng xuống dòng; không có tệp `.tmp` sót → chạy thử ra ĐÚNG 20 tệp của `git diff --name-only bb09d31 0cfdb33 -- app/` → cài, sao lưu
+    `backup-v2026.12.19.1-90-gbb09d31-20261225-182652` → bộ vá dữ liệu 0 chỗ sửa → mở app 18:27:13 → `farm start` **18:28:52** → 18:30:34
+    «Chờ đơn», web thấy máy xin đơn cách 2 giây. Máy 04 nghỉ ~3 phút. Lùi = chép ngược thư mục sao lưu, xoá tệp ghi trong `_tep_moi.txt`
+    (`test_ui_holds.py`, `test_ui_init.py`). Đóng kênh 18:34 (vòng nhận chết — kiểm hai lần; máy phụ gỡ 24 mục `IPF…:`, laptop gỡ hết).
+    KHÔNG kiểm bằng UI Automation lần này (cố ý, xem dòng dưới) → trên máy thật mới chỉ biết: đúng phiên bản, app mở, máy nhận đơn.
+  - **Đợt «không phản hồi» 39 giây lúc 02:03 — vẫn CHƯA rõ nguyên nhân; số liệu mới:** từ 02:04 tới 18:25 (16 giờ, máy 04 chạy, ~980 lượt
+    tự quét) KHÔNG có đợt nào; lần mở app 18:27 KHÔNG đọc cây giao diện → 7 phút đầu không có đợt nào (một mẫu — chưa đủ kết luận). Giữ quy
+    tắc: không chạy vòng đọc cả cây UI Automation lúc app mới mở / lúc máy đang nhận đơn.
+  - **«Số đếm nhóm = 0» đêm 24→25 — nguyên nhân của LẦN ĐÓ vẫn chưa xác định.** ĐÃ LOẠI giả thuyết «`init()` chạy lúc `api` rỗng» cho
+    lần đó: «Máy & board 5» chỉ có được qua lệnh đẩy của `Api.esp_scan`, mà chỉ trang mới gọi `esp_scan` → `init()` đã chạy qua dòng đó.
+    Còn lại: câu trả lời `groups_list` không về trang, hoặc `store._read` trả `[]` vì tệp bị một tiến trình NGOÀI giữ đúng lúc (không tìm
+    thấy gì trong app ghi `groups.json` lúc mở app). Chạy đua khởi động vẫn là lỗi CÓ THẬT (số đo ở trên) và đã bịt ở `0cfdb33`.
+  - **LỖI TIỀM ẨN Ở TẦNG ĐỌC / GHI DỮ LIỆU (điều tra + tiêm lỗi vào mã thật trên thư mục tạm; CHƯA sửa):** `store._read` nuốt lỗi đọc →
+    `[]`; `get_settings` → `{}`; `wallets._ledger` nuốt `OSError` → thiếu dòng; `store._write` / `Journal._write` không thử lại khi
+    `os.replace` bị từ chối. Đo trên Windows: đọc tệp đúng lúc luồng khác `os.replace` → `PermissionError` ~6% số lần đọc trong vòng dồn dập
+    (3.10 và 3.12 như nhau); `os.path.exists` KHÔNG sai giữa lúc thay tệp (0 / 260.000 lần) → `_ensure()` không gieo đè. Vì các lần đọc–sửa–
+    ghi nằm trong khoá, chỉ một tiến trình NGOÀI giữ tệp đúng lúc mới gây được (xác suất thấp), nhưng khi xảy ra: `save_group` → mất các nhóm
+    khác; `delete_group` → 0 nhóm; `upsert_device` → mất máy khác; `save_settings` → mất địa chỉ + khoá web nạp; `wallets.rename` → xoá
+    trắng sổ ví; `apply_config` → web đặt 100.000 thành 200.000; `wallets.remove` → bỏ được ví đang tạm giữ tiền; `Journal.get` đọc hỏng →
+    `None` (không thấy đường mua hai lần; kết quả «done» chưa gửi có thể thành «review»). **Ba lỗi KHÔNG cần tiến trình ngoài:** (N1) sổ
+    ví có dòng cuối ghi dở (mất điện) → dòng ghi kế tiếp dính vào và MẤT, id vẫn vào `applied` (đã chạy: mua 30.000, số dư vẫn 100.000);
+    (N2) nạp firmware đổi tên máy (`gui.py` ~1217–1285) không kiểm đơn dở trong sổ đơn (sổ khoá theo tên máy) và `except: pass` có thể bỏ
+    qua `wallets.rename` khi `rename_in_groups` ghi hỏng → máy tên mới KHÔNG có ví → nhận đơn không kiểm tiền; (N3) tệp JSON có BOM bị đọc
+    thành rỗng. Báo cáo + kế hoạch sửa chi tiết (8 bước C1–C8, bảng từng nơi gọi, danh sách test) nằm ở scratchpad
+    `readrace\dieu-tra-tang-du-lieu.md` và `readrace\ke-hoach-sua-tang-du-lieu.md` — **kế hoạch là do MỘT agent viết, phần lớn dòng là «đọc
+    mã», chưa ai kiểm chéo: coi là giả thuyết, bước đầu của agent sửa phải là test tiêm lỗi trên mã CHƯA đổi.**
+  - **CÒN MỞ của `0cfdb33` (việc đầu của lần sửa giao diện sau; không cái nào chặn chạy đơn):** toast che hai nút «Xác nhận» / «Huỷ» của hộp
+    nhập (`askForm`, vd «Tiếp tục từ bước…») ở cửa sổ nhỏ nhất 1024×640 từ 2 toast (có từ trước; cú bấm rơi vào toast nên không gửi gì;
+    Enter / Esc vẫn dùng được) → cho toast xuống dưới hộp nhập như với hộp hỏi; rời nhóm lúc đang lưu vẫn hỏi «thay đổi CHƯA LƯU… Bỏ?» dù
+    lần lưu đã gửi sẽ xong; đang mở hộp sửa bước mà rời hẳn nhóm rồi Xác nhận → phần sửa mất không báo; `group_save` trả `ok:false` bị coi
+    là lưu xong (Python hiện chỉ ném lỗi); xoá nhóm lúc đang lưu mà lần lưu ghi sau → nhóm sống lại; vùng toast nhảy xuống cuối khi có
+    toast mới; test còn để lọt: bản nhớ lúc lưu dùng chung đối tượng, ảnh mẫu chụp chậm không kiểm lại bước, mở trang theo địa chỉ bỏ so
+    địa chỉ. Chưa kiểm được: thời gian thật của các giới hạn (đã rút ngắn hằng khi thử), tỉ lệ màn hình 125–150%, lệnh backend thật.
+  - **Theo dõi:** `real2lang\watch04.sh` bật lại 18:30 (mỗi lượt 8 giờ rồi tự dừng — hết hạn thì bật lại). Kênh đã đóng → chỉ XEM được
+    máy 04 qua web. Vẫn CHƯA có đơn MUA thật nào chạy trên các bản từ `07a709e` tới nay (đơn mới nhất vẫn #30).
+  - **Agent điều tra đã cài `gitnexus` (npm toàn cục) trên laptop và để lại thư mục chỉ mục `.gitnexus/` trong repo** (đang bị bỏ qua bởi
+    `.git/info/exclude`) — đã báo chủ dự án, chưa gỡ.
+
+- **2026-12-25 ~02:30 — HỘP HỎI «CÓ CHẮC KHÔNG» NAY LÀ HỘP THOẠI RIÊNG CỦA APP (`bb09d31`), ĐÃ CÀI (đọc sau mục «18:40» ở trên — bản đang
+  chạy nay là `0cfdb33`; các điểm «CÒN MỞ» (1) cờ kẹt và (2) hai chỗ ở bước mua, cùng lỗi khởi động, ĐÃ sửa ở `0cfdb33`):**
   - **Chủ dự án chốt 2026-12-24 ~23:10: «sửa ngay, cài luôn»** điểm (W1) của mục «19:50» bên dưới (để một hộp `confirm()` của app mở quá
     30 giây lúc máy có nhật ký → báo «giao diện KHÔNG PHẢN HỒI» nhầm). Các việc khác quanh bộ đẩy `UiPusher` CHƯA được duyệt — không làm.
   - **Bản sửa = commit `bb09d31`, chỉ phía giao diện** (`app/web/`: `core.js`, `groups.js`, `run.js`, `esp.js`, `devices.js`, `orders.js`,
