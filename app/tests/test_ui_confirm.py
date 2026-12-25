@@ -334,20 +334,22 @@ const el = (s) => kept[s] || (kept[s] = any(s));
 const document = new Proxy({}, { get(t, k) {
   if (k === "querySelector") return el;
   if (k === "getElementById") return (i) => el("#" + i);
-  if (k === "querySelectorAll") return (s) => s.includes("busykey") ? live.buttons : [];
-  if (k === "createElement") return () => any("moi");
+  if (k === "querySelectorAll") return (s) => s.includes("busykey") ? live.buttons : s.includes("data-mact") ? G.mact || [] : [];
+  if (k === "createElement") return () => G.make ? G.make() : any("moi");
   if (k === "addEventListener" || k === "removeEventListener") return () => {};
   return any("document." + String(k));
 } });
 const location = { hash: "", href: "http://127.0.0.1/", reload() {} };
 const win = { document, console, Promise, JSON, Math, Date, Object, Array, String, Number, Boolean, RegExp, Map, Set, WeakMap, Symbol, Error, Proxy, parseInt, parseFloat, isNaN,
-  setTimeout: (f, ms) => setTimeout(f, Math.min(ms || 0, 2)), clearTimeout, setInterval: () => 0, clearInterval() {}, location, URL,
+  // nghỉ ngắn của trang (< 3 giây) rút còn 2 ms; GIỚI HẠN CHỜ Python (≥ 3 giây) không bao giờ tự tới: bài nào thử quá hạn thì tự cho hết giờ (G.long)
+  setTimeout: (f, ms) => { if (ms >= 3000) { const t = { f, ms, on: true }; G.long.push(t); return t; } return setTimeout(f, Math.min(ms || 0, 2)); },
+  clearTimeout: (t) => { if (t && t.f) t.on = false; else clearTimeout(t); }, setInterval: () => 0, clearInterval() {}, location, URL,
   history: { pushState(a, b, h) { location.hash = h; }, replaceState(a, b, h) { location.hash = h; } },
   localStorage: { getItem: () => null, setItem() {} }, navigator: {}, CSS: { escape: String }, addEventListener: (ev, f) => { handlers[ev] = f; },
   confirm() { throw new Error("gọi confirm của trình duyệt"); }, alert() { throw new Error("gọi alert của trình duyệt"); } };
 win.window = win;
 const calls = [], toasts = [], asked = [], pend = [], notices = [];
-const G = { groups: [], status: {}, reply: {} };
+const G = { groups: [], status: {}, reply: {}, long: [] };
 win.pywebview = { api: new Proxy({}, { get: (t, name) => typeof name !== "string" || name === "then" ? undefined : async (...a) => {
   calls.push(JSON.parse(JSON.stringify([name, ...a])));
   if (G.reply[name]) return G.reply[name](...a);
@@ -375,8 +377,8 @@ const seed = () => [
 ];
 const setStatus = (st) => { G.status = st; ctx.__st = JSON.parse(JSON.stringify(st)); js("RUN_STATUS = __st"); };
 async function fresh(gid, sid, st) {                              // mở lại từ đầu: nhóm gid, kịch bản sid (rỗng = trang nhóm), trạng thái máy st
-  G.groups = seed(); G.reply = {}; live.buttons = []; notices.length = 0;
-  ctx.__g = seed(); js("GROUPS = __g; GROUP = null; SCRIPT_SEL = {}; SEL = 'iPhoneFarm-01'; BUSY_KEYS.clear(); ESP_WORK.clear(); CLEAN_RUNNING = false; OV_JOB = null; OV_LAST = null; LEAVE_ASKING = false; SCANNING = false; setGroupPage('list');");
+  G.groups = seed(); G.reply = {}; G.long = []; live.buttons = []; notices.length = 0;
+  ctx.__g = seed(); js("GROUPS = __g; GROUP = null; SCRIPT_SEL = {}; SEL = 'iPhoneFarm-01'; HOLDS.clear(); BUSY_KEYS.clear(); ESP_WORK.clear(); CLEAN_RUNNING = false; OV_JOB = null; OV_LAST = null; LEAVE_ASKING = false; SCANNING = false; setGroupPage('list');");
   el(".view.active").id = "view-flows"; el("#modal").hidden = true;
   setStatus(st || {}); location.hash = "#flows";
   if (gid) { js(`openGroup(${JSON.stringify(gid)}, true, ${JSON.stringify(sid || "")})`); js("SEL = 'iPhoneFarm-01'"); }
@@ -420,7 +422,7 @@ const saved = () => { const g = JSON.parse(js("JSON.stringify(GROUP)")); return 
   await fresh("g1", "don"); r = await go(PH, true, () => js("leaveGroup()")); check("thử MUA: nhóm đã đóng / bị xoá → KHÔNG chạy, có báo", warned(r), r);
   await fresh("g1", "don"); js("currentScript().orders.steps.purchase[0].text = '{{package.name}}'; var __form; askForm = () => new Promise(r => { __form = r; })");
   r = await go(PH, true); js(`SEL = '${M2}'; __form({ "package.name": "Gói" })`); await wait(20);
-  check("thử MUA: máy đổi trong lúc hộp nhập giá trị thử đang mở → vẫn chạy trên ĐÚNG máy đã nêu trong câu hỏi", did().length === 1 && did()[0][0] === "test_api_steps" && did()[0][1] === M1, did());
+  check("thử MUA: máy đổi trong lúc hộp nhập giá trị thử đang mở → KHÔNG gửi gì, có báo", did().length === 0 && toasts.length === 1 && toasts[0][1] === "warn" && toasts[0][0].includes(M1) && toasts[0][0].includes(M2) && toasts[0][0].includes("CHƯA chạy thử"), [did(), toasts]);
   await fresh("g1", "don"); await js("testPhase(flowLists().find(x => x.key === 'login'), null)"); check("thử giai đoạn khác «Mua»: không hỏi, chạy luôn", asked.length === 0 && did()[0] && did()[0][0] === "test_api_steps", [asked, did()]);
 
   // lộ trình vẽ lại trong lúc hỏi: nút «Thử» MỚI (dựng bằng sectionHead thật) phải xoay + khoá khi việc chạy
@@ -496,14 +498,16 @@ const saved = () => { const g = JSON.parse(js("JSON.stringify(GROUP)")); return 
     const p4 = js(call); await wait(); const again = asked.length; while (pend.length) pend.shift()(false); await p4;
     check(label + ": bấm đúp → chỉ MỘT hộp hỏi, chạy một lần; lượt sau hỏi lại bình thường", n === 1 && n3 === 1 && same(ran, [want]) && again === 2, [n, n3, ran, again]);
   }
-  await fresh("", "", RUN); G.reply.run_status = async () => { throw new Error("mất kết nối"); }; await js("stopAll(null)"); G.reply = {}; r = await go("stopAll(null)", false); check("«Dừng tất cả»: lượt trước lỗi → cờ đã nhả, bấm lại vẫn hỏi", r.n === 1, r);
+  await fresh("", "", RUN); G.reply.run_status = async () => { throw new Error("mất kết nối"); }; r = await go("stopAll(null)", false); G.reply = {};
+  check("«Dừng tất cả»: đọc trạng thái LỖI → vẫn hỏi theo trạng thái biết gần nhất (nói rõ), không kết luận «không có máy nào đang chạy»", none(r) && r.q.includes(M1) && r.q.includes("theo trạng thái đọc lần gần nhất"), r);
+  clear(); r = await go("stopAll(null)", false); check("«Dừng tất cả»: lượt trước lỗi → cờ đã nhả, bấm lại vẫn hỏi", r.n === 1 && !r.q.includes("lần gần nhất"), r);
 
   // ---- ví, dọn dữ liệu, gỡ công cụ, khoá AI ----
   await pair("bỏ ví", () => fresh(), `walletRemove('${M1}')`, [["wallet_remove", M1]], [M1, "KHÔNG kiểm tiền"]);
   const boxes = [{ dataset: { clean: "logs" } }, { dataset: { clean: "connection" } }];
   const clean = async () => { await fresh(); el("#ov-cleanup").querySelectorAll = () => boxes; el("#ov-cleanup").querySelector = () => null; el("#btn-clean-run").disabled = false; };
   await pair("dọn dữ liệu cũ", clean, "runCleanup()", [["cleanup_run", ["logs", "connection"]]], ["logs", "KẾT NỐI WEB NẠP"]);
-  await clean(); r = await go("runCleanup()", true, () => js("CLEAN_RUNNING = true")); check("dọn dữ liệu: một lượt dọn khác đang chạy → không dọn chồng, có báo", warned(r), r);
+  await clean(); r = await go("runCleanup()", true, () => js("holdWork('clean')")); check("dọn dữ liệu: một lượt dọn khác đang chạy → không dọn chồng, có báo", warned(r), r);
   await pair("gỡ công cụ", () => fresh(), "uninstallTool('esp-driver', 'Driver board', 'Gỡ driver')", [["sys_uninstall_tool", "esp-driver"]], ["Driver board", "mất cổng COM"]);
   await fresh(); r = await go("uninstallTool('esp-driver', 'Driver board', 'Gỡ driver')", true, () => js("OV_JOB = { label: 'cài «X»' }")); check("gỡ công cụ: việc cài khác vừa bắt đầu → không gỡ, có báo", none(r) && r.toasts[0] && r.toasts[0][1] === "warn", r); js("OV_JOB = null");
   js("renderAI = () => {}"); await pair("đổi khoá AI", () => fresh(), "renewAiToken()", [["ai_renew_token"]], ["Đổi khoá?"]);
@@ -612,6 +616,8 @@ const saved = () => { const g = JSON.parse(js("JSON.stringify(GROUP)")); return 
   process.stdout.write(JSON.stringify(res)); process.exit(0);
 })().catch(e => { process.stdout.write(JSON.stringify(res.concat([[false, "bài kiểm các chỗ gọi chạy tới cuối", String(e && e.stack)]]))); process.exit(0); });
 """
+
+PAGE_SETUP = PAGE[:PAGE.index("\n(async () => {\n  const HELD = ")]       # khung «cả trang + API giả» không kèm ca kiểm nào: test_ui_init, test_ui_holds dùng lại
 
 
 def run_js(title, node, code, *args):

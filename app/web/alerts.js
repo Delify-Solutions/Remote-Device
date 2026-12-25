@@ -109,14 +109,15 @@ function renderTelegram() {
 
 async function tgFindChats(btn) {
   const token = $("#tg-token").value.trim(), chat = $("#tg-chat").value;
-  busy(btn, true);
+  const w = holdWork("telegram", "tìm chat", btn);
+  if (!w) return;
   try {
     const r = await API().telegram_chats(token);
-    if (!r || !r.ok) { toast("Không tìm được: " + ((r && r.error) || "?"), "bad"); busy(btn, false); return; }
+    if (!r || !r.ok) { toast("Không tìm được: " + ((r && r.error) || "?"), "bad"); w.end(); return; }
     TG_CHATS = r.chats || [];
     if (TG_CHATS.length === 1 && !chat) chat_pick(TG_CHATS[0].id);
   } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  w.end();
   const keepTok = $("#tg-token").value, keepChat = $("#tg-chat").value, keepEv = $$(".tg-ev").map(x => [x.value, x.checked]);
   renderTelegram();                                     // vẽ lại danh sách chat, giữ những gì người dùng đang gõ / chọn
   $("#tg-token").value = keepTok; $("#tg-chat").value = keepChat;
@@ -127,29 +128,31 @@ async function tgFindChats(btn) {
 
 async function tgSave(btn) {
   const events = $$(".tg-ev").filter(x => x.checked).map(x => x.value);
-  busy(btn, true);
+  const w = holdWork("telegram", "lưu", btn);
+  if (!w) return;
   try {
     const res = await API().telegram_save($("#tg-token").value.trim(), $("#tg-chat").value.trim(), TG_CFG && TG_CFG.all_events ? events : null);
-    if (!res || !res.ok) { toast("Chưa lưu: " + ((res && res.error) || "?"), "bad"); busy(btn, false); return; }
+    if (!res || !res.ok) { toast("Chưa lưu: " + ((res && res.error) || "?"), "bad"); w.end(); return; }
     if (res.has_token && res.chat) {
       const t = await API().telegram_test();
       if (t && t.ok) toast("Đã lưu — đã gửi tin thử tới Telegram", "ok");
       else toast("Đã lưu nhưng gửi thử KHÔNG được: " + ((t && t.error) || "?"), "bad");
     } else toast("Đã lưu — còn thiếu " + (res.has_token ? "chat id" : "mã bot") + " nên chưa gửi thông báo được", "warn");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  w.end();
   try { TG_CFG = await API().telegram_get(); } catch (e) {}
   renderTelegram();                                     // chỉ vẽ lại khung Telegram — không xoá những gì đang gõ dở ở khung AI
   alertsNavState(); loadTelegram();
 }
 
 async function tgTest(btn) {
-  busy(btn, true);
+  const w = holdWork("telegram", "gửi thử", btn);
+  if (!w) return;
   try {
     const t = await API().telegram_test();
     toast(t && t.ok ? "Đã gửi tin thử tới Telegram" : "Gửi thử KHÔNG được: " + ((t && t.error) || "?"), t && t.ok ? "ok" : "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  w.end();
 }
 
 /* ---------------- Nhà cung cấp AI ---------------- */
@@ -215,23 +218,24 @@ async function aiProvidersSave(btn) {
   Object.keys(AIP_INFO).forEach(p => {
     cfg.providers[p] = { key: $(`#aip-${p}-key`).value.trim(), model: $(`#aip-${p}-model`).value.trim(), base_url: $(`#aip-${p}-url`).value.trim() };
   });
-  busy(btn, true);
+  const w = holdWork("ai", "lưu nhà cung cấp", btn);
+  if (!w) return;
   try {
     const res = await API().ai_settings_save(cfg);
-    if (!res || !res.ok) { toast("Chưa lưu: " + ((res && res.error) || "?"), "bad"); busy(btn, false); return; }
+    if (!res || !res.ok) { toast("Chưa lưu: " + ((res && res.error) || "?"), "bad"); w.end(); return; }
     AIP_CFG = res;
     renderAiProviders();
     if (!res.enabled) toast("Đã lưu — đang TẮT AI (màn hình lạ là tạm dừng chờ admin luôn)", "warn");
     else if (!res.usable) toast("Đã lưu — nhà cung cấp đang dùng chưa có API key nên chưa dùng AI", "warn");
-    else { toast("Đã lưu — đang thử hỏi AI một ảnh mẫu…", ""); await aiProvidersTest($("#aip-test")); }
+    else { toast("Đã lưu — đang thử hỏi AI một ảnh mẫu…", ""); w.end(); await aiProvidersTest($("#aip-test")); }      // (lưu đã xong: lượt thử có cờ riêng)
   } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  w.end();
   alertsNavState(); loadAiScreen();
 }
 
 async function aiProvidersTest(btn) {
-  const out = $("#aip-test-out");
-  busy(btn, true);
+  const out = $("#aip-test-out"), w = holdWork("ai", "thử hỏi AI", btn);
+  if (!w) return;
   if (out) out.textContent = "Đang hỏi AI…";
   try {
     const t = await API().ai_screen_test();
@@ -240,7 +244,7 @@ async function aiProvidersTest(btn) {
       if (out) out.innerHTML = `<span class="text-success"><i class="ti tabler-check"></i> AI trả lời sau ${esc(t.secs)} giây (${esc(t.model)}): <b>${esc(kind)}</b>${t.close ? ` — nút «${esc(t.close)}»` : ""}${t.reason ? ` · ${esc(t.reason)}` : ""}</span>`;
     } else if (out) out.innerHTML = `<span class="text-danger"><i class="ti tabler-x"></i> Hỏi AI không được: ${esc((t && t.error) || "?")}</span>`;
   } catch (e) { if (out) out.innerHTML = `<span class="text-danger">Lỗi: ${esc(e)}</span>`; }
-  busy(btn, false);
+  w.end();
 }
 
 document.addEventListener("DOMContentLoaded", () => {

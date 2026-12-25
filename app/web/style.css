@@ -267,10 +267,19 @@
   animation: spin .7s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* dải «khởi động hỏng» ở đầu trang (main.js bootError): giữ xuống dòng của câu báo */
+#boot-error { white-space: pre-line; overflow-wrap: anywhere; }
+#boot-error[hidden] { display: none; }
+html.boot-bad #btn-reload-ui .nb-txt { display: inline; }      /* dải lỗi bảo bấm nút này: chữ phải thấy được cả ở khung hẹp */
 
 /* ---- toasts ---- */
 #toasts { position: fixed; right: 1.25rem; bottom: 1.25rem; display: flex; flex-direction: column; align-items: flex-end;
   gap: .55rem; z-index: 3200; }       /* trên mọi hộp thoại (3000 / 3100): báo kết quả của chính thao tác trong hộp */
+/* Chồng toast KHÔNG BAO GIỜ chạm thanh trên cùng (cao tới ~4,5rem; chừa 6rem): app treo là lúc toast dồn nhiều nhất và cũng là lúc cần «Dừng tất cả»
+   nhất. Nhiều hơn chỗ đó thì cuộn bên trong */
+#toasts { max-height: calc(100vh - 1.25rem - 6rem); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#toasts > * { flex: 0 0 auto; }       /* chồng cao thì cuộn, không ép dẹp từng toast */
+#toasts > .toast-pin { position: sticky; top: 0; bottom: 0; z-index: 1; }     /* lỗi của «Dừng tất cả»: luôn thấy, dù các toast khác đẩy nó ra khỏi chỗ đang cuộn */
 .app-toast {
   display: flex; align-items: flex-start; gap: .6rem; min-width: 240px; max-width: min(380px, calc(100vw - 2.5rem));
   /* nền ĐẶC (không trong suốt), tương phản cao — mặc định theme sáng */

@@ -46,32 +46,48 @@ function flowLists() {
   return API_PHASES.map(([k, help]) => ({ key: k, label: ORDER_LABEL[k], help, steps: sc.orders.steps[k], required: REQUIRED_PHASES.includes(k) }));
 }
 
+// Bước MUA chỉ được chạy thử sau khi người dùng đồng ý bấm thật. MỌI đường chạy thử gửi bước của giai đoạn «Mua» lên máy đi qua hàm này (nút «Thử» của
+// giai đoạn: testPhase; nút «Chạy thử bước này»: testStep) và MỌI bước của giai đoạn đều hỏi — không đoán bước nào «trông giống» nút mua.
+// `what` = đang thử cái gì. true = đã đồng ý, và sau câu hỏi máy + các bước vẫn y như lúc hỏi.
+async function askBuy(t, what) {
+  if (!(await confirmBox(`${what} trên máy đang chọn (${t.name}) — có thể trừ tiền / tiêu gói của tài khoản đang đăng nhập trên máy đó.\n\nVẫn chạy thử?`))) return false;
+  return testStill(t);
+}
+// Một lượt chạy thử của kịch bản nhận đơn, chốt NGAY lúc bấm: thứ gửi lên máy là bản sao `sent` — đúng thứ người dùng đã thấy và đồng ý — không bao giờ là
+// danh sách đang sửa. `steps` = danh sách sống (cả giai đoạn hoặc [một bước]), `live` = chính các đối tượng bước lúc bấm (để gắn kết quả).
+function testPlan(l, name, steps) {
+  return { l, name, steps, live: steps.slice(), sent: JSON.parse(JSON.stringify(steps)) };
+}
+// Máy đang chọn + các bước còn y như lúc bấm không (kiểm lại sau MỖI hộp: câu hỏi mua, hộp nhập giá trị thử). Khác → báo + false.
+function testStill(t) {
+  if (SEL !== t.name) { toast(`Máy đang chọn đã đổi (${t.name} → ${SEL || "không có máy"}) trong lúc hỏi — CHƯA chạy thử. Kiểm tra máy rồi bấm lại`, "warn", 10000); return false; }
+  const cur = flowLists().find(x => x.key === t.l.key);
+  if (!cur || cur.steps !== t.l.steps || !t.steps.every(s => cur.steps.includes(s)) || JSON.stringify(t.steps) !== JSON.stringify(t.sent)) {
+    toast(`Các bước của giai đoạn «${t.l.label}» đã đổi trong lúc hỏi — CHƯA chạy thử. Xem lại rồi bấm lại`, "warn", 10000); return false;
+  }
+  return true;
+}
+
 // Thử MỘT giai đoạn của kịch bản nhận đơn trên máy đang chọn.
 async function testPhase(l, btn) {
   if (!SEL) { toast("Chọn máy để thử ở khung màn hình", "warn"); return; }
   const name = SEL, steps = l.steps;                     // máy chốt ngay từ đầu: SEL tự nhảy sang máy khác được khi danh sách máy đổi
   if (!steps.length) { toast("Giai đoạn này chưa có bước nào để thử", "warn"); return; }
-  if (l.key === "purchase") {
-    const asked = JSON.stringify(steps);
-    if (!(await confirmBox(`Thử giai đoạn «Mua một gói» sẽ BẤM MUA THẬT trên máy đang chọn (${name}) — có thể trừ tiền / tiêu gói của tài khoản đang đăng nhập trên máy đó.\n\nVẫn chạy thử?`))) return;
-    if (SEL !== name) { toast(`Máy đang chọn đã đổi (${name} → ${SEL || "không có máy"}) trong lúc hỏi — CHƯA chạy thử. Kiểm tra máy rồi bấm lại`, "warn", 10000); return; }
-    const cur = flowLists().find(x => x.key === l.key);
-    if (!cur || cur.steps !== steps || JSON.stringify(steps) !== asked) { toast(`Các bước của giai đoạn «${l.label}» đã đổi trong lúc hỏi — CHƯA chạy thử. Xem lại rồi bấm lại`, "warn", 10000); return; }
-  }
-  busy(btn, true);
-  steps.forEach(s => STEP_RES.delete(s));
+  const t = testPlan(l, name, steps);
+  if (l.key === "purchase" && !(await askBuy(t, "Thử giai đoạn «Mua một gói» sẽ BẤM MUA THẬT"))) return;
+  const w = holdWork("test", `${name} · giai đoạn «${l.label}»`, btn, { key: `phase:${EDIT_SID}:${l.key}`, ms: testLimit(t.sent), arm: false });
+  if (!w) return;
+  testBegin(w, t.live);
   log(`▶ Chạy thử giai đoạn «${l.label}» trên ${name}`);
   try {
-    const results = await runApiSteps(steps, name);
-    if (results) {
-      let okN = 0;
-      results.forEach(x => { if (x.ok) okN++; log(`   [${x.i + 1}] ${x.ok ? "✓" : "✗"} ${x.msg}`, x.ok ? "ok" : "bad"); if (steps[x.i]) STEP_RES.set(steps[x.i], { ok: !!x.ok, msg: x.msg }); });
-      adoptScreens(steps, results);
-      toast(`${name}: ${okN}/${steps.length} bước OK`, okN === steps.length ? "ok" : "warn");
-      setTimeout(() => shot(null), 600);
+    const r = await runApiSteps(t, w);
+    if (w.gone(r, (pre) => testReport(w, t, r, pre))) return;
+    if (r !== null) {
+      testReport(w, t, r);
+      if (r && r.ok) setTimeout(() => shot(null), 600);
     }
-  } catch (e) { log("✗ " + e, "bad"); toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  } catch (e) { if (w.gone(e)) return; log("✗ " + e, "bad"); toast("Lỗi: " + e, "bad"); }
+  w.end();
   renderSteps();
 }
 
@@ -152,14 +168,18 @@ async function adoptGwSteps() {
   const sc = scriptOrders();
   if (!sc || sc.orders.gw_steps_copied || !sc.orders.pool || GW.ok !== true || groupDirty()) return;
   const gid = GROUP.id, key = gid + "/" + sc.id;
-  if (ADOPTING.has(key)) return;
+  if (ADOPTING.has(key)) return;                         // (tự hỏi ngầm, không phải một cú bấm: không cần báo)
+  const w = holdWork("adopt", sc.name, null, { key: "adopt:" + key, drop: () => ADOPTING.delete(key) });
+  if (!w) return;
   ADOPTING.add(key);
   try {
     let r = null;
     try { r = await API().orders_adopt(gid, sc.id); } catch (e) {}
+    // muộn: bước đã nằm trong kịch bản đã lưu — báo như thường, rồi ĐỌC LẠI nhóm (không dùng bản kèm theo câu trả lời cũ)
+    if (w.gone(r, (pre) => { toast(pre + ((r && r.ok && (adoptedText(r.copied) || "không có bước cũ nào cần chép")) || lateText(r)), "warn", 15000); if (r && r.ok) loadGroups(); })) return;
     if (r && r.ok) applyAdopted(r);                      // (nạp lại nhóm trong lúc còn giữ khoá ở trên → không tự hỏi lại lần nữa)
     else if (r && r.blocked) toast(r.error, "warn");     // bước đời cũ ở web nạp sai dạng → nói rõ cho người vận hành (máy sẽ không chạy cho tới khi xử lý)
-  } finally { ADOPTING.delete(key); }
+  } finally { w.end(); }
 }
 // Đổi cách chạy của kịch bản. Sang «nhận đơn»: các bước đang có thành giai đoạn «Đăng nhập» (mở game là việc đầu tiên của một đơn).
 // Về lại «1 lần» / «lặp»: nếu chỉ giai đoạn «Đăng nhập» có bước thì các bước đó quay về làm danh sách bước của kịch bản.
@@ -309,9 +329,11 @@ async function gatewaySettings() {
 }
 
 // Chạy thử các bước của kịch bản nhận đơn: hỏi giá trị cho {{biến}} rồi chạy bằng đúng bộ chạy lúc nạp thật.
-// `machine` chốt lúc GỌI (hộp nhập giá trị có thể mở lâu, SEL đổi được trong lúc đó).
-async function runApiSteps(steps, machine = SEL) {
-  const names = [...new Set((JSON.stringify(steps).match(/\{\{\s*[A-Za-z0-9_.]+\s*\}\}/g) || []).map(s => s.replace(/[{}\s]/g, "")))];
+// `t` = lượt thử đã chốt lúc bấm (testPlan): gửi đúng bản sao t.sent, tới đúng máy t.name, và chỉ khi máy + bước vẫn y như lúc bấm (hộp nhập giá trị có
+// thể mở lâu). `w` = lần giữ cờ của lượt thử (holdWork, arm: false): chỉ bắt đầu tính giờ khi gọi Python. Bước của giai đoạn «Mua» phải qua askBuy TRƯỚC
+// khi vào đây. Trả nguyên câu trả lời của Python; null = không gửi gì (huỷ / đã đổi — đã báo).
+async function runApiSteps(t, w) {
+  const names = [...new Set((JSON.stringify(t.sent).match(/\{\{\s*[A-Za-z0-9_.]+\s*\}\}/g) || []).map(s => s.replace(/[{}\s]/g, "")))];
   let vars = {};
   if (names.length) {
     const field = (n) => ((GW_POOL && Array.isArray(GW_POOL.login_fields) ? GW_POOL.login_fields : []).find(f => f && f.key === n)) || {};   // tên dễ đọc của trường, theo pool
@@ -321,7 +343,7 @@ async function runApiSteps(steps, machine = SEL) {
     if (!r) return null;
     vars = r; Object.assign(TEST_VARS, r);
   }
-  const res = await API().test_api_steps(machine, steps, vars);
-  if (!res || !res.ok) { log("✗ " + ((res && res.error) || "lỗi"), "bad"); toast((res && res.error) || "Chạy thử lỗi", "bad"); return null; }
-  return res.results;
+  if (!testStill(t)) return null;
+  w.arm();
+  return (await API().test_api_steps(t.name, t.sent, vars)) || { ok: false, error: "Chạy thử lỗi" };
 }

@@ -130,20 +130,26 @@ function renderAI() {
   $$(".ai-copy", box).forEach(b => b.onclick = () => copyText($("#" + b.dataset.copy).textContent));
   const ct = $("#ai-copy-token");
   if (ct) ct.onclick = () => copyText(i.token);
+  $("#ai-enabled").disabled = HOLDS.has("ai:enabled");      // trang vẽ lại trong lúc đang đổi: công tắc vẫn khoá
   $("#ai-enabled").onchange = async (e) => {
-    e.target.disabled = true;
+    const box = e.target, w = holdWork("ai", "bật / tắt cầu nối", null, { key: "ai:enabled" });
+    if (!w) { box.checked = !box.checked; return; }
+    box.disabled = true;
     try {
-      AI_INFO = await API().ai_set_enabled(e.target.checked);
+      AI_INFO = await API().ai_set_enabled(box.checked);
       toast(AI_INFO.running ? "Đã bật cầu nối AI" : (AI_INFO.error ? "Không bật được: " + AI_INFO.error : "Đã tắt cầu nối AI"), AI_INFO.error ? "bad" : "ok");
     } catch (err) { toast("Không đổi được trạng thái cầu nối", "bad"); }
+    w.end();
     loadAI();
   };
   $("#ai-renew").onclick = renewAiToken;
 }
 async function renewAiToken() {
   if (!(await confirmBox("Đổi khoá? Mọi client đang nối thẳng qua HTTP bằng khoá cũ sẽ phải cấu hình lại (Cách 1 và 2 không bị ảnh hưởng)."))) return;
-  busy($("#ai-renew"), true);            // nút ĐANG HIỆN: trang AI có thể đã vẽ lại trong lúc hỏi (và sau câu hỏi thì e.currentTarget là null)
+  const w = holdWork("ai", "đổi khoá", $("#ai-renew"), { key: "ai:renew" });            // nút ĐANG HIỆN: trang AI có thể đã vẽ lại trong lúc hỏi (và sau câu hỏi thì e.currentTarget là null)
+  if (!w) return;
   try { AI_INFO = await API().ai_renew_token(); toast("Đã đổi khoá", "ok"); }
   catch (err) { toast("Không đổi được khoá", "bad"); }
+  w.end();
   renderAI();
 }

@@ -6,20 +6,25 @@
    ========================================================= */
 async function espScan(btn) {
   if (PROBING) { if (btn) toast("Đang dò máy, thử lại sau khi xong", "warn"); return; }
-  busy(btn, true);
+  const seq = ++ESP_SEQ, w = holdWork("scan", "", btn, { key: "scan:" + seq });
   setScanning(true);
   $("#esp-summary").textContent = "Đang quét cổng USB…";
   renderDevices();                     // hiện "đang quét" ở bảng thiết bị
-  try {
-    ESP = await API().esp_scan() || []; // trả ngay các cổng (flashed=null) → hiện khung + spinner
-    ESP_SCANNED = true;
-  } catch (e) { toast("Lỗi quét ESP: " + e, "bad"); ESP = []; setScanning(false); }
+  let list = [], err = "";
+  try { list = await API().esp_scan() || []; } // trả ngay các cổng (flashed=null) → hiện khung + spinner
+  catch (e) { err = String(e); }
+  w.end();
+  if (seq < ESP_GOT || w.late) return;          // lượt mới hơn đã trả lời / quá hạn (setScanning đã chốt lượt này): danh sách cũ không ghi đè
+  ESP_GOT = seq;
+  if (err) { toast("Lỗi quét ESP: " + err, "bad"); setScanning(false); }
+  else ESP_SCANNED = true;
+  ESP = list;
   renderESP();
   updateCounts();
   updateEspSummary();
-  busy(btn, false);
   // kết quả từng board về qua __espUpdate/__devBoard; __scanDone kết thúc
 }
+let ESP_SEQ = 0, ESP_GOT = 0;          // lượt quét board mới nhất đã gửi / đã trả lời
 
 function updateEspSummary() {
   const pending = ESP.filter(b => b.flashed === null || b.flashed === undefined).length;
@@ -80,26 +85,32 @@ async function handleMissing(action, btn) {
   if (action === "scan") return espScan(btn);
   if (espBusy(card)) return;
   if (action === "driver") {
-    espSpinner(card, "Đang cài lại driver… (Windows sẽ hỏi quyền quản trị)", true);
+    const w = espHold(card, "board-driver", "Đang cài lại driver… (Windows sẽ hỏi quyền quản trị)");
+    if (!w) return;
     try {
       const r = await API().sys_install_tool("esp-driver");
-      espSpinner(card, "", false);
-      toast(r && r.ok ? "Đã cài driver — rút board ra cắm lại rồi bấm «Quét lại»"
-        : r && r.busy ? "Đang có việc cài / gỡ khác — chờ xong rồi bấm lại"
-        : r && r.manual ? "Cần cài tay — xem nhật ký trong thẻ" : "Chưa cài được driver", r && r.ok ? "ok" : r && (r.busy || r.manual) ? "warn" : "bad");
-      showEspLog(card, (r && r.log) || "");
-    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+      const say = (pre = "") => {
+        toast(pre + (r && r.ok ? "Đã cài driver — rút board ra cắm lại rồi bấm «Quét lại»"
+          : r && r.busy ? "Đang có việc cài / gỡ khác — chờ xong rồi bấm lại"
+          : r && r.manual ? "Cần cài tay — xem nhật ký trong thẻ" : "Chưa cài được driver"), r && r.ok ? "ok" : r && (r.busy || r.manual) ? "warn" : "bad", pre ? 30000 : undefined);
+        showEspLog(card, (r && r.log) || "");
+      };
+      if (w.gone(r, say)) return;
+      w.end();
+      say();
+    } catch (e) { if (w.gone(e)) return; w.end(); toast("Lỗi: " + e, "bad"); }
   } else if (action === "flash") {
     const port = btn.dataset.port, name = btn.dataset.name;
     if (!(await confirmBox(`Nạp lại firmware (tên «${name}») vào ${port}?\n\nNạp đè giữ nguyên ghép nối Bluetooth — iPhone tự nối lại.`))) return;
     if (!espStillThere(btn, card, name)) return;
-    espSpinner(card, "Đang nạp firmware… (khoảng 30 giây)", true);
+    const w = espHold(card, "esp-flash", "Đang nạp firmware… (khoảng 30 giây)");
+    if (!w) return;
     try {
       const r = await API().esp_flash(port, name);
-      espSpinner(card, "", false);
+      w.end();
       if (r && r.ok) { toast(`Đã nạp firmware: ${r.name}`, "ok"); showEspLog(card, r.log); await espScan(); }
       else { toast("Nạp thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
-    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+    } catch (e) { w.end(); toast("Lỗi: " + e, "bad"); }
   }
 }
 
@@ -187,7 +198,20 @@ function renderESP() {
 
 // Lưới board VẼ LẠI liên tục (quét định kỳ, từng board đẩy về) → thẻ cầm từ trước rời khỏi trang bất cứ lúc nào. Việc đang chạy vì vậy nhớ theo KHOÁ
 // của thẻ («port:<cổng>» / «miss:<tên>»): vòng xoay, khoá nút và nhật ký luôn đặt lên thẻ ĐANG HIỆN.
-const ESP_WORK = new Map();            // khoá thẻ → {text: việc đang làm, port}
+const ESP_WORK = new Map();            // khoá thẻ → {text: việc đang làm, port, hold: lần giữ cờ (core.js holdWork)}
+// Bắt đầu một việc trên thẻ board: nhớ theo khoá thẻ + xoay + khoá nút. Trả lần giữ cờ (w.end() trả thẻ về như cũ), hoặc null nếu bị chặn (đã báo).
+function espHold(card, kind, text) {
+  const key = card.dataset.key, port = card.dataset.port || "", e = { text, port, hold: null };
+  e.hold = holdWork(kind, port || key, null, { key: "esp:" + key, drop: () => {
+    if (ESP_WORK.get(key) === e) ESP_WORK.delete(key);
+    const live = $$(".esp-card", $("#esp-grid")).filter(c => c.dataset.key === key || (port && c.dataset.port === port));      // (thẻ «mất kết nối» quét lại thành thẻ thường)
+    (live.length ? live : [card]).forEach(c => { if (!espWorkOf(c)) espSpinLook(c, "", false); });
+  } });
+  if (!e.hold) return null;
+  ESP_WORK.set(key, e);
+  espSpinLook(espLiveCard(card) || card, text, true);
+  return e.hold;
+}
 function espLiveCard(card) {
   return $$(".esp-card", $("#esp-grid")).find(c => c.dataset.key === card.dataset.key) || null;
 }
@@ -196,7 +220,8 @@ function espWorkOf(card) {             // việc đang chạy trên thẻ này (
 }
 function espBusy(card) {
   const w = espWorkOf(card);
-  if (w) toast(`Board này đang có việc: ${w.text} Chờ xong rồi bấm lại`, "warn");
+  if (w && w.hold && w.hold.late) holdBlocked(w.hold);           // quá hạn mà cờ vẫn giữ: nói cách gỡ
+  else if (w) toast(`Board này đang có việc: ${w.text} Chờ xong rồi bấm lại`, "warn");
   return !!w;
 }
 // Sau một câu hỏi: board đã nêu còn đó không — thẻ đang hiện phải còn ĐÚNG nút vừa bấm, cho đúng cổng + tên board đó, và chưa có việc nào đang chạy.
@@ -208,10 +233,6 @@ function espStillThere(btn, card, name) {
   toast(live ? `Tình trạng board ${who} đã đổi trong lúc hỏi (đang dò lại / đang chạy / đã đổi tên) — CHƯA làm gì. Chờ quét xong rồi bấm lại`
              : `Board ${who} không còn trong danh sách${SCANNING ? " (đang quét lại)" : ""} — CHƯA làm gì. Cắm lại / quét lại rồi bấm lại`, "warn", 10000);
   return false;
-}
-function espSpinner(card, text, on) {
-  if (on) ESP_WORK.set(card.dataset.key, { text, port: card.dataset.port || "" }); else ESP_WORK.delete(card.dataset.key);
-  espSpinLook(espLiveCard(card) || card, text, on);
 }
 function espSpinLook(card, text, on) {
   let sp = $(".card-spinner", card);
@@ -247,37 +268,40 @@ async function handleEsp(action, btn) {
   if (action === "rename") {
     const newName = await askOne("Đổi tên board", "Tên BLE mới", btn.dataset.name, "iPhoneFarm-01");
     if (!newName) return;
-    espSpinner(card, "Đang nạp lại firmware với tên mới… (khoảng 30 giây)", true);
+    const w = espHold(card, "esp-flash", "Đang nạp lại firmware với tên mới… (khoảng 30 giây)");
+    if (!w) return;
     try {
       const r = await API().esp_flash(port, newName.trim());
-      espSpinner(card, "", false);
+      w.end();
       if (r && r.ok) { toast(`Đã đổi tên → ${r.name}`, "ok"); showEspLog(card, r.log); await espScan(); }
       else { toast("Nạp thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
-    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+    } catch (e) { w.end(); toast("Lỗi: " + e, "bad"); }
 
   } else if (action === "flash") {
     const idx = btn.dataset.idx;
     const inp = $(`[data-flashname="${idx}"]`, card);
     const name = (inp && inp.value.trim()) || "";
     if (!name) { toast("Nhập tên BLE trước", "warn"); if (inp) inp.focus(); return; }
-    espSpinner(card, "Đang nạp firmware… (khoảng 30 giây)", true);
+    const w = espHold(card, "esp-flash", "Đang nạp firmware… (khoảng 30 giây)");
+    if (!w) return;
     try {
       const r = await API().esp_flash(port, name);
-      espSpinner(card, "", false);
+      w.end();
       if (r && r.ok) { toast(`Đã nạp firmware: ${r.name}`, "ok"); showEspLog(card, r.log); await espScan(); }
       else { toast("Nạp thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
-    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+    } catch (e) { w.end(); toast("Lỗi: " + e, "bad"); }
 
   } else if (action === "erase") {
     if (!(await confirmBox(`Xoá sạch flash của board ${port}?\n\n⚠️ CẢNH BÁO: Xoá sạch sẽ MẤT ghép nối Bluetooth với iPhone.\nSau đó iPhone sẽ KHÔNG tự thấy lại board — phải vào iPhone →\nBluetooth → "Quên thiết bị này" rồi ghép lại từ đầu.\n\n👉 Chỉ cần đổi tên / cập nhật? Hãy dùng "Đổi tên" hoặc "Nạp\nfirmware" (nạp đè) — giữ nguyên ghép nối, iPhone tự nối lại.\n\nVẫn muốn xoá sạch?`))) return;
     if (!espStillThere(btn, card, port)) return;
-    espSpinner(card, "Đang xoá flash… (~10s)", true);
+    const w = espHold(card, "esp-erase", "Đang xoá flash… (~10s)");
+    if (!w) return;
     try {
       const r = await API().esp_erase(port);
-      espSpinner(card, "", false);
+      w.end();
       if (r && r.ok) { toast("Đã xoá sạch board", "ok"); showEspLog(card, r.log); await espScan(); }
       else { toast("Xoá thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
-    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+    } catch (e) { w.end(); toast("Lỗi: " + e, "bad"); }
 
   } else if (action === "restart" || action === "btoff") {
     const name = btn.dataset.name;
@@ -287,21 +311,24 @@ async function handleEsp(action, btn) {
         ? `Khởi động lại board «${name}»?\n\nBluetooth rớt vài giây rồi iPhone đã ghép tự nối lại. Không làm được khi máy đang chạy.`
         : `Huỷ kết nối Bluetooth của board «${name}» với iPhone đang nối?\n\nBoard ngừng quảng bá 30 giây (iPhone không nối lại liền), sau đó iPhone đã ghép tự nối lại. Không làm được khi máy đang chạy.`))) return;
     if (!espStillThere(btn, card, name)) return;
-    espSpinner(card, restart ? "Đang khởi động lại board… (~10s)" : "Đang huỷ kết nối Bluetooth…", true);
+    const w = espHold(card, restart ? "esp-restart" : "esp-btoff", restart ? "Đang khởi động lại board… (~10s)" : "Đang huỷ kết nối Bluetooth…");
+    if (!w) return;
     try {
       const r = restart ? await API().board_restart(name) : await API().board_disconnect_bt(name, 30);
-      espSpinner(card, "", false);
+      if (w.gone(r)) return;
+      w.end();
       if (r && r.ok) { toast(r.msg, "ok"); await espScan(); }
       else toast((r && r.error) || "Không làm được", "bad");
-    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+    } catch (e) { if (w.gone(e)) return; w.end(); toast("Lỗi: " + e, "bad"); }
 
   } else if (action === "chip") {
-    espSpinner(card, "Đang đọc thông tin chip… (~5s)", true);
+    const w = espHold(card, "esp-chip", "Đang đọc thông tin chip… (~5s)");
+    if (!w) return;
     try {
       const r = await API().esp_chip(port);
-      espSpinner(card, "", false);
+      w.end();
       if (r && r.ok) { toast(`Chip: ${r.chip}`, "ok"); showEspLog(card, `Chip: ${r.chip}\nMAC: ${r.mac}`); }
       else { toast("Không đọc được chip", "bad"); }
-    } catch (e) { espSpinner(card, "", false); toast("Lỗi: " + e, "bad"); }
+    } catch (e) { w.end(); toast("Lỗi: " + e, "bad"); }
   }
 }

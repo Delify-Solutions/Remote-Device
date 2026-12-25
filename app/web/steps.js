@@ -332,18 +332,27 @@ async function screenPrompt(s) {
     ...(has ? [{ key: "check", type: "select", label: "Kiểm màn hình trước khi làm bước", value: s.screen_check === false ? "0" : "1",
                  options: [{ value: "1", label: "Có" }, { value: "0", label: "Không (giữ ảnh mẫu nhưng không kiểm)" }] }] : []),
   ]);
-  if (!r) return;
+  if (!r || stepLost(null, s)) return;
   if (r.act === "shot") {
     if (!SEL) { toast("Chọn máy ở khung màn hình trước", "warn"); return; }
     try {
       const res = await API().screen_capture(SEL);
       if (!res || !res.ok) { toast("Không chụp được: " + ((res && res.error) || "?"), "bad"); return; }
+      if (stepLost(null, s)) return;
       s.screen = res.screen;
       toast(`Đã chụp ảnh mẫu (${res.screen.texts.length} dòng chữ)`, "ok");
     } catch (e) { toast("Lỗi: " + e, "bad"); return; }
   } else if (r.act === "del") { delete s.screen; delete s.screen_check; }
   if (s.screen && r.check === "0") s.screen_check = false; else delete s.screen_check;
   renderSteps(); updateDirty();
+}
+
+// Hộp sửa / thêm bước vừa đóng: danh sách `list` (và bước `s`, nếu có) còn là cái ĐANG HIỆN không — lưu xong / nhóm nạp lại trong lúc hộp mở là cả danh sách bị
+// thay bằng bản mới, ghi vào bản cũ thì mất tăm. Mất chỗ → báo rõ + true.
+function stepLost(list, s) {
+  if (flowLists().some(l => (!list || l.steps === list) && (!s || l.steps.includes(s)))) return false;
+  toast(`${s ? "Bước vừa bị thay" : "Danh sách bước vừa được nạp lại"} trong lúc sửa — thay đổi CHƯA được ghi, mở lại ${s ? "bước để sửa" : "bảng «Thêm bước» để thêm"}`, "warn", 15000);
+  return true;
 }
 
 function stepItem(l, s, i, no) {
@@ -353,7 +362,7 @@ function stepItem(l, s, i, no) {
   const editable = s.type !== "home";
   const fromOk = !!progScript();                          // kịch bản 1 lần / lặp: chạy từ bước này + tô tiến độ của máy đang chạy
   const li = document.createElement("li");
-  li.className = "flow-step" + (kind ? " k-" + kind : "") + (res ? (res.ok ? " is-ok" : " is-bad") : "");
+  li.className = "flow-step" + (kind ? " k-" + kind : "") + (HOLDS.has(stepKey(s)) ? " is-run" : res ? (res.ok ? " is-ok" : " is-bad") : "");
   if (fromOk) li.dataset.si = String(i);
   li.innerHTML = `
     <span class="flow-node" aria-hidden="true">${res ? `<i class="ti ${res.ok ? "tabler-check" : "tabler-x"}"></i>` : no}</span>
@@ -362,7 +371,7 @@ function stepItem(l, s, i, no) {
       ${res && res.msg ? `<div class="flow-result">${esc(res.msg)}</div>` : ""}
     </div>
     <div class="flow-ops">
-      <button data-op="test" title="Chạy thử bước này" aria-label="Chạy thử bước ${no}"><i class="ti tabler-player-play"></i></button>
+      <button data-op="test" data-busykey="${stepKey(s)}" title="Chạy thử bước này" aria-label="Chạy thử bước ${no}"><i class="ti tabler-player-play"></i></button>
       ${fromOk ? `<button data-op="from" title="Chạy kịch bản trên máy đang chọn, BẮT ĐẦU từ bước này (bỏ qua các bước trước)" aria-label="Chạy kịch bản từ bước ${no}"><i class="ti tabler-player-track-next"></i></button>` : ""}
       ${SCREEN_TYPES.includes(s.type) ? `<button data-op="screen" class="${screenOn(s) ? "on" : ""}" title="${s.screen ? (screenOn(s) ? "Có ảnh mẫu — kiểm màn hình trước khi làm" : "Có ảnh mẫu nhưng đang TẮT kiểm màn hình") : "Chưa có ảnh mẫu (chạy thử bước thành công để tự có)"}" aria-label="Bước ${no}: ảnh mẫu"><i class="ti ${s.screen ? "tabler-photo-check" : "tabler-photo"}"></i></button>` : ""}
       <button data-op="opt" class="${s.optional ? "on" : ""}" aria-pressed="${s.optional ? "true" : "false"}" title="Bỏ qua nếu lỗi: bước này trượt (vd không thấy chữ) thì vẫn chạy tiếp bước sau" aria-label="Bước ${no}: bỏ qua nếu lỗi"><i class="ti tabler-arrow-forward-up"></i></button>
@@ -384,33 +393,51 @@ function stepItem(l, s, i, no) {
     const body = $('[data-op=edit]', li);
     const edit = async () => {
       const ns = await stepPrompt(s.type, s, list);
-      const at = list.indexOf(s);                               // trong lúc hộp thoại mở, danh sách có thể đã đổi
-      if (ns && at >= 0) { list[at] = ns; renderSteps(); }
+      if (!ns || stepLost(list, s)) return;
+      list[list.indexOf(s)] = ns; renderSteps();
     };
     body.onclick = edit;
     body.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); edit(); } };
   }
-  $('[data-op=test]', li).onclick = async (ev) => {
-    if (!SEL) { toast("Chọn máy để thử ở khung màn hình", "warn"); return; }
-    const b = ev.currentTarget; busy(b, true);
-    li.classList.remove("is-ok", "is-bad"); li.classList.add("is-run");
-    log(`▶ thử ${STEP_LABEL[s.type] || s.type} ${stepText(s)}`);
-    let out = null;
-    try {
-      if (ordersCfg()) {                              // cùng bộ chạy với lúc nạp thật (thế {{biến}})
-        const r = await runApiSteps([s]);
-        if (r) { r.forEach(x => log(`   ${x.ok ? "✓" : "✗"} ${x.msg}`, x.ok ? "ok" : "bad")); if (r[0]) out = { ok: !!r[0].ok, msg: r[0].msg }; adoptScreens([s], r); }
-      } else {
-        const r = await API().run_step(SEL, s);
-        log(`   ${r.ok ? "✓" : "✗"} ${r.msg}`, r.ok ? "ok" : "bad");
-        out = { ok: !!r.ok, msg: r.msg };
-        adoptScreens([s], [{ i: 0, ok: r.ok, screen: r.screen }]);
-      }
-    } catch (e) { log("   ✗ " + e, "bad"); out = { ok: false, msg: String(e) }; }
-    busy(b, false);
-    if (out) STEP_RES.set(s, out); else STEP_RES.delete(s);
-    renderSteps();
-    if (["tap", "tap_text", "tap_image", "tap_if", "swipe", "hold", "hold_text"].includes(s.type)) setTimeout(() => shot(null), 900);
-  };
+  $('[data-op=test]', li).onclick = (ev) => testStep(l, s, ev.currentTarget);
   return li;
+}
+
+// Khoá «đang chạy thử» của một bước (data-busykey của nút thử): theo ĐỐI TƯỢNG bước, nên lộ trình vẽ lại / bước đổi chỗ thì nút đang hiện của đúng bước
+// đó vẫn xoay + khoá.
+const STEP_KEYS = new WeakMap();
+let STEP_KEY_N = 0;
+function stepKey(s) {
+  if (!STEP_KEYS.has(s)) STEP_KEYS.set(s, "step:" + (++STEP_KEY_N));
+  return STEP_KEYS.get(s);
+}
+function stepRunLook(s, on) {          // tô / bỏ tô «đang chạy thử» trên trạm ĐANG HIỆN của bước (renderSteps có thể đã thay phần tử lúc bấm)
+  $$("#steps [data-op=test]").filter(b => b.dataset.busykey === stepKey(s)).forEach(b => {
+    const li = b.closest("li");
+    li.classList.toggle("is-run", on);
+    if (on) li.classList.remove("is-ok", "is-bad");
+  });
+}
+// Nút «Chạy thử bước này» của MỘT bước. Bước của giai đoạn «Mua» (kịch bản nhận đơn) là bấm thật trong cửa hàng → hỏi trước, cùng hàm với nút «Thử» của
+// giai đoạn (askBuy). `btn` phải lấy trước mọi await (sau đó ev.currentTarget là null).
+async function testStep(l, s, btn) {
+  if (!SEL) { toast("Chọn máy để thử ở khung màn hình", "warn"); return; }
+  const name = SEL, orders = !!ordersCfg(), what = `${STEP_LABEL[s.type] || s.type} ${stepText(s)}`.trim();
+  const t = testPlan(l, name, [s]);
+  if (l.key === "purchase" && !(await askBuy(t, `Thử bước ${l.steps.indexOf(s) + 1} của giai đoạn «${l.label}» — ${what} — sẽ BẤM THẬT`))) return;
+  const w = holdWork("test", `${name} · ${what}`, btn, { key: stepKey(s), ms: testLimit(t.sent), arm: !orders, drop: () => stepRunLook(s, false) });
+  if (!w) return;
+  testBegin(w, t.live);
+  stepRunLook(s, true);
+  log(`▶ thử ${what}`);
+  try {
+    // kịch bản nhận đơn: cùng bộ chạy với lúc nạp thật (thế {{biến}}); kịch bản thường: một bước = một kết quả {ok, msg, screen}
+    const one = (x) => ({ ok: true, results: [{ i: 0, ok: !!(x && x.ok), msg: (x && x.msg) || "", screen: x && x.screen }] });
+    const r = orders ? await runApiSteps(t, w) : one(await API().run_step(name, t.sent[0]));
+    if (w.gone(r, (pre) => testReport(w, t, r, pre))) return;
+    if (r !== null) testReport(w, t, r, "", true);
+  } catch (e) { if (w.gone(e)) return; log("   ✗ " + e, "bad"); STEP_RES.set(s, { ok: false, msg: String(e) }); }
+  w.end();
+  renderSteps();
+  if (["tap", "tap_text", "tap_image", "tap_if", "swipe", "hold", "hold_text"].includes(s.type)) setTimeout(() => shot(null), 900);
 }

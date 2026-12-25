@@ -5,8 +5,20 @@
 /* =========================================================
    NHÓM — tải / chọn / lưu / xoá / chạy + thành viên + trạng thái
    ========================================================= */
+// Đọc danh sách nhóm vào GROUPS — MỌI chỗ đọc đi qua đây: câu trả lời cũ hơn cái đã có (theo số lượt gửi) thì bỏ, không ghi đè kết quả mới hơn.
+let GROUPS_SEQ = 0, GROUPS_GOT = 0;
+let GROUPS_NOTE = null;                 // thông báo «chưa tải được danh sách nhóm» đang hiện (main.js bootGroups): đọc được rồi thì tự đóng
+async function readGroups() {
+  const seq = ++GROUPS_SEQ, g = await API().groups_list();
+  if (g && !Array.isArray(g)) throw new Error("danh sách nhóm sai dạng");
+  if (seq < GROUPS_GOT) return;
+  GROUPS_GOT = seq;
+  GROUPS = g || [];
+  if (GROUPS_NOTE && GROUPS_NOTE._close) GROUPS_NOTE._close();
+  GROUPS_NOTE = null;
+}
 async function loadGroups(selectId, force) {
-  try { GROUPS = await API().groups_list() || []; }
+  try { await readGroups(); }
   catch (e) { toast("Lỗi tải nhóm: " + e + " — giữ nguyên dữ liệu đang hiện", "bad"); return; }   // KHÔNG coi như «không còn nhóm nào»: đang sửa dở thì giữ nguyên
   $("#nav-flow-count").textContent = GROUPS.length;
   renderGroupCards();
@@ -236,6 +248,19 @@ async function rerunHeld(n, sid) {
 function scriptRunNames() {
   return GROUP.devices.filter(n => SCRIPT_SEL[n] !== false && !(RUN_STATUS[n] && (RUN_STATUS[n].running || RUN_STATUS[n].parked)) && !isHeld(RUN_STATUS[n]));
 }
+// Kết quả của group_run: máy nào đã chạy, máy nào bị bỏ qua và vì sao — nhật ký + toast. `pre` = lời dẫn khi trả lời tới MUỘN (toast khi đó nêu đủ tên máy).
+function runReport(r, what, pre = "") {
+  if (!r || !r.ok) { const why = pre + ((r && r.error) || "Lỗi không rõ"); if (pre) log("✗ " + why, "bad"); toast(why, "bad"); return; }
+  const on = r.started || [], busyN = Object.keys(r.busy || {}), heldN = Object.keys(r.held || {}), skip = busyN.length + heldN.length;
+  log(`▶ ${pre}Chạy «${what}: ${on.join(", ") || "(không máy nào)"}`);
+  const why = [];
+  if (busyN.length) why.push(`Bỏ qua máy đang bận: ${busyN.map(n => `${n} (${r.busy[n]})`).join(", ")}`);
+  if (heldN.length) why.push(`Bỏ qua máy đang DỪNG CHỜ KIỂM TRA: ${heldN.map(n => `${n} (${r.held[n]})`).join(", ")}`);
+  why.forEach(x => log("⚠ " + x, "bad"));
+  if (pre) toast([`${pre}đã chạy trên ${on.length} máy${on.length ? " (" + on.join(", ") + ")" : ""}`].concat(why).join("\n"), skip || !on.length ? "warn" : "ok", 30000);
+  else if (skip) toast(`Bỏ qua ${skip} máy (đang bận / đang chờ kiểm tra)`, "warn");
+  else toast(`Đã chạy trên ${on.length} máy`, "ok");
+}
 async function runScript(btn) {
   const sc = currentScript();
   if (!GROUP || !sc) return;
@@ -250,34 +275,36 @@ async function runScript(btn) {
     if (!scriptUnchanged(gid, sc.id, was)) { toast(`Nhóm / kịch bản «${sc.name}» đã đổi trong lúc hỏi — CHƯA chạy máy nào. Mở lại kịch bản, xem lại rồi bấm lại`, "warn", 10000); return; }
     if (scriptRunNames().join("\n") !== names.join("\n")) { toast("Danh sách máy rảnh đã đổi trong lúc hỏi — CHƯA chạy máy nào. Xem lại các máy rồi bấm lại", "warn", 10000); return; }
   }
-  busy(btn, true);
-  const saved = await saveGroupSilent();                 // chạy đúng bản đang hiện trên màn hình
-  if (!saved) { toast("Lỗi lưu nhóm — chưa chạy", "bad"); busy(btn, false); return; }
+  if (!(await saveToRun(btn))) return;                   // chạy đúng bản đang hiện trên màn hình
+  const w =holdWork("run", `${gname} · ${sc.name}`, btn, { key: "run:" + gid + "/" + sc.id });
+  if (!w) return;
   try {
     const r = await API().group_run(gid, names, sc.id);
-    applyAdopted(r);                                     // backend vừa chép bước đời cũ từ web nạp ngay trước khi chạy (kể cả khi sau đó không chạy được) → trình sửa nạp lại bản đó
-    if (r && r.ok) {
-      log(`▶ Chạy «${gname} · ${sc.name}» (${runLabel(sc)}): ${(r.started || []).join(", ") || "(không máy nào)"}`);
-      const busyN = Object.keys(r.busy || {}), heldN = Object.keys(r.held || {});
-      if (busyN.length) log(`⚠ Bỏ qua máy đang bận: ${busyN.map(n => `${n} (${r.busy[n]})`).join(", ")}`, "bad");
-      if (heldN.length) log(`⚠ Bỏ qua máy đang DỪNG CHỜ KIỂM TRA: ${heldN.map(n => `${n} (${r.held[n]})`).join(", ")}`, "bad");
-      if (busyN.length || heldN.length) toast(`Bỏ qua ${busyN.length + heldN.length} máy (đang bận / đang chờ kiểm tra)`, "warn");
-      else toast(`Đã chạy trên ${(r.started || []).length} máy`, "ok");
-    } else toast((r && r.error) || "Lỗi không rõ", "bad");
-  } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+    const what = `${gname} · ${sc.name}» (${runLabel(sc)})`;
+    // muộn: báo đủ như thường; bước đời cũ vừa chép (r.copied) thì ĐỌC LẠI nhóm chứ không dùng bản kèm theo câu trả lời cũ
+    if (w.gone(r, (pre) => { runReport(r, what, pre); if (r && r.copied) loadGroups(); })) { pollStatus(); return; }
+    applyAdopted(r);                                    // backend vừa chép bước đời cũ từ web nạp ngay trước khi chạy (kể cả khi sau đó không chạy được) → trình sửa nạp lại bản đó
+    runReport(r, what);
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi: " + e, "bad"); }
+  w.end();
   pollStatus();
 }
 async function stopScript(btn) {
   const sc = currentScript();
   if (!GROUP || !sc) return;
-  busy(btn, true);
+  const gid = GROUP.id, what = `${GROUP.name} · ${sc.name}`, w = holdWork("stop", what, btn, { key: "stop:" + gid + "/" + sc.id });
+  if (!w) return;
   try {
-    await API().group_stop(GROUP.id, false, sc.id);      // chỉ dừng máy đang chạy ĐÚNG kịch bản này của nhóm này
-    log(`■ Dừng «${GROUP.name} · ${sc.name}»`);
-    toast("Đã yêu cầu dừng kịch bản này", "");
-  } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+    const r = await API().group_stop(gid, false, sc.id); // chỉ dừng máy đang chạy ĐÚNG kịch bản này của nhóm này
+    const said = (pre = "") => {
+      if (r && r.ok === false) { toast(pre + (r.error || "Không dừng được"), "bad"); return; }
+      log(`■ ${pre}Dừng «${what}»`);
+      toast(pre + (pre ? "đã yêu cầu dừng kịch bản này" : "Đã yêu cầu dừng kịch bản này"), "", pre ? 15000 : undefined);
+    };
+    if (w.gone(r, said)) { pollStatus(); return; }
+    said();
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi: " + e, "bad"); }
+  w.end();
   pollStatus();
 }
 
@@ -402,7 +429,7 @@ async function runFrom(name, i) {
                     : `Chạy lại kịch bản «${sc.name}» trên máy ${monName(name)} từ bước 1?`))) return;
   if (!scriptUnchanged(gid, sc.id, was)) { toast(`Nhóm / kịch bản «${sc.name}» đã đổi trong lúc hỏi — CHƯA chạy máy ${monName(name)}. Xem lại các bước rồi bấm lại`, "warn", 10000); return; }
   if (!free()) return;
-  if (!(await saveGroupSilent())) { toast("Lỗi lưu nhóm — chưa chạy", "bad"); return; }
+  if (!(await saveToRun())) return;
   try {
     const r = await API().machine_run(gid, name, sc.id, i);
     if (r && r.ok) { log(`▶ Chạy «${gname} · ${sc.name}» trên ${name} từ bước ${i + 1}/${N}`); toast(`Máy ${monName(name)} chạy từ bước ${i + 1}`, "ok"); }
@@ -457,12 +484,16 @@ async function addScript() {
   const name = await askOne("Thêm kịch bản", "Tên kịch bản", "", "VD: Đăng nhập + mua gói");
   if (name == null) return;
   const sc = { id: newSid(), name: name.trim() || "Kịch bản " + (GROUP.scripts.length + 1), steps: [], mode: "once", loops: 1 };
-  GROUP.scripts.push(sc);
-  const saved = await saveGroupSilent();                     // lưu ngay: nhóm có kịch bản rồi mới sửa / chạy được
-  if (!saved) { toast("Lỗi lưu nhóm", "bad"); return; }
+  const gid = GROUP.id, scripts = GROUP.scripts;
+  scripts.push(sc);
+  const s = await saveGroupSilent();                         // lưu ngay: nhóm có kịch bản rồi mới sửa / chạy được
+  if (s.blocked) { scripts.splice(scripts.indexOf(sc), 1); return; }            // lần lưu trước chưa xong (đã báo): chưa thêm gì
+  if (!s.saved) { toast("Lỗi lưu nhóm", "bad"); return; }
   toast("Đã thêm kịch bản: " + sc.name, "ok");
-  await loadGroups(GROUP.id, true);
-  openScript(sc.id);                                         // vào luôn trình sửa kịch bản vừa tạo
+  if (!stillInGroup(gid)) return;                            // đã sang trang khác trong lúc chờ lưu
+  await loadGroups(gid);
+  if (s.late) renderScripts();
+  else openScript(sc.id);                                    // vào luôn trình sửa kịch bản vừa tạo
 }
 async function delScript(id) {
   const sc = GROUP && GROUP.scripts.find(x => x.id === id);
@@ -478,12 +509,17 @@ async function delScript(id) {
   const cur = stillInGroup(gid) ? GROUP.scripts.find(x => x.id === id) : null;
   if (!cur || JSON.stringify(cur) !== was) { toast(`Nhóm / kịch bản “${sc.name}” đã đổi trong lúc hỏi — CHƯA xoá gì. Xem lại rồi bấm lại`, "warn", 10000); return; }
   if (!idle()) return;
-  const backup = GROUP.scripts.slice();
-  GROUP.scripts = GROUP.scripts.filter(x => x.id !== id);
-  const saved = await saveGroupSilent();                     // lưu ngay (như «Thêm kịch bản»): trên màn hình sao thì trong tệp vậy
-  if (!saved) { GROUP.scripts = backup; renderScripts(); toast("Lỗi lưu nhóm — chưa xoá", "bad"); return; }
+  const scripts = GROUP.scripts, at = scripts.indexOf(cur);
+  scripts.splice(at, 1);
+  const s = await saveGroupSilent();                         // lưu ngay (như «Thêm kịch bản»): trên màn hình sao thì trong tệp vậy
+  if (!s.saved) {                                            // chưa xoá được (bị chặn thì đã báo): trả kịch bản về chỗ cũ, không đụng phần sửa khác
+    scripts.splice(at, 0, cur);
+    if (stillInGroup(gid)) renderScripts();
+    if (!s.blocked) toast("Lỗi lưu nhóm — chưa xoá", "bad");
+    return;
+  }
   toast("Đã xoá kịch bản: " + sc.name, "ok");
-  await loadGroups(GROUP.id, true);
+  if (stillInGroup(gid)) { await loadGroups(gid); renderScripts(); }          // (loadGroups giữ phần đang sửa dở thì không vẽ lại danh sách)
 }
 
 // địa chỉ trang: #flows (danh sách) / #flows/<id nhóm> / #flows/<id nhóm>/<id kịch bản> — tải lại trang hoặc bấm Back vẫn đúng chỗ
@@ -516,7 +552,7 @@ async function routeFromHash(e) {
   const flowsOn = ($(".view.active") || {}).id === "view-flows";
   if (!flowsOn) showView("flows");
   if (!GROUPS.length) {
-    try { GROUPS = await API().groups_list() || []; } catch (e) {}
+    try { await readGroups(); } catch (e) {}
     renderGroupCards();
     if (LEAVE_ASKING || routeBlocked(e)) return;                        // (một câu hỏi vừa mở trong lúc chờ danh sách nhóm)
   }
@@ -543,9 +579,13 @@ function bindSteps() {
   renderSteps();
 }
 
+// Nhóm đang có lần lưu CHƯA trả lời: mã nhóm → {obj: đúng đối tượng GROUP đã gửi, copy: bản đã gửi}. Mở lại nhóm lúc này thì dựng từ bản ĐANG LƯU, không
+// từ GROUPS (bản trước khi lưu) — không thì trang giữ bản cũ và lần lưu / «Chạy» sau ghi đè bản vừa lưu.
+const SAVING = new Map();
 function selectGroup(id) {
-  const g = GROUPS.find(x => x.id === id);
+  const pend = SAVING.get(id), g = GROUPS.find(x => x.id === id) && pend ? pend.copy : GROUPS.find(x => x.id === id);
   if (!g) { GROUP = null; GROUP_SNAP = ""; return; }
+  if (pend && GROUP !== pend.obj) toast(`Nhóm «${g.name}» đang được lưu — trang hiện đúng bản đang lưu`, "warn", 8000);
   const sc = (g.scripts || []).map(x => {
     const mode = x.mode === "loop" || x.mode === "orders" ? x.mode : "once";
     const one = { id: x.id, name: x.name, steps: x.steps || [], mode, loops: Number.isFinite(+x.loops) ? +x.loops : (mode === "loop" ? 0 : 1) };
@@ -575,34 +615,64 @@ async function newGroup() {
   } catch (e) { toast("Lỗi tạo nhóm: " + e, "bad"); }
 }
 
-async function saveGroupSilent() {
-  if (!GROUP) return;
+// Gửi nhóm đang mở đi lưu — MỌI chỗ lưu đi qua đây, nên khoá «đang lưu» đặt ở đây: mỗi nhóm một lần lưu một lúc (lần cũ kẹt rồi tới SAU lần mới thì ghi đè
+// bản mới). Trả {saved: bản đã lưu | null, late: trả lời quá hạn, blocked: lần lưu trước chưa xong — đã báo, chưa gửi gì}.
+async function saveGroupSilent(btn) {
+  if (!GROUP) return { saved: null, late: false, blocked: false };
+  const w = holdWork("save", GROUP.name, btn, { key: "save:" + GROUP.id });
+  if (!w) return { saved: null, late: false, blocked: true };
+  const saved = await sendGroup(), late = w.late;
+  w.end();
+  return { saved: saved || null, late, blocked: false };
+}
+// Lưu rồi mới CHẠY: true = lưu xong đúng hạn. Lưu xong muộn → lời đồng ý và tình trạng máy lúc bấm đã cũ: không chạy, bảo bấm lại.
+async function saveToRun(btn) {
+  const s = await saveGroupSilent(btn);
+  if (s.blocked) return false;
+  if (!s.saved) { toast("Lỗi lưu nhóm — chưa chạy", "bad"); return false; }
+  if (s.late) { toast("Lưu nhóm xong MUỘN — CHƯA chạy máy nào. Xem lại các máy rồi bấm lại", "warn", 15000); return false; }
+  return true;
+}
+async function sendGroup() {
   GROUP.name = $("#group-name").value.trim() || GROUP.name;
   // bước, cách chạy và cấu hình nhận đơn đã nằm sẵn trong GROUP.scripts[] (FLOW.steps và các ô nhập chỉ ghi thẳng vào đó)
+  const obj = GROUP, gid = obj.id, sent = groupState();        // cái ĐANG GỬI: sửa tiếp trong lúc chờ trả lời thì phần sửa đó vẫn là «chưa lưu»
+  SAVING.set(gid, { obj, copy: JSON.parse(JSON.stringify(obj)) });
+  let saved = null;
+  try { saved = await API().group_save(obj); } catch (e) {}
+  SAVING.delete(gid);
+  if (!saved) {
+    // lưu hỏng mà trang đã mở lại từ bản đang lưu: bản đó chưa hề nằm trong tệp → phải là «chưa lưu»
+    if (GROUP && GROUP !== obj && GROUP.id === gid) { GROUP_SNAP = "(lưu hỏng)"; updateDirty(); }
+    return null;
+  }
+  // GROUPS nhận bản vừa lưu NGAY, dù đang ở trang nào; các lần đọc gửi đi TRƯỚC lúc này có thể còn mang bản cũ → bỏ (readGroups so số lượt)
+  GROUPS_GOT = ++GROUPS_SEQ;
+  const at = GROUPS.findIndex(x => x.id === gid);
+  if (at >= 0) GROUPS[at] = saved;
   try {
-    const saved = await API().group_save(GROUP);
-    if (saved) {
-      GROUP_SNAP = groupState();                    // đã lưu → không còn «thay đổi chưa lưu»
+    // Chỉ khi trang còn đúng ĐỐI TƯỢNG đã gửi. Đã rời rồi mở lại → mốc của bản đang mở (chụp lúc mở, từ bản đang lưu) vốn đã đúng.
+    if (GROUP === obj) {
+      GROUP_SNAP = sent;                            // mốc «đã lưu» = đúng bản đã gửi; chỗ gọi nạp lại nhóm KHÔNG ép (loadGroups giữ phần đang sửa dở)
       // Bản vừa gửi cũ hơn một lần chép bước đời cũ từ web nạp (backend chép lúc trình sửa đang bận): backend giữ lại các bước đã chép
       // → bản đã lưu khác bản đang hiện. Nạp lại ngay từ bản đã lưu để màn hình (và lần chạy kế tiếp) đúng với cái được lưu.
       const newer = (saved.scripts || []).some(s => s.orders && s.orders.gw_steps_copied && !(((GROUP.scripts.find(x => x.id === s.id) || {}).orders || {}).gw_steps_copied));
       if (newer) applyAdopted({ group: saved });
     }
-    return saved;
-  } catch (e) {}
+  } catch (e) { console.error(e); }                 // lỗi vẽ lại không biến một lần lưu ĐƯỢC thành «lỗi lưu»
+  return saved;
 }
 
 async function saveGroup(btn) {
   if (!GROUP) return;
-  busy(btn, true);
-  const saved = await saveGroupSilent();
+  const open = GROUP_SUB === "script" ? currentScript() : null;
+  const { saved, blocked } = await saveGroupSilent(btn);
+  if (blocked) return;
   if (saved) {
-    const sc = GROUP_SUB === "script" ? currentScript() : null;
-    toast(sc ? "Đã lưu kịch bản: " + sc.name : "Đã lưu nhóm: " + saved.name, "ok");
-    await loadGroups(saved.id, true);
+    toast(open ? "Đã lưu kịch bản: " + open.name : "Đã lưu nhóm: " + saved.name, "ok");
+    await loadGroups();                                  // nhóm ĐANG MỞ (nếu có), không ép: đã sửa tiếp trong lúc chờ lưu thì phần đó còn nguyên và vẫn là «chưa lưu»
   }
   else toast("Lỗi lưu nhóm", "bad");
-  busy(btn, false);
   updateDirty();
 }
 

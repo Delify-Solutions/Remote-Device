@@ -259,29 +259,47 @@ async function stepPrompt(type, cur, list) {
 }
 
 async function addStepPrompt(type, to) {
-  const s = await stepPrompt(type, null, (to && to.list) || FLOW.steps);
-  if (s) addStep(s, to);
+  const list = (to && to.list) || FLOW.steps, s = await stepPrompt(type, null, list);
+  if (s && !stepLost(list)) addStep(s, to);
 }
 
+// Giới hạn chờ của một lượt CHẠY THỬ: mức chung + 2 lần tổng thời gian chờ ghi trong các bước (bước chờ lâu thì lượt thử lâu thật).
+function testLimit(steps) {
+  const num = (v) => Math.max(0, Number(v) || 0);
+  const secs = (steps || []).reduce((n, s) => n + num(s.timeout) + num(s.seconds) + num(s.sheet_wait) + num(s.confirm_wait)
+    + num(s.retry_after) * Math.max(1, Math.min(2, num(s.retry))), 0);          // bảng mua: mỗi lần bấm lại chờ thêm `retry_after` (tối đa 2 lần)
+  return WORK.test.ms + 2000 * secs;
+}
+// Kết quả chạy thử — đúng hạn hay MUỘN đều đi qua đây. `t` = {name: máy, live: các đối tượng bước lúc bấm, sent: bản sao đã gửi}.
+const STEP_RUN = new WeakMap();        // bước → id lượt thử (holdWork) MỚI NHẤT đã chạy nó: kết quả của lượt cũ tới muộn không đè dấu của lượt mới
+function testBegin(w, live) { live.forEach(s => { STEP_RES.delete(s); STEP_RUN.set(s, w.id); }); }
+function testReport(w, t, r, pre = "", quiet = false) {      // quiet: không toast khi đúng hạn (thử một bước: dấu trên trạm đã nói)
+  if (!r || !r.ok) { const why = pre + ((r && r.error) || "Chạy thử lỗi"); log("✗ " + why, "bad"); toast(why, "bad"); return; }
+  const list = r.results || [], good = list.filter(x => x.ok).length, all = t.sent.length, miss = list.find(x => !x.ok);
+  if (pre) log(`⚠ ${pre}${good}/${all} bước đạt`, good === all ? "" : "bad");
+  list.forEach(x => log(`   ${all > 1 ? `[${x.i + 1}] ` : ""}${x.ok ? "✓" : "✗"} ${x.msg}`, x.ok ? "ok" : "bad"));
+  // dấu + ảnh mẫu chỉ gắn vào bước VẪN là bước đã chạy: nội dung chưa đổi, chưa có lượt thử nào mới hơn
+  const mine = t.live.map((s, i) => STEP_RUN.get(s) === w.id && JSON.stringify(s) === JSON.stringify(t.sent[i]) ? s : null);
+  list.forEach(x => { if (mine[x.i]) STEP_RES.set(mine[x.i], { ok: !!x.ok, msg: x.msg }); });
+  adoptScreens(mine, list);
+  if (pre && mine.some(Boolean)) renderSteps();              // (đúng hạn thì chỗ gọi tự vẽ lại sau khi trả cờ)
+  if (pre || !quiet) toast(`${pre}${t.name}: ${good}/${all} bước đạt${miss ? `\nBước ${miss.i + 1} hỏng: ${miss.msg}` : ""}`, good === all ? "ok" : "warn", pre ? 30000 : miss ? 10000 : undefined);
+}
+// (Chỉ dùng cho kịch bản 1 lần / lặp — kịch bản nhận đơn ẩn nút này; FLOW.steps của nó là giai đoạn «Đăng nhập», không bao giờ là «Mua».)
 async function testFlow(btn) {
   if (!SEL) { toast("Chọn máy để thử", "warn"); return; }
-  const steps = FLOW.steps;
-  if (!steps.length) { toast("Chưa có bước nào để thử", "warn"); return; }
-  busy(btn, true);
-  STEP_RES = new WeakMap(); renderSteps();                       // lượt thử mới: xoá kết quả cũ trên lộ trình
-  log(`▶ Chạy thử kịch bản trên ${SEL}`);
+  const name = SEL;
+  if (!FLOW.steps.length) { toast("Chưa có bước nào để thử", "warn"); return; }
+  const t = { name, live: FLOW.steps.slice(), sent: JSON.parse(JSON.stringify(FLOW.steps)) };
+  const w = holdWork("test", name + " · cả kịch bản", btn, { key: "test-flow:" + name, ms: testLimit(t.sent) });
+  if (!w) return;
+  STEP_RES = new WeakMap(); testBegin(w, t.live); renderSteps(); // lượt thử mới: xoá kết quả cũ trên lộ trình
+  log(`▶ Chạy thử kịch bản trên ${name}`);
   try {
-    const r = await API().test_flow(SEL, steps);
-    if (!r || !r.ok) { log("✗ " + ((r && r.error) || "lỗi"), "bad"); toast((r && r.error) || "Chạy thử lỗi", "bad"); }
-    else {
-      let okN = 0;
-      r.results.forEach(x => { if (x.ok) okN++; log(`   [${x.i + 1}] ${x.type}: ${x.ok ? "✓" : "✗"} ${x.msg}`, x.ok ? "ok" : "bad");
-        if (steps[x.i]) STEP_RES.set(steps[x.i], { ok: !!x.ok, msg: x.msg }); });
-      adoptScreens(steps, r.results);
-      renderSteps();
-      toast(`${SEL}: ${okN}/${steps.length} bước OK`, okN === steps.length ? "ok" : "warn");
-      setTimeout(() => shot(null), 600);
-    }
-  } catch (e) { log("✗ " + e, "bad"); toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+    const r = await API().test_flow(name, t.sent);
+    if (w.gone(r, (pre) => testReport(w, t, r, pre))) return;
+    testReport(w, t, r);
+    if (r && r.ok) { renderSteps(); setTimeout(() => shot(null), 600); }
+  } catch (e) { if (w.gone(e)) return; log("✗ " + e, "bad"); toast("Lỗi: " + e, "bad"); }
+  w.end();
 }

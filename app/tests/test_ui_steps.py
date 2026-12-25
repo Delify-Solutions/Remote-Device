@@ -43,6 +43,15 @@ def const_source(src: str, name: str) -> str:
     return src[start:m.end()]
 
 
+def holds_source(js: str, stubs: str = "") -> str:
+    """Phần «chờ Python có giới hạn + cờ đang chạy» THẬT của core.js (inTime, holdWork…) cho các bài lấy riêng từng hàm. `stubs`: khai thêm những thứ
+    bài đó chưa có (busy, SCAN_MAX_MS…). Hành vi của chính phần này: test_ui_holds.py."""
+    line = lambda n: re.search(r"^const %s = .*$" % n, js, re.M).group(0)
+    return "\n".join([stubs] + [line(n) for n in ("fmtSecs", "NO_REPLY", "MIN_MS")] + [const_source(js, "WORK")] + [line(n) for n in ("HOLDS", "holdName")]
+                     + ["let HOLD_SEQ = 0;", "async " + function_source(js, "inTime")]
+                     + [function_source(js, n) for n in ("busyKey", "holdBlocked", "lateText", "holdWork")])
+
+
 HARNESS = r"""
 const out = {};
 // ---- 1. câu của từng loại bước + thoát HTML ----
@@ -759,7 +768,7 @@ for (const v of VIEWS) { called.length = 0; showView(v);
              tabs: subs.filter(x => !x.hidden).map(x => x.label), tabOn: subs.filter(x => x.on && !x.hidden).map(x => x.dataset.view), title: title.textContent, called: called.slice() }; }
 process.stdout.write(JSON.stringify(out));
 """ % (json.dumps(navs, ensure_ascii=False), json.dumps(subs, ensure_ascii=False), json.dumps(views),
-       "\n".join("const %s = (...a) => { called.push(%s); return Promise.resolve(); };" % (n, json.dumps(n)) for n in loaders), function_source(js, "showView"))
+       "\n".join("const %s = (...a) => { called.push(%s); return Promise.resolve(); };" % (n, json.dumps(n)) for n in loaders), "let VIEW_SEQ = 0;\n" + function_source(js, "showView"))
     node = shutil.which("node")
     if node:
         r = nodejs.run([node, "-e", harness], capture_output=True, text=True, timeout=30)
@@ -782,7 +791,8 @@ process.stdout.write(JSON.stringify(out));
         # huy hiệu «thiếu N», trang «Theo dõi» lúc chưa có máy, nạp danh sách máy một lần, «Nạp lại» — chạy các hàm THẬT
         stubs = ["renderIOS", "renderDevices", "renderDevicePicker", "updateCounts", "toast", "pollMonitor", "espScan", "renderOverview", "loadAI", "loadMissingBoards"]
         real = [function_source(js, f) for f in ("sysBadge", "renderMonLive", "startMonitor", "refreshMonitor", "refreshCurrentView")]
-        real += [function_source(js, "loadOverview"), "async " + function_source(js, "loadDevices")]
+        real += [function_source(js, "loadOverview"), "async " + function_source(js, "loadDevices"), "let DEV_SEQ = 0, DEV_GOT = 0, IOS_GOT = 0;",
+                 holds_source(js, "const SCAN_MAX_MS = 45000, busy = () => {};")]
         h2 = """
 const els = {};
 const $ = (sel) => (els[sel] = els[sel] || { hidden: true, textContent: "", innerHTML: "", value: "", dataset: {} });
@@ -833,7 +843,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   calls.length = 0; els[".view.active"] = { id: "view-wallets" }; refreshCurrentView(false); await tick(); out.otherPageWhileScan = calls.length;
   els[".view.active"] = { id: "view-monitor" }; SCANNING = false;
   // rào chung của «đọc lại»: đang dò máy thì thôi hẳn; đang mở hộp thoại thì chỉ lượt TỰ đọc lại bị bỏ
-  calls.length = 0; PROBING = true; refreshCurrentView(true); refreshCurrentView(false); await tick(); out.probing = calls.length; PROBING = false;
+  calls.length = 0; PROBING = true; refreshCurrentView(true); refreshCurrentView(false); await tick(); out.probing = [calls.filter(c => c !== "toast").length, n("toast")]; PROBING = false;      // (bấm tay bị chặn thì có báo, tự đọc lại thì thôi)
   calls.length = 0; els["#modal"] = { hidden: false }; refreshCurrentView(false); await tick(); out.modalAuto = calls.length;
   refreshCurrentView(true); await tick(); out.modalManual = n("espScan"); els["#modal"] = { hidden: true };
   process.stdout.write(JSON.stringify(out));
@@ -858,7 +868,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
            "trang «Theo dõi»: dòng trạng thái chỉ vẽ lại khi trạng thái đổi (vòng quay không giật 2 giây một lần); có máy rồi lại hết máy thì không để lại dòng máy cũ", why)
         ok(g2.get("auto") == [1, 0, 0, "x"] and g2.get("manual") == [1, 1, None] and g2.get("autoWhileScan") == 0 and g2.get("manualWhileScan") == [0, 1, None],
            "đang ở «Theo dõi»: tự đọc lại vẫn quét board như trước (không đụng lịch sử đang xem); bấm «Nạp lại» = quét board + nạp lại lịch sử; đang quét dở thì không quét chồng", why)
-        ok(g2.get("probing") == 0 and g2.get("modalAuto") == 0 and g2.get("modalManual") == 1 and g2.get("otherPageWhileScan") == 0,
+        ok(g2.get("probing") == [0, 1] and g2.get("modalAuto") == 0 and g2.get("modalManual") == 1 and g2.get("otherPageWhileScan") == 0,
            "đọc lại: đang dò máy thì bỏ qua hẳn; đang mở hộp thoại thì chỉ lượt TỰ đọc lại bị bỏ (bấm tay vẫn chạy); đang quét board thì lượt tự đọc lại ở trang nào cũng bị bỏ", why)
 
         # cờ «đang quét board» từ đầu đến cuối — espScan / __scanDone / setScanning / loadDevices / pollMonitor THẬT, đồng hồ canh rút ngắn còn 120 ms
@@ -866,6 +876,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
                   "loadMonMachine", "loadMonOrders"]
         real4 = [function_source(js, f) for f in ("setScanning", "renderMonLive", "refreshMonitor", "refreshCurrentView")]
         real4 += ["async " + function_source(js, f) for f in ("espScan", "loadDevices", "pollMonitor")]
+        real4 += ["let DEV_SEQ = 0, DEV_GOT = 0, IOS_GOT = 0, ESP_SEQ = 0, ESP_GOT = 0;", holds_source(js)]
         real4.append(re.search(r"window\.__scanDone = function \(\) \{.*?\n\};", js, re.S).group(0))
         h4 = """
 const els = {};
@@ -1032,7 +1043,7 @@ const api = window.pywebview.api;
         howto = re.search(r'const DEVMODE_HOWTO = "[^;]*;', js).group(0)
         h5 = """
 const calls = [], toasts = [], confirms = [];
-let reply = { ok: true }, READY_UDID = "UDID-Y";
+let reply = { ok: true }, READY_UDID = "UDID-Y", READY_NAME = "";
 const API = () => new Proxy({}, { get: (_, name) => async (...a) => { calls.push([name, ...a]); return reply; } });
 const toast = (msg, kind, ms) => toasts.push([msg, kind || "", ms === undefined ? null : ms]);
 const confirmBox = async (m) => { confirms.push(m); return true; };      // trả LỜI HỨA như hộp thật: chỗ gọi thiếu `await` thì lộ ra
@@ -1053,7 +1064,7 @@ const busy = () => {}, openReadiness = () => {}, assignBoard = () => {}, recheck
   await iosRowAction("devmode", { dataset: {} }); out.noUdid = [calls.length, toasts.slice(-1)[0]];
   process.stdout.write(JSON.stringify(out)); process.exit(0);
 })();
-""" % (howto, "async " + function_source(js, "iosRowAction"), "async " + function_source(js, "readyAction"))
+""" % (howto + "\n" + holds_source(js, "const SCAN_MAX_MS = 45000;"), "async " + function_source(js, "iosRowAction"), "async " + function_source(js, "readyAction"))
         r5 = nodejs.run([node, "-e", h5], capture_output=True, text=True, timeout=30)
         g5 = json.loads(r5.stdout) if r5.returncode == 0 and r5.stdout else {}
         why5 = g5 or r5.stderr[-400:]
@@ -1194,7 +1205,8 @@ toast("hướng dẫn dài", "", 15000); out.custom = waits(); toast("ở lại"
 run(t => t.ms === 15000); run(t => t.ms === 260);
 for (let i = 1; i <= 6; i++) toast("lỗi " + i, "bad");
 out.cap = live();
-toast("ở lại", "warn", 0); out.dupOther = live().length;
+toast("ở lại", "warn", 0); out.dupOther = live().length;               // «ở lại tới khi đóng» không tính vào 4 cái, và không bị cái mới hơn đẩy ra
+for (let i = 7; i <= 12; i++) toast("lỗi " + i, "bad"); out.stays = [live().includes("warn|ở lại"), live().length];
 out.nul = [toast(null, "warn", 0).innerHTML.includes('<span class="toast-msg"></span>'), toast(undefined).innerHTML.includes("undefined")];
 process.stdout.write(JSON.stringify(out));
 """ % json.dumps(re.search(r"const TOAST_MAX = \d+, TOAST_BAD_MS = \d+;", js).group(0) + "\nfunction toastDock() {}\n" + function_source(js, "toast"))
@@ -1208,9 +1220,9 @@ process.stdout.write(JSON.stringify(out));
         ok(t_bad.get("waits") == [30000] and t_bad.get("role") == "alert" and "bad" in (t_bad.get("cls") or "") and '<span class="toast-msg">Lỗi: dòng 1<span class="toast-sub">dòng &lt;2></span></span>' in (t_bad.get("html") or "")
            and g6.get("dup") == [1, [30000]] and g6.get("hoverIn") == [] and g6.get("hoverOut") == [30000] and g6.get("closed") == [0, True] and g6.get("closedRemoved") == 0,
            "thông báo LỖI: ở lại 30 giây (rê chuột vào thì chưa tắt); dòng đầu là câu chính, dòng sau nằm riêng ở dưới; chữ lạ được thoát; cùng một câu không chồng thêm (chỉ tính lại giờ); bấm × là đóng", why6)
-        ok(g6.get("custom") == [15000] and g6.get("sticky0") == [15000] and g6.get("cap") == ["bad|lỗi 3", "bad|lỗi 4", "bad|lỗi 5", "bad|lỗi 6"] and g6.get("dupOther") == 4
+        ok(g6.get("custom") == [15000] and g6.get("sticky0") == [15000] and g6.get("cap") == ["warn|ở lại", "bad|lỗi 3", "bad|lỗi 4", "bad|lỗi 5", "bad|lỗi 6"] and g6.get("dupOther") == 5 and g6.get("stays") == [True, 5]
            and g6.get("nul") == [True, False],
-           "thời gian hiện tự chọn (15 giây cho hướng dẫn; 0 = ở lại tới khi đóng); nhiều hơn 4 cái thì cái cũ nhất bị đóng (thêm cái nữa vẫn chỉ 4)", why6)
+           "thời gian hiện tự chọn (15 giây cho hướng dẫn; 0 = ở lại tới khi đóng); nhiều hơn 4 cái thì cái cũ nhất bị đóng (cái «ở lại tới khi đóng» không tính vào số đó và không bị đẩy ra)", why6)
         # toast «ĐANG CHẠY» của việc lâu (trackRun qua API()): hiện sau RUN_TOAST_AFTER, mỗi việc một toast, không bị đẩy ra; xong → «Xong / Lỗi»
         src7 = "\n".join([re.search(r"const TOAST_MAX = \d+, TOAST_BAD_MS = \d+;", js).group(0), "function toastDock() {}", function_source(js, "toast"),
                           const_source(js, "LONG_OPS"), const_source(js, "RUN_TOAST_AFTER"), const_source(js, "fmtSecs"), function_source(js, "trackRun"),
@@ -2046,7 +2058,7 @@ const API = () => new Proxy({}, { get: (_, name) => (...a) => { calls.push([name
   reply = null; const n = installTool("esp-driver", "Driver board", "Cài driver"); release(); await n; out.nullReply = [OV_JOB, toasts.slice(-1)[0]];
   process.stdout.write(JSON.stringify(out)); process.exit(0);
 })();
-""" % (function_source(js, "logOv"), "async " + function_source(js, "runOvJob"), function_source(js, "installPip"),
+""" % (function_source(js, "logOv") + "\n" + holds_source(js, "const SCAN_MAX_MS = 45000, busy = () => {};"), "async " + function_source(js, "runOvJob"), function_source(js, "installPip"),
        function_source(js, "installTool"), "async " + function_source(js, "uninstallTool"))
         r10 = nodejs.run([node, "-e", h10], capture_output=True, text=True, timeout=30)
         g10 = json.loads(r10.stdout) if r10.returncode == 0 and r10.stdout else {}
@@ -2317,7 +2329,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   renderOverview = realRender;
   process.stdout.write(JSON.stringify(out));
 })();
-""" % function_source(js, "loadOverview")
+""" % (function_source(js, "loadOverview") + "\n" + holds_source(js, "const SCAN_MAX_MS = 45000, busy = () => {};"))
         r9 = nodejs.run([node, "-e", h9], capture_output=True, text=True, timeout=30)
         g9 = json.loads(r9.stdout) if r9.returncode == 0 and r9.stdout else {}
         ok(g9.get("first") == [True, 1] and g9.get("shared") == [True, 1] and g9.get("afterFirst") == ["VE:A", ["A"]]

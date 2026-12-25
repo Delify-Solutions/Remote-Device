@@ -134,7 +134,7 @@
             <button class="btn btn-sm btn-label-danger" id="btn-stop-all" title="Dừng mọi máy đang chạy (kịch bản: kết thúc sau bước đang làm; máy nhận đơn: làm nốt đơn dở rồi dừng)">
               <i class="ti tabler-player-stop me-1"></i>Dừng tất cả
             </button>
-            <button class="btn btn-sm btn-label-secondary" id="btn-reload-ui" title="Tải lại giao diện (như F5)">
+            <button class="btn btn-sm btn-label-secondary" id="btn-reload-ui" title="Tải lại GD — tải lại giao diện (như F5)" aria-label="Tải lại GD — tải lại giao diện">
               <i class="ti tabler-refresh-dot me-1"></i><span class="nb-txt">Tải lại GD</span>
             </button>
             <button class="btn btn-sm btn-label-secondary" id="btn-restart" title="Khởi động lại toàn bộ app">
@@ -147,6 +147,9 @@
 
       <div class="content-wrapper">
         <div class="container-fluid flex-grow-1 container-p-y">
+
+          <!-- khởi động hỏng / chưa nối được phần xử lý (main.js bootError) -->
+          <div class="alert alert-danger mb-4" id="boot-error" role="alert" hidden></div>
 
           <!-- thẻ con của mục menu đang mở (chỉ hiện khi mục đó có từ 2 trang con); data-page = trang mặc định của mục -->
           <div class="seg subnav mb-4" id="subnav" hidden>

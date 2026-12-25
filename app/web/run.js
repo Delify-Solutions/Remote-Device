@@ -57,32 +57,35 @@ function manualAction(a, b, rect, screen, hold) {
   if (Math.abs(a.x - b.x) < 8 && Math.abs(a.y - b.y) < 8) return { type: hold ? "hold" : "tap", x: x1, y: y1 };
   return { type: "swipe", x1, y1, x2, y2 };
 }
-const MANUAL = { name: null, screen: null, busy: false, from: null };
+const MANUAL = { name: null, screen: null, busy: false, from: null, shot: 0 };
 async function manualShot() {
-  const name = MANUAL.name, img = $("#manual-img"), info = $("#manual-info");
+  const name = MANUAL.name, img = $("#manual-img"), info = $("#manual-info"), seq = ++MANUAL.shot;
   info.textContent = "đang chụp…";
   let r = null;
-  try { r = await API().screenshot(name); } catch (e) { r = { ok: false, error: String(e) }; }
-  if (MANUAL.name !== name) return;                       // đã đóng khung / mở máy khác trong lúc chụp
+  try { r = await inTime(API().screenshot(name), WORK.shot.ms); } catch (e) { r = { ok: false, error: String(e) }; }
+  if (r === NO_REPLY) r = { ok: false, error: `app chưa trả lời sau ${fmtSecs(Math.round(WORK.shot.ms / 1000))} — bấm chụp lại` };
+  if (MANUAL.name !== name || seq !== MANUAL.shot) return;     // đã đóng khung / mở máy khác / đã có lần chụp mới hơn
   if (r && r.ok) { img.src = r.img; img.hidden = false; MANUAL.screen = { w: r.w, h: r.h }; info.textContent = "Bấm vào ảnh = bấm · kéo = vuốt"; }
   else { img.hidden = true; img.removeAttribute("src"); MANUAL.screen = null; info.textContent = "Lỗi chụp: " + ((r && r.error) || ""); }
 }
 async function manualDo(action) {
-  if (!action || !MANUAL.name || MANUAL.busy) return;
-  const name = MANUAL.name;
+  if (!action || !MANUAL.name) return;
+  const name = MANUAL.name, w = holdWork("manual", name, null, { key: "manual", drop: () => {
+    MANUAL.busy = false;
+    $$("#manual-modal button[data-mact]").forEach(b => b.disabled = false);
+  }, overdue: () => { if (MANUAL.name === name) $("#manual-info").textContent = "app chưa trả lời — chụp lại xem màn hình rồi hãy làm tiếp"; } });
+  if (!w) return;
   MANUAL.busy = true;
   $("#manual-info").textContent = "đang làm trên máy…";
   $$("#manual-modal button[data-mact]").forEach(b => b.disabled = true);
   try {
     const r = await API().machine_manual(name, action);
+    if (w.gone(r)) return;
     if (!(r && r.ok)) toast((r && r.error) || "Không làm được", "warn");
     await new Promise(res => setTimeout(res, 900));       // chờ màn hình đổi rồi mới chụp lại
     if (MANUAL.name === name) await manualShot();
-  } catch (e) { toast("Lỗi: " + e, "bad"); }
-  finally {
-    MANUAL.busy = false;
-    $$("#manual-modal button[data-mact]").forEach(b => b.disabled = false);
-  }
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi: " + e, "bad"); }
+  finally { w.end(); }
 }
 function closeManual() {
   $("#manual-modal").hidden = true;
@@ -105,21 +108,37 @@ function openManual(name) {
     manualDo(manualAction(a, { x: e.clientX, y: e.clientY }, img.getBoundingClientRect(), MANUAL.screen, $("#manual-hold").checked));
   };
   $$("#manual-modal [data-mkey]").forEach(b => b.onclick = () => manualDo({ type: "key", name: b.dataset.mkey }));
-  $("#manual-send").onclick = () => { const t = $("#manual-text").value; if (t) { $("#manual-text").value = ""; manualDo({ type: "type", text: t }); } };
-  $("#manual-shot").onclick = () => { if (!MANUAL.busy) manualShot(); };
+  const blocked = () => { if (!MANUAL.busy) return false; toast("Đang làm một thao tác tay khác trên máy — chờ xong rồi bấm lại", "warn"); return true; };
+  $("#manual-send").onclick = () => { const t = $("#manual-text").value; if (t && !blocked()) { $("#manual-text").value = ""; manualDo({ type: "type", text: t }); } };      // bị chặn thì giữ nguyên chữ đang gõ
+  $("#manual-shot").onclick = () => { if (!blocked()) manualShot(); };
   $("#manual-close").onclick = closeManual;
   $("#manual-modal").hidden = false;
   manualShot();
 }
+// Đơn đang TREO của máy lúc này: mã đơn để so «còn ĐÚNG đơn đó không» + có buộc phải tích «chưa tự mua» không (đã có thao tác tay / đang Tạm dừng).
+function holdNow(name) {
+  const st = RUN_STATUS[name] || {}, lh = st.login_hold || null;
+  return { lh, id: lh ? JSON.stringify([String(lh.job ?? ""), String(lh.ref ?? "")]) : "", ref: lh ? String(lh.ref || lh.job || "?") : "",
+           must: !!((lh && lh.manual) || st.parked || st.pause_requested) };
+}
 async function holdResume(name, step) {
   if (!step) return;
-  const st = RUN_STATUS[name] || {}, must = !!((st.login_hold && st.login_hold.manual) || st.parked || st.pause_requested);
+  const was = holdNow(name), must = was.must;
+  const no = (why) => toast(`${why} — CHƯA tiếp tục gì. Xem lại máy rồi bấm lại`, "warn", 10000);
+  if (!was.lh) { no(`Máy ${name} không còn đơn nào đang treo`); return; }
   const f = await askForm(`Máy ${name}: tiếp tục từ «${step}»`,
     "Bạn đã tự MUA gói bằng tay chưa? Nếu đã mua → KHÔNG tiếp tục (máy sẽ mua lần nữa): vào web bấm «Đã nạp tay → hoàn tất». "
     + "Chưa mua thì đưa màn hình iPhone về đúng màn của bước này trước; máy chạy tiếp rồi TỰ MUA gói cho khách.",
     must ? [{ key: "ok", type: "check", label: "Tôi xác nhận CHƯA tự mua gói bằng tay (qua app hoặc trên iPhone)" }] : []);
   if (!f) return;
   if (must && f.ok !== true) { toast("Chưa tích xác nhận «chưa tự mua gói bằng tay» — không tiếp tục", "warn"); return; }
+  // Lời xác nhận chỉ cho ĐÚNG đơn treo đã hiện lúc hỏi: máy chạy tiếp là TỰ MUA gói cho đơn đang treo LÚC NÀY.
+  const now = holdNow(name);
+  if (!now.lh) { no(`Đơn ${was.ref} trên máy ${name} đã hết treo trong lúc hỏi`); return; }
+  if (now.id !== was.id) { no(`Máy ${name} đang treo đơn KHÁC (${was.ref} → ${now.ref}), không phải đơn bạn vừa xác nhận`); return; }
+  if (!now.lh.can_resume) { no(`Đơn ${was.ref} trên máy ${name} không còn chờ lệnh tiếp tục (quản trị vừa xử lý / máy đang chạy tiếp / đã dừng)`); return; }
+  if (!(Array.isArray(now.lh.steps) && now.lh.steps.includes(step))) { no(`Bước «${step}» không còn trong danh sách tiếp tục của đơn ${was.ref}`); return; }
+  if (now.must && !must) { toast(`Máy ${name} vừa có thao tác tay (hoặc vừa Tạm dừng) — CHƯA tiếp tục gì, bấm lại để xác nhận «chưa tự mua gói bằng tay»`, "warn", 10000); return; }
   try {
     const r = await API().machine_hold_resume(name, step, must ? true : false);
     if (r && r.ok) { log(`▶ ${name}: tiếp tục đơn treo từ bước «${step}»`); toast(r.message || "Đã gửi", "ok"); delete HOLD_PICK[name]; }
@@ -207,22 +226,57 @@ async function resumeMachine(name) {
   } catch (e) { toast("Lỗi: " + e, "bad"); }
   pollStatus();
 }
-// DỪNG TẤT CẢ máy đang chạy (nút ở thanh trên cùng)
-let STOP_ALL_ASKING = false;             // đang đọc trạng thái / đang hỏi / đang dừng: bấm đúp không sinh hộp hỏi thứ hai
+// DỪNG TẤT CẢ máy đang chạy (nút ở thanh trên cùng). Nút AN TOÀN: bấm là phải có phản ứng trong vài giây, kể cả khi Python không trả lời gì.
+const STOP_ALL_WAIT = { status: 3000, stop: 10000 };       // chờ tối đa (ms): đọc trạng thái trước câu hỏi · trả lời của lệnh dừng
+let STOP_ALL_ASKING = "";                // lần bấm trước đang ở đâu ("" = rảnh): bấm đúp không sinh hộp hỏi thứ hai, nhưng luôn được trả lời
 async function stopAll(btn) {
-  if (STOP_ALL_ASKING) return;
-  STOP_ALL_ASKING = true;
-  try { await stopAllNow(btn); } finally { STOP_ALL_ASKING = false; }
+  if (!apiReady()) {                     // nút gắn ngay lúc nạp trang (main.js): bấm khi chưa nối được app thì nói thẳng là CHƯA dừng gì + cách dừng khác
+    toast("CHƯA dừng được máy nào: giao diện chưa nối được với app\nDừng bằng dòng lệnh: «farm status» xem máy đang chạy, rồi «farm stop <máy>». Nối được rồi thì bấm lại nút này", "bad");
+    return;
+  }
+  if (STOP_ALL_ASKING) { toast(`«Dừng tất cả»: lần bấm trước ${STOP_ALL_ASKING}`, "warn"); return; }
+  STOP_ALL_ASKING = "đang đọc trạng thái các máy — hộp hỏi sẽ hiện trong vài giây";
+  try { await stopAllNow(btn); } finally { STOP_ALL_ASKING = ""; }
+}
+// Lỗi của «Dừng tất cả»: ở lại tới khi đóng VÀ ghim trong khung chồng toast, cuộn tới đâu cũng thấy (style.css .toast-pin) — bao nhiêu toast khác tới sau cũng không khuất.
+function toastPin(msg) { const t = toast(msg, "bad", 0); if (t && t.classList) t.classList.add("toast-pin"); return t; }
+// Báo đúng theo câu trả lời của stop_all ({ok, stopped: số máy}) — không tự điền số máy khi app không nói. `pre` = lời dẫn khi trả lời tới muộn.
+function stopAllSaid(r, pre = "") {
+  const n = r && r.ok !== false && Number.isInteger(r.stopped) ? r.stopped : null;
+  if (n === null) {
+    const why = pre + ((r && r.error) || "app trả lời lệnh «Dừng tất cả» nhưng không nói đã dừng máy nào");
+    log("■ " + why, "bad");
+    toastPin(`${why} — CHƯA chắc các máy đã dừng\nKiểm bằng «farm status»; cần thì «farm stop <máy>» hoặc bấm lại nút này`);
+    return;
+  }
+  log(`■ ${pre}Dừng tất cả (${n} máy)`);
+  toast(pre + (n ? `Đã yêu cầu dừng ${n} máy` : "App báo không còn máy nào đang chạy"), n ? "ok" : "", pre ? 10000 : undefined);
 }
 async function stopAllNow(btn) {
-  let st = {};
-  try { st = await API().run_status() || {}; } catch (e) {}
+  let st = null;
+  try { st = await inTime(API().run_status(), STOP_ALL_WAIT.status); } catch (e) {}
+  // Không đọc được (hết giờ / lỗi) thì VẪN hỏi, theo trạng thái biết gần nhất, và nói rõ như vậy — không bao giờ kết luận «không có máy nào chạy».
+  const fresh = !!st && st !== NO_REPLY;
+  if (!fresh) st = RUN_STATUS;
   const on = Object.keys(st).filter(n => st[n] && st[n].running);
-  if (!on.length) { toast("Không có máy nào đang chạy", ""); return; }
-  if (!(await confirmBox(`DỪNG TẤT CẢ ${on.length} máy đang chạy?\n\n${on.map(n => "• " + n + (whatRuns(st[n]) ? " — " + whatRuns(st[n]) : "")).join("\n")}\n\nKịch bản: kết thúc ngay sau bước đang làm. Máy nhận đơn: làm nốt đơn đang dở rồi dừng.`))) return;
+  if (fresh && !on.length) { toast("Không có máy nào đang chạy", ""); return; }
+  const list = on.map(n => "• " + n + (whatRuns(st[n]) ? " — " + whatRuns(st[n]) : "")).join("\n");
+  const old = fresh ? "" : on.length ? "\n\n⚠️ Danh sách trên theo trạng thái đọc lần gần nhất — app chưa trả lời lần đọc mới."
+    : "\n\n⚠️ Theo trạng thái đọc lần gần nhất thì không có máy nào đang chạy, nhưng app chưa trả lời lần đọc mới — có thể đã khác.";
+  STOP_ALL_ASKING = "đang chờ bạn trả lời hộp hỏi";
+  if (!(await confirmBox(`DỪNG TẤT CẢ ${on.length ? on.length + " " : ""}máy đang chạy?${list ? "\n\n" + list : ""}${old}\n\nKịch bản: kết thúc ngay sau bước đang làm. Máy nhận đơn: làm nốt đơn đang dở rồi dừng.`))) return;
+  STOP_ALL_ASKING = "đã gửi lệnh dừng, đang chờ app trả lời";
   busy(btn, true);
-  try { const r = await API().stop_all(false); log(`■ Dừng tất cả (${(r && r.stopped) || on.length} máy)`); toast(`Đã yêu cầu dừng ${on.length} máy`, "ok"); }
-  catch (e) { toast("Lỗi: " + e, "bad"); }
+  if (btn) btn.disabled = false;         // xoay nhưng KHÔNG khoá: nút khoá thì cú bấm mất tăm, ở đây bấm thêm phải được trả lời (STOP_ALL_ASKING)
+  let note = null;
+  try {
+    const sent = API().stop_all(false), r = await inTime(sent, STOP_ALL_WAIT.stop);
+    if (r === NO_REPLY) {
+      note = toastPin(`Đã gửi lệnh DỪNG TẤT CẢ nhưng app chưa trả lời sau ${fmtSecs(Math.round(STOP_ALL_WAIT.stop / 1000))} — CHƯA chắc các máy đã dừng\nKiểm bằng «farm status»; cần thì «farm stop <máy>», bấm lại nút này, hoặc đóng app mở lại khi không còn đơn dở`);
+      const closeNote = () => { if (note && note._close) note._close(); };
+      sent.then(x => { closeNote(); stopAllSaid(x, "(trả lời muộn) "); pollStatus(); }, e => { closeNote(); stopAllSaid({ ok: false, error: "«Dừng tất cả» lỗi: " + e }, "(trả lời muộn) "); });
+    } else stopAllSaid(r);
+  } catch (e) { toast("Lỗi: " + e, "bad"); }
   busy(btn, false);
   pollStatus();
 }
@@ -234,7 +288,7 @@ function canRerunHeld(st, group, sc) {
 async function runMachine(name, scriptId) {       // chạy kịch bản `scriptId` của nhóm đang mở trên MỘT máy («Chạy lại» máy đang dừng chờ kiểm tra)
   if (!GROUP) return;
   const gid = GROUP.id;                                  // chốt trước khi lưu: nhóm đang mở có thể đổi trong lúc chờ lưu
-  if (!(await saveGroupSilent())) { toast("Lỗi lưu nhóm — chưa chạy", "bad"); return; }
+  if (!(await saveToRun())) return;
   try {
     const r = await API().machine_run(gid, name, scriptId);
     applyAdopted(r);

@@ -226,8 +226,9 @@ function loadOverview(fresh) {
   if (!OV_LAST) body.innerHTML = `<div class="py-5 text-center text-muted"><span class="spinner"></span>&nbsp; Đang kiểm tra hệ thống…</div>`;
   OV_BUSY = (async () => {
     let r;
-    try { r = await API().sys_overview(); }
+    try { r = await inTime(API().sys_overview(), WORK.overview.ms); }          // quá hạn = lỗi: lượt sau hỏi lại được, câu trả lời muộn bỏ
     catch (e) { r = { ok: false, error: String(e) }; }
+    if (r === NO_REPLY) r = { ok: false, error: `app chưa trả lời sau ${fmtSecs(Math.round(WORK.overview.ms / 1000))}` };
     if (!r || !r.ok) {
       const msg = "Lỗi kiểm hệ thống: " + ((r && r.error) || "không rõ");
       if (OV_LAST) toast(msg, "bad"); else body.innerHTML = `<div class="text-danger p-3">${esc(msg)}</div>`;
@@ -389,12 +390,13 @@ async function runCleanup() {
   const names = keys.map(k => { const t = box.querySelector(`[data-clean-row="${k}"] [data-clean-title]`); return t ? t.textContent : k; });
   const conn = keys.includes("connection") ? "\n\nĐã chọn xoá KẾT NỐI WEB NẠP: phải nhập lại địa chỉ + khoá ở «Nối web nạp»." : "";
   if (!(await confirmBox("Xoá hẳn (không khôi phục được):\n\n• " + names.join("\n• ") + conn))) return;
-  if (CLEAN_RUNNING) { toast("Đang dọn dữ liệu cũ rồi — chờ xong rồi bấm lại", "warn"); return; }
+  const w = holdWork("clean", "", null, { drop: () => { CLEAN_RUNNING = false; } });
+  if (!w) return;
   const btn = $("#btn-clean-run"); if (btn) btn.disabled = true;      // nút ĐANG HIỆN (trang Hệ thống có thể đã vẽ lại trong lúc hỏi)
   CLEAN_RUNNING = true;
   let r;
   try { r = await API().cleanup_run(keys); } catch (e) { r = { ok: false, errors: [String(e)], done: [], skipped: [] }; }
-  finally { CLEAN_RUNNING = false; }
+  w.end();
   (r.skipped || []).forEach(s => toast(s.why, "warn", 8000));
   if (r.errors && r.errors.length) { logOv("Dọn dữ liệu cũ — lỗi:\n  " + r.errors.join("\n  ")); toast("Có tệp chưa xoá được — xem nhật ký bên dưới", "bad"); }
   else if ((r.done || []).length) toast("Đã dọn — giải phóng " + fmtBytes(r.freed || 0), "ok");
@@ -409,15 +411,19 @@ function logOv(t) {
 // Chạy MỘT việc cài / gỡ: khoá mọi nút ngay (vẽ lại trang với OV_JOB), chờ backend, ghi nhật ký, báo, rồi kiểm lại (mở khoá).
 async function runOvJob(job, line, call, report) {
   if (OV_JOB) { toast("Đang " + OV_JOB.label + " — chờ xong rồi bấm", "warn"); return; }
+  const w = holdWork("tool", job.label, null, { key: "tool", drop: () => { OV_JOB = null; }, overdue: () => { loadOverview(true); } });    // quá hạn: hỏi lại backend — việc còn chạy thật thì nút vẫn khoá theo r.job
+  if (!w) return;
   OV_JOB = job;
   if (OV_LAST) { try { renderOverview(OV_LAST); } catch (e) { /* vẽ lỗi thì nút cũ vẫn bị chặn bởi OV_JOB ở trên */ } }
   let r;
   try { logOv(line); r = (await call()) || {}; }
   catch (e) { r = { ok: false, log: "Lỗi: " + e }; }
-  finally { OV_JOB = null; }
-  logOv(r.log || "");
-  if (r.busy) toast(r.log || "Đang có việc cài / gỡ khác — chờ xong rồi bấm", "warn");
-  else report(r);
+  const say = (pre = "") => {                          // đúng hạn hay muộn: cùng nhật ký + cùng lời báo (muộn thì có thêm lời dẫn, ở lại lâu)
+    logOv((pre ? pre + "\n" : "") + (r.log || ""));
+    if (r.busy) toast(pre + (r.log || "Đang có việc cài / gỡ khác — chờ xong rồi bấm"), "warn");
+    else { const [text, kind, ms] = report(r); if (pre) toast(pre + text, kind, 30000); else if (ms) toast(text, kind, ms); else toast(text, kind); }
+  };
+  if (!w.gone(r, say)) { w.end(); say(); }
   return loadOverview(true);
 }
 
@@ -425,17 +431,13 @@ function installPip(names) {
   return runOvJob({ kind: "install", name: "pip", label: "cài thư viện Python" },
     `$ pip install ${names === "all" ? "(các gói thiếu)" : names.join(" ")}  — có thể mất 1–2 phút…`,
     () => API().sys_install_pip(names === "all" ? null : names),
-    r => toast(r.ok ? "Cài thư viện xong" : "Cài thất bại — xem nhật ký", r.ok ? "ok" : "bad"));
+    r => [r.ok ? "Cài thư viện xong" : "Cài thất bại — xem nhật ký", r.ok ? "ok" : "bad"]);
 }
 
 function installTool(name, title, what) {
   return runOvJob({ kind: "install", name, label: "cài «" + (title || name) + "»" }, `— ${title || name}: ${what || "Cài"}…`,
     () => API().sys_install_tool(name),
-    r => {
-      if (r.ok) toast("Cài xong", "ok");
-      else if (r.manual) toast("Còn bước làm tay — xem nhật ký bên dưới", "warn", 8000);
-      else toast("Chưa cài được — xem nhật ký bên dưới", "bad");
-    });
+    r => r.ok ? ["Cài xong", "ok"] : r.manual ? ["Còn bước làm tay — xem nhật ký bên dưới", "warn", 8000] : ["Chưa cài được — xem nhật ký bên dưới", "bad"]);
 }
 
 async function uninstallTool(name, title, what) {
@@ -446,9 +448,5 @@ async function uninstallTool(name, title, what) {
   if (!(await confirmBox(`${what || "Gỡ"}: ${title || name}\n\nGỡ khỏi máy này? ${effect}`))) return;      // (runOvJob tự kiểm lại OV_JOB sau câu hỏi)
   return runOvJob({ kind: "uninstall", name, label: "gỡ «" + (title || name) + "»" }, `— ${title || name}: ${what || "Gỡ"}…`,
     () => API().sys_uninstall_tool(name),
-    r => {
-      if (r.ok) toast("Gỡ xong", "ok");
-      else if (r.manual) toast("Còn bước làm tay — xem nhật ký bên dưới", "warn", 8000);
-      else toast("Chưa gỡ được — xem nhật ký bên dưới", "bad");
-    });
+    r => r.ok ? ["Gỡ xong", "ok"] : r.manual ? ["Còn bước làm tay — xem nhật ký bên dưới", "warn", 8000] : ["Chưa gỡ được — xem nhật ký bên dưới", "bad"]);
 }

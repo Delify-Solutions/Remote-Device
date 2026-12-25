@@ -26,14 +26,17 @@ function renderDevicePicker() {
   sel.value = SEL;
 }
 
+let SHOT_SEQ = 0;                       // lần chụp mới nhất: ảnh của lần cũ tới muộn không đè ảnh mới
 async function shot(btn) {
   if (!SEL) { toast("Chọn máy trước", "warn"); return; }
-  const img = $("#screen"), hint = $("#screen-hint"), spin = $("#screen-spin");
-  spin.hidden = false; busy(btn, true);
+  const img = $("#screen"), hint = $("#screen-hint"), spin = $("#screen-spin"), name = SEL, seq = ++SHOT_SEQ, last = () => seq === SHOT_SEQ;
+  const w = holdWork("shot", name, btn, { key: "shot:" + seq, drop: () => { if (last()) spin.hidden = true; }, overdue: () => { if (last()) $("#screen-info").textContent = "app chưa trả lời"; } });
+  spin.hidden = false;
   $("#screen-info").textContent = "đang chụp…";
   try {
-    const r = await API().screenshot(SEL);
-    spin.hidden = true; busy(btn, false);
+    const r = await API().screenshot(name);
+    w.end();                             // (tới muộn mà chưa có lần chụp nào mới hơn thì ảnh vẫn hiện như thường)
+    if (!last()) return;
     if (!r || !r.ok) {
       img.style.display = "none"; hint.style.display = "";
       $("#screen-info").textContent = "lỗi chụp";
@@ -44,9 +47,10 @@ async function shot(btn) {
     SCREEN = { w: r.w, h: r.h };
     const grid = $(".ed-grid");
     if (grid) grid.classList.toggle("is-landscape", r.w > r.h);
-    $("#screen-info").textContent = `${SEL} · ${r.w}×${r.h}`;
+    $("#screen-info").textContent = `${name} · ${r.w}×${r.h}`;
   } catch (e) {
-    spin.hidden = true; busy(btn, false);
+    w.end();
+    if (last()) $("#screen-info").textContent = "lỗi chụp";
     toast("Lỗi chụp: " + e, "bad");
   }
 }
@@ -127,12 +131,17 @@ function onScreenClick(e) {
 
 async function bleStatus(btn) {
   if (!SEL) { toast("Chọn máy trước", "warn"); return; }
-  busy(btn, true);
+  const w = holdWork("ble", SEL, btn);
+  if (!w) return;
   try {
     const r = await API().ble_status(SEL);
-    if (r && r.ok && r.health) toast("ESP32: " + r.health.summary + (r.health.notes.length ? " — " + r.health.notes[0] : ""), r.health.level === "bad" ? "bad" : (r.health.level === "warn" || r.status.includes("disconnected")) ? "warn" : "ok");
-    else if (r && r.ok) toast(r.status, r.status.includes("disconnected") ? "warn" : "ok");
-    else toast("Không rõ trạng thái BLE", "warn");
-  } catch (e) { toast("Lỗi BLE: " + e, "bad"); }
-  busy(btn, false);
+    const say = (pre = "") => {
+      if (r && r.ok && r.health) toast(pre + "ESP32: " + r.health.summary + (r.health.notes.length ? " — " + r.health.notes[0] : ""), r.health.level === "bad" ? "bad" : (r.health.level === "warn" || r.status.includes("disconnected")) ? "warn" : "ok");
+      else if (r && r.ok) toast(pre + r.status, String(r.status).includes("disconnected") ? "warn" : "ok");
+      else toast(pre + "Không rõ trạng thái BLE" + (r && r.error ? ": " + r.error : ""), "warn");
+    };
+    if (w.gone(r, say)) return;
+    say();
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi BLE: " + e, "bad"); }
+  w.end();
 }

@@ -4,23 +4,33 @@
 /* =========================================================
    DEVICES
    ========================================================= */
+// Các lượt tải có thể chồng nhau: câu trả lời CŨ hơn cái đã hiện (theo số lượt) thì bỏ — trả lời muộn không ghi đè kết quả mới hơn.
+let DEV_SEQ = 0, DEV_GOT = 0, IOS_GOT = 0;
 async function loadDevices() {
+  const seq = ++DEV_SEQ, w = holdWork("devices", "", null, { key: "devices:" + seq, drop: () => { if (seq === DEV_SEQ) DEVICES_LOADING = IOS_LOADING = false; },
+    overdue: () => { if (!DEVICES.length) DEVICES_ERROR = "app chưa trả lời"; renderIOS(); } });
   IOS_LOADING = true;
   DEVICES_LOADING = true;
   renderIOS();                      // hiện spinner bảng iPhone
-  try {
-    DEVICES = await API().list_devices() || [];
-    DEVICES_ERROR = "";
-  } catch (e) { toast("Lỗi tải thiết bị: " + e, "bad"); DEVICES = []; DEVICES_ERROR = String(e); }
+  let list = [], err = "";
+  try { list = await API().list_devices() || []; }
+  catch (e) { err = String(e); }
+  if (seq < DEV_GOT) { w.end(); return; }
+  DEV_GOT = seq;
+  if (err) toast("Lỗi tải thiết bị: " + err, "bad");
+  DEVICES = list; DEVICES_ERROR = err;
   DEVICES_READY = true;
   DEVICES_LOADING = false;
   renderDevices();
   renderDevicePicker();
   if (GROUP) { renderMembers(); renderGroupAddDev(); renderScriptMachines(); }   // (tên hiển thị của máy trong dải «Chạy» cũng lấy từ danh sách này)
   updateCounts();
-  try {
-    IOS = await API().ios_list() || [];
-  } catch (e) { IOS = []; }
+  let ios = [];
+  try { ios = await API().ios_list() || []; } catch (e) { ios = []; }
+  w.end();
+  if (seq < IOS_GOT) return;
+  IOS_GOT = seq;
+  IOS = ios;
   IOS_LOADING = false;
   renderIOS();
   updateCounts();
@@ -218,27 +228,31 @@ function renderDevices() {
 
 // «Kiểm tra danh mục»: quét cả danh sách gói trên máy, đếm mỗi gói khớp mấy ô (0 = khai sai / không có; 1 = đúng; 2+ = trùng → web nạp không giao)
 // Nút «Danh mục»: máy đã có kết quả → mở kết quả lần trước (có nút «Kiểm tra lại»); chưa có → kiểm luôn.
-const CATALOG_OPENING = new Set();     // máy đang chờ kết quả cũ / đang hỏi / đang kiểm: bấm đúp không sinh hộp hỏi thứ hai
+const CATALOG_LAST_MS = 5000;          // chờ kết quả cũ (tệp trên máy này) tối đa chừng này; không có thì hỏi kiểm mới luôn
+const CATALOG_OPENING = new Set();     // máy đang chờ kết quả cũ / đang hỏi: bấm đúp không sinh hộp hỏi thứ hai (lúc đang KIỂM thì holdWork giữ)
 async function catalogOpen(name, btn) {
-  if (CATALOG_OPENING.has(name)) return;
+  if (CATALOG_OPENING.has(name)) { toast(`Đang mở «Danh mục» của máy ${name} rồi — chờ hộp hiện ra`, "warn"); return; }
+  const opened = () => CATALOG_OPENING.delete(name);
   CATALOG_OPENING.add(name);
   try {
     let last = null;
-    try { const r = await API().catalog_results(); last = r && r.results && r.results[name]; } catch (e) { last = null; }
+    try { const r = await inTime(API().catalog_results(), CATALOG_LAST_MS); last = r && r.results && r.results[name]; } catch (e) { last = null; }
     if (last && last.ok) { showCatalog(name, last, btn); return; }
-    await catalogCheck(name, btn);
-  } finally { CATALOG_OPENING.delete(name); }
+    await catalogCheck(name, btn, null, opened);
+  } finally { opened(); }
 }
 
-async function catalogCheck(name, btn, currency) {
+async function catalogCheck(name, btn, currency, asked) {        // asked(): đã hỏi xong — trả cờ «đang mở» TRƯỚC khi chờ lần kiểm trên máy
   if (!currency && !(await confirmBox(`Kiểm tra danh mục gói trên iPhone của «${name}»?
 
 Mở sẵn DANH SÁCH GÓI trong game trước. Tool chỉ lướt danh sách (không bấm ô nào), khoảng 1–2 phút.`))) return;
-  if (busyAlready(btn)) return;
-  busy(btn, true);
+  if (asked) asked();
+  const w = holdWork("catalog", name, btn);
+  if (!w) return;
   let r;
   try { r = await API().catalog_check(name, null, currency || null); } catch (e) { r = { ok: false, msg: String(e) }; }
-  busy(btn, false);
+  if (w.gone(r, (pre) => toast(pre + lateText(r) + (r && r.ok ? "\nBấm «Danh mục» để xem từng gói" : ""), r && r.ok ? "" : "warn", 30000))) return;      // (kết quả backend đã lưu lại)
+  w.end();
   if (r && r.need_currency) {
     const f = await askForm("Loại tiền của cửa hàng", r.msg || "", [{ key: "cur", label: "Loại tiền (như máy hiện: ¥, CHF, kr…)", value: "¥" }]);
     if (f && f.cur) return catalogCheck(name, btn, f.cur);
@@ -283,13 +297,14 @@ function showCatalog(name, r, btn) {
 
 async function pointerFix(name, btn) {
   if (!(await confirmBox(`Làm rõ con trỏ trên iPhone của «${name}»?\n\nTool sẽ tự mở Cài đặt → Trợ năng → Điều khiển con trỏ: bật «Tăng độ tương phản», tắt «Tự động ẩn con trỏ», chọn viền màu xanh lá. iPhone để ngôn ngữ khác English / Tiếng Việt thì tool đổi sang English qua cáp USB trước (tự khởi động lại iPhone). Bước nào không thấy thì nhờ AI (nếu đã cấu hình). Mất 2–6 phút — đừng động vào máy.`))) return;
-  if (busyAlready(btn)) return;
-  busy(btn, true);
+  const w = holdWork("pointer", name, btn);
+  if (!w) return;
   try {
     const r = await API().pointer_fix(name, "green");
+    if (w.gone(r)) return;
     toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", r && r.restart ? 30000 : 10000);
-  } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi: " + e, "bad"); }
+  w.end();
 }
 
 async function boardAction(act, name, btn) {
@@ -300,20 +315,22 @@ async function boardAction(act, name, btn) {
   } else if (act === "driver") {
     if (!(await confirmBox("Cài lại driver USB của board? Windows sẽ hỏi quyền quản trị. Xong thì rút board ra cắm lại."))) return;
   } else return;
-  if (busyAlready(btn)) return;
-  busy(btn, true);
+  const w = holdWork("board-" + act, name, btn);
+  if (!w) return;
   try {
     const r = act === "reflash" ? await API().board_reflash(name)
             : act === "erase" ? await API().board_erase(name)
             : await API().sys_install_tool("esp-driver");
-    if (r && r.ok) toast(act === "reflash" ? "Đã nạp lại firmware" : act === "erase" ? "Đã xoá firmware" : "Đã cài driver — rút board ra cắm lại", "ok");
-    else {
+    const say = (pre = "") => {          // (nạp / xoá board không bao giờ nhả cờ nên không có trả lời «muộn»; cài driver thì có — cùng một lời báo)
+      if (r && r.ok) { toast(pre + (act === "reflash" ? "Đã nạp lại firmware" : act === "erase" ? "Đã xoá firmware" : "Đã cài driver — rút board ra cắm lại"), "ok", pre ? 30000 : undefined); return; }
       const last = String((r && (r.log || r.error)) || "").split("\n").filter(Boolean).slice(-1)[0] || "";
-      toast((r && r.busy) ? "Đang có việc cài / gỡ khác — chờ xong rồi bấm lại"
-            : (act === "driver" ? "Chưa cài được driver" : act === "erase" ? "Xoá thất bại" : "Nạp thất bại") + (last ? ": " + last : ""), "bad", 10000);
-    }
-  } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+      toast(pre + ((r && r.busy) ? "Đang có việc cài / gỡ khác — chờ xong rồi bấm lại"
+            : (act === "driver" ? "Chưa cài được driver" : act === "erase" ? "Xoá thất bại" : "Nạp thất bại") + (last ? ": " + last : "")), "bad", pre ? 30000 : 10000);
+    };
+    if (w.gone(r, say)) return;
+    say();
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi: " + e, "bad"); }
+  w.end();
   if (act !== "driver") rescan();
 }
 
@@ -330,8 +347,15 @@ async function deleteDevice(name) {
 /* =========================================================
    DÒ MÁY — nhận diện iPhone đang nối board (rung chuột + so màn)
    ========================================================= */
+let PROBE_LATE = false;                // lần dò đang giữ cờ đã quá hạn: cho đóng hộp (cờ vẫn giữ — backend không có chốt chặn lần dò thứ hai)
+function closeProbe() {
+  if (PROBING && !PROBE_LATE) { toast("Đang dò máy — chờ xong rồi đóng hộp này", "warn"); return; }
+  $("#probe-modal").hidden = true;
+}
 async function probeMatch(name) {
-  if (PROBING) { toast("Đang dò máy khác, chờ chút…", "warn"); return; }
+  const w = holdWork("probe", name, null, { key: "probe", drop: () => { PROBING = PROBE_LATE = false; }, overdue: () => { PROBE_LATE = true;
+    $("#probe-body").innerHTML = `<div class="text-danger p-2">App chưa trả lời — việc dò có thể vẫn đang chạy. Đóng hộp này được; xem nhật ký trước khi dò lại.</div>`; } });
+  if (!w) return;
   PROBING = true;
   $("#probe-sub").textContent = `Board: ${name}`;
   $("#probe-body").innerHTML = `<div class="py-4 text-center text-muted">
@@ -341,13 +365,12 @@ async function probeMatch(name) {
   $("#probe-modal").hidden = false;
   try {
     const r = await API().probe_match(name);
+    w.end();                                       // (trước loadDevices: lần tải danh sách máy không thuộc việc dò)
     renderProbe(name, r);
     if (r && r.ok) await loadDevices();
   } catch (e) {
     $("#probe-body").innerHTML = `<div class="text-danger p-2">Lỗi: ${esc(e)}</div>`;
-  } finally {
-    PROBING = false;
-  }
+  } finally { w.end(); }
 }
 
 function renderProbe(name, r) {
@@ -452,13 +475,14 @@ async function iosRowAction(act, btn) {
   }[act];
   const fn = { pair: "ios_pair", devmode: "ios_reveal_devmode", mount: "ios_mount" }[act];
   if (!fn) return;
-  busy(btn, true);
+  const w = holdWork("ios-" + act, btn.dataset.nm || "", btn, { key: "ios-" + act + ":" + u });
+  if (!w) return;
   try {
     const r = await API()[fn](u);
     if (r && r.ok) { toast("Xong", "ok"); if (map.note) toast(map.note, "", map.ms); }
     else toast("Lỗi: " + ((r && (r.log || r.error)) || "không rõ"), "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  w.end();
 }
 
 // «Setup»: chuẩn bị máy cho farm, BẤM MỘT LẦN — xem iphonesetup.py. Đổi ngôn ngữ đi qua cáp USB và làm TRƯỚC: tool tự khởi động lại iPhone,
@@ -466,15 +490,19 @@ async function iosRowAction(act, btn) {
 async function iphoneSetup(board, btn) {
   if (!board) return;
   if (!(await confirmBox(`Setup iPhone của «${board}»?\n\nTool sẽ tự làm lần lượt:\n• đổi ngôn ngữ máy sang English qua cáp USB (iPhone để tiếng gì cũng được — tool tự khởi động lại iPhone, tự mount lại, tự mở lại máy; riêng iPhone có MẬT MÃ thì bạn phải tự khởi động lại + mở khoá)\n• làm rõ con trỏ (tương phản, không tự ẩn, viền xanh lá)\n• xoá bàn phím Tiếng Việt, giữ / thêm bàn phím English (các bàn phím khác để nguyên)\n• tắt tự viết hoa / tự sửa của bàn phím ngoài\n• xoá dữ liệu web konami.net trong Safari (KHÔNG đổi được ngôn ngữ trang đăng nhập KONAMI mở từ game — trang đó đi theo tài khoản vừa chuyển dữ liệu)\n\nBước nào không thấy thì nhờ AI (nếu đã cấu hình); một bước hỏng vẫn làm tiếp các bước sau. Mất 5–10 phút — đừng động vào máy.`))) return;
-  if (busyAlready(btn)) return;
-  busy(btn, true);
+  const w = holdWork("setup", board, btn);
+  if (!w) return;
   try {
     const r = await API().iphone_setup(board);
-    toast((r && r.msg) || "Không rõ kết quả", r && r.ok ? "ok" : "bad", r && !r.ok ? 30000 : 12000);
-    if (r && r.restart) noticeBox(         // không chờ: hộp có thể nằm đó rất lâu, nút phải nhả ngay
-      "Đã đặt ngôn ngữ English nhưng tool không tự khởi động lại iPhone (máy có mật mã, hoặc không đọc được máy có mật mã hay không).\n\nKhởi động lại iPhone (tắt hẳn rồi bật lại), mở khoá máy, bấm «Mount» ở hàng iPhone này rồi bấm «Setup» lần nữa.");
-  } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+    const say = (pre = "") => {
+      toast(pre + ((r && r.msg) || "Không rõ kết quả"), r && r.ok ? "ok" : "bad", pre || (r && !r.ok) ? 30000 : 12000);
+      if (r && r.restart) noticeBox(       // không chờ: hộp có thể nằm đó rất lâu, nút phải nhả ngay. Trả lời muộn cũng phải hiện: iPhone đang chờ người khởi động lại
+        (pre ? `iPhone của «${board}» — ` : "") + "Đã đặt ngôn ngữ English nhưng tool không tự khởi động lại iPhone (máy có mật mã, hoặc không đọc được máy có mật mã hay không).\n\nKhởi động lại iPhone (tắt hẳn rồi bật lại), mở khoá máy, bấm «Mount» ở hàng iPhone này rồi bấm «Setup» lần nữa.");
+    };
+    if (w.gone(r, say)) return;
+    say();
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi: " + e, "bad"); }
+  w.end();
 }
 
 // «Proxy»: iOS chỉ có proxy HTTP theo TỪNG mạng Wi-Fi → đặt cho mạng đang nối. Để trống = tắt proxy.
@@ -490,12 +518,14 @@ async function iphoneProxy(board, btn) {
   if (!r) return;
   const host = (r.host || "").trim();
   const text = host ? [host, (r.port || "").trim()].concat((r.user || "").trim() ? [(r.user || "").trim(), r.pass || ""] : []).join(":") : "";
-  busy(btn, true);
+  const w = holdWork("proxy", board, btn);
+  if (!w) return;
   try {
     const res = await API().iphone_proxy(board, text);
+    if (w.gone(res)) return;
     toast((res && res.msg) || "Không rõ kết quả", res && res.ok ? "ok" : "bad", 12000);
-  } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi: " + e, "bad"); }
+  w.end();
 }
 
 async function assignBoard(udid, name) {
@@ -548,8 +578,7 @@ async function editDevice(name) {
   } catch (e) { toast("Lỗi: " + e, "bad"); }
 }
 
-async function rescan(btn) {
-  busy(btn, true);
+async function rescan() {
   setConn(true, "Đang quét…");
   try {
     const r = await API().rescan();
@@ -557,7 +586,6 @@ async function rescan(btn) {
     else toast("Đã quét lại board", "ok");
     await loadDevices();
   } catch (e) { toast("Lỗi quét: " + e, "bad"); }
-  busy(btn, false);
 }
 
 /* =========================================================
@@ -634,15 +662,20 @@ function renderReady(r) {
 
 async function recheckBle(btn) {
   if (!READY_BOARD) { toast("Board chưa gán, không dò được", "warn"); return; }
-  busy(btn, true);
+  const board = READY_BOARD, w = holdWork("ble", board, btn);
+  if (!w) return;
+  let ble = null;
   try {
-    const r = await API().ble_status(READY_BOARD);
-    if (r && r.ok) READY_BLE = !String(r.status).includes("disconnected");
-    else { READY_BLE = null; toast("Không dò được: " + ((r && r.error) || "?"), "warn"); }
-  } catch (e) { READY_BLE = null; toast("Lỗi dò BLE: " + e, "bad"); }
-  const d = DEVICES.find(x => x.name === READY_BOARD);
-  if (d) { d.ble = READY_BLE; renderDevices(); updateCounts(); }
-  busy(btn, false);
+    const r = await API().ble_status(board);
+    if (w.gone(r, (pre) => toast(pre + ((r && (r.status || r.error)) || "không rõ"), "warn", 15000))) return;
+    if (r && r.ok) ble = !String(r.status).includes("disconnected");
+    else toast("Không dò được: " + ((r && r.error) || "?"), "warn");
+  } catch (e) { if (w.gone(e)) return; toast("Lỗi dò BLE: " + e, "bad"); }
+  const d = DEVICES.find(x => x.name === board);
+  if (d) { d.ble = ble; renderDevices(); updateCounts(); }
+  w.end();
+  if (READY_BOARD !== board) return;                   // hộp đã mở sang iPhone khác trong lúc chờ
+  READY_BLE = ble;
   checkReady();   // dựng lại đầy đủ (query lại USB + BLE mới) để chắc chắn
 }
 
@@ -662,12 +695,13 @@ async function readyAction(act, btn) {
   if (!map) return;
   const udid = READY_UDID;                             // iPhone của hộp này lúc bấm (hộp có thể mở sang máy khác trong lúc hỏi)
   if (map.confirm && !(await confirmBox(map.confirm))) return;
-  busy(btn, true);
+  const kind = "ios-" + (act === "reveal" ? "devmode" : act), w = holdWork(kind, READY_NAME, btn, { key: kind + ":" + udid });      // cùng khoá với nút ở bảng iPhone
+  if (!w) return;
   try {
     const r = await API()[map.fn](udid);
     if (r && r.ok) { toast("Xong", "ok"); if (map.note) toast(map.note, "", map.ms); }
     else toast("Lỗi: " + ((r && r.log) || "không rõ"), "bad");
   } catch (e) { toast("Lỗi: " + e, "bad"); }
-  busy(btn, false);
+  w.end();
   setTimeout(checkReady, 900);
 }

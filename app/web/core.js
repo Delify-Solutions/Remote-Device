@@ -69,18 +69,20 @@ function toast(msg, kind = "", ms) {
   const arm = (t) => { clearTimeout(t._timer); t._arm = () => arm(t); t._timer = stay > 0 && !held() ? setTimeout(() => close(t), stay) : null; };
   const shown = () => [...box.children].filter(t => !t.classList.contains("out"));
   const same = shown().find(t => t.dataset.key === key);
-  if (same) { arm(same); return same; }
+  if (same) { same._stay = stay === 0; arm(same); return same; }
   const t = document.createElement("div");
   t.className = "app-toast " + kind;
   t.dataset.key = key;
   t.setAttribute("role", kind === "bad" ? "alert" : "status");
   t.innerHTML = `<span class="ti">${icons[kind] || "•"}</span><span class="toast-msg">${esc(head)}${more.length ? `<span class="toast-sub">${esc(more.join("\n"))}</span>` : ""}</span>`
     + `<button type="button" class="toast-x" aria-label="Đóng thông báo" title="Đóng">×</button>`;
-  t.querySelector(".toast-x").onclick = () => close(t);
+  t.querySelector(".toast-x").onclick = t._close = () => close(t);
   t.onmouseenter = () => { clearTimeout(t._timer); t._timer = null; };
   t.onmouseleave = () => { if (!t.classList.contains("out")) arm(t); };
+  t._stay = stay === 0;
   box.appendChild(t);
-  shown().filter(x => !x.classList.contains("run")).slice(0, -TOAST_MAX).forEach(close);     // toast «đang chạy» không bị đẩy ra
+  box.scrollTop = box.scrollHeight;      // chồng cao quá thì cuộn bên trong (style.css): luôn thấy cái mới nhất
+  shown().filter(x => !x.classList.contains("run") && !x._stay).slice(0, -TOAST_MAX).forEach(close);     // toast «đang chạy» / «ở lại tới khi đóng» không bị đẩy ra
   arm(t);
   toastDock();
   return t;
@@ -184,14 +186,129 @@ function trackRun(op, args, call) {
   try { p = Promise.resolve(call()); } catch (e) { end("bad", "Lỗi: "); throw e; }
   return p.then(r => {
     // «Xong» màu TRUNG TÍNH: chạy xong chưa chắc là thành công (vd chạy thử có bước hỏng vẫn trả ok) — kết quả chi tiết do chỗ gọi báo
-    const bad = r && typeof r === "object" && (r.ok === false || (r.error && r.ok !== true));
+    const bad = r && typeof r === "object" && (r.ok === false || (r.error && r.ok !== true)
+      || (Array.isArray(r.results) && r.results.some(x => x && x.ok === false)));      // chạy thử: {ok: true, results: [{ok: false, …}]} = chạy được mà có bước HỎNG
     end(bad ? "warn" : "", bad ? "Xong (có lỗi): " : "Xong: ");
     return r;
   }, e => { end("bad", "Lỗi: "); throw e; });
 }
 
+/* ---- CHỜ PYTHON CÓ GIỚI HẠN + CỜ «ĐANG CHẠY» của từng việc ----
+   Python có thể không bao giờ trả lời (luồng xử lý kẹt, cầu nối hỏng) mà cửa sổ vẫn sống. Quy tắc: KHÔNG cờ nào được giữ qua một lần chờ Python không
+   giới hạn, và một lần bấm bị cờ chặn KHÔNG BAO GIỜ im lặng. */
+const NO_REPLY = { noReply: true };     // inTime trả đúng đối tượng này khi hết hạn
+async function inTime(p, ms) {          // chờ lời hứa `p` tối đa `ms`; `p` bị từ chối đúng hạn → ném lỗi như thường, sau hạn → bỏ qua
+  let t = null;
+  const late = new Promise(r => { t = setTimeout(() => r(NO_REPLY), ms); });
+  try { return await Promise.race([p, late]); } finally { clearTimeout(t); }
+}
+// Mỗi LOẠI VIỆC: tên hiện cho người dùng · giới hạn chờ (≥ 2 lần thời gian lâu nhất mà giao diện hứa) · quá hạn thì `free` = NHẢ cờ (bấm lại được) hay
+// giữ. Chỉ nhả khi chạy trùng chắc chắn không hại: phía Python TỪ CHỐI lần thứ hai (ghi ngay cạnh), hoặc việc chỉ đọc / lặp lại không đổi gì.
+// Không có chốt như vậy → giữ khoá tới khi có trả lời, và vẫn phải báo.
+const MIN_MS = 60000;
+const WORK = {
+  "setup":         { what: "Setup iPhone", ms: 30 * MIN_MS, free: true },            // «5–10 phút» · gui._Using → control.Claims.acquire
+  "pointer":       { what: "Chỉnh con trỏ", ms: 15 * MIN_MS, free: true },           // «2–6 phút» · _Using
+  "proxy":         { what: "Đặt proxy trên iPhone", ms: 10 * MIN_MS, free: true },   // «2–4 phút» · _Using
+  "catalog":       { what: "Kiểm tra danh mục gói", ms: 8 * MIN_MS, free: true },    // «1–2 phút» · _Using
+  "board-reflash": { what: "Nạp lại firmware", ms: 10 * MIN_MS, free: false },       // «30 giây» · gui.esp_flash chỉ XẾP HÀNG ở MGR.lock → lần hai vẫn chạy
+  "board-erase":   { what: "Xoá firmware", ms: 5 * MIN_MS, free: false },            // «10 giây» · gui.esp_erase: như trên
+  "board-driver":  { what: "Cài lại driver board", ms: 20 * MIN_MS, free: true },    // sysinfo._exclusive từ chối
+  "esp-flash":     { what: "Nạp firmware", ms: 10 * MIN_MS, free: false },
+  "esp-erase":     { what: "Xoá sạch flash", ms: 5 * MIN_MS, free: false },
+  "esp-chip":      { what: "Đọc thông tin chip", ms: 3 * MIN_MS, free: false },      // «5 giây» · chỉ xếp hàng ở MGR.lock
+  "esp-restart":   { what: "Khởi động lại board", ms: 3 * MIN_MS, free: true },      // «10 giây» · gui._board_op → _Using
+  "esp-btoff":     { what: "Huỷ kết nối Bluetooth", ms: 3 * MIN_MS, free: true },    // _board_op → _Using
+  "ios-pair":      { what: "Ghép nối iPhone", ms: 5 * MIN_MS, free: false },         // iosdev.pair / reveal / mount_ddi: không chốt nào
+  "ios-devmode":   { what: "Hiện mục Developer Mode", ms: 3 * MIN_MS, free: false },
+  "ios-mount":     { what: "Mount DDI", ms: 10 * MIN_MS, free: false },
+  "probe":         { what: "Dò iPhone của board", ms: 10 * MIN_MS, free: false },    // gui.probe_match không giữ chỗ trong Claims
+  "test":          { what: "Chạy thử", ms: 10 * MIN_MS, free: true },                // + 2 lần thời gian chờ ghi trong các bước (testLimit) · _Using
+  "tool":          { what: "Cài / gỡ công cụ", ms: 30 * MIN_MS, free: true },        // sysinfo._exclusive từ chối
+  "clean":         { what: "Dọn dữ liệu cũ", ms: 10 * MIN_MS, free: false },         // gui.cleanup_run không có khoá
+  "manual":        { what: "Thao tác tay", ms: 3 * MIN_MS, free: true },             // runner.HoldRequests.enter / Claims.acquire từ chối
+  "save":          { what: "Lưu nhóm / kịch bản", ms: MIN_MS, free: false },         // lần lưu cũ tới SAU lần lưu mới thì ghi đè bản mới → không nhả
+  "run":           { what: "Chạy kịch bản", ms: 2 * MIN_MS, free: true },            // Claims.start + runner.start_machine: máy đang chạy thì không chạy thêm
+  "stop":          { what: "Dừng kịch bản", ms: 15000, free: true },                 // gửi lại lời dừng vô hại — nút dừng luôn phải bấm lại được
+  "adopt":         { what: "Chép bước cũ từ web nạp", ms: 2 * MIN_MS, free: true },  // store.adopt_gateway_steps: đã đánh dấu thì không chép lần nữa
+  "scan":          { what: "Quét board", ms: SCAN_MAX_MS, free: true },              // chỉ đọc
+  "devices":       { what: "Tải danh sách máy", ms: MIN_MS, free: true },            // chỉ đọc
+  "overview":      { what: "Kiểm tra hệ thống", ms: 3 * MIN_MS, free: true },        // chỉ đọc
+  "shot":          { what: "Chụp màn hình", ms: MIN_MS, free: true },                // chỉ đọc (qua USB)
+  "ble":           { what: "Hỏi trạng thái Bluetooth", ms: MIN_MS, free: true },     // chỉ đọc · _Using
+  "gateway":       { what: "Kiểm tra web nạp", ms: 2 * MIN_MS, free: true },         // chỉ đọc
+  "telegram":      { what: "Telegram", ms: 2 * MIN_MS, free: false },                // lưu cấu hình / gửi tin: không chốt
+  "ai":            { what: "Cấu hình AI", ms: 3 * MIN_MS, free: false },             // lưu cấu hình / hỏi AI (tốn tiền) / đổi khoá: không chốt
+};
+const HOLDS = new Map();                // khoá → lần giữ cờ đang chạy
+let HOLD_SEQ = 0;
+const holdName = (w) => WORK[w.kind].what + (w.who ? " · " + w.who : "");
+function holdBlocked(w) {               // một lần bấm vừa bị cờ của `w` chặn: nói việc gì đang chạy
+  toast(`«${holdName(w)}» đang chạy rồi (${fmtSecs(Math.round((Date.now() - w.at) / 1000))}) — chờ xong rồi bấm lại`
+    + (w.late ? "\nApp chưa trả lời việc này: xem «farm status» / nhật ký. Chắc chắn việc đã dừng thì bấm «Tải lại GD» để mở khoá" : ""), "warn", w.late ? 10000 : undefined);
+}
+// Câu trả lời tới muộn nói gì, một dòng: được / không được + lời của Python. Chỉ đủ cho việc mà mọi thứ cần biết nằm trong `msg` / `error` / `log`; việc có
+// kết quả nhiều phần (từng bước, danh sách máy, việc phải tự làm tiếp…) thì chỗ gọi tự báo qua tham số `say` của w.gone.
+function lateText(r) {
+  if (r instanceof Error) return "lỗi: " + r.message;
+  const o = r && typeof r === "object" ? r : {};
+  const said = o.msg || o.error || String(o.log || "").split("\n").filter(Boolean).pop() || "";
+  const head = o.ok === true ? "xong" : o.ok === false ? "KHÔNG được" : "";
+  return [head, said].filter(Boolean).join(" — ") || "không rõ kết quả";
+}
+// Bắt đầu MỘT lần giữ cờ của việc `kind` trên `who`; `btn` = nút xoay + khoá. Khoá trùng (nút khai data-busykey thì dùng nó, không thì opt.key, không thì
+// «loại:máy») đang có lần chạy khác → báo + trả null: chỗ gọi phải dừng. Trả về lần giữ `w`:
+//   w.end()    việc xong: trả cờ. Chỉ lần đầu có tác dụng, chỉ trả cờ của CHÍNH lần này (lần cũ đã hết hạn không mở khoá hộ lần mới);
+//   w.gone(r, say)  gọi ngay khi có trả lời `r` (hoặc lỗi): true = lần này đã bị nhả cờ vì quá hạn → chỗ gọi dừng ở đó, không ghi đè gì của lần mới
+//              hơn. `say(pre)` = tự báo ĐỦ nội dung câu trả lời (pre = lời dẫn «Trả lời MUỘN…»); không có thì báo + ghi nhật ký một dòng (lateText);
+//   w.arm()    bắt đầu tính giờ — chỉ khi mở bằng opt.arm = false (còn phải hỏi NGƯỜI trước khi gọi Python: giờ đó không tính).
+// opt: key · ms (giới hạn khác mặc định) · drop() dọn thêm lúc trả cờ · overdue() làm thêm lúc quá hạn · arm.
+function holdWork(kind, who, btn, opt) {
+  const o = opt || {}, lim = WORK[kind], key = busyKey(btn) || o.key || kind + ":" + (who || ""), cur = HOLDS.get(key);
+  if (cur) { holdBlocked(cur); return null; }
+  const w = { id: ++HOLD_SEQ, kind, who: who || "", key, on: true, done: false, late: false, at: Date.now(), timer: null, note: null };
+  const unnote = () => { const t = w.note; w.note = null; if (t && t._close) t._close(); };
+  const release = () => {
+    if (!w.on) return;
+    w.on = false;
+    clearTimeout(w.timer);
+    HOLDS.delete(key);
+    busy(btn, false);
+    if (o.drop) o.drop();
+  };
+  w.end = () => { if (w.on) w.done = true; unnote(); release(); };
+  w.gone = (r, say) => {
+    if (w.on || w.done) return false;    // (done: đã trả cờ đúng hạn — lỗi ném ra SAU đó là của phần vẽ, không phải trả lời muộn)
+    unnote();
+    const pre = `Trả lời MUỘN của lần bấm trước — «${holdName(w)}»: `;
+    if (say && !(r instanceof Error)) { say(pre); return true; }
+    log("⚠ " + pre + lateText(r), "bad");
+    toast(pre + lateText(r), "warn", 15000);
+    return true;
+  };
+  w.arm = () => {
+    clearTimeout(w.timer);
+    const ms = o.ms || lim.ms;
+    w.timer = setTimeout(() => {
+      if (!w.on) return;
+      w.late = true;
+      if (lim.free) release();
+      w.note = toast(`«${holdName(w)}»: app chưa trả lời sau ${fmtSecs(Math.round(ms / 1000))}, việc có thể vẫn đang chạy — xem «farm status» / nhật ký trước khi bấm lại`
+        + (lim.free ? "" : "\nNút của việc này vẫn khoá (app không tự chặn được lần chạy trùng). Chắc chắn việc đã dừng thì bấm «Tải lại GD» để mở khoá"), "bad", 0);
+      if (o.overdue) o.overdue(w);
+    }, ms);
+  };
+  HOLDS.set(key, w);
+  busy(btn, true);
+  if (o.arm !== false) w.arm();
+  return w;
+}
+
 // Modal prompt — fields: [{key,label,value,placeholder}]. Trả về object {key:value} hoặc null nếu huỷ.
+// Hộp nhập dùng CHUNG một khung: hộp mới thay hộp đang chờ thì hộp cũ kết thúc với null (như bấm Huỷ) — không lời hứa nào bị bỏ rơi.
+let FORM_CLOSE = null;                 // hàm đóng của hộp nhập đang mở
 function askForm(title, msg, fields) {
+  if (FORM_CLOSE) FORM_CLOSE(null);
   return new Promise((resolve) => {
     const ov = $("#modal");
     $("#modal-title").textContent = title;
@@ -228,7 +345,8 @@ function askForm(title, msg, fields) {
     ov.hidden = false;
     const first = box.querySelector("input, select, textarea"); if (first) { first.focus(); if (first.select && first.tagName !== "TEXTAREA") first.select(); }
 
-    const close = (val) => {
+    const close = FORM_CLOSE = (val) => {
+      FORM_CLOSE = null;
       ov.hidden = true;
       $("#modal-ok").onclick = $("#modal-cancel").onclick = null;
       ov.onkeydown = null;
@@ -387,7 +505,9 @@ function log(line, kind = "") {
   if (last) { last.textContent = String(line).trim(); last.className = "ed-log-last" + (cls ? " " + cls : ""); }
 }
 
+let BOOT_FAILED = false;               // init() hỏng giữa chừng (main.js): dòng trạng thái đứng ở «lỗi», việc tải ngầm xong sau đó không được đổi lại thành «Đã kết nối»
 function setConn(ok, text) {
+  if (BOOT_FAILED) { ok = false; text = "Khởi động lỗi"; }
   const dot = $("#conn-dot");
   dot.className = "conn-dot " + (ok ? "ok" : "bad");
   $("#conn-text").textContent = text;
@@ -397,18 +517,12 @@ function setConn(ok, text) {
 // không còn vòng xoay, bấm lại được giữa lúc Setup đang chạy (đo thật máy phụ 2026-12-20). Nút nằm trong bảng tự vẽ lại thì khai
 // `data-busykey="<việc>:<máy>"` (chỉ nút khai mới được nhớ — nút khác giữ cách cũ: có chỗ cố ý bật xoay rồi để vẽ lại tự xoá): busy() nhớ khoá
 // đang chạy, nút cùng khoá vừa được vẽ lại tự có vòng xoay; xong thì nút đang hiện (dù là nút mới) mới trả lại như cũ.
+// Đây chỉ là phần NHÌN THẤY của nút. Việc nào chờ Python thì gọi qua holdWork (giới hạn chờ + chặn chạy trùng), không gọi busy() thẳng.
 const BUSY_KEYS = new Map();          // khoá → số việc đang chạy
 let _BUSY_WATCH = null;
 
 function busyKey(btn) {
   return (btn && btn.dataset && btn.dataset.busykey) || "";
-}
-
-// Việc của nút này (theo khoá) đang chạy sẵn? Hỏi lại SAU một câu hỏi: hai câu hỏi cho cùng một việc có thể đã xếp hàng (bấm đúp).
-function busyAlready(btn) {
-  if (!busyKey(btn) || !BUSY_KEYS.has(busyKey(btn))) return false;
-  toast("Việc này đang chạy trên máy đó rồi — chờ xong rồi bấm lại", "warn");
-  return true;
 }
 
 function _busyLook(btn, on) {
@@ -458,7 +572,9 @@ function busy(btn, on) {
 /* =========================================================
    View navigation
    ========================================================= */
+let VIEW_SEQ = 0;                      // số lần mở trang: main.js bootGroups biết người dùng đã tự đổi trang chưa
 function showView(name) {
+  VIEW_SEQ++;
   const was = ($(".view.active") || {}).id;
   // Menu có 5 mục; mục nào gồm nhiều trang con (data-views) thì các trang con hiện thành thanh thẻ #subnav ở đầu trang.
   const link = $$(".app-nav").find(b => (b.dataset.views || b.dataset.view).split(" ").includes(name));
@@ -505,7 +621,7 @@ let AUTO_SECS = 0, AUTO_TIMER = null;
 
 function refreshCurrentView(manual = false) {
   // bỏ qua khi đang quét/dò hoặc đang mở hộp thoại để không gián đoạn thao tác
-  if (PROBING) return;
+  if (PROBING) { if (manual) toast("Đang dò máy — chờ xong rồi bấm «Nạp lại»", "warn"); return; }
   if (SCANNING && !manual) return;
   const m1 = $("#modal"), m2 = $("#ready-modal"), m3 = $("#probe-modal"), m4 = $("#confirm-modal");
   if (!manual && ((m1 && !m1.hidden) || (m2 && !m2.hidden) || (m3 && !m3.hidden))) return;
@@ -514,7 +630,7 @@ function refreshCurrentView(manual = false) {
   const id = active ? active.id : "";
   if (id === "view-overview") loadOverview();
   else if (id === "view-monitor") refreshMonitor(manual);
-  else if (id === "view-esp" || id === "view-devices") { if (!SCANNING) espScan(); }
+  else if (id === "view-esp" || id === "view-devices") { if (!SCANNING) espScan(); else toast("Đang quét board rồi — chờ xong rồi bấm lại", "warn"); }      // (lượt TỰ đọc lại đã dừng ở trên)
   else if (id === "view-flows") loadDevices();
   else if (id === "view-ai") loadAI();             // trang AI không đụng cổng serial → không quét board
   else if (id === "view-gateway") loadGateway();   // trang Web nạp: kiểm lại kết nối, không quét board

@@ -1,7 +1,7 @@
 // main.js — KHỞI ĐỘNG giao diện. Phải nạp SAU CÙNG: mã chạy ngay lúc nạp tệp đặt cả ở đây, các tệp trước nó chỉ khai báo hàm / biến
 // (riêng alerts.js tự gắn nút «Tải lại» của trang mình). Gồm: các hàm backend gọi vào để đẩy kết quả về trang (window.__espUpdate,
 // __devBoard, __scanDone, __runLog), init() — gắn nút của mọi trang với hàm ở các tệp kia rồi tải dữ liệu lần đầu — và phần chờ cầu nối
-// pywebview sẵn sàng (sự kiện 'pywebviewready' + hỏi lại mỗi 100 ms).
+// pywebview sẵn sàng (sự kiện 'pywebviewready' + hỏi lại mỗi 100 ms), báo lỗi khi khởi động hỏng.
 
 /* =========================================================
    Streaming — backend đẩy kết quả từng board về qua các hàm này
@@ -60,18 +60,6 @@ function init() {
   const reloadBtn = $("#btn-reload-all");
   // (dùng reloadBtn, không dùng e.currentTarget trong setTimeout: lúc đó nó đã là null → nút kẹt vòng xoay mãi)
   if (reloadBtn) reloadBtn.onclick = () => { busy(reloadBtn, true); refreshCurrentView(true); setTimeout(() => busy(reloadBtn, false), 800); };
-  const reloadUiBtn = $("#btn-reload-ui");
-  if (reloadUiBtn) reloadUiBtn.onclick = async () => {
-    // Ưu tiên nhờ backend điều hướng lại (giữ cầu nối pywebview API).
-    // location.reload() trên pywebview/macOS làm MẤT window.pywebview.api.
-    try {
-      if (window.pywebview && window.pywebview.api && window.pywebview.api.reload_ui) {
-        await window.pywebview.api.reload_ui();
-        return;
-      }
-    } catch (e) {}
-    location.reload();   // fallback (trình duyệt thường)
-  };
   // nút ☰: ẩn / hiện menu bên trái, nhớ lựa chọn
   const menuBtn = $("#btn-menu");
   if (menuBtn) {
@@ -83,8 +71,6 @@ function init() {
       sync();
     };
   }
-  const stopAllBtn = $("#btn-stop-all");
-  if (stopAllBtn) stopAllBtn.onclick = (e) => stopAll(e.currentTarget);
   const restartBtn = $("#btn-restart");
   if (restartBtn) restartBtn.onclick = async () => {
     if (!(await confirmBox("Khởi động lại app? Cửa sổ sẽ đóng rồi mở lại (vài giây)."))) return;
@@ -120,7 +106,7 @@ function init() {
   $("#ready-recheck").onclick = () => checkReady();
 
   // probe (dò máy) modal
-  const pc = $("#probe-close"); if (pc) pc.onclick = () => { if (!PROBING) $("#probe-modal").hidden = true; };
+  const pc = $("#probe-close"); if (pc) pc.onclick = closeProbe;
 
   // nhóm & kịch bản — chọn nhóm / tạo / xoá / lưu; kịch bản — cách chạy, máy chạy
   $("#btn-group-new").onclick = newGroup;
@@ -150,7 +136,7 @@ function init() {
   $("#btn-script-stop").onclick = (e) => stopScript(e.currentTarget);
   $("#btn-group-del").onclick = delGroup;
   $("#btn-gw-settings").onclick = () => showView("gateway");        // cấu hình ở trang «Cài đặt → Web nạp» (như Telegram / AI)
-  $("#btn-gwcfg-check").onclick = async (e) => { const b = e.currentTarget; busy(b, true); try { await loadGateway(); } finally { busy(b, false); } };
+  $("#btn-gwcfg-check").onclick = async (e) => { const w = holdWork("gateway", "", e.currentTarget); if (!w) return; try { await loadGateway(); } finally { w.end(); } };
   $("#btn-tg-settings").onclick = () => showView("alerts");          // cấu hình ở trang «Thông báo & AI»
   $("#btn-ai-screen").onclick = () => showView("alerts");
   const walRefresh = $("#btn-wal-refresh"); if (walRefresh) walRefresh.onclick = () => loadWallets();
@@ -189,21 +175,108 @@ function init() {
   loadDevices();           // máy + iPhone (USB); __scanDone sẽ chốt lại. Gọi TRƯỚC khi mở trang đầu để trang đó không nạp chồng lần nữa
   showView("monitor");     // trang mặc định: «Theo dõi» — máy nào đang làm gì
   loadOverview();          // kiểm hệ thống ngay lúc mở app: thiếu thư viện thì mục «Cài đặt» hiện «thiếu N» (mở trang Hệ thống thì kiểm lại lần nữa cho mới)
-  API().groups_list().then(g => { GROUPS = g || []; updateCounts(); routeFromHash(); }).catch(() => {});   // số nhóm ở thanh bên + mở đúng trang theo địa chỉ (#flows/<nhóm>)
+  bootGroups();            // số nhóm ở thanh bên + mở đúng trang theo địa chỉ (#flows/<nhóm>)
   window.addEventListener("hashchange", routeFromHash);
   espScan();          // quét song song + streaming → badge + board hiện dần
   renderSteps();
 }
 
-// Khởi tạo bền với mọi thứ tự nạp của pywebview: nghe event + poll chờ API.
-let __inited = false;
-function __tryInit() {
-  if (__inited) return;
-  if (window.pywebview && window.pywebview.api) { __inited = true; init(); }
+/* =========================================================
+   KHỞI ĐỘNG — chờ cầu nối, chạy init() đúng một lần, hỏng thì NÓI RA
+   ========================================================= */
+const BOOT = {
+  pollMs: 100,                          // nhịp hỏi cầu nối đã sẵn sàng chưa (hỏi tới khi được)
+  apiMs: 15000,                         // cầu nối chưa sẵn sàng sau chừng này → báo lỗi trên trang (vẫn chờ tiếp)
+  groupsMs: 5000,                       // chờ một lần trả lời danh sách nhóm
+  groupsRetryMs: [1000, 2000, 4000],    // nghỉ trước mỗi lần thử lại danh sách nhóm (số phần tử = số lần thử lại)
+  emptyMs: 3000,                        // danh sách nhóm về RỖNG lúc mở app: hỏi lại một lần sau chừng này
+  reloadMs: 5000,                       // chờ trả lời của «Tải lại GD»
+};
+
+function bootError(msg) {               // dải báo lỗi ở đầu trang (không phải toast: toast bị thu gọn / bị cái mới đẩy ra được); "" = cất đi
+  const el = $("#boot-error");
+  if (!el) { if (msg) toast(msg, "bad", 0); return; }
+  if (el.textContent !== msg) el.textContent = msg;
+  el.hidden = !msg;
+  document.documentElement.classList.toggle("boot-bad", !!msg);      // khung hẹp vốn giấu chữ của nút «Tải lại GD» — lúc này phải hiện (style.css)
 }
-window.addEventListener("pywebviewready", __tryInit);
-let __tries = 0;
-const __poll = setInterval(() => {
-  __tryInit();
-  if (__inited || ++__tries > 80) clearInterval(__poll);   // thử tối đa ~8s
-}, 100);
+// Mô tả đủ để không nhầm với nút «Tải lại» / «Nạp lại» của các trang
+const RELOAD_HOW = "bấm nút «Tải lại GD» ở thanh trên cùng (ngay cạnh nút «Dừng tất cả» — không phải nút «Tải lại» trong trang)";
+
+// «Tải lại GD»: gắn NGAY lúc nạp trang, không chờ init() — đây là nút phải dùng được khi khởi động hỏng.
+async function reloadUi() {
+  // Ưu tiên nhờ backend điều hướng lại (giữ cầu nối pywebview API). location.reload() trên pywebview/macOS làm MẤT window.pywebview.api.
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.reload_ui) {
+      if (await inTime(window.pywebview.api.reload_ui(), BOOT.reloadMs) === NO_REPLY)
+        toast("App không trả lời lệnh «Tải lại GD» — đóng app rồi mở lại (khi không còn đơn dở)", "bad", 0);
+      return;
+    }
+  } catch (e) {}
+  location.reload();   // fallback (trình duyệt thường)
+}
+{ const b = $("#btn-reload-ui"); if (b) b.onclick = reloadUi; }
+// «Dừng tất cả» cũng gắn ngay lúc nạp trang (init() KHÔNG gắn nữa): nút an toàn, bấm lúc chưa nối được app hay init() hỏng đều phải có phản ứng (stopAll).
+{ const b = $("#btn-stop-all"); if (b) b.onclick = (e) => stopAll(e.currentTarget); }
+
+// Danh sách nhóm lúc mở app: số «Nhóm & Kịch bản» ở thanh bên + mở đúng trang theo địa chỉ. Bị từ chối / không trả lời → thử lại (giãn dần), hết lượt thì
+// báo; về rỗng → hỏi lại một lần. Câu trả lời tới muộn vẫn dùng được nếu chưa có cái nào mới hơn (readGroups lo việc đó).
+async function bootGroups() {
+  const pause = (ms) => new Promise(r => setTimeout(r, ms));
+  let landed = false, gaveUp = false;
+  const view0 = VIEW_SEQ, hash0 = location.hash;
+  // Mở trang theo địa chỉ CHỈ khi người dùng chưa tự đổi trang từ lúc mở app, danh sách về nhanh hay chậm cũng vậy — không kéo họ khỏi trang đang xem.
+  const land = () => {
+    if (landed) return;
+    landed = true; updateCounts(); renderGroupCards();
+    if (VIEW_SEQ === view0 && location.hash === hash0) routeFromHash();
+  };
+  for (let k = 0; !GROUPS_GOT; k++) {
+    let why = "app chưa trả lời";
+    const asked = readGroups();
+    asked.then(() => { if (GROUPS.length || gaveUp) land(); }, () => {});
+    try { if (await inTime(asked, BOOT.groupsMs) !== NO_REPLY) break; } catch (e) { why = String(e); }
+    if (GROUPS_GOT) break;                                   // (một lần đọc khác vừa có kết quả)
+    if (k >= BOOT.groupsRetryMs.length) {
+      gaveUp = true;
+      GROUPS_NOTE = toast(`Chưa tải được danh sách nhóm & kịch bản sau ${k + 1} lần hỏi — số «Nhóm & Kịch bản» ở thanh bên CHƯA đúng\n${why}\nMở trang «Nhóm & Kịch bản» để tải lại; không được thì bấm «Tải lại GD» hoặc đóng app mở lại`, "bad", 0);
+      return;
+    }
+    await pause(BOOT.groupsRetryMs[k]);
+  }
+  if (!GROUPS.length) {                                      // rỗng ngay lần đầu: có thể app chưa đọc xong dữ liệu; thật sự chưa có nhóm thì hỏi lại vẫn rỗng
+    await pause(BOOT.emptyMs);
+    if (!GROUPS.length) {
+      const again = readGroups();
+      again.then(updateCounts, () => {});
+      try { await inTime(again, BOOT.groupsMs); } catch (e) { /* giữ câu trả lời rỗng của lần đầu */ }
+    }
+  }
+  land();
+}
+
+// Cầu nối sẵn sàng = CÁC HÀM đã có. pywebview dựng `window.pywebview.api = {}` RỖNG trước, một lúc sau (lần chạy script khác) mới nạp hàm rồi bắn
+// «pywebviewready»: chạy init() ở giữa hai lúc đó là lỗi giữa chừng, nửa trang chết. Bản web (webdev.py) và trang thử (_mock.js) có hàm ngay từ đầu.
+const apiReady = () => { const api = window.pywebview && window.pywebview.api; return !!api && typeof api.groups_list === "function"; };
+let BOOTED = false;                     // đã gọi init() (đúng một lần, kể cả khi nó hỏng giữa chừng: chạy lại là gắn trùng)
+function tryInit() {
+  if (BOOTED || !apiReady()) return;
+  BOOTED = true;
+  clearInterval(BOOT_POLL);
+  bootError("");
+  try { init(); }
+  catch (e) {
+    BOOT_FAILED = true;
+    setConn(false, "");                                      // (chữ do BOOT_FAILED quyết: «Khởi động lỗi», giữ tới khi tải lại)
+    bootError(`Khởi động giao diện bị LỖI giữa chừng — một phần trang không dùng được: ${e}\nHãy ${RELOAD_HOW}; vẫn lỗi thì đóng app rồi mở lại (khi không còn đơn dở).`);
+    throw e;                                                 // vẫn ra console như mọi lỗi
+  }
+}
+const BOOT_AT = Date.now();
+const BOOT_POLL = setInterval(() => {   // hỏi tới khi được: sự kiện có thể đã bắn trước khi tệp này nạp xong, hoặc không bao giờ bắn
+  tryInit();
+  if (BOOTED || Date.now() - BOOT_AT < BOOT.apiMs) return;
+  setConn(false, "Chưa nối được app");
+  bootError(`Giao diện CHƯA nối được với phần xử lý của app sau ${fmtSecs(Math.round(BOOT.apiMs / 1000))} — các nút chưa dùng được. Trang vẫn đang chờ, nối được là tự chạy.\nQuá lâu thì ${RELOAD_HOW}; vẫn không được thì đóng app rồi mở lại (khi không còn đơn dở).`);
+}, BOOT.pollMs);
+window.addEventListener("pywebviewready", tryInit);
