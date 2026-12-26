@@ -120,8 +120,39 @@
     `NG261224904BF` (40.000 đ, tài khoản thử) web ghi `completed` từ 20:41 ngày 26-12, không hoàn — ai đó chốt trên web tối nay, không
     phải tôi; việc «Huỷ & hoàn tiền» đơn này coi như chủ dự án đã tự xử lý theo cách khác.
   - **Đợt 2:** agent viết phần «máy chưa rõ» vẫn đang chạy trên cây làm việc (chưa commit, chưa kiểm). Cổng cài: xem ĐÍNH CHÍNH ở đầu mục.
-  - **Bổ sung 22:55:** từ 22:44 web ghi máy 04 ở chế độ `hold` — «dừng chờ người kiểm tra sau đơn của khách» (đúng quyết định «Luôn dừng»
-    sau đơn treo); máy còn «bận» với job #32 cho tới khi người ở máy phụ bấm «Đã kiểm tra xong». Không đụng máy đang dừng giữ.
+  - **Bổ sung 22:55 (ĐÃ SỬA 23:55 — lời giải thích «đúng quyết định Luôn dừng» lúc đầu là SAI):** từ 22:44 web ghi máy 04 ở chế độ `hold`.
+    Đọc nhật ký máy 04 qua kênh lúc 23:47 (chủ dự án cho phép, chỉ đọc): 22:35:02 «Người vận hành dừng máy khi đơn đang TREO» (bấm
+    «Dừng» 28 giây TRƯỚC khi web chốt `hold-done` 22:35:30) → tool thôi hỏi web về job #32; 22:44:01 «Thao tác tay (đơn đang treo): vuốt
+    — không được» rồi luồng máy mới thoát với kết quả «held». Từ đó `api_state.json` vẫn ghi máy 04 `phase: holding` job 32 dù web đã `done`
+    — **một máy đã dừng mà còn giữ đơn treo thì KHÔNG BAO GIỜ hỏi lại web; chỉ «Chạy lại» mới gỡ được.** Lý do treo của cả ba lần (lời
+    của tool): «190 Coin Sale: thấy ô của gói … nhưng dòng giá đọc không rõ («120») — không kết luận gói đã mua, chưa mua». Nhật ký
+    nginx: quản trị bấm nút chung `POST /admin/orders/89/status` NĂM lần (22:29:11 → 22:35:14), lần nào web cũng từ chối
+    (`OrderRepository::assertNotWithTool` — job `sent`), chỉ `POST /admin/orders/89/hold-done` lúc 22:35:30 mới chốt được.
+    Cùng lần đọc: app 1.032 luồng (không tăng), `GetGUIThreadInfo` flags = 0x0 (không ở chế độ menu), không có dòng «giao diện» nào sau
+    20:19:32; WebView2 runtime 159.0.4402.78; cửa sổ ở trước trên máy phụ là PowerShell. Kênh với `fgtool.ps1` bản 2 chạy đúng (hỏi-đáp
+    với Remio ở SAU, 0 lần kick). Kênh đóng 23:50, dọn sạch. KHÔNG bấm gì ở app / máy 04 (vẫn dừng giữ, chờ người bấm «Chạy lại»).
+  - **YÊU CẦU MỚI + TÁM QUYẾT ĐỊNH CỦA CHỦ DỰ ÁN (26-12 ~23:40–23:55, qua hộp chọn).** Lời chủ dự án: «đơn trên web chuyển hoàn hành,
+    hoàn thành tay, hủy, hoàn tiền thì đơn treo sẽ đồng bộ và xử lý theo, gỡ treo, dừng để qua đơn khác».
+    1. Nút chung «Hoàn thành» / «Huỷ» / «Hoàn tiền» của quản trị được chốt đơn máy đang GIỮ ở: **«Tất cả, kể cả đối soát»** (treo sau
+       đăng nhập, chờ khách, chờ máy nhận lại, đối soát). Với đối soát: Hoàn thành = coi như máy đã nạp đủ (trừ ví đủ); Huỷ / Hoàn tiền
+       = coi như máy chưa nạp (nhả ví, hoàn khách). Máy đang chạy bước / đang mua thì VẪN chặn.
+    2. Sau khi web chốt, máy đang dừng vì đơn đó: **«Tự dọn rồi chạy tiếp»** — cả đơn treo lẫn đơn đối soát (về màn hình chính, tắt / mở
+       lại game, kiểm máy, nhận đơn khác); chỉ dừng khi máy hỏng thật (board, Bluetooth, không chụp được màn hình, tài khoản Apple
+       không trả được tiền). THAY cho quyết định «Luôn dừng» (24-12).
+    3. Hoàn thành tay đơn đang treo — ví máy: **«Hỏi lúc chốt»** (ô «Nạp tay bằng chính máy này — trừ ví máy», mặc định KHÔNG tích).
+    4. Máy 04 tối nay: **«Mình đọc nhật ký qua Remio»** (chỉ đọc; không bật máy, không đóng app) — đã làm 23:47.
+    5. Máy giữ đơn treo mà người vận hành đã bấm «Dừng»; web chốt xong: **«Gỡ treo rồi tự nhận đơn tiếp»**.
+    6. Đưa lên chạy thật: **«Tự lên luôn khi kiểm xong»** (web: sao lưu rồi cập nhật shop thật; tool: cài máy phụ khi máy 04 không có đơn dở).
+    7. Lỗi phím Alt lẻ làm đứng giao diện: **«Sửa, cài cùng đợt»** (mất Alt+Space trong cửa sổ app; kiểm cuối cần người thật bấm Alt).
+    8. Tài khoản Apple tiền Yên: **«Làm, sau việc gỡ treo»** (nhận chắc dấu «¥» ở ô gói + bảng mua App Store, không nới chốt nhận diện gói).
+  - **Kế hoạch (thứ tự):** (a) WEB — nút chung thành bộ phân việc tới các hàm chốt sẵn có (treo / đối soát / chờ khách / chờ máy nhận
+    lại), chỉ quản trị; ô trừ ví khi nạp tay; làm NGAY ở repo shop (không đụng tệp của agent đợt 2); web lên trước nên phải chạy đúng
+    với tool `53ddd40` chưa đổi. (b) TOOL «gỡ treo» — máy đang giữ đơn của khách mà không còn luồng chạy vẫn hỏi web; web đã chốt thì tự
+    chạy lại đúng nhóm / kịch bản đã ghi để đường `_held_check` sẵn có dọn máy; đơn đối soát chờ web chốt rồi chạy tiếp. Vẫn CHỈ NGƯỜI gỡ
+    được: sổ đơn hỏng / không đọc được, «máy chưa rõ», lỗi của máy (`halt`), bước kết thúc hỏng mà máy không sạch. Làm SAU khi phần «máy
+    chưa rõ» commit (cùng tệp). (c) Lỗi phím Alt. (d) Tiền Yên. Mỗi việc kiểm độc lập riêng. Lưu ý cho chủ dự án: với ví tiền Yên, máy
+    tự chạy tiếp thì đơn kế cũng treo sau đăng nhập cho tới khi xong (d). Cổng cài: `ipf_census.py` sẽ từ chối khi sổ đơn máy 04 còn
+    `holding` job 32 → cần người bấm «Chạy lại» ở máy 04 trước lúc cài (hoặc hỏi chủ dự án cho một ngoại lệ hẹp lúc đó).
   - **Bổ sung 22:40 — đơn 89 (`NG2612269E904`, job #32, cùng tài khoản khách; 190 + 800 + 1.500 Coin Sale) KẸT SAU ĐĂNG NHẬP ba lần, quản
     trị nạp tay rồi chốt — nguyên nhân: tài khoản Apple TIỀN YÊN, bộ đọc chữ không đọc được dấu «¥»:**
     - Người ở máy phụ đã bỏ khai ví máy 04 trên web (bảng `farm_wallet_config` không còn dòng nào) và đặt ví ngay ở tool sang JPY (tool
