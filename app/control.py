@@ -44,44 +44,114 @@ INSTRUCTIONS = (
 
 # ====================== nơi lưu cổng + khoá ======================
 def load_endpoint():
+    """{port, token, pid, …} app đã ghi; None = CHẮC CHẮN chưa có tệp. Bị giữ → store.DataBusy; hỏng / thiếu khoá → store.DataCorrupt — coi là «chưa có»
+    thì lần mở app sau tạo khoá MỚI và mọi cấu hình phía AI hỏng im lặng."""
     try:
-        with open(ENDPOINT_FILE, "r", encoding="utf-8") as f:
-            ep = json.load(f)
-        return ep if isinstance(ep, dict) and ep.get("token") else None
-    except (OSError, ValueError):
+        ep = store.read_json(ENDPOINT_FILE, patient=True)
+    except FileNotFoundError:
         return None
+    if not (isinstance(ep, dict) and isinstance(ep.get("token"), str) and ep["token"]):
+        raise store.corrupt(ENDPOINT_FILE, "không có khoá cầu nối")
+    return ep
 
 
-def save_endpoint(port: int, token: str, enabled: bool = True) -> dict:
-    os.makedirs(store.DATA_DIR, exist_ok=True)
+def save_endpoint(port: int, token: str, enabled: bool = True, app_open: bool = False) -> dict:
+    """`app_open`: tiến trình này là APP đang mở (giữ các cổng board) — kể cả khi cầu nối chưa bật (`port` 0), kèm giờ ghi dấu (`marked_at`).
+    Xem app_is_open."""
     ep = {"port": int(port), "token": token, "pid": os.getpid(), "enabled": bool(enabled), "started": int(time.time())}
-    tmp = ENDPOINT_FILE + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # chỉ chủ máy đọc được khoá
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(ep, f)
-    os.replace(tmp, ENDPOINT_FILE)
+    if app_open:
+        ep["app_open"], ep["marked_at"] = True, time.time()
+    store.write_json(ENDPOINT_FILE, ep, indent=None, mode=0o600)         # chỉ chủ máy đọc được khoá
     return ep
 
 
 def token(renew: bool = False) -> str:
-    """Khoá của máy chủ điều khiển — giữ nguyên qua các lần mở app (để cấu hình phía AI không phải sửa lại)."""
-    ep = load_endpoint()
-    if ep and not renew:
-        return ep["token"]
-    return secrets.token_urlsafe(32)
+    """Khoá của máy chủ điều khiển — giữ nguyên qua các lần mở app (để cấu hình phía AI không phải sửa lại). `renew`: người dùng bấm «Đổi khoá» — khoá
+    mới, không cần đọc khoá cũ (cũng là cách gỡ khi tệp hỏng)."""
+    ep = None if renew else load_endpoint()
+    return ep["token"] if ep else secrets.token_urlsafe(32)
+
+
+BOOT_SLACK = 10.0        # giây sai số giữa giờ khởi động tính ra và đồng hồ lúc ghi dấu
+
+
+def _before_boot(marked_at) -> bool:
+    """Dấu ghi lúc `marked_at` có từ TRƯỚC lần khởi động gần nhất của hệ điều hành (tiến trình ghi nó không thể còn) — chỉ Windows; không biết → False."""
+    import sysinfo
+    if isinstance(marked_at, bool) or not isinstance(marked_at, (int, float)):
+        return False                                             # (dấu của bản cũ, chưa có giờ ghi)
+    boot = sysinfo._boot_time()
+    return boot is not None and marked_at < boot - BOOT_SLACK
+
+
+def _alive(pid, since, marked_at=None) -> bool:
+    """Tiến trình `pid` ghi dấu lúc `since` còn sống không. Số tiến trình được hệ điều hành cấp lại: Windows so thêm lúc tiến trình đó bắt đầu — bắt đầu SAU lúc
+    ghi dấu là chương trình khác; không được phép hỏi thì xét `marked_at` với lần khởi động máy gần nhất (_before_boot)."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except (OSError, OverflowError):             # (PermissionError: tiến trình của người dùng khác → không phải app ghi tệp này)
+            return False
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.OpenProcess(0x1000, False, pid & 0xFFFFFFFF)            # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        # bị từ chối quyền = CÓ tiến trình đó: app mở bằng quyền khác, hoặc dịch vụ hệ thống được cấp lại số của app đã chết → coi như còn sống, trừ khi dấu có
+        # từ trước lần khởi động máy này
+        return ctypes.get_last_error() == 5 and not _before_boot(marked_at)
+    try:
+        code = wintypes.DWORD()
+        if k.GetExitCodeProcess(h, ctypes.byref(code)) and code.value != 259:      # 259 = STILL_ACTIVE
+            return False
+        t = [wintypes.FILETIME() for _ in range(4)]
+        if k.GetProcessTimes(h, *[ctypes.byref(x) for x in t]) and isinstance(since, (int, float)):
+            born = ((t[0].dwHighDateTime << 32) + t[0].dwLowDateTime) / 1e7 - 11644473600
+            return born <= since + 2
+        return True
+    finally:
+        k.CloseHandle(h)
+
+
+def app_is_open(ep) -> bool:
+    """Tệp cổng + khoá `ep` (load_endpoint) nói APP đang mở — dù cầu nối đã bật hay chưa — và tiến trình đó còn sống (không phải dấu sót của app đã chết)."""
+    return bool(ep and ep.get("app_open") is True and _alive(ep.get("pid"), ep.get("started"), ep.get("marked_at")))
+
+
+class AppOpen(ToolError):
+    """App ĐANG MỞ mà không gọi sang được: không làm gì tại chỗ (mở cổng board là tranh với app)."""
+
+
+APP_OPEN = ("App iPhone Farm Manager ĐANG MỞ nhưng cầu nối cho AI / dòng lệnh chưa bật (hoặc chưa trả lời) nên không biết máy nào đang chạy. Lệnh này CHƯA làm gì: tự mở cổng "
+            "board sẽ tranh với app. Xem lý do / bật ở Cài đặt → Kết nối AI trong app. Nếu app thật ra đã đóng (dấu cũ còn sót): mở lại app, hoặc "
+            "thêm --local vào lệnh farm khi chắc chắn app đã đóng.")
 
 
 def remote(timeout: float = 600.0):
-    """Kết nối tới app đang chạy, hoặc None nếu app chưa mở / đã tắt cầu nối."""
-    ep = load_endpoint()
-    if not ep or not ep.get("port"):
-        return None
-    r = Remote(ep["port"], ep["token"], timeout=timeout)
-    info = r.health()
-    # chỉ đưa khoá cho ĐÚNG app đã ghi tệp này (cùng tên, cùng tiến trình) — không phải bất cứ thứ gì đang nghe ở cổng đó
-    if not info or info.get("app") != "iphone-farm" or info.get("pid") != ep.get("pid"):
-        return None
-    return r
+    """Kết nối tới app đang chạy, hoặc None nếu app chưa mở. App đang mở mà cầu nối chưa bật → AppOpen. Không đọc được tệp cổng + khoá → ToolError: KHÔNG biết app
+    có đang mở không, coi là «chưa mở» thì lệnh sẽ tự mở cổng board tại chỗ và tranh với app."""
+    try:
+        ep = load_endpoint()
+    except store.DataError as e:
+        raise ToolError("Không rõ app có đang mở không — %s Chưa làm gì. App đang mở: bấm «Đổi khoá» ở Cài đặt → Kết nối AI để ghi lại tệp %s; chắc chắn app đang "
+                        "đóng: thêm --local vào lệnh farm." % (e, store.shown(ENDPOINT_FILE)))
+    if ep and ep.get("port"):
+        r = Remote(ep["port"], ep["token"], timeout=timeout)
+        info = r.health()
+        # chỉ đưa khoá cho ĐÚNG app đã ghi tệp này (cùng tên, cùng tiến trình) — không phải bất cứ thứ gì đang nghe ở cổng đó
+        if info and info.get("app") == "iphone-farm" and info.get("pid") == ep.get("pid"):
+            return r
+    if app_is_open(ep):
+        raise AppOpen(APP_OPEN)
+    return None
 
 
 class Claims:
@@ -644,15 +714,54 @@ class Control:
         return Result("Đã cho %s của nhóm «%s» chạy kịch bản «%s»%s." % (("máy " + name) if name else "các máy", g["name"], hits[0]["name"],
                                                                      " (nhận đơn từ gateway)" if orders else ""), r)
 
+    @staticmethod
+    def _running_device(device, jobs):
+        """Tên máy trong các việc ĐANG CHẠY ứng ĐÚNG với `device` (nguyên tên, hoặc khác hoa thường / dấu); không khớp / khớp nhiều → None."""
+        names = [j["name"] for j in jobs if j["running"]]
+        if device in names:
+            return device
+        hits = [n for n in names if norm_text(n) == norm_text(device)]
+        return hits[0] if len(hits) == 1 else None
+
+    @staticmethod
+    def _running_group(group, jobs):
+        """Mã nhóm của các việc ĐANG CHẠY ứng với `group` (mã, hoặc tên lúc bắt đầu chạy); không khớp / khớp nhiều nhóm → None."""
+        on = [j for j in jobs if j["running"] and j.get("group_id") is not None]
+        if any(j["group_id"] == group for j in on):
+            return group
+        hits = {j["group_id"] for j in on if norm_text(j.get("group_name") or "") == norm_text(group)}
+        return hits.pop() if len(hits) == 1 else None
+
+    def _held(self, names, one):
+        """{máy: lý do} các máy trong `names` đang DỪNG CHỜ NGƯỜI KIỂM TRA. `one` = hỏi đích danh một máy. Dừng cả nhóm: máy «chưa rõ có giữ không» (sổ đơn
+        không đọc được) không cản việc dừng các máy đang chạy — lệnh dừng không bao giờ gỡ trạng thái giữ."""
+        fn = getattr(self.host, "stop_hold", None)
+        if fn is None:
+            return {d["name"]: d["hold"] for d in self.host.devices() if d.get("hold") and d["name"] in names}
+        return {n: why for n, why in ((n, fn(n, one)) for n in names) if why}
+
     def stop_run(self, device=None, group=None, force=False):
         if not device and not group:
             raise ToolError("Nêu máy (device) hoặc nhóm (group) cần dừng.")
-        name = self._resolve(device) if device else None
-        grp = self._group(group) if group else None
-        gid = grp["id"] if grp else None
+        # DỪNG không được phụ thuộc việc đọc tệp dữ liệu: nhận ra máy / nhóm theo VIỆC ĐANG CHẠY trước (bộ chạy nhớ sẵn); chỉ khi không khớp gì mới tra tệp.
+        jobs = self.host.jobs() if hasattr(self.host, "jobs") else []
+        try:
+            name = (self._running_device(device, jobs) or self._resolve(device)) if device else None
+            gid, members = None, []
+            if group:
+                gid = self._running_group(group, jobs)
+                if gid is not None:
+                    members = [j["name"] for j in jobs if j["group_id"] == gid]
+                else:
+                    grp = self._group(group)
+                    gid, members = grp["id"], grp.get("devices", [])
+        except store.DataError as e:
+            on = ", ".join("%s%s" % (j["name"], " (nhóm «%s»)" % j["group_name"] if j.get("group_name") else "") for j in jobs if j["running"])
+            raise ToolError("Không rõ «%s» là máy / nhóm nào — %s Chưa dừng gì. Đang chạy: %s — ghi ĐÚNG một trong các tên này thì dừng được ngay."
+                            % (device or group, e, on or "không có máy nào"))
         # Máy đang «dừng chờ người kiểm tra»: gỡ trạng thái này là LỜI XÁC NHẬN «tôi đã đối soát xong» (nút «Đã kiểm tra xong»). Lời xác nhận đó chỉ
         # người vận hành được đưa ra — AI/dòng lệnh không gỡ được (verify vòng 6, W-3).
-        held = {d["name"]: d["hold"] for d in self.host.devices() if d.get("hold") and d["name"] in ([name] if name else (grp or {}).get("devices", []))}
+        held = self._held([name] if name else members, bool(name))
         if held:
             raise ToolError("Máy %s đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s). Việc gỡ trạng thái này là xác nhận «đã đối soát xong» nên chỉ người "
                             "vận hành làm được, bằng nút «Đã kiểm tra xong» / «Chạy lại» trong app. Muốn dừng các máy khác thì dừng riêng từng máy." % (
@@ -918,7 +1027,7 @@ class StandaloneHost:
                     pass
 
     def acquire(self, name):
-        return None                     # không có app: không ai khác trong tiến trình này tranh máy (cổng đã khoá độc quyền)
+        return store.rename_block(name)     # không có app: không ai khác trong tiến trình này tranh máy (cổng đã khoá độc quyền); đổi tên dở → để app làm nốt
 
     def release(self, name):
         pass
@@ -956,7 +1065,12 @@ class StandaloneHost:
         return out
 
     def status(self):
-        return {"machines": {}, "log": [], "note": "App iPhone Farm Manager chưa mở nên không có máy nào đang chạy kịch bản."}
+        try:
+            is_open = app_is_open(load_endpoint())
+        except store.DataError as e:
+            return {"machines": {}, "log": [], "note": "Không rõ app iPhone Farm Manager có đang mở không (%s) nên không biết máy nào đang chạy." % e}
+        return {"machines": {}, "log": [], "note": "App iPhone Farm Manager ĐANG MỞ mà lệnh này chạy riêng, không qua app — không biết app đang cho máy nào chạy." if is_open
+                else "App iPhone Farm Manager chưa mở nên không có máy nào đang chạy kịch bản."}
 
     def groups(self):
         return [group_view(g) for g in store.get_groups()]
@@ -1026,7 +1140,8 @@ class AppHost:
         self.mgr, self.runner, self.api = mgr, runner, api
         self.claims = claims or Claims(running=runner.is_running)
         self._scan = threading.Lock()
-        self.ui_note = None             # () -> câu cảnh báo khi cửa sổ app đang đứng hình, hoặc None (gui gắn) — hiện ở farm_status
+        self.rename_gate = store.rename_block      # tên máy -> câu «đang đổi tên dở» hoặc None (gui gắn hàm thử làm nốt trước rồi mới từ chối)
+        self.ui_note = None            # () -> câu cảnh báo khi cửa sổ app đang đứng hình, hoặc None (gui gắn) — hiện ở farm_status
 
     def names(self):
         return [d["name"] for d in store.get_devices()]
@@ -1034,6 +1149,16 @@ class AppHost:
     def _hold(self, name):
         fn = getattr(self.runner, "hold_reason", None)
         return fn(name) if fn else None
+
+    def jobs(self):
+        """Việc bộ chạy đang nhớ của từng máy — KHÔNG đọc tệp nào (lệnh dừng dựa vào đây)."""
+        return [{"name": n, "running": self.runner.is_running(n), "group_id": w.get("group_id"), "group_name": w.get("group_name")}
+                for n, w in list(getattr(self.runner, "workers", {}).items())]
+
+    def stop_hold(self, name, one=True):
+        """Lý do máy đang giữ chờ kiểm tra (None = không). `one=False`: bỏ qua lý do «không đọc được sổ đơn» (xem Control._held)."""
+        why = self._hold(name)
+        return None if why and not one and getattr(self.runner, "hold_unread", lambda n: False)(name) else why
 
     def devices(self):
         st = self.runner.status()
@@ -1055,13 +1180,21 @@ class AppHost:
         if conflict:
             try:
                 udid = self.mgr._udid(name)
+            except store.DataError as e:                        # không biết máy này trỏ vào iPhone nào → có thể là máy của khách
+                return "Máy «%s»: %s — chưa điều khiển qua AI / dòng lệnh." % (name, e)
             except Exception:
                 udid = None
             hit = conflict(name, udid, getattr(self.mgr, "board_map", {}).get(name))
             if hit and hit != name:
                 return ("Máy «%s» dùng chung iPhone / board với máy «%s» đang làm đơn của khách (hoặc đang dừng chờ kiểm tra) — không điều khiển "
                         "qua AI / dòng lệnh lúc này." % (name, hit))
-        return self.claims.acquire(name, "ai")
+        why = self.rename_gate(name) or self.claims.acquire(name, "ai")
+        if why:
+            return why
+        why = store.rename_block(name)                          # hỏi lại SAU khi giữ máy: gui ghi dấu đổi tên rồi mới xem máy có người dùng không
+        if why:
+            self.claims.release(name, "ai")
+        return why
 
     def release(self, name):
         self.claims.release(name, "ai")
@@ -1102,7 +1235,8 @@ class AppHost:
         machines = self.runner.status()
         for n, m in machines.items():
             m["hold"] = self._hold(n)
-        return {"machines": machines, "log": self.runner.log_tail(200), "note": self.ui_note() if self.ui_note else None}
+        log = [dict(e, text=store.no_paths(e.get("text"))) for e in self.runner.log_tail(200)]       # (đi ra dòng lệnh / AI — nhật ký trong app giữ nguyên)
+        return {"machines": machines, "log": log, "note": self.ui_note() if self.ui_note else None}
 
     def groups(self):
         return [group_view(g) for g in store.get_groups()]
@@ -1127,23 +1261,47 @@ class AppServer:
         self.control = Control(host)
         self.server = McpServer(build_tools(self.control), version=version, instructions=INSTRUCTIONS)
         self.httpd, self.port, self.token, self.error = None, None, None, None
+        self.unread = None              # store.DataError của lần start() gần nhất: tệp cổng + khoá không đọc / ghi được → thử lại sau thì được
+        self.app_open = False           # True = đang ở trong APP (gui.main đặt): ghi kèm dấu «app đang mở» vào tệp cổng + khoá
+
+    def _save(self, port, tok, enabled=True):
+        return save_endpoint(port, tok, enabled, self.app_open)
+
+    def mark(self):
+        """Cầu nối chưa / không bật mà app đang mở → ghi dấu để lệnh `farm` không tưởng app chưa mở rồi tranh cổng board. Khoá giữ nguyên. Không ném: chưa đọc / ghi
+        được tệp thì lượt thử lại của app ghi sau."""
+        if not self.app_open or self.httpd is not None:
+            return
+        try:
+            ep = load_endpoint()
+            if not (ep and ep.get("pid") == os.getpid() and ep.get("app_open") and not ep.get("port")):
+                self._save(0, ep["token"] if ep else token(), enabled=False)
+        except store.DataError:
+            pass
+
+    def quit(self):
+        """App sắp tắt: đóng cầu nối và bỏ dấu «app đang mở»."""
+        self.app_open = False
+        self.stop()
 
     def start(self, port: int = DEFAULT_PORT) -> bool:
+        """Không ném: không mở được → False, lý do ở `error` (và `unread` khi vì tệp dữ liệu)."""
         from mcpserver import serve_http
         self.stop()
-        self.token = token()
+        self.unread = None
         try:
+            self.token = token()                         # TRƯỚC khi mở cổng: không biết khoá cũ thì không mở bằng khoá khác
             self.httpd, self.port = serve_http(self.server, self.token, port, extra_health=lambda: {"host": "app"})
-        except OSError as e:
-            self.error = str(e)
+            self._save(self.port, self.token)
+        except (OSError, store.DataError) as e:          # (không ghi được cổng thì `farm` không tìm thấy app → đóng lại, coi như chưa bật)
+            self.error = store.err_text(e)
+            self.unread = e if isinstance(e, store.DataError) else None
+            self._close()
             return False
         self.error = None
-        save_endpoint(self.port, self.token)
         return True
 
-    def stop(self):
-        self.control.cancel_all()           # tắt cầu nối / đổi khoá = dừng luôn các lệnh AI đang chạy dở
-        self.server.cancel()
+    def _close(self):
         if self.httpd is not None:
             try:
                 self.httpd.shutdown()
@@ -1151,15 +1309,28 @@ class AppServer:
             except Exception:
                 pass
             self.httpd, self.port = None, None
-        ep = load_endpoint()
-        if ep and ep.get("pid") == os.getpid():          # giữ khoá, xoá cổng → CLI biết app không còn nghe
-            save_endpoint(0, ep["token"], enabled=False)
+
+    def stop(self):
+        """Không ném (cũng chạy lúc tắt app)."""
+        self.control.cancel_all()           # tắt cầu nối / đổi khoá = dừng luôn các lệnh AI đang chạy dở
+        self.server.cancel()
+        self._close()
+        try:
+            ep = load_endpoint()
+            if ep and ep.get("pid") == os.getpid():      # giữ khoá, xoá cổng → CLI biết app không còn nghe
+                self._save(0, ep["token"], enabled=False)
+        except store.DataError:
+            pass                                         # (tệp còn cổng cũ: remote() vẫn hỏi cổng đó xem đúng app không rồi mới tin)
 
     def renew_token(self) -> bool:
         """Đổi khoá (khi nghi lộ): mọi client HTTP đang dùng khoá cũ sẽ bị từ chối."""
         port = self.port or DEFAULT_PORT
         self.stop()
-        save_endpoint(0, token(renew=True), enabled=False)
+        try:
+            self._save(0, token(renew=True), enabled=False)
+        except store.DataError as e:                     # chưa đổi được khoá → KHÔNG mở lại bằng khoá cũ (đang nghi lộ)
+            self.error = "Chưa đổi được khoá — %s Cầu nối đang tắt; bấm «Đổi khoá» lần nữa." % e
+            return False
         return self.start(port)
 
     def info(self) -> dict:

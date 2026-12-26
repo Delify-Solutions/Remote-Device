@@ -7,11 +7,11 @@ Mỗi máy (tên board) một bản ghi: {acct: băm có muối của (pool, tê
 thành công, dev: băm có muối UDID của iPhone (board có thể bị gán lại sang iPhone khác), pool, at}. Không lưu tên đăng nhập / UDID trần.
 Bất biến: một User ID chỉ gắn với MỘT băm tên đăng nhập — sổ `uids` {User ID: băm} KHÔNG bị xoá khi máy đăng nhập tài khoản khác (forget), nên
 cả trên MỘT iPhone: A ghi nhớ User ID X, rồi B đăng nhập mà màn tiêu đề vẫn hiện X (Data Transfer không đổi dữ liệu?) → X đang gắn với A ≠ B →
-xoá mọi ghi nhớ của X / A / B, không ghi; đơn sau của A hay B đều đăng nhập bình thường. Tệp hỏng / không đọc được → coi như không nhớ gì
-(muối mới → mọi băm cũ hết hiệu lực): không bao giờ dẫn tới «dùng lại phiên».
+xoá mọi ghi nhớ của X / A / B, không ghi; đơn sau của A hay B đều đăng nhập bình thường. Tệp hỏng → cất đi, coi như không nhớ gì (muối mới → mọi
+băm cũ hết hiệu lực); tệp đang bị giữ → ném lỗi, bên gọi (jobflow) đăng nhập bình thường: không bao giờ dẫn tới «dùng lại phiên».
 """
 from __future__ import annotations
-import hashlib, json, os, re, secrets, time
+import hashlib, os, re, secrets, time
 
 import store
 
@@ -25,14 +25,21 @@ def _path() -> str:
 
 
 def _load() -> dict:
-    try:
-        with open(_path(), "r", encoding="utf-8") as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    if not (isinstance(d, dict) and isinstance(d.get("salt"), str) and len(d["salt"]) >= 32 and isinstance(d.get("devices"), dict)):
-        return {}
-    return d
+    """{} = chưa nhớ gì. Tệp đang bị giữ → ném store.DataBusy (không phải «không nhớ gì»: ghi muối mới lên là mất hết). Tệp hỏng / sai dạng → cất
+    sang .corrupt-<giờ> rồi bắt đầu lại (chỉ là bộ đệm: đơn sau đăng nhập bình thường)."""
+    with store._LOCK:
+        try:
+            d = store.read_json(_path(), patient=True)       # (mọi nơi gọi: luồng làm đơn, phần lớn là đọc–sửa–ghi)
+        except FileNotFoundError:
+            return {}
+        except store.DataCorrupt:
+            d = None
+        if d == {}:
+            return {}
+        if not (isinstance(d, dict) and isinstance(d.get("salt"), str) and len(d["salt"]) >= 32 and isinstance(d.get("devices"), dict)):
+            store.set_aside(_path())
+            return {}
+        return d
 
 
 def _uids(d: dict) -> dict:

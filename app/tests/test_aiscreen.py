@@ -483,6 +483,11 @@ def rescue_tests():
         d = aiscreen.ask_step(CFG, IMG, "Bấm chữ «Tiếp tục»", "không thấy", ["Tiếp tục", "Continue"])
         ok(d["kind"] == "target" and "«Tiếp tục» | «Continue»" in seen["prompt"] and "FAILED" in seen["prompt"] and not seen["ref"],
            "câu hỏi cứu bước: nói bước, lý do hỏng, chữ nút; chỉ gửi ảnh hiện tại", seen.get("prompt", "")[:80])
+        # lý do hỏng gửi cho nhà cung cấp AI: đường dẫn của máy tính chỉ còn tên tệp, lời còn lại nguyên
+        why, sent = "[Errno 13] Permission denied: %r — còn 1/2" % "C:\\Users\\ten-that\\farm\\anh.png", "[Errno 13] Permission denied: 'anh.png' — còn 1/2"
+        for what, fn in (("màn hình lạ", lambda: aiscreen.ask(CFG, IMG, IMG, "Bấm", why)), ("cứu bước", lambda: aiscreen.ask_step(CFG, IMG, "Bấm", why, []))):
+            seen.clear(); fn()
+            ok(sent in seen["prompt"] and "ten-that" not in seen["prompt"], "%s: lý do gửi đi không mang đường dẫn máy tính" % what, [x for x in seen["prompt"].splitlines() if "Errno" in x])
     finally:
         aiscreen._ask_anthropic = real
 

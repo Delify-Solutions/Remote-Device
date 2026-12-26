@@ -50,6 +50,7 @@ from collections import Counter
 import cv2
 
 import stepexec
+import store
 from eyes import norm_text, text_has
 from gateway import GatewayError, call_retry, run_of
 
@@ -1527,7 +1528,7 @@ class JobFlow:
         except GatewayError as e:
             return self._finalize("Lỗi web nạp giữa chừng: %s" % e.vi(), fault=True)
         except Exception as e:      # lỗi bất ngờ (rớt cổng serial, mất USB…)
-            return self._finalize("Lỗi tool: %s" % e, fault=True)
+            return self._finalize("Lỗi tool: %s" % store.err_text(e), fault=True)      # (lời này lên web nạp: không kèm đường dẫn máy tính)
 
     def _flow(self) -> Outcome:
         vars = {str(k): v for k, v in (self.job.get("login") or {}).items() if not str(k).startswith("apple.")}
@@ -4100,33 +4101,30 @@ class Journal:
         self.log_file = os.path.join(directory, "api_journal.jsonl")
         self.lock = threading.Lock()
         self._alerts = []             # (máy, lời) sổ hỏng vừa gặp, chờ báo sau khi nhả khoá
+        self.broken = {}              # máy → lời: máy vừa gặp + cất sổ hỏng, vòng nhận đơn của nó phải dừng giữ (take_broken)
 
-    def _read(self) -> dict:
+    def _read(self, patient=False) -> dict:
+        """Cả sổ (bên gọi giữ khoá). CHƯA có tệp = chưa từng có đơn ({}). Bị giữ → store.DataBusy; hỏng / sai dạng → store.DataCorrupt — không bao giờ
+        «không có gì»: máy còn đơn dở mà tưởng không có là nhận đơn khác đè lên. `patient`: xem store.read_bytes."""
         try:
-            with open(self.state_file, "r", encoding="utf-8") as f:
-                d = json.load(f)
-                return d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
+            d = store.read_json(self.state_file, patient)
+        except FileNotFoundError:
             return {}
+        if not self._shape_ok(d):
+            raise store.corrupt(self.state_file, "sai dạng")
+        return d
 
     def get(self, device: str):
+        """Mục của máy; None = sổ không có mục nào cho máy. Không đọc được → ném (xem _read); không cất tệp hỏng (luồng nhận đơn: settle_corrupt)."""
+        with self.lock:
+            return self._read(patient=True).get(device)
+
+    def peek(self, device: str):
+        """Như get() nhưng không chờ lâu khi tệp vừa bị giữ — cho nơi chỉ HỎI (luồng tự báo gateway, giao diện)."""
         with self.lock:
             return self._read().get(device)
 
-    def peek(self, device: str):
-        """Như get() nhưng đọc CHẶT: tệp sổ chưa có = chưa từng có đơn (None); tệp có mà không đọc được / hỏng → NÉM LỖI thay vì trả «không có gì».
-        Chỉ để HỎI (không dùng trong luồng làm đơn): nơi mà trả lời nhầm «máy không còn đơn dở» là nguy hiểm — luồng tự báo gateway."""
-        with self.lock:
-            try:
-                with open(self.state_file, "r", encoding="utf-8") as f:
-                    d = json.load(f)
-            except FileNotFoundError:
-                return None
-            if not isinstance(d, dict):
-                raise ValueError("sổ đơn không đúng dạng")
-            return d.get(device)
-
-    CORRUPT = ".corrupt-"         # sổ hỏng được đổi tên thành api_state.json.corrupt-<thời điểm> (giữ bằng chứng, không xoá)
+    CORRUPT = store.CORRUPT       # sổ hỏng được đổi tên thành api_state.json.corrupt-<thời điểm> (giữ bằng chứng, không xoá)
     # (máy, lời) → None: báo to khi sổ đơn hỏng (Runner gắn vào: nhật ký máy + báo admin). Không gắn = chỉ ghi lịch sử .jsonl.
     on_corrupt = None
 
@@ -4141,12 +4139,11 @@ class Journal:
         chứng: touched_job vẫn xét các job nhắc tới trong đó), báo to, RỒI mới bắt đầu sổ mới. Không đọc được vì lỗi khác (tệp bị khoá, quyền…)
         hoặc không đổi tên được → NÉM LỖI: tuyệt đối không ghi đè lên sổ cũ (trước đây: ghi đè bằng sổ mới → mất danh sách «đã chạm bước mua»)."""
         try:
-            with open(self.state_file, "r", encoding="utf-8") as f:
-                d = json.load(f)
+            d = store.read_json(self.state_file, patient=True)
         except FileNotFoundError:
             return {}
-        except ValueError as e:                  # (gồm cả UnicodeDecodeError)
-            why = "không đọc được (%s)" % (str(e)[:80] or type(e).__name__)
+        except store.DataCorrupt as e:
+            why = "không đọc được — %s" % str(e)[:80]
         else:
             if self._shape_ok(d):
                 return d
@@ -4157,7 +4154,23 @@ class Journal:
                % (why, os.path.basename(dst)))
         self._record({"event": "journal_corrupt", "device": device, "file": os.path.basename(dst), "why": why})
         self._alerts.append((device, msg))       # báo SAU khi nhả khoá (xem _raise_alerts) — bên nhận có thể đọc lại sổ
+        self.broken[device] = "sổ đơn của tool bị HỎNG — đã cất thành «%s»; đối soát đơn dở của máy ở web nạp" % os.path.basename(dst)
         return {}
+
+    def settle_corrupt(self, device: str):
+        """Máy nhận đơn gặp sổ HỎNG lúc đọc: cất tệp hỏng + báo to như lúc ghi (_load_for_write). Trả lời báo để máy đó DỪNG GIỮ, hoặc None nếu sổ
+        đọc lại được. Chỉ luồng nhận đơn gọi: lời HỎI của giao diện chỉ ném lỗi — cất đi ở đó thì không máy nào còn biết mà dừng."""
+        try:
+            with self.lock:
+                self._load_for_write(device)
+        finally:
+            self._raise_alerts()
+        return self.broken.get(device)
+
+    def take_broken(self, device: str):
+        """GỠ lời «sổ hỏng, đã cất» mà máy này là bên gặp ĐẦU TIÊN (kể cả lúc đang ghi giữa đơn); None = không có. Chỉ gọi khi máy đã thật sự dừng giữ
+        (Runner._run_api.halt): gỡ sớm hơn mà rồi không dừng được là máy nhận đơn kế tiếp khi chưa ai đối soát."""
+        return self.broken.pop(device, None)
 
     def _raise_alerts(self):
         """Báo to các lần sổ hỏng vừa gặp (gọi SAU khi nhả khoá)."""
@@ -4176,23 +4189,10 @@ class Journal:
 
     def _quarantine(self) -> str:
         """Đổi tên tệp sổ hỏng thành <tệp>.corrupt-<thời điểm>[-n] (không trùng tệp nào đã có). Lỗi → ném ra (bên gọi KHÔNG ghi sổ mới)."""
-        stamp = time.strftime("%Y%m%d-%H%M%S") + "-%03d" % (int(time.time() * 1000) % 1000)
-        dst = self.state_file + self.CORRUPT + stamp
-        k = 1
-        while os.path.exists(dst):
-            dst = "%s%s%s-%d" % (self.state_file, self.CORRUPT, stamp, k)
-            k += 1
-        os.rename(self.state_file, dst)
-        return dst
+        return store.set_aside(self.state_file)
 
     def _write(self, d: dict):
-        os.makedirs(self.dir, exist_ok=True)
-        tmp = self.state_file + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())        # phải nằm trên đĩa TRƯỚC khi bấm mua
-        os.replace(tmp, self.state_file)
+        store.write_json(self.state_file, d)      # (fsync: phải nằm trên đĩa TRƯỚC khi bấm mua; bị giữ thì thử lại ~1 giây rồi ném)
 
     def set(self, device: str, **fields):
         try:
@@ -4256,8 +4256,7 @@ class Journal:
         cur = os.path.basename(self.state_file)
         with self.lock:
             try:
-                with open(self.state_file, "r", encoding="utf-8") as f:
-                    d = json.load(f)
+                d = store.read_json(self.state_file, patient=True)
             except FileNotFoundError:
                 d = {}
             except (OSError, ValueError) as e:
@@ -4278,8 +4277,7 @@ class Journal:
         for path in olds:
             name = os.path.basename(path)
             try:
-                with open(path, "rb") as f:
-                    text = f.read().decode("utf-8", "replace")
+                text = store.read_bytes(path).decode("utf-8", "replace")
             except OSError:
                 return False, "sổ đơn hỏng đã cất «%s» không đọc được" % name
             if self._mentions(text, jid):

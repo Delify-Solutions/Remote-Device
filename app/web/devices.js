@@ -339,7 +339,8 @@ async function deleteDevice(name) {
   try {
     const r = await API().delete_device(name);
     if (r && r.ok === false) { toast("Lỗi: " + (r.error || "?"), "bad"); return; }
-    toast("Đã xoá " + name, "ok");
+    if (r && r.note) toast(r.note, "warn", 30000);      // (vừa gỡ dòng cũ chắn việc đổi tên: tên đó trong danh sách bây giờ là máy khác — đọc xong đã)
+    else toast("Đã xoá " + name, "ok");
     await loadDevices();
   } catch (e) { toast("Lỗi xoá: " + e, "bad"); }
 }

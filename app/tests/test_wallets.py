@@ -7,10 +7,11 @@ gói «1 lần» còn mua được (chữ «Remaining: 1» trong đúng ô gói)
     ./.venv/bin/python app/tests/test_wallets.py
 """
 from __future__ import annotations
-import json, os, shutil, sys, tempfile
+import json, os, shutil, sys, tempfile, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
 import store, wallets, presence, jobflow, stepexec
 
 PASS = FAIL = 0
@@ -22,6 +23,779 @@ def ok(cond, name, ctx=None):
         PASS += 1; print("  ✓", name)
     else:
         FAIL += 1; print("  ✗", name, "→", ctx if ctx is not None else "")
+
+
+LEDGER = "wallet-ledger.jsonl"
+
+
+def _raw(name):
+    with open(os.path.join(store.DATA_DIR, name), "rb") as f:
+        return f.read()
+
+
+def _put(name, data):
+    with open(os.path.join(store.DATA_DIR, name), "wb") as f:
+        f.write(data)
+
+
+def _new_wallet(hold=0):
+    """Thư mục dữ liệu mới + ví T1 (JPY, 100.000 ×100 = 1.000 ¥), tuỳ chọn đang tạm giữ."""
+    store.DATA_DIR = tempfile.mkdtemp(prefix="ipf-wal-")
+    wallets.save("T1", "may@example.com", "JPY")
+    wallets.topup("T1", "1000")
+    if hold:
+        wallets.apply_events([{"id": 3, "device": "T1", "kind": "hold", "currency": "JPY", "d_balance": 0, "d_held": hold}])
+
+
+def _torn_files():
+    return sorted(n for n in os.listdir(store.DATA_DIR) if n.startswith(LEDGER + ".torn-"))
+
+
+BUY = lambda i, n=-30000: {"id": i, "device": "T1", "job": "J%d" % i, "kind": "purchase", "currency": "JPY", "d_balance": n, "d_held": 0}
+
+
+def torn_tests():
+    print("== 12. Sổ ví có dòng CUỐI ghi dở (mất điện giữa lúc ghi) → dòng ghi kế tiếp không được dính vào mà mất ==")
+    real = store.DATA_DIR
+    try:
+        for what, tail in (("cắt giữa dòng", b'{"t": 1, "machine": "T1", "kind": "top'), ("toàn byte 0", b"\x00" * 40), ("cắt giữa một chữ có dấu", '{"note": "nạ'.encode("utf-8")[:-1])):
+            for name, do, want in (("nạp tiền", lambda: wallets.topup("T1", "5"), 100500), ("áp tiền đơn", lambda: wallets.apply_events([BUY(7)]), 70000)):
+                _new_wallet()
+                whole = _raw(LEDGER)
+                _put(LEDGER, whole + tail)
+                bal = wallets.get("T1")["balance"]
+                do()
+                torn = _torn_files()
+                ok(bal == 100000 and wallets.get("T1")["balance"] == want and _raw(LEDGER).startswith(whole) and _raw(LEDGER).count(b"\n") == whole.count(b"\n") + 1
+                   and len(torn) == 1 and _raw(torn[0]) == tail,
+                   "%s → %s: dòng mới KHÔNG mất, số dư đúng, các dòng cũ nguyên byte, mảnh dở cất riêng" % (what, name), (bal, wallets.get("T1")["balance"], torn, _raw(LEDGER)))
+        wallets.apply_events([BUY(7)])
+        ok(wallets.get("T1")["balance"] == 70000 and wallets._load()["applied"] == [7], "…web gửi lại cùng sự kiện → không áp lần hai")
+        # dòng cuối TRỌN VẸN, chỉ thiếu dấu xuống dòng → giữ, chỉ thêm xuống dòng
+        _new_wallet()
+        whole = _raw(LEDGER)
+        _put(LEDGER, whole.rstrip(b"\r\n"))
+        wallets.topup("T1", "5")
+        ok(wallets.get("T1")["balance"] == 100500 and not _torn_files() and _raw(LEDGER).startswith(whole.rstrip(b"\r\n") + b"\n"),
+           "dòng cuối trọn vẹn mà thiếu dấu xuống dòng → chỉ thêm xuống dòng, không cất gì, cả hai dòng đều tính", _raw(LEDGER))
+        # cả tệp chỉ có một mảnh dở
+        _new_wallet()
+        _put(LEDGER, b'{"t": 1')
+        wallets.topup("T1", "5")
+        ok(wallets.get("T1")["balance"] == 500 and [_raw(n) for n in _torn_files()] == [b'{"t": 1'], "sổ chỉ có một mảnh dở → cất, ghi dòng mới vào đầu sổ")
+        # không cất được mảnh dở → không ghi gì
+        _new_wallet()
+        _put(LEDGER, _raw(LEDGER) + b'{"do')
+        before, real_open = _raw(LEDGER), open
+        import builtins
+
+        def no_torn(file, mode="r", *a, **k):
+            if ".torn-" in str(file):
+                raise OSError(28, "hết chỗ (giả)")
+            return real_open(file, mode, *a, **k)
+        builtins.open = no_torn
+        try:
+            got = "ghi"
+            try:
+                wallets.topup("T1", "5")
+            except OSError:
+                got = "ném"
+        finally:
+            builtins.open = real_open
+        ok(got == "ném" and _raw(LEDGER) == before, "không cất được mảnh dở (hết chỗ) → ném lỗi, sổ nguyên từng byte", got)
+        # đổi tên máy: ghi lại cả sổ
+        _new_wallet()
+        _put(LEDGER, _raw(LEDGER) + b'{"do')
+        ok(wallets.rename("T1", "T2") and wallets.get("T2")["balance"] == 100000 and [_raw(n) for n in _torn_files()] == [b'{"do'],
+           "đổi tên máy khi dòng cuối ghi dở → mảnh dở được cất, ví + sổ sang tên mới")
+    finally:
+        store.DATA_DIR = real
+
+
+def fault_tests():
+    print("== 13. Sổ ví / tệp ví bị giữ, tệp ví hỏng → ném: không coi là «hết tiền» / «không có ví», không ghi gì ==")
+    from io_faults import fail_read, fail_replace
+    real, wait = store.DATA_DIR, store.BUSY_WAIT
+    store.BUSY_WAIT = 0.001
+    C = lambda **k: dict({"device": "T1", "apple_account": "may@example.com", "currency": "JPY", "rev": 1, "balance_rev": 1, "balance": 100000}, **k)
+    acts = (("xin đơn (claim_info)", lambda: wallets.claim_info("T1")), ("xem ví", lambda: wallets.get("T1")), ("báo web (report)", wallets.report),
+            ("đổi tên máy", lambda: wallets.rename("T1", "T2")), ("bỏ ví đang tạm giữ", lambda: wallets.remove("T1")),
+            ("đổi loại tiền khi ví còn tiền", lambda: wallets.save("T1", "may@example.com", "CHF")), ("nạp tiền", lambda: wallets.topup("T1", "5")),
+            ("áp tiền đơn", lambda: wallets.apply_events([BUY(7)])), ("web đặt số dư", lambda: wallets.apply_config([C()])))
+
+    def attempt(fn):
+        try:
+            fn()
+            return "không ném"
+        except wallets.WalletError as e:
+            return str(e)
+    files = lambda: {n: _raw(n) for n in os.listdir(store.DATA_DIR) if not n.endswith(".lock")}
+    try:
+        for name, fn in acts:
+            _new_wallet(hold=500)
+            before = files()
+            with fail_read(LEDGER):
+                busy = attempt(fn)
+            ok("giữ" in busy and files() == before, "%s: sổ bị giữ → WalletError, mọi tệp nguyên byte" % name, busy)
+        _new_wallet()
+        with fail_read(LEDGER, 1):
+            wallets.apply_config([C()])
+        ok(wallets.get("T1")["balance"] == 100000, "sổ bị giữ thoáng qua lúc web đặt số dư 1.000 → vẫn đúng 1.000 (trước đây cộng đôi thành 2.000)", wallets.get("T1")["balance"])
+        # đổi loại tiền + đặt số dư trong cùng một lời của web: đọc sổ một lần, dòng vừa ghi phải được tính
+        _new_wallet()
+        wallets.apply_config([C(currency="CHF", balance=5000)])
+        ok(wallets.get("T1")["balance"] == 5000 and wallets._totals(wallets._ledger(), "T1", "JPY") == (0, 0), "đổi loại tiền kèm số dư mới → số dư cũ về 0, số dư mới đúng")
+        # khoá mã hoá đang bị giữ ≠ chưa lưu mật khẩu; tuyệt đối không tạo khoá mới
+        _new_wallet()
+        wallets.save("T1", "may@example.com", "JPY", password="mk-gia")
+        key = _raw("secret.key")
+        with fail_read("secret.key"):
+            got = attempt(lambda: wallets.apple("T1"))
+        ok("secret.key" in got and _raw("secret.key") == key and wallets.apple("T1")["password"] == "mk-gia", "secret.key bị giữ → ném (không phải «chưa lưu mật khẩu»), không tạo khoá mới", got)
+        _new_wallet()
+        before = files()
+        with fail_replace("wallets.json"):
+            got = attempt(lambda: wallets.save("T1", "khac@example.com", "JPY"))
+        ok("Không ghi được" in got and files() == before, "tệp ví bị giữ lúc thay → ném, không sót tệp tạm", (got, list(files())))
+        _new_wallet()
+        for bad in (b'{"wallets": []}', b"[]", b'{"wallets": {"T1": "x"}}'):
+            _put("wallets.json", bad)
+            ok("sai dạng" in attempt(lambda: wallets.claim_info("T1")), "tệp ví sai dạng %s → ném, không phải «không có ví»" % bad.decode())
+    finally:
+        store.DATA_DIR, store.BUSY_WAIT = real, wait
+
+
+BAD1 = b'{"t": 2, "KHONG-IN-RA": \n'
+BAD2 = b'\xff\xfe hong "KHONG-IN-RA"\r\n'
+MARK = "wallet-ledger.reported.json"
+WCFG = lambda **k: dict({"device": "T1", "apple_account": "may@example.com", "currency": "JPY", "rev": 1, "balance_rev": 1, "balance": 100000}, **k)
+
+
+def _thrown(fn):
+    try:
+        fn()
+        return None
+    except Exception as e:
+        return e
+
+
+def _no_tmp():
+    return not [n for n in os.listdir(store.DATA_DIR) if n.endswith(".tmp")]
+
+
+class _Web:
+    """Web nạp giả cho luồng tự báo; trả sẵn sự kiện tiền / ví khai trên web."""
+    def __init__(self, **resp):
+        self.resp = resp
+
+    def sync(self, body, timeout=12):
+        return dict({"ok": True, "wallet_events": [], "scripts_rev": body["scripts_rev"]}, **self.resp)
+
+
+def _reporter(told, web=None, facts=lambda: ([], []), alert=None):
+    """Luồng tự báo (đồng hồ tự nhảy 3 giây mỗi lần hỏi) + chỗ hứng lời báo: told = [("log", câu) | ("tin", loại, tên, câu)]."""
+    now = [0.0]
+
+    def clock():
+        now[0] += 3
+        return now[0]
+    return presence.Reporter(web or (lambda: _Web()), facts, wallets=wallets, clock=clock, log=lambda text: told.append(("log", text)),
+                             alert=alert or (lambda ev, name, lines: told.append(("tin", ev, name, " ".join(lines)))))
+
+
+def _page(datas):
+    """HTML mà trang «Ví & Apple» (web/wallets.js) dựng ra với từng dữ liệu của wallet_list; None = máy này không có node."""
+    import nodejs
+    node = shutil.which("node")
+    if not node:
+        return None
+    with open(os.path.join(os.path.dirname(HERE), "web", "wallets.js"), encoding="utf-8") as f:
+        src = f.read()
+    js = ("const box = {innerHTML: \"\"}, $ = () => box, $$ = () => []; const esc = s => String(s ?? \"\").replace(/[&<>\"]/g, c => ({\"&\":\"&amp;\",\"<\":\"&lt;\",\">\":\"&gt;\",'\"':\"&quot;\"}[c]));\n"
+          + src + "\nprocess.stdout.write(JSON.stringify(%s.map(d => { WAL.data = d; renderWallets(); return box.innerHTML; })));" % json.dumps(datas))
+    r = nodejs.run([node, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    return json.loads(r.stdout) if r.returncode == 0 else [r.stderr[-300:]]
+
+
+def bad_line_tests():
+    print("== 14. Sổ ví có dòng hỏng Ở GIỮA → bỏ qua dòng hỏng, ví vẫn dùng được, chỉ báo ==")
+    os.environ["IPF_NO_TELEGRAM"] = "1"
+    from io_faults import fail_read, fail_replace
+    from gateway import GatewayError
+    import gui, notify
+    real, wait = store.DATA_DIR, store.BUSY_WAIT
+    store.BUSY_WAIT = 0.001
+    kinds = lambda told: [t[0] for t in told]
+    try:
+        # (1) đọc
+        weird = b'{"t": 2, "machine": "T1", "kind": "topup", "currency": "JPY", "d_balance": "KHONG-IN-RA"}\n'
+        for what, mix, lines in (("ở đầu", lambda a, b: BAD1 + a + b, [1]), ("ở giữa", lambda a, b: a + BAD1 + b, [2]),
+                                 ("nhiều dòng, có dòng số tiền không phải số", lambda a, b: BAD2 + a + BAD1 + weird + b, [1, 3, 4]), ("lồng quá sâu", lambda a, b: a + b"[" * 7000 + b"\n" + b, [2])):
+            _new_wallet(hold=500)
+            a, b = _raw(LEDGER).splitlines(True)
+            _put(LEDGER, mix(a, b))
+            e = _thrown(lambda: wallets.get("T1"))
+            w, c, r, d = (wallets.get("T1"), wallets.claim_info("T1"), wallets.report()[0], wallets.damage()) if e is None else (None,) * 4
+            ok(e is None and (w["balance"], w["held"]) == (100000, 500) and c == {"currency": "JPY", "available": 99500, "applied": [3]} and (r["balance"], r["held"]) == (100000, 500)
+               and d["lines"] == lines and "KHONG-IN-RA" not in d["text"] and len(wallets.ledger("T1")) == 2, "dòng hỏng %s: get / claim_info / report tính đúng phần đọc được" % what, (e, w, c, d))
+        # (2) + (3) ghi khi có dòng hỏng giữa, có / không kèm đuôi ghi dở
+        for tail in (b"", b'{"t": 3, "do dang'):
+            for name, fn, want in (("nạp tiền", lambda: wallets.topup("T1", "5"), 100500), ("áp tiền đơn", lambda: wallets.apply_events([BUY(7)]), 70000),
+                                   ("web đặt số dư", lambda: wallets.apply_config([WCFG(balance=5000)]), 5000)):
+                _new_wallet()
+                mid = _raw(LEDGER) + BAD1 + BAD2
+                _put(LEDGER, mid + tail)
+                e = _thrown(fn)
+                now = _raw(LEDGER)
+                new = now[len(mid):]
+                ok(e is None and now.startswith(mid) and new.count(b"\n") == 1 and isinstance(json.loads(new), dict) and wallets.get("T1")["balance"] == want
+                   and [_raw(n) for n in _torn_files()] == ([tail] if tail else []),
+                   "%s khi sổ có dòng hỏng giữa%s: dòng mới nguyên vẹn, dòng hỏng nguyên byte, số dư đúng" % (name, " + đuôi ghi dở" if tail else ""), (e, now, _torn_files()))
+        # (4) dòng hỏng là của sự kiện đã áp
+        _new_wallet()
+        wallets.apply_events([BUY(7), BUY(8, -100)])
+        rows = _raw(LEDGER).splitlines(True)
+        _put(LEDGER, rows[0] + rows[1][:30] + b"\n" + rows[2])
+        before = _raw(LEDGER)
+        e = _thrown(lambda: wallets.apply_events([BUY(7), BUY(8, -100)]))
+        ok(e is None and _raw(LEDGER) == before and wallets.claim_info("T1")["applied"] == [8],
+           "dòng hỏng là của sự kiện đã áp, web gửi lại → không áp lần hai; lời xin đơn không khai đã trừ khoản nằm ở dòng hỏng", e)
+        # (5) báo đúng một lần cho mỗi lần phát hiện
+        _new_wallet()
+        good = _raw(LEDGER)
+        told = []
+        rep = _reporter(told)
+        rep.once()
+        ok(told == [] and rep.state().get("ledger_warn") == "" and wallets.damage() is None and not os.path.exists(wallets._p(MARK)), "sổ lành → không báo gì, không tạo tệp dấu")
+        _put(LEDGER, good + BAD1 + good)
+        for _ in range(1000):
+            wallets.get("T1")
+        ok(told == [], "đọc ví 1.000 lần: việc đọc không tự phát lời")
+        for _ in range(40):
+            rep.once()
+        st, text = rep.state(), told[0][1] if told else ""
+        ok(kinds(told) == ["log", "tin"] and told[1][1] in notify.EVENTS and told[1][1] in notify.ICON and told[1][1] != "wallet", "luồng tự báo 40 nhịp → đúng MỘT dòng nhật ký + MỘT tin", told)
+        ok(all(x in text for x in ("app/data/wallet-ledger.jsonl", "1 dòng", "dòng 2", "Chỉnh số dư", "ĐỪNG")) and text in told[1][3] and "KHONG-IN-RA" not in str(told)
+           and store.DATA_DIR not in str(told), "lời báo: tên tệp, số dòng, cách sửa, chỉ chọn một cách; không nội dung dòng, không đường dẫn đầy đủ", told)
+        ok(st["ledger_warn"] == text and st["wallet_error"] == "" and st["ok"] is True, "trường RIÊNG ledger_warn; wallet_error vẫn trống, vẫn báo web được", st)
+        told2 = []
+        _reporter(told2).once()
+        ok(told2 == [], "dựng lại luồng tự báo (mở lại app) → không báo lại", told2)
+        _put(LEDGER, good + good + BAD1 + good)
+        _reporter(told2).once()
+        ok(told2 == [], "cùng dòng hỏng, đổi số thứ tự dòng → không báo lại", told2)
+        _put(LEDGER, _raw(LEDGER) + BAD1)
+        r2 = _reporter(told2)
+        r2.once(); r2.once()
+        ok(kinds(told2) == ["log", "tin"] and "2 dòng" in told2[0][1], "thêm một dòng hỏng nữa (kể cả trùng nội dung) → báo thêm đúng một lần", told2)
+        _put(LEDGER, good)
+        r2.once()
+        ok(r2.state()["ledger_warn"] == "" and len(told2) == 2, "sửa xong sổ → hết cảnh báo, không báo gì thêm")
+
+        def no_gw():
+            raise GatewayError(0, "not_configured", "chưa cấu hình")
+        for what, kw in (("chưa cấu hình web nạp", {"web": no_gw}), ("không đọc được danh sách máy", {"facts": lambda: 1 / 0})):
+            _new_wallet()
+            _put(LEDGER, BAD1 + _raw(LEDGER))
+            told = []
+            rep = _reporter(told, **kw)
+            rep.once(); rep.once()
+            ok(kinds(told) == ["log", "tin"] and rep.state()["ledger_warn"], "%s → vẫn báo dòng hỏng, đúng một lần" % what, told)
+        # tệp dấu không đọc / ghi được: ví vẫn chạy, một tiến trình vẫn chỉ báo một lần
+        _new_wallet()
+        _put(LEDGER, BAD1 + _raw(LEDGER))
+        told = []
+        rep = _reporter(told)
+        with fail_replace(MARK), fail_read(MARK):
+            for _ in range(5):
+                rep.once()
+            bal = wallets.get("T1")["balance"]
+        ok(kinds(told) == ["log", "tin"] and bal == 100000 and rep.state()["wallet_error"] == "" and _no_tmp(), "không đọc / ghi được tệp dấu → ví vẫn chạy, một tiến trình báo một lần", (told, bal))
+        rep.once()
+        told2 = []
+        _reporter(told2).once()
+        ok(told2 == [] and os.path.exists(wallets._p(MARK)), "…ghi được lại → dấu được lưu ở nhịp sau", told2)
+        for junk in (b'{"hong', b"[1]", b'{"lines": {"x": "y"}}'):
+            _put(MARK, junk)
+            told2 = []
+            _reporter(told2).once()
+            ok(kinds(told2) == ["log", "tin"] and wallets.get("T1")["balance"] == 100000, "tệp dấu hỏng %s → báo lại một lần, ví không ảnh hưởng" % junk.decode(), told2)
+        os.remove(wallets._p(MARK))
+        told, broke = [], [True]
+
+        def shaky(ev, name, lines):
+            if broke:
+                broke.pop()
+                raise store.DataBusy("settings.json đang bị giữ")
+            told.append(("tin", ev))
+        rep = _reporter(told, alert=shaky)
+        for _ in range(4):
+            rep.once()
+        ok(kinds(told) == ["log", "tin"], "kênh tin ném lỗi một lần → nhịp sau gửi lại, nhật ký không lặp", told)
+        # (6) web đặt lại số dư
+        _new_wallet()
+        _put(LEDGER, BAD1 + _raw(LEDGER))
+        for _ in range(3):
+            e = _thrown(lambda: wallets.apply_config([WCFG(balance=80000)]))
+        ok(e is None and wallets.get("T1")["balance"] == 80000 and _raw(LEDGER).count(b"web_balance_rev") == 1 and _raw(LEDGER).startswith(BAD1),
+           "web đặt lại số dư khi sổ có dòng hỏng → đúng số; gửi lại → không đổi", e)
+        # (7) sổ bị giữ ≠ dòng hỏng ≠ đã lành
+        told = []
+        rep = _reporter(told)
+        rep.once()
+        warn = rep.state()["ledger_warn"]
+        with fail_read(LEDGER):
+            es = [_thrown(f) for f in (lambda: wallets.get("T1"), wallets.damage, wallets.report)]
+            rep.once()
+        ok(all(isinstance(e, wallets.WalletError) and "giữ" in str(e) for e in es) and warn and rep.state()["ledger_warn"] == warn and len(told) == 2, "sổ bị giữ → vẫn ném, không coi là dòng hỏng / đã lành",
+           (es, rep.state()))
+        # (8) khối > 8 KB không xuống dòng
+        for what, alone in (("cả sổ", True), ("sau dòng tốt", False)):
+            for blob in (b"x" * 9000, b"\x00" * 20000):
+                _new_wallet()
+                head = b"" if alone else _raw(LEDGER)
+                _put(LEDGER, head + blob)
+                e = _thrown(lambda: wallets.topup("T1", "5"))
+                ok(e is None and _raw(LEDGER).startswith(head + blob + b"\n{") and wallets.get("T1")["balance"] == (500 if alone else 100500) and not _torn_files() and wallets.damage()["n"] == 1,
+                   "khối %d byte không xuống dòng (%s) → ghi nối được, khối nguyên byte, tính là một dòng hỏng" % (len(blob), what), (e, _raw(LEDGER)[-60:]))
+        # app: trang «Ví & Apple» + hai kênh
+        cur, gui.Api._wallet_currencies = gui.Api._wallet_currencies, lambda self: ([], {})
+        try:
+            r = gui.Api().wallet_list()
+            _new_wallet()
+            r0 = gui.Api().wallet_list()
+        finally:
+            gui.Api._wallet_currencies = cur
+        ok("không đọc được" in r.get("ledger_warn", "") and r0.get("ledger_warn") == "", "wallet_list trả cảnh báo thường trực chừng nào sổ còn dòng hỏng", (r.get("ledger_warn"), r0.get("ledger_warn")))
+        page = _page([{"ok": True, "devices": devs, "wallets": {}, "ledger_warn": warn, "sync": {"configured": False}}
+                      for warn in ("Sổ ví <b>x</b> có 1 dòng", "") for devs in ([], [{"name": "T1", "label": "T1"}])])
+        ok(page is None or ([("wal-ledger-warn" in x, "Sổ ví &lt;b&gt;x&lt;/b&gt; có 1 dòng" in x) for x in page] == [(True, True)] * 2 + [(False, False)] * 2),
+           "trang «Ví & Apple»: có cảnh báo khi sổ còn dòng hỏng — kể cả chưa có máy / chưa cấu hình web nạp; sổ lành thì không" + (" (bỏ qua: không có node)" if page is None else ""), page)
+        got, keep, n0 = [], gui.RUNNER.alert, len(gui.RUNNER.logs)
+        gui.RUNNER.alert = lambda *a: got.append(a)
+        try:
+            gui.PRESENCE._log("câu thử"); gui.PRESENCE._alert("ledger", "Sổ ví", ["câu thử"])
+        finally:
+            gui.RUNNER.alert = keep
+        ok(len(gui.RUNNER.logs) == n0 + 1 and gui.RUNNER.logs[-1]["text"] == "câu thử" and got == [("ledger", "Sổ ví", ["câu thử"])], "luồng tự báo của app nối đúng nhật ký + kênh Telegram", got)
+    finally:
+        store.DATA_DIR, store.BUSY_WAIT = real, wait
+
+
+def rename_tests():
+    print("== 15. Đổi tên ví: trên byte gốc, chạy lại được ở mọi điểm hỏng ==")
+    from io_faults import fail_read, fail_replace
+    real, wait, real_replace = store.DATA_DIR, store.BUSY_WAIT, os.replace
+    store.BUSY_WAIT = 0.001
+    go = lambda: wallets.rename("T1", "T2")
+    names = lambda: (sorted(json.loads(_raw("wallets.json"))["wallets"]), [json.loads(x)["machine"] for x in _raw(LEDGER).splitlines()])
+    done = lambda n: names() == (["T2"], ["T2"] * n) and wallets.get("T2")["balance"] == 100500 and wallets.get("T1") is None and _no_tmp()
+
+    def fresh():
+        _new_wallet()
+        wallets.topup("T1", "5", "ghi chú tiếng Việt ậ")
+
+    def half_new():
+        """Ví đã ở tên mới, sổ còn dòng tên cũ."""
+        fresh()
+        d = json.loads(_raw("wallets.json"))
+        d["wallets"]["T2"] = d["wallets"].pop("T1")
+        _put("wallets.json", json.dumps(d).encode())
+    try:
+        fresh()
+        a, b = _raw(LEDGER).splitlines(True)
+        other = b'{"machine":"T9",   "currency":"JPY","d_balance":1.0,"note":"\\u1ead"}\r\n'
+        _put(LEDGER, b"\xef\xbb\xbf" + a[:-1] + b"\r\n" + BAD1 + other + BAD2 + b"\n" + b)
+        e = _thrown(go)
+        want = b"\xef\xbb\xbf" + a[:-1].replace(b'"T1"', b'"T2"') + b"\r\n" + BAD1 + other + BAD2 + b"\n" + b.replace(b'"T1"', b'"T2"')
+        ok(e is None and _raw(LEDGER) == want and wallets.get("T2")["balance"] == 100500, "chỉ viết lại dòng của máy; BOM, CRLF, dòng hỏng, UTF-8 sai, dòng máy khác nguyên byte + thứ tự", (e, _raw(LEDGER)))
+        for f in ("wallets.json", LEDGER):
+            fresh()
+            before = _raw(LEDGER), _raw("wallets.json")
+            with fail_replace(f):
+                e = _thrown(go)
+            ok(isinstance(e, wallets.WalletError) and (_raw(LEDGER), _raw("wallets.json")) == before and _no_tmp(), "%s không thay được → ném, sổ + ví nguyên từng byte ở tên cũ" % f, (e, names()))
+            ok(go() is True and done(2), "…gọi lại → xong", names())
+        # lỗi kép: sổ đã thay, tệp ví không lưu được, trả sổ lại cũng không được
+        fresh()
+        n = [0]
+
+        def twice(src, dst, *a, **k):
+            base = os.path.basename(dst)
+            n[0] += base == LEDGER
+            if base == "wallets.json" or (base == LEDGER and n[0] > 1):
+                raise PermissionError(13, "đang bị giữ (giả)", dst)
+            return real_replace(src, dst, *a, **k)
+        os.replace = twice
+        try:
+            e = _thrown(go)
+        finally:
+            os.replace = real_replace
+        ok(isinstance(e, wallets.WalletError) and names() == (["T1"], ["T2", "T2"]) and _no_tmp(), "lỗi kép → ném (không báo xong)", (e, names()))
+        wallets.apply_events([BUY(7, -500)])                       # tiền của đơn tới đúng lúc dở dang
+        ok(go() is True and names() == (["T2"], ["T2"] * 3) and wallets.get("T2")["balance"] == 100000, "…gọi lại → làm nốt, không nhân đôi dòng, gồm cả tiền vừa tới", names())
+        ok(go() is False and wallets.get("T2")["balance"] == 100000, "…gọi lần nữa → không đổi gì")
+        for die_at in (LEDGER, "wallets.json"):
+            for after in (False, True):
+                fresh()
+
+                def die(src, dst, *a, **k):
+                    if os.path.basename(dst) != die_at:
+                        return real_replace(src, dst, *a, **k)
+                    if after:
+                        real_replace(src, dst, *a, **k)
+                    raise SystemExit()
+                os.replace = die
+                try:
+                    go()
+                except SystemExit:
+                    pass
+                finally:
+                    os.replace = real_replace
+                go()
+                ok(done(2), "chết %s lúc thay %s → gọi lại là xong, tổng không đổi" % ("ngay sau" if after else "ngay trước", die_at), names())
+        half_new()
+        store.save_rename("T1", "T2", flashed=True)
+        with fail_read(LEDGER):
+            e = _thrown(go)
+        ok(isinstance(e, wallets.WalletError), "ví ở tên mới mà chưa đọc được sổ → ném, không báo xong", e)
+        ok(go() is True and done(2) and go() is False, "ví tên mới + sổ tên cũ, đang đổi tên dở → làm nốt sổ", names())
+        # không có dấu đang đổi tên: có thể là tiền của ví CŨ ĐÃ BỎ, không phải của ví này → không gộp, cũng không báo xong
+        half_new()
+        before = _raw(LEDGER)
+        e = _thrown(go)
+        ok(isinstance(e, wallets.WalletError) and "T1" in str(e) and _raw(LEDGER) == before, "không có dấu đang đổi tên → không tự gộp tiền của ví đã bỏ, ném nói rõ", e)
+        store.save_rename("T7", "T8")
+        ok(isinstance(_thrown(go), wallets.WalletError) and _raw(LEDGER) == before, "…dấu của cặp máy khác cũng không tính")
+        _put(store.RENAME, b'{"hong')
+        ok(isinstance(_thrown(go), wallets.WalletError) and _raw(LEDGER) == before, "…dấu hỏng → WalletError, không đụng sổ")
+
+        # giao diện vừa hỏi dấu và chờ hết lượt (BUSY_MEMO), tệp dấu lại bị giữ thoáng qua: bên GHI phải tự chờ đủ lượt, không từ chối theo lần hỏi đó
+        def touchy(prep, fn):
+            prep()
+            store.save_rename("T1", "T2", flashed=True)
+            with fail_read(store.RENAME) as f:
+                first = store.rename_block("T3")
+                f.left = 3                                          # nhả sau 3 lần thử
+                return _thrown(fn), f.left, bool(first)
+
+        def config():
+            res = wallets.apply_config([WCFG(device="T3")])
+            if res != {"applied": 1, "errors": []}:
+                raise AssertionError(res)
+        for what, prep, fn in (("save", _new_wallet, lambda: wallets.save("T3", "ba@example.com", "JPY")), ("rename", half_new, go), ("apply_config", _new_wallet, config)):
+            got = touchy(prep, fn)
+            ok(got == (None, 0, True), "%s: tệp dấu bị giữ thoáng qua ngay sau một lời hỏi của giao diện → chờ rồi làm, không từ chối sớm" % what, got)
+        _new_wallet()
+        store.save_rename("T1", "T2")
+        with fail_read(store.RENAME) as f:
+            store.rename_block("T3"); f.hits = 0
+            store.rename_block("T3"); quick = f.hits
+            store.rename_block("T3", patient=True)
+        ok(quick == 1 and f.hits == 1 + store.BUSY_TRIES, "rename_block: lời hỏi thường theo BUSY_MEMO (một lần), `patient` chờ đủ lượt", (quick, f.hits))
+        store.clear_rename()
+
+        print("== 16. Đang đổi tên dở: tiền của đơn KHÔNG bị hoãn ==")
+        ev = lambda i, m: dict(BUY(i, -100), device=m)
+        for what in ("dấu còn", "dấu hỏng", "dấu bị giữ"):
+            _new_wallet()
+            wallets.save("T3", "ba@example.com", "JPY"); wallets.topup("T3", "10")
+            store.save_rename("T1", "T2")
+            if what == "dấu hỏng":
+                _put(store.RENAME, b'{"hong')
+            rep = _reporter([], lambda: _Web(wallet_events=[ev(11, "T1"), ev(12, "T2"), ev(13, "T3")],
+                                             wallet_config=[WCFG(balance=5), WCFG(device="T3", apple_account="ba@example.com", balance=7000)]))
+            with fail_read(store.RENAME, None if what == "dấu bị giữ" else 0):
+                rep.once()
+            led, t3 = [(e["event"], e["machine"]) for e in wallets._ledger() if e.get("event")], wallets.get("T3")["balance"]
+            ok(led == [(11, "T1"), (12, "T2"), (13, "T3")] and wallets.get("T1")["balance"] == 99900 and sorted(wallets.pending_acks()) == [11, 12, 13]
+               and t3 == (7000 if what == "dấu còn" else 900) and ("chưa biết máy nào" in rep.state()["wallet_error"]) == (what != "dấu còn"),
+               "%s: tiền của đơn (tên cũ, tên mới, máy khác) đều vào sổ; chỉ phần KHAI ví bị hoãn" % what, (led, t3, rep.state()["wallet_error"]))
+    finally:
+        store.DATA_DIR, store.BUSY_WAIT = real, wait
+
+
+def write_tests():
+    print("== 17. Ghi tiền: đã ghi thì báo thành công, báo lỗi thì chưa ghi gì; hai tiến trình không dính dòng ==")
+    from io_faults import fail_read
+    import subprocess, time
+    real, wait, real_append, real_fsync = store.DATA_DIR, store.BUSY_WAIT, wallets._append, os.fsync
+    store.BUSY_WAIT = 0.001
+    try:
+        for name, fn, want in (("topup", lambda: wallets.topup("T1", "5"), 100500), ("adjust", lambda: wallets.adjust("T1", "-5", "đối chiếu"), 99500)):
+            _new_wallet()
+            hold, got, e = [fail_read(LEDGER), fail_read("wallets.json")], None, None
+
+            def then_busy(entry):
+                real_append(entry)
+                for h in hold:
+                    h.__enter__()
+            wallets._append = then_busy
+            try:
+                got = fn()
+            except Exception as x:
+                e = x
+            finally:
+                wallets._append = real_append
+                for h in hold[::-1]:
+                    h.__exit__()
+            store._BUSY.clear()
+            ok(e is None and got == wallets.get("T1") and got["balance"] == want, "%s: đã ghi dòng sổ rồi tệp bị giữ → vẫn trả thành công, đúng số dư (không mời làm lại)" % name, (e, got))
+        # lỗi ngay trong lúc ghi nối (đĩa đầy…) → sổ về như trước: người vận hành làm lại không bị cộng đôi
+        _new_wallet()
+        before, n = _raw(LEDGER), [0]
+
+        def first_fails(fd):
+            n[0] += 1
+            if n[0] == 1:
+                raise OSError(28, "hết chỗ (giả)")
+            return real_fsync(fd)
+        os.fsync = first_fails
+        try:
+            e = _thrown(lambda: wallets.topup("T1", "5"))
+        finally:
+            os.fsync = real_fsync
+        ok(isinstance(e, OSError) and _raw(LEDGER) == before, "ghi nối báo lỗi → dòng đó không còn trong sổ", (e, _raw(LEDGER)[len(before):]))
+        _new_wallet()
+        before = _raw("wallets.json")
+        with fail_read(LEDGER):
+            e = _thrown(lambda: wallets.save("T1", "khac@example.com", "JPY"))
+        ok(isinstance(e, wallets.WalletError) and _raw("wallets.json") == before, "save: không đọc được sổ → ném TRƯỚC khi lưu", e)
+        # hai tiến trình: gọi thẳng _append — đường DUY NHẤT ghi nối phải tự khoá, không trông vào bên gọi
+        _new_wallet()
+        head = lambda: "import sys, time; sys.path.insert(0, %r); import store, wallets; store.DATA_DIR = %r\n" % (os.path.dirname(HERE), store.DATA_DIR)
+        half = head() + ("with wallets._flock():\n    f = open(wallets._p('wallet-ledger.jsonl'), 'ab', 0); f.write(b'{\"machine\": \"T1\", \"currency\": \"JPY\", '); print('giu', flush=True)\n"
+                       "    time.sleep(1.0); f.write(b'\"d_balance\": 100, \"d_held\": 0}\\n'); f.close()\n")
+        p = subprocess.Popen([sys.executable, "-X", "utf8", "-c", half], stdout=subprocess.PIPE, text=True)
+        p.stdout.readline()
+        wallets._append({"t": 1, "machine": "T1", "currency": "JPY", "d_balance": 100, "d_held": 0})
+        p.wait(30); p.stdout.close()
+        ok(wallets.get("T1")["balance"] == 100200 and not _torn_files() and _raw(LEDGER).count(b"\n") == 3, "tiến trình khác đang ghi dở dưới khoá → _append chờ, hai dòng đều nguyên vẹn",
+           (_raw(LEDGER), _torn_files()))
+        _new_wallet()
+        code = head() + "[wallets._append({'t': i, 'machine': 'T1', 'currency': 'JPY', 'd_balance': 100, 'd_held': 0, 'note': 'x' * (i * 7 % 200)}) for i in range(150)]"
+        rc = [x.wait(120) for x in [subprocess.Popen([sys.executable, "-X", "utf8", "-c", code]) for _ in "ab"]]
+        ok(rc == [0, 0] and len(wallets._ledger()) == 301 and wallets.get("T1")["balance"] == 130000 and wallets.damage() is None and not _torn_files(), "hai tiến trình × 150 dòng → đủ dòng, không dòng dính", rc)
+        # bên GHI không thất bại sớm vì «vừa chờ hết lượt» (BUSY_MEMO) của một bên đọc
+        for name, files, fn in (("topup", ("wallets.json", LEDGER), lambda: wallets.topup("T1", "5")), ("save", ("wallets.json", LEDGER), lambda: wallets.save("T1", "may@example.com", "JPY")),
+                                ("apply_events", ("wallets.json", LEDGER), lambda: wallets.apply_events([BUY(7)])), ("acked", ("wallets.json",), lambda: wallets.acked([1])),
+                                ("apply_config", ("wallets.json", LEDGER), lambda: wallets.apply_config([WCFG()]))):
+            for f in files:
+                _new_wallet()
+                store._BUSY[wallets._p(f)] = time.monotonic()
+                with fail_read(f, 3) as x:
+                    e = _thrown(fn)
+                ok(e is None and x.hits == 3, "%s: %s vừa bị giữ → bên ghi vẫn chờ đủ lượt" % (name, f), (e, x.hits))
+        store._BUSY.clear()
+
+        def full(fd):
+            raise OSError(28, "hết chỗ (giả)")
+        for what, kw in (("tệp ví", {}), ("khoá mã hoá", {"password": "mk-gia"})):
+            _new_wallet()
+            before = _raw("wallets.json")
+            os.fsync = full
+            try:
+                e = _thrown(lambda: wallets.save("T1", "khac@example.com", "JPY", **kw))
+            finally:
+                os.fsync = real_fsync
+            ok(isinstance(e, OSError) and _no_tmp() and _raw("wallets.json") == before and not os.path.exists(wallets._p("secret.key")), "%s: hết chỗ khi ghi tệp tạm → ném, không sót tệp tạm" % what,
+               (e, os.listdir(store.DATA_DIR)))
+        for key in (b"", b"KHONG-IN-RA"):
+            _new_wallet()
+            _put("secret.key", key)
+            before = _raw("wallets.json")
+            e = _thrown(lambda: wallets.save("T1", "may@example.com", "JPY", password="mk-gia"))
+            ok(isinstance(e, wallets.WalletError) and "secret.key" in str(e) and "KHONG-IN-RA" not in str(e) and _raw("secret.key") == key and _raw("wallets.json") == before,
+               "secret.key %s → lưu mật khẩu báo WalletError rõ nghĩa, không đè khoá, không lưu ví" % ("hỏng" if key else "trống"), repr(e))
+
+        print("== 18. Ca cho các đột biến từng sống sót ==")
+        _new_wallet()
+        wallets.apply_config([WCFG(balance=7000), WCFG(balance=9000, balance_rev=2, rev=2)])
+        ok(wallets.get("T1")["balance"] == 9000, "hai cấu hình cùng một máy trong một lần gọi → cái sau tính trên dòng cái trước vừa ghi", wallets.get("T1")["balance"])
+        for bad in (b'{"wallets": {"T1": {"apple_account": "a@example.com"}}}', b'{"wallets": {"T1": {"currency": ""}}}'):
+            _put("wallets.json", bad)
+            e = _thrown(lambda: wallets.claim_info("T1"))
+            ok(isinstance(e, wallets.WalletError) and "sai dạng" in str(e), "ví thiếu loại tiền → «sai dạng», không KeyError", repr(e))
+        _put("wallets.json", b'{"wallets": {"T1": {"pw": "KHONG-IN-RA" hong')
+        e, chain = _thrown(lambda: wallets.get("T1")), []
+        while e is not None:
+            chain.append(str(e))
+            e = e.__cause__
+        ok(chain and "wallets.json" in chain[0] and "KHONG-IN-RA" not in "".join(chain), "tệp ví hỏng → lời lỗi nêu tên tệp, không kèm nội dung tệp", chain)
+    finally:
+        store.DATA_DIR, store.BUSY_WAIT, wallets._append, os.fsync = real, wait, real_append, real_fsync
+
+
+def last_round_tests():
+    print("== 19. Bỏ ví khi đang đổi tên dở; dòng sổ sai kiểu; ghi nối hỏng nửa chừng; khoá ví bị giữ; lời lỗi không lộ đường dẫn ==")
+    import builtins, time
+    from io_faults import WINDOWS, fail_read, fail_replace, hold_file
+    real, wait, real_open, real_fsync = store.DATA_DIR, store.BUSY_WAIT, builtins.open, os.fsync
+    store.BUSY_WAIT = 0.001
+    leaks = lambda s: [x for x in (store.DATA_DIR, os.path.expanduser("~"), tempfile.gettempdir()) for v in (x, x.replace("\\", "\\\\")) if v.lower() in str(s).lower()]
+    try:
+        # hai tên cùng có ví + dấu khớp cặp: bỏ ví còn tiền rồi gọi lại là sổ hai ví GỘP → phải đưa về 0 trước
+        def both():
+            _new_wallet()
+            wallets.save("T2", "hai@example.com", "JPY"); wallets.topup("T2", "50")
+            store.save_rename("T1", "T2", flashed=True)
+        both()
+        e = _thrown(lambda: wallets.rename("T1", "T2"))
+        ok(isinstance(e, wallets.WalletError) and "về 0" in str(e) and "TRƯỚC khi bỏ" in str(e), "hai tên đều có ví → lời báo dặn đưa số dư về 0 TRƯỚC khi bỏ", e)
+        for name in ("T1", "T2"):
+            before = _raw("wallets.json"), _raw(LEDGER)
+            e = _thrown(lambda: wallets.remove(name))
+            ok(isinstance(e, wallets.WalletError) and "về 0" in str(e) and (_raw("wallets.json"), _raw(LEDGER)) == before, "đang đổi tên dở, ví «%s» còn tiền → không cho bỏ, tệp nguyên byte" % name, e)
+        wallets.adjust("T2", "-50", "đưa về 0")
+        ok(wallets.remove("T2") is True and wallets.rename("T1", "T2") is True and wallets.get("T2")["balance"] == 100000, "…đưa về 0 rồi bỏ → đổi tên làm nốt, số dư đúng của máy (không cộng 50)", wallets.get("T2"))
+        both()
+        _put(store.RENAME, b'{"hong')
+        ok(isinstance(_thrown(lambda: wallets.remove("T2")), wallets.WalletError) and wallets.get("T2"), "dấu hỏng (không biết máy nào đang dở) → chưa cho bỏ ví còn tiền")
+        store.clear_rename()
+        ok(wallets.remove("T2") is True, "không có dấu → bỏ ví còn tiền được như trước")
+        # dấu chỉ khớp MỘT nửa cặp tên không phải là dấu của lần đổi tên này
+        for pair in (("T1", "T9"), ("T9", "T2")):
+            _new_wallet()
+            d = json.loads(_raw("wallets.json"))
+            d["wallets"]["T2"] = d["wallets"].pop("T1")
+            _put("wallets.json", json.dumps(d).encode())
+            store.save_rename(*pair, flashed=True)
+            before = _raw(LEDGER)
+            e = _thrown(lambda: wallets.rename("T1", "T2"))
+            ok(isinstance(e, wallets.WalletError) and _raw(LEDGER) == before, "dấu %s→%s không cho phép gộp sổ T1→T2 (đối chiếu cả cặp)" % pair, e)
+
+        # kind / currency không phải chữ
+        for key in ("kind", "currency"):
+            for v in ([1], {"a": 1}, 5):
+                _new_wallet()
+                _put(LEDGER, _raw(LEDGER) + (json.dumps(dict({"t": 1, "machine": "T1", "kind": "topup", "currency": "JPY", "d_balance": 100, "d_held": 0}, **{key: v})) + "\n").encode())
+                got = [_thrown(lambda: wallets.ledger("T1")), _thrown(lambda: wallets.traces("T1")), _thrown(lambda: wallets.get("T1"))]
+                bad = wallets.damage()
+                ok(got == [None] * 3 and bad and bad["lines"] == [2] and wallets.get("T1")["balance"] == 100000, "dòng sổ có %s = %s → là dòng hỏng, không làm trang ví / đổi tên sập" % (key, json.dumps(v)), (got, bad))
+
+        # ghi nối: ghi thiếu / cắt lại không được
+        class Shaky:
+            """Tệp sổ mở để ghi nối: `short` = chỉ ghi được một phần dòng; `stuck` = không cắt lại được."""
+            def __init__(self, f, short, stuck):
+                self.f, self.short, self.stuck = f, short, stuck
+
+            def write(self, data):
+                return self.f.write(data[:9] if self.short else data)
+
+            def truncate(self, *a):
+                if self.stuck:
+                    raise OSError(5, "ổ đĩa lỗi (giả)", "C:\\Users\\ten-that\\x")
+                return self.f.truncate(*a)
+
+            def __getattr__(self, n):
+                return getattr(self.f, n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.f.close()
+
+        def append(short, stuck):
+            builtins.open = lambda file, mode="r", *a, **k: Shaky(real_open(file, mode, *a, **k), short, stuck) if mode == "ab" and str(file).endswith(LEDGER) else real_open(file, mode, *a, **k)
+            n = []
+
+            def fsync(fd):
+                n.append(1)
+                if not short and len(n) == 1:
+                    raise OSError(28, "hết chỗ (giả)")
+                return real_fsync(fd)
+            os.fsync = fsync
+            try:
+                return _thrown(lambda: wallets.topup("T1", "5"))
+            finally:
+                builtins.open, os.fsync = real_open, real_fsync
+        _new_wallet()
+        before = _raw(LEDGER)
+        e = append(True, False)
+        ok(isinstance(e, OSError) and _raw(LEDGER) == before and wallets.get("T1")["balance"] == 100000, "hệ điều hành chỉ ghi được một phần dòng → báo lỗi, sổ về như trước (không báo «đã nạp»)", (e, _raw(LEDGER)[len(before):]))
+        for short in (True, False):
+            _new_wallet()
+            e = append(short, True)
+            ok(isinstance(e, wallets.WalletError) and "KHÔNG chắc" in str(e) and "xem sổ" in str(e), "ghi hỏng mà cũng không cắt lại được → nói rõ KHÔNG chắc dòng đã vào sổ, đừng làm lại ngay", e)
+
+        # wallets.lock: thoáng qua thì thử lại, giữ mãi thì báo có giới hạn, không lộ đường dẫn
+        def lock_busy(times):
+            left = [times]
+
+            def fake(file, mode="r", *a, **k):
+                if str(file).endswith("wallets.lock") and left[0]:
+                    left[0] -= 1
+                    raise PermissionError(13, "Permission denied", str(file))
+                return real_open(file, mode, *a, **k)
+            return fake
+        _new_wallet()
+        builtins.open = lock_busy(3)
+        try:
+            e = _thrown(lambda: wallets.topup("T1", "5"))
+        finally:
+            builtins.open = real_open
+        ok(e is None and wallets.get("T1")["balance"] == 100500, "tệp khoá ví bị giữ thoáng qua → thử lại, ghi được", e)
+        builtins.open = lock_busy(10 ** 6)
+        try:
+            t0 = time.time()
+            e = _thrown(lambda: wallets.topup("T1", "5"))
+            sec = time.time() - t0
+        finally:
+            builtins.open = real_open
+        ok(isinstance(e, wallets.WalletError) and "wallets.lock" in str(e) and not leaks(e) and sec < 5, "…giữ mãi → WalletError nêu tên tệp, không treo, không đường dẫn", (repr(e), sec))
+        if WINDOWS:
+            with hold_file(wallets._p("wallets.lock")):
+                e = _thrown(lambda: wallets.topup("T1", "5"))
+            ok(isinstance(e, wallets.WalletError) and not leaks(e) and _thrown(lambda: wallets.topup("T1", "5")) is None, "…tiến trình khác giữ THẬT → báo; nhả ra thì ghi được", repr(e))
+
+        # mọi lời lỗi của trang ví / luồng tự báo khi tệp có vấn đề
+        import gui
+        keep = gui.PRESENCE.kick
+        gui.PRESENCE.kick = lambda: None
+        api, seen = gui.Api(), []
+        try:
+            for what in ("wallets.json.tmp", LEDGER + ".tmp", "wallets.lock", LEDGER, LEDGER + ".torn"):
+                _new_wallet()
+                if what.endswith(".torn"):
+                    _put(LEDGER, _raw(LEDGER) + b'{"do')
+
+                    def deny(file, mode="r", *a, **k):
+                        if ".torn-" in str(file):
+                            raise PermissionError(13, "Permission denied", str(file))
+                        return real_open(file, mode, *a, **k)
+                    builtins.open = deny
+                else:
+                    if os.path.exists(wallets._p(what)):
+                        os.remove(wallets._p(what))
+                    os.mkdir(wallets._p(what))
+                try:
+                    seen += [api.wallet_topup("T1", "5"), api.wallet_save("T1", {"apple_account": "may@example.com", "currency": "JPY", "note": "x"}), api.wallet_remove("T1")]
+                    rep = _reporter([], lambda: _Web(wallet_events=[BUY(9)]))
+                    rep.once()
+                    seen.append(rep.state()["wallet_error"])
+                    seen.append(_thrown(lambda: wallets.rename("T1", "T9")))
+                finally:
+                    builtins.open = real_open
+        finally:
+            gui.PRESENCE.kick = keep
+        ok(len([x for x in seen if isinstance(x, dict) and x["ok"] is False]) >= 5 and not leaks(seen), "lời lỗi trang ví + `wallet_error` của luồng tự báo + đổi tên: không câu nào có đường dẫn đầy đủ", [str(x)[:200] for x in seen if leaks(x)])
+
+        # sổ lành rồi hỏng lại đúng nội dung cũ
+        _new_wallet()
+        good, told = _raw(LEDGER), []
+        rep = _reporter(told)
+        for data, want in ((good + BAD1, 2), (good, 2), (good + BAD1, 4), (good + BAD1, 4)):
+            _put(LEDGER, data)
+            rep.once(); rep.once()
+            ok(len(told) == want, "sổ %s → tổng %d lời báo (nhật ký + tin)" % ("hỏng" if data != good else "đã lành", want), told)
+        _put(LEDGER, good); _reporter([]).once()
+        _put(LEDGER, good + BAD1)
+        _reporter(told).once()
+        ok(len(told) == 6, "…kể cả khi mở lại app giữa hai lần", told)
+    finally:
+        builtins.open, os.fsync = real_open, real_fsync
+        store.DATA_DIR, store.BUSY_WAIT = real, wait
 
 
 def main():
@@ -463,6 +1237,12 @@ def main():
         fw.errs = ["máy «W1»: ví đang tạm giữ"]
         rp = tick({"ok": True, "wallet_events": [], "wallet_config": [C()]}, fw)
         ok("ví khai trên web nạp chưa áp được" in (rp.state().get("wallet_error") or ""), "ví khai trên web không áp được → hiện lỗi ở trạng thái đồng bộ", rp.state())
+
+        for fn in (torn_tests, fault_tests, bad_line_tests, rename_tests, write_tests, last_round_tests):
+            try:
+                fn()
+            except Exception:
+                ok(False, "%s dừng giữa chừng" % fn.__name__, traceback.format_exc(limit=4))
     finally:
         store.DATA_DIR = real
         shutil.rmtree(tmp, ignore_errors=True)

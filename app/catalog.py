@@ -8,7 +8,7 @@ từ 2 ô cho máy cùng loại tiền.
 Chạy trên máy RẢNH đang mở sẵn danh sách gói (không chạy / giữ đơn nào). Danh sách dài: lướt tối đa LIMIT lần mỗi chiều.
 """
 from __future__ import annotations
-import json, os, threading, time
+import os, threading, time
 
 import cards
 import stepexec
@@ -103,31 +103,31 @@ def check(nav, device: str, pool: dict, currency: str | None, direction: str = "
     return res
 
 
+def _read(patient=False) -> dict:
+    """(bên gọi đang giữ _lock) {} = chưa kiểm máy nào. Tệp bị giữ → ném store.DataBusy; hỏng → cất sang .corrupt-<giờ> rồi bắt đầu lại (bộ đệm).
+    `patient`: đọc để GHI (xem store._read_strict)."""
+    try:
+        d = store.read_json(_file(), patient)
+    except FileNotFoundError:
+        return {}
+    except store.DataCorrupt:
+        d = None
+    if not isinstance(d, dict):
+        store.set_aside(_file())
+        return {}
+    return d
+
+
 def load() -> dict:
     with _lock:
-        try:
-            with open(_file(), "r", encoding="utf-8") as f:
-                d = json.load(f)
-            return d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        return _read()
 
 
 def save(device: str, res: dict) -> None:
     with _lock:
-        d = {}
-        try:
-            with open(_file(), "r", encoding="utf-8") as f:
-                d = json.load(f)
-            d = d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
-            pass
+        d = _read(patient=True)
         d[device] = res
-        os.makedirs(os.path.dirname(_file()), exist_ok=True)
-        tmp = _file() + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, _file())
+        store.write_json(_file(), d, indent=1)
 
 
 def report() -> list:
@@ -147,19 +147,12 @@ def report() -> list:
 def mark_sent(entries) -> None:
     """Web nạp đã xử lý xong các kết quả này (so theo máy + lúc kiểm — `catalog_ack` của /sync) → thôi gửi."""
     with _lock:
-        try:
-            with open(_file(), "r", encoding="utf-8") as f:
-                d = json.load(f)
-        except (OSError, ValueError):
-            return
+        d = _read(patient=True)
         changed = False
         for e in entries or []:
-            r = d.get(e.get("device")) if isinstance(d, dict) else None
+            r = d.get(e.get("device"))
             if isinstance(r, dict) and time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(r.get("at") or 0))) == e.get("checked_at"):
                 r["sent"] = True
                 changed = True
         if changed:
-            tmp = _file() + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, _file())
+            store.write_json(_file(), d, indent=1)

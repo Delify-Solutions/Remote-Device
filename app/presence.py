@@ -17,6 +17,7 @@ Luồng này chỉ BÁO TIN. Nó không nhận đơn, không đụng tới đơn
 from __future__ import annotations
 import hashlib, json, re, threading, time
 
+import store
 from gateway import GatewayError
 
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_.]+)\s*\}\}")     # cùng dạng với stepexec.PLACEHOLDER
@@ -126,6 +127,8 @@ def device_status(f: dict) -> tuple:
         return PAUSED, "người vận hành bấm Dừng máy để xử lý tay"
     if f.get("running"):
         return (ORDERS, "") if f.get("run_mode") == "api" else (RUNNING, "")
+    if f.get("renaming"):                                   # (store.rename_block: không lệnh chạy nào được nhận tới khi dữ liệu chuyển xong)
+        return HOLD, "tạm khoá: đang đổi tên máy dở (xem app trên máy tính)"
     if f.get("claimed"):
         return MANUAL, "đang được điều khiển tay (thử bước / AI)"
     if not f.get("board_online"):
@@ -143,7 +146,7 @@ def device_status(f: dict) -> tuple:
 
 def build(devices, groups, tool=None) -> tuple:
     """Dựng thân lời báo. `devices`: danh sách dữ kiện từng máy — {name, label, board_online, udid (có gán hay không), ios_connected, ble,
-    running, run_mode, run_group_id, run_script_id, run_group, run_script, iter, parked, hold, claimed}.
+    running, run_mode, run_group_id, run_script_id, run_group, run_script, iter, parked, hold, renaming (đang đổi tên dở), claimed}.
     Trả (thân KHÔNG kèm danh mục, danh mục). Thân chỉ đổi khi có gì đó thật sự đổi → dùng làm dấu để biết có cần báo ngay không."""
     rows, rev = catalog(groups)
     by_dev = {}
@@ -202,10 +205,12 @@ class Reporter:
     IDLE_WAIT = 15.0        # chưa cấu hình gateway → bao lâu xem lại
     MIN_GAP = 2.0           # hai lần GỌI gateway cách nhau ít nhất chừng này (bấm «báo ngay» liên tục cũng không dội gateway)
 
-    def __init__(self, gateway_factory, facts, tool_info=None, clock=time.monotonic, wallets=None):
+    def __init__(self, gateway_factory, facts, tool_info=None, clock=time.monotonic, wallets=None, log=None, alert=None):
         self._gateway = gateway_factory       # () -> Gateway (ném GatewayError nếu chưa cấu hình)
         # nguồn VÍ của các máy (module wallets hoặc đồ giả): report() / pending_acks() / acked(ids) / apply_events(events). None = không báo ví
         self._wallets = wallets
+        self._log, self._alert = log, alert   # log(câu) = nhật ký của app; alert(loại, tên, [dòng]) = tin cho admin — chỉ dùng cho sổ ví hỏng (_ledger_check)
+        self._told = {"log": {}, "alert": {}}  # {kênh: các dòng sổ hỏng luồng này đã báo} — giữ «một lần» cả khi chưa ghi được dấu xuống đĩa
         self._facts = facts                   # () -> (devices, groups)   xem build()
         self._tool = tool_info or (lambda: {})
         self._clock = clock
@@ -221,7 +226,7 @@ class Reporter:
         self._kicks = 0                       # số lần «báo ngay» — để một lời «báo ngay» tới GIỮA lúc đang gọi gateway không bị lỗi của lần gọi đó nuốt mất
         self._off = ""                        # khác rỗng = tiến trình này không báo (lý do), xem disable()
         self._state = {"configured": None, "ok": None, "at": None, "error": "", "devices": 0, "idle": 0, "scripts": 0, "sent": 0, "wallet_warn": "", "wallet_error": "",
-                       "conflicts": []}
+                       "ledger_warn": "", "conflicts": []}
 
     # ---------- điều khiển ----------
     def disable(self, reason: str):
@@ -260,11 +265,49 @@ class Reporter:
             return dict(self._state)
 
     # ---------- một nhịp ----------
+    def _ledger_check(self):
+        """Sổ ví có dòng hỏng (tool bỏ qua dòng đó, máy vẫn nhận đơn) → báo người vận hành ĐÚNG MỘT LẦN cho mỗi dòng hỏng mới. Nơi DUY NHẤT phát lời này: ví
+        được đọc rất nhiều lần, ở nhiều luồng / tiến trình, còn luồng tự báo thì mỗi bản cài chỉ có một. Nhớ theo băm nội dung dòng (wallets.reported) nên mở
+        lại app / đổi thứ tự dòng không báo lại; sổ lành hẳn thì quên hết, để hỏng lại đúng nội dung cũ vẫn báo. Giao được cho kênh rồi mới ghi dấu. Riêng tin
+        Telegram là NHIỀU NHẤT một lần: notify nhận tin vào hàng chờ là coi như đã giao, mất mạng đúng lúc gửi (hay tắt app trước khi gửi) thì tin đó mất, không
+        gửi lại — dòng nhật ký và cảnh báo thường trực ở trang «Ví & Apple» vẫn còn."""
+        if not hasattr(self._wallets, "damage"):
+            return
+        try:
+            bad = self._wallets.damage()
+        except Exception:
+            return                                      # chưa đọc được sổ = chưa biết: giữ nguyên lời cảnh báo đang có
+        self._set(ledger_warn=bad["text"] if bad else "")
+        if not bad:
+            self._told = {"log": {}, "alert": {}}
+            try:
+                if self._wallets.reported():
+                    self._wallets.set_reported({})
+            except Exception:
+                pass                                    # chưa ghi được → nhịp sau thử lại
+            return
+        marks, known = bad["marks"], self._wallets.reported()
+        fresh = lambda seen: any(n > max(known.get(k, 0), seen.get(k, 0)) for k, n in marks.items())
+        for how, send in (("log", lambda: self._log(bad["text"])), ("alert", lambda: self._alert("ledger", "Sổ ví", [bad["text"]]))):
+            if fresh(self._told[how]):
+                try:
+                    if getattr(self, "_" + how) is not None:
+                        send()
+                except Exception:
+                    return                              # kênh này đang hỏng (vd chưa đọc được cài đặt Telegram) → nhịp sau thử lại riêng nó
+                self._told[how] = dict(marks)
+        if fresh({}):
+            try:
+                self._wallets.set_reported(marks)
+            except Exception:
+                pass                                    # chưa ghi được dấu → nhịp sau ghi lại (không phát lại: đã nhớ ở _told)
+
     def once(self) -> float:
         """Soát và (nếu cần) gửi một lời báo. Trả số giây nên chờ tới nhịp kế tiếp. Không ném lỗi của web nạp ra ngoài."""
         now = self._clock()
         if self._off:
             return self.IDLE_WAIT
+        self._ledger_check()                            # trước mọi lối ra sớm bên dưới: không phụ thuộc web nạp / dữ kiện máy
         if now < self._not_before:
             return min(self.TICK, self._not_before - now)
         kicks = self._kicks
@@ -272,7 +315,7 @@ class Reporter:
             facts = self._facts()
         except Exception as e:
             # Không gom được dữ kiện (tệp máy / nhóm đọc lỗi…): KHÔNG gửi gì — gửi «không có máy / kịch bản nào» thì gateway xoá sạch theo.
-            self._set(ok=False, error="Chưa báo được: không đọc được dữ liệu máy / nhóm (%s)" % e)
+            self._set(ok=False, error="Chưa báo được: không đọc được dữ liệu máy / nhóm (%s)" % store.err_text(e))
             self._not_before = now + self.ERROR_WAIT
             return self.TICK
         if facts is None:                               # dữ kiện đang được dựng lại (đang quét board) → bỏ nhịp này, giữ lời báo cũ
@@ -289,7 +332,7 @@ class Reporter:
                 acks = self._wallets.pending_acks()
             except Exception as e:
                 body.pop("wallets", None)
-                read_error = "không đọc được ví của các máy (%s)" % e
+                read_error = "không đọc được ví của các máy (%s)" % store.err_text(e)
             if acks:
                 body["wallet_acks"] = acks
         catalog_sent = []
@@ -305,7 +348,13 @@ class Reporter:
             return self.TICK
         try:
             gw = self._gateway()
-        except GatewayError:
+        except GatewayError as e:
+            if e.error in ("settings_unreadable", "install_id"):
+                # KHÔNG phải «chưa cấu hình»: tệp cài đặt / mã bản tool đang bị giữ / hỏng → nói đúng lỗi, nhịp sau thử lại. (Hỏi tới mã bản tool nghĩa là
+                # địa chỉ + khoá đã có — giao diện xét `configured` trước, để nguyên «chưa cấu hình» cũ thì lỗi bị che)
+                self._set(ok=False, error="Chưa báo được: %s" % e.message, **({"configured": True} if e.error == "install_id" else {}))
+                self._last_sig = None
+                return self.IDLE_WAIT
             self._set(configured=False, ok=None, error="")
             self._last_sig = None
             return self.IDLE_WAIT
@@ -341,7 +390,9 @@ class Reporter:
             if self._kicks == kicks:
                 self._not_before = now + self.ERROR_WAIT
             return self.TICK
-        self._last_sig, self._last_ok = sig, now
+        # ví vừa đọc / ghi hỏng (lần đầu liền): nhịp soát tới báo lại ngay thay vì đợi hết EVERY; hỏng kéo dài thì về nhịp đều, không dội web nạp
+        first_bad = not self.state().get("wallet_error")
+        self._last_sig, self._last_ok = (None if read_error and first_bad else sig), now
         wallet_warn = ""
         if self._wallets is not None and body.get("wallets") and "wallet_events" not in r:
             # gateway bản cũ (hoặc chưa cập nhật CSDL) không biết ví do tool quản lý: không trừ tiền của đơn, không kiểm tiền khi giao đơn
@@ -364,7 +415,9 @@ class Reporter:
                         wallet_error = "ví khai trên web nạp chưa áp được: " + "; ".join(res["errors"][:3])
             except Exception as e:
                 # để riêng (không bị lời «gửi được» xoá): tiền của đơn KHÔNG vào được sổ — người vận hành phải thấy
-                wallet_error = "lỗi khi áp tiền của đơn vào ví (%s)" % e
+                wallet_error = "lỗi khi áp tiền của đơn vào ví (%s)" % store.err_text(e)
+                if first_bad:
+                    self._last_sig = None                         # (web gửi lại sự kiện chưa báo «đã áp»)
         # máy cùng tên đang thuộc BẢN TOOL KHÁC dùng cùng khoá: web nạp không nhận máy này từ bản này (không giao đơn) — người vận hành phải thấy
         conflicts = [str(c.get("device") or "")[:80] for c in (r.get("conflicts") or []) if isinstance(c, dict) and c.get("device")][:50]
         if catalog_sent and isinstance(r.get("catalog_ack"), list):
@@ -393,7 +446,7 @@ class Reporter:
             try:
                 wait = self.once()
             except Exception as e:                      # lỗi bất ngờ khi gom dữ kiện không được làm luồng chết im lặng
-                self._set(ok=False, error="lỗi khi báo web nạp: %s" % e)
+                self._set(ok=False, error="lỗi khi báo web nạp: %s" % store.err_text(e))
                 wait = self.ERROR_WAIT
             self._wake.wait(max(0.2, wait))
             self._wake.clear()

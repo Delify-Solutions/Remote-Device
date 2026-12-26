@@ -20,9 +20,10 @@ EVENTS = {
     "failed": "Bước lỗi / kịch bản dừng",
     "link": "Board / Bluetooth mất kết nối",
     "wallet": "Ví tài khoản Apple không đủ tiền",
+    "ledger": "Sổ ví có dòng không đọc được",
 }
 OLD_EVENTS = ("paused", "review", "failed", "link")      # các loại đã có trước khi lưu kèm danh sách «đã biết» (telegram_events_known)
-ICON = {"paused": "⏸", "review": "🧾", "failed": "⛔", "link": "🔌", "wallet": "💰"}
+ICON = {"paused": "⏸", "review": "🧾", "failed": "⛔", "link": "🔌", "wallet": "💰", "ledger": "📒"}
 ZERO_DECIMAL = ("JPY", "KRW", "VND", "IDR", "CLP", "TWD", "HUF", "ISK")      # tiền không có phần lẻ khi hiển thị
 
 
@@ -41,6 +42,8 @@ def money(x100, currency) -> str:
     return ("-" if neg else "") + s + (" " + cur if cur else "")
 DEDUPE = 600.0          # giây: cùng (loại, máy, nội dung) trong chừng này chỉ gửi một lần
 QUEUE_MAX = 200         # hàng chờ đầy (mạng chết lâu) thì bỏ thông báo mới, không giữ bộ nhớ vô hạn
+CONFIG_RETRY = 5.0      # giây: settings.json chưa đọc được lần nào → bao lâu thử lại
+CONFIG_WAIT = 3600.0    # giây: …quá chừng này thì bỏ tin đang chờ (mỗi tin tính từ lúc nhận)
 TIMEOUT = 15.0
 API = "https://api.telegram.org"
 TEXT_MAX = 3500         # Telegram giới hạn 4096 ký tự / tin; chú thích ảnh 1024
@@ -58,6 +61,7 @@ class Telegram:
         """`settings()` trả dict cấu hình hiện tại (đọc lại mỗi lần gửi: đổi cấu hình không cần khởi động lại).
         `opener(req, timeout)` gửi một urllib Request và trả bytes — test thay bằng hàm giả."""
         self._settings = settings
+        self._last = None                   # cài đặt của lần đọc được gần nhất (xem config)
         self._open = opener or (lambda req, timeout: urllib.request.urlopen(req, timeout=timeout).read())
         self._clock = clock
         self._q = queue.Queue(maxsize=QUEUE_MAX)
@@ -69,7 +73,14 @@ class Telegram:
 
     # ---------- cấu hình ----------
     def config(self):
-        s = self._settings() or {}
+        """Cấu hình đang dùng. Không đọc được tệp cài đặt (bị giữ / hỏng) → cấu hình của lần đọc được gần nhất: cảnh báo không được mất im lặng. Chưa
+        đọc được lần nào → ném."""
+        try:
+            s = self._last = self._settings() or {}
+        except Exception:
+            if self._last is None:
+                raise
+            s = self._last
         events = s.get("telegram_events")
         if not isinstance(events, list):
             events = list(EVENTS)
@@ -88,11 +99,15 @@ class Telegram:
     # ---------- gửi ----------
     def notify(self, event, machine, lines, photo=None) -> bool:
         """Xếp một thông báo vào hàng gửi. `lines`: các dòng nội dung (đã che dữ liệu bí mật). `photo`: ảnh JPEG (bytes) hoặc None.
-        Trả False nếu không gửi (chưa cấu hình, loại sự kiện bị tắt, trùng thông báo vừa gửi, hàng chờ đầy)."""
+        Trả False nếu không gửi (chưa cấu hình, loại sự kiện bị tắt, trùng thông báo vừa gửi, hàng chờ đầy). Chưa đọc được cấu hình lần nào → True: tin nằm
+        trong hàng chờ, xét lại khi đọc được (xem _loop)."""
         if event not in EVENTS or os.environ.get("IPF_NO_TELEGRAM"):     # bộ kiểm thử đặt biến này: không bao giờ bắn tin thật
             return False
-        c = self.config()
-        if not (c["token"] and c["chat"]) or event not in c["events"]:
+        try:
+            c = self.config()
+        except Exception:
+            c = None                                     # chưa đọc được cấu hình LẦN NÀO (tệp bị giữ từ lúc mở app) → vẫn nhận tin; luồng gửi đợi đọc được rồi mới xét
+        if c is not None and (not (c["token"] and c["chat"]) or event not in c["events"]):
             return False
         body = [str(x) for x in (lines if isinstance(lines, (list, tuple)) else [lines]) if str(x or "").strip()]
         key = (event, str(machine), "\n".join(body))
@@ -106,7 +121,7 @@ class Telegram:
         text = "%s %s — %s\n%s\nLúc: %s" % (ICON[event], EVENTS[event], machine, "\n".join(body),
                                            time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)))
         try:
-            self._q.put_nowait((text, photo, key))
+            self._q.put_nowait((text, photo, key, now))
         except queue.Full:
             with self._lock:
                 self._seen.pop(key, None)                # không gửi được thì lần sau (khi mạng / hàng chờ ổn lại) được báo lại
@@ -175,10 +190,22 @@ class Telegram:
     def _loop(self):
         # Luồng sống suốt đời tiến trình (daemon): một luồng tự thoát khi rảnh sẽ có kẽ hở — tin vừa xếp đúng lúc nó đang thoát nằm
         # chờ mãi tới tận lần báo sau.
+        tick = threading.Event()
         while True:
-            text, photo, key = self._q.get()
+            text, photo, key, at = self._q.get()
             try:
+                while self._last is None:                # chưa đọc được cấu hình lần nào: giữ tin này (và cả hàng sau nó) tới khi đọc được, quá CONFIG_WAIT thì bỏ
+                    try:
+                        self.config()
+                    except Exception:
+                        if self._clock() - at > CONFIG_WAIT:
+                            with self._lock:
+                                self._seen.pop(key, None)
+                            raise
+                        tick.wait(CONFIG_RETRY)
                 c = self.config()
+                if key[0] not in c["events"]:            # (tin nhận lúc chưa biết cấu hình: loại này người dùng đã tắt)
+                    continue
                 ok, err = (False, "chưa nhập mã bot và chat id")
                 if c["token"] and c["chat"]:
                     ok, err = self._send(c, text, photo)

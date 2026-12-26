@@ -2238,14 +2238,14 @@ def wait_tests(shop, rig):
         o_w = rr._handle_job("may", {}, gw_w, None, {"id": "56", "ref": "R56", "run": 1, "status": "sent", "items": [{"code": "coin_1050", "qty": 1}]},
                              False, {"rules": RULES}, BASE_STEPS, {}, threading.Event(), lambda t, k="": said_w.append(t), lambda t: None)
         rows_w = rr.history.orders()
-        state_w = rr.journal.state_file
+        state_w = "app/data/api_state.json"                  # (tên tệp, không đường dẫn đầy đủ: lời này lên Telegram / farm status)
     finally:
         jobflow.JobFlow.run = real_run
         shutil.rmtree(jd, ignore_errors=True)
         shutil.rmtree(hist_dir, ignore_errors=True)
-    ok(o_w.result is None and o_w.halt and o_w.unlogged and o_w.message.startswith("không ghi được sổ đơn sau khi mua — kiểm tra tệp sổ «%s»" % state_w)
+    ok(o_w.result is None and o_w.halt and o_w.unlogged and o_w.message.startswith("không ghi được sổ đơn sau khi mua 1 gói — kiểm tra tệp sổ «%s»" % state_w)
        and "R56" in o_w.message and "CHƯA gửi" in o_w.message and gw_w.results == [] and "không mong đợi" not in " ".join(said_w),
-       "sổ đơn không ghi được kết quả sau khi mua → «không ghi được sổ đơn sau khi mua — kiểm tra tệp sổ «<đường dẫn>»», không gửi kết quả (giữ "
+       "sổ đơn không ghi được kết quả sau khi mua → «không ghi được sổ đơn sau khi mua 1 gói — kiểm tra tệp sổ «app/data/…»», không gửi kết quả (giữ "
        "thứ tự ghi sổ rồi mới gửi), máy dừng giữ", (o_w.to_dict(), gw_w.results, said_w))
     ok(len(rows_w) == 1 and rows_w[0].get("result") == "unlogged" and "CHƯA gửi" in (rows_w[0].get("msg") or ""),
        "…lịch sử của đơn ghi kết quả «unlogged» (KHÔNG phải None = «web nạp đã đóng đơn»)", rows_w)
@@ -2285,7 +2285,7 @@ def wait_tests(shop, rig):
         gw_c, said_c = AskGw({"status": "sent", "run": 1}), []
         o_c = r_lock._do_job("may", {}, gw_c, None, {"id": "58", "ref": "R58", "run": 1, "status": "sent"}, False, {}, {}, {}, threading.Event(),
                              lambda t, k="": said_c.append(t), lambda t: None)
-        state_l = r_lock.journal.state_file
+        state_l = "app/data/api_state.json"
     finally:
         jobflow.JobFlow.run = real_run
         shutil.rmtree(jd, ignore_errors=True)
@@ -2315,7 +2315,7 @@ def wait_tests(shop, rig):
     stopped_lk = wait_until(lambda: not r_lk.running(), 15)
     hold_lk = r_lk.runner.hold_reason(r_lk.name) or ""
     ok(stopped_lk and hold_lk.startswith("không ghi được sổ đơn khi chuyển đơn dở giữa lúc mua sang đối soát — kiểm tra tệp sổ «%s»"
-                                         % r_lk.journal.state_file)
+                                         % "app/data/api_state.json")
        and "T-041lk" in hold_lk and "không mong đợi" not in r_lk.text() and g_lk.keylog == [] and g_lk.purchases == []
        and r_lk.journal.get(r_lk.name).get("phase") == "purchasing"
        and any(ev == "review" and "kiểm tra tệp sổ" in txt for ev, _, txt in al_lk),
@@ -7657,6 +7657,21 @@ def run_all(shop, rigs):
         wait_tests(shop, rig)
         login_hold_tests(shop, rig)
 
+    # phần 50: tệp dữ liệu (ví / sổ đơn / nhóm) đọc / ghi hỏng trong luồng nhận đơn. SAU phần 48: có ca dựng sẵn đơn TREO trong sổ, nên web bản cũ
+    # cũng nhận lời «hold» — không được lẫn vào phép kiểm «web bản cũ không bao giờ bị gọi API treo» ở trên
+    import order_faults
+    for x in rigs:
+        if x.running():
+            x.stop(force=True, wait=5)
+    shop.move_all_queued_to_manual()
+    order_faults.run(globals(), shop, rig)
+    import order_loop_faults
+    for x in rigs:
+        if x.running():
+            x.stop(force=True, wait=5)
+    shop.move_all_queued_to_manual()
+    order_loop_faults.run(globals(), shop, rig, rigs)
+
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)
     leaked = [s for s in ("PassA#1", "PassB#2", "PassC#3", "SaiMatKhau", "654321", "111111", "111222", "333444", "555666", "000999",
@@ -9976,7 +9991,9 @@ def login_hold_tests(shop, rig):
         ok([i["kind"] for i in imgs] == ["error", "bill"] and [i["seq"] for i in imgs] == [1, 2],
            "ảnh đã gửi giữ nguyên: ảnh lỗi (số 1) + hoá đơn (số 2) — không ghi đè", imgs)
         ok([c["code"] for c in calls(ha, what="hold/ack")][-1:] == [200] and shop.job_row(ha).get("hold_since") is None, "web nhận xác nhận (200), job hết treo")
-        jb = shop.wait_job(hb, ends, 30)
+        jb = shop.wait_job(hb, ends, 90)
+        # (web nhận kết quả TRƯỚC, bộ chạy ghi sổ + cộng số đếm sau đó một nhịp → chờ tới khi đã cộng đủ, không chụp ngay)
+        wait_until(lambda: sum(r.status()["counts"].values()) >= 2 or not r.running(), 60)
         ok(jb["status"] == "done" and r.running() and r.status()["counts"] == {"done": 2, "failed": 0, "review": 0} and not r.status().get("login_hold"),
            "đơn xong → đăng xuất → nhận đơn khác đang chờ như thường; treo không tính là lỗi máy", (jb["status"], r.status()))
 

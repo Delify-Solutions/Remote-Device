@@ -532,6 +532,9 @@ const saved = () => { const g = JSON.parse(js("JSON.stringify(GROUP)")); return 
   await fresh(); ctx.__old = mk("k:1"); G.reply.iphone_setup = async () => ({ ok: true, msg: "xong", restart: true }); r = await go("iphoneSetup(M, __old)", true);
   check("Setup xong mà phải tự khởi động lại iPhone → hộp thông báo của app, KHÔNG chờ người bấm: nút nhả ngay", notices.length === 1 && notices[0].includes("Khởi động lại iPhone") && ctx.__old.disabled === false && js("BUSY_KEYS.size") === 0, [notices, ctx.__old.disabled]);
   await pair("xoá thiết bị", () => fresh(), "deleteDevice(M)", [["delete_device", M1]], [M1]);
+  await fresh(); r = await go("deleteDevice(M)", true); check("xoá thiết bị xong → «Đã xoá …»", r.toasts.length === 1 && r.toasts[0][0] === "Đã xoá " + M1 && r.toasts[0][1] === "ok", r.toasts);
+  await fresh(); G.reply.delete_device = async () => ({ ok: true, note: "Đã gỡ dòng cũ — ĐỪNG xoá nữa" }); r = await go("deleteDevice(M)", true); G.reply = {};
+  check("xoá dòng cũ chắn việc đổi tên → hiện đúng lời của app thay cho «Đã xoá …», để lâu", r.toasts.length === 1 && r.toasts[0][0] === "Đã gỡ dòng cũ — ĐỪNG xoá nữa" && r.toasts[0][1] === "warn", r.toasts);
 
   // ---- esp.js: lưới board vẽ lại trong lúc hỏi ----
   const P1 = "COM5"; let cards = [];

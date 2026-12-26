@@ -126,6 +126,60 @@ def main():
     ok(notify.link_trouble("Bluetooth chưa nối với iPhone") and notify.link_trouble("board không phản hồi (không rõ…)")
        and not notify.link_trouble("không thấy chữ «Shop»"), "phân loại lỗi board / Bluetooth")
 
+    print("== 3a. Chưa đọc được cấu hình lần nào (settings.json bị giữ từ lúc mở app) → giữ tin, đọc được thì gửi ==")
+    keep = getattr(notify, "CONFIG_RETRY", None), getattr(notify, "CONFIG_WAIT", None)
+    notify.CONFIG_RETRY = 0.02
+    made = []
+
+    def cold(cfg2):
+        """Telegram của app vừa mở; `gate[0]` = True: tệp cài đặt chưa đọc được."""
+        gate, wire, now = [True], Wire(), [5000.0]
+
+        def settings():
+            if gate[0]:
+                raise RuntimeError("settings.json đang bị giữ (giả)")
+            return cfg2
+        made.append(gate)
+        return notify.Telegram(settings, opener=wire, clock=lambda: now[0]), gate, wire, now
+
+    def told(fn):
+        try:
+            return fn()
+        except Exception as e:
+            return "NÉM %s" % e
+    good_cfg = {"telegram_token": TOKEN, "telegram_chat": "9", "telegram_events": ["paused", "failed"], "telegram_events_known": list(notify.EVENTS)}
+    tc, gate, wire, now = cold(good_cfg)
+    got = [told(lambda: tc.notify("failed", "M1", ["Lý do: một"])), told(lambda: tc.notify("failed", "M1", ["Lý do: một"])), told(lambda: tc.notify("review", "M1", ["loại đã tắt"])),
+           told(lambda: tc.notify("paused", "M2", ["Lý do: hai"]))]
+    time.sleep(0.2)
+    early = len(wire.reqs)
+    gate[0] = False
+    wire.wait(2); time.sleep(0.2)
+    texts = [urllib.parse.parse_qs(body(q))["text"][0] for q in wire.reqs]
+    ok(got == [True, False, True, True] and early == 0 and len(texts) == 2 and "một" in texts[0] and "hai" in texts[1],
+       "tin giữ trong hàng chờ, đọc được cấu hình thì gửi đủ, đúng thứ tự, không trùng; loại sự kiện đã tắt không gửi", (got, early, texts))
+    tc, gate, wire, now = cold({})
+    told(lambda: tc.notify("failed", "M1", ["x"]))
+    gate[0] = False
+    time.sleep(0.2)
+    ok(not wire.reqs and tc.notify("failed", "M1", ["y"]) is False, "…hoá ra chưa cấu hình Telegram → bỏ, không gửi gì", len(wire.reqs))
+    tc, gate, wire, now = cold(good_cfg)
+    told(lambda: tc.notify("failed", "M1", ["tin cũ"]))
+    now[0] += getattr(notify, "CONFIG_WAIT", 0) + 1
+    time.sleep(0.2)
+    told(lambda: tc.notify("failed", "M1", ["tin mới"]))
+    gate[0] = False
+    wire.wait(1); time.sleep(0.2)
+    texts = [urllib.parse.parse_qs(body(q))["text"][0] for q in wire.reqs]
+    ok(len(texts) == 1 and "tin mới" in texts[0], "…chờ quá lâu thì bỏ tin đó (không giữ vô hạn), tin mới vẫn tới", texts)
+    tc, gate, wire, now = cold(good_cfg)
+    got = [told(lambda i=i: tc.notify("failed", "M%d" % i, ["x"])) for i in range(notify.QUEUE_MAX + 20)]
+    ok(got.count(True) in (notify.QUEUE_MAX, notify.QUEUE_MAX + 1) and got[-1] is False, "…hàng chờ có trần: đầy thì tin mới bị bỏ, không phình bộ nhớ", (got.count(True), got[-1]))
+    for g_ in made:
+        g_[0] = False
+    if keep[0] is not None:
+        notify.CONFIG_RETRY = keep[0]
+
     print("== 3b. Tìm chat id (getUpdates) ==")
     import io
     upd = {"ok": True, "result": [

@@ -142,7 +142,8 @@ class Runner:
     # nhịp (giây) — test rút ngắn lại
     POLL_IDLE = 4.0           # không có đơn → bao lâu hỏi lại
     NOT_READY_WAIT = 15.0     # máy chưa sẵn sàng / gateway lỗi → bao lâu thử lại
-    NOT_READY_ALERT = 2       # chưa sẵn sàng liền chừng này lần (~30 giây) thì báo admin (một lần cho tới khi sẵn sàng lại)
+    REREAD_WAIT = 0.5         # sổ đơn vừa hỏng / vừa đọc lại được giữa vòng → nghỉ chừng này rồi về đầu vòng (không bao giờ quay vòng không nghỉ)
+    NOT_READY_ALERT = 2      # chưa sẵn sàng liền chừng này lần (~30 giây) thì báo admin (một lần cho tới khi sẵn sàng lại)
     BOARD_CHECK_EVERY = 300.0  # lúc RẢNH (chưa nhận đơn) cứ chừng này giây kiểm sức khoẻ board ESP32 một lần (RAM, đơ…)
     POOL_REFRESH = 60.0       # bao lâu tải lại cấu hình pool
     HEARTBEAT_EVERY = 25.0
@@ -167,6 +168,7 @@ class Runner:
         # Máy đang «DỪNG để xử lý tay» (người vận hành bấm Dừng máy / Tạm dừng): không kịch bản / đơn nào được chạy lên máy cho tới khi bấm
         # Tiếp tục. Là trạng thái của MÁY — có cả khi máy đang nghỉ, và vẫn còn sau khi việc đang chạy kết thúc.
         self.parked = set()
+        self._held_last = {}                    # các bản ghi «holding» của lần đọc được sổ đơn gần nhất (xem _journal_all)
         self.logs = deque(maxlen=400)
         self.history = None                     # history.History: «máy nào đang chạy bước nào» + lịch sử theo máy / theo đơn (None = không ghi)
         self._hb = None
@@ -189,7 +191,10 @@ class Runner:
     def _wallet_why(short, machine=None):
         """Câu báo «ví không đủ» từ `wallet_short` của web nạp (không chứa dữ liệu khách). Tài khoản Apple lấy từ ví của máy ở tool (đã che)."""
         import notify, wallets
-        mine = wallets.get(machine) if machine else None
+        try:
+            mine = wallets.get(machine) if machine else None
+        except Exception:                                # (chỉ là lời báo: ví đang bị giữ thì hiện «?»)
+            mine = None
         acc, cur = (wallets.mask(mine["apple_account"]) if mine else "?"), short.get("currency") or ""
         codes = ", ".join(str(c) for c in (short.get("package_codes") or [])[:5])
         if short.get("reason") == "no_price":
@@ -380,7 +385,7 @@ class Runner:
         w = w or self.workers.get(name) or {}
         where = " · ".join(x for x in ("Nhóm: %s" % w["group_name"] if w.get("group_name") else "",
                                        "Kịch bản: %s" % w["script_name"] if w.get("script_name") else "") if x)
-        lines = [where, ("Bước: %s" % step) if step else "", "Lý do: %s" % text]
+        lines = [where, store.no_paths("Bước: %s" % step) if step else "", store.no_paths("Lý do: %s" % text)]
         try:
             self.alert(event, name, [x for x in lines if x], photo)
         except Exception:
@@ -418,12 +423,21 @@ class Runner:
     def running_names(self):
         return [n for n, w in list(self.workers.items()) if w["thread"].is_alive()]
 
+    @classmethod
+    def _no_paths(cls, v):
+        """`v` (chữ, hoặc dict / list có chữ bên trong) với mọi đường dẫn máy tính rút còn tên tệp — cửa ra của trạng thái máy: giao diện, farm status, AI."""
+        if isinstance(v, str):
+            return store.no_paths(v)
+        if isinstance(v, dict):
+            return {k: cls._no_paths(x) for k, x in v.items()}
+        return [cls._no_paths(x) for x in v] if isinstance(v, list) else v
+
     def _snap(self, name):
         w = self.workers.get(name)
         if not w:
             return {"name": name, "running": False, "status": "nghỉ"}
         alive = w["thread"].is_alive()
-        return {
+        return self._no_paths({
             "name": name, "running": alive, "stopping": alive and w["stop"].is_set(),
             "group_id": w["group_id"], "group_name": w.get("group_name"), "script_id": w.get("script_id"), "script_name": w.get("script_name"),
             "mode": w["mode"],
@@ -438,7 +452,7 @@ class Runner:
             # tiến độ của lượt chạy kịch bản (1 lần / lặp) gần nhất: máy đang ở bước nào, bước nào xong / lỗi — còn giữ sau khi máy dừng
             # để giao diện tô lên lộ trình và đưa nút «Chạy tiếp từ bước N». Mỗi lần cập nhật là một dict MỚI (không sửa tại chỗ).
             "prog": w.get("prog"),
-        }
+        })
 
     def status(self):
         with self.lock:
@@ -450,12 +464,12 @@ class Runner:
             # kèm nhóm / kịch bản nhận đơn đã giữ nó — app cho «Chạy lại» ĐÚNG kịch bản đó (nhận lại job treo); kịch bản khác không chạy đè
             if n in out:
                 continue
-            h = self._held_record(n) or {}
+            h = self._held_known(n) or {}
             text = self._journal_hold(n)
-            out[n] = {"name": n, "running": False, "parked": n in parked, "status": "DỪNG: " + (text or ""), "hold": text,
-                      "group_id": h.get("group_id"), "script_id": h.get("script_id"), "group_name": h.get("group_name"),
-                      "script_name": h.get("script_name"), "mode": "api", "login_hold": self._hold_view(h, running=False),
-                      "counts": {"done": 0, "failed": 0, "review": 0}}
+            out[n] = self._no_paths({"name": n, "running": False, "parked": n in parked, "status": "DỪNG: " + (text or ""), "hold": text,
+                                     "group_id": h.get("group_id"), "script_id": h.get("script_id"), "group_name": h.get("group_name"),
+                                     "script_name": h.get("script_name"), "mode": "api", "login_hold": self._hold_view(h, running=False),
+                                     "counts": {"done": 0, "failed": 0, "review": 0}})
         for n in parked:                               # máy đang nghỉ nhưng bị dừng để xử lý tay cũng phải hiện ra
             if n not in out:
                 out[n] = {"name": n, "running": False, "parked": True, "status": "ĐANG DỪNG · xử lý tay rồi bấm Tiếp tục"}
@@ -508,7 +522,7 @@ class Runner:
 
         def busy():
             # máy khác đã DỪNG mà còn giữ đơn treo: phiên game của khách / người vận hành đang xem màn hình máy đó → không khởi động lại phần dùng chung
-            if any(n != name for n in self._journal_held_names()):
+            if self._journal_unread() or any(n != name for n in self._journal_held_names()):      # không đọc được sổ → không biết → coi như bận
                 return True
             with self.lock:
                 for n, x in self.workers.items():
@@ -584,15 +598,17 @@ class Runner:
         """Các máy đang làm đơn của KHÁCH (chế độ API còn chạy) hoặc đang DỪNG CHỜ NGƯỜI KIỂM TRA — kèm iPhone + cổng board ghi lúc bắt đầu.
         Kể cả máy có đơn TREO «kẹt sau đăng nhập» trong sổ đơn mà chưa có lần chạy nào (vừa mở lại app): game vẫn ở tài khoản của khách."""
         out = []
+        # MỘT lần đọc sổ cho cả lời trả lời: đọc hai lần mà tệp bị giữ xen kẽ thì có lúc vừa mất máy đang giữ vừa không có mục «chưa rõ» (UNREAD)
+        book = self._journal_all()
         for n, w in list(self.workers.items()):
             alive = w["thread"].is_alive()
-            hold = ((w.get("hold") or None) or self._journal_hold(n)) if not alive else None
+            hold = ((w.get("hold") or None) or self._journal_hold(n, book)) if not alive else None
             if (w.get("mode") == "api" and alive) or hold:
                 out.append({"name": n, "udid": w.get("udid"), "port": w.get("port"), "running": alive, "hold": hold, "group_id": w.get("group_id")})
-        for n in self._journal_held_names():
+        for n in self._journal_held_names(book):
             # iPhone + cổng board ghi trong bản ghi treo: nhận ra MÁY THẬT dù app vừa mở lại / máy đã đổi tên (cũng xét kèm máy có worker — worker mới
-            # có thể chưa mở được phiên nên chưa biết iPhone / cổng)
-            h = self._held_record(n) or {}
+            # có thể chưa mở được phiên nên chưa biết iPhone / cổng). Nhóm cũng lấy từ đó (gui.group_delete); không ghi nhóm → None = chưa rõ.
+            h = self._held_known(n, book) or {}
             udid, port = h.get("udid"), h.get("port")
             if not udid and not port and n not in self.workers:
                 try:
@@ -601,27 +617,108 @@ class Runner:
                     pass
             c = next((x for x in out if x["name"] == n), None)
             if c is None:
-                out.append({"name": n, "udid": udid, "port": port, "running": False, "hold": self._journal_hold(n), "group_id": None})
+                out.append({"name": n, "udid": udid, "port": port, "running": False, "hold": self._journal_hold(n, book), "group_id": h.get("group_id")})
             else:
-                c["udid"], c["port"] = c["udid"] or udid, c["port"] or port
+                c["udid"], c["port"], c["group_id"] = c["udid"] or udid, c["port"] or port, c["group_id"] or h.get("group_id")
+        if book[1] is not None:                              # không biết máy nào khác đang giữ đơn → các cổng chặn phải thấy là CÓ máy đang giữ
+            out.append({"name": self.UNREAD, "udid": None, "port": None, "running": False, "hold": self._unread_text(book[1]), "group_id": None})
         return out
 
-    def _journal_held_names(self):
-        """Tên các máy có đơn TREO «kẹt sau đăng nhập» trong sổ đơn (bền qua lần khởi động lại) hoặc còn trong bộ nhớ (sổ không ghi được)."""
-        mem = [n for n, w in list(self.workers.items()) if w.get("hold_mem")]
+    # Sổ đơn không đọc được (tệp bị giữ / hỏng) = KHÔNG BIẾT máy có đang giữ đơn khách không → mọi cổng chặn coi như ĐANG GIỮ, không bao giờ
+    # «không đọc được» → «không có gì». UNREAD: tên thay cho «máy nào đó chưa rõ» trong customers().
+    UNREAD = "(chưa rõ máy — không đọc được sổ đơn)"
+
+    def _journal_all(self):
+        """(cả sổ đơn, None) hoặc (None, lỗi) — đọc cho giao diện / cổng chặn: không cất tệp hỏng, tệp vừa bị giữ hết lượt chờ thì không chờ lại."""
         j = self.journal
         if j is None or not hasattr(j, "_read"):
-            return mem
+            return {}, None
         try:
             with j.lock:
                 d = j._read()
+        except Exception as e:
+            return None, e
+        self._held_last = {n: v for n, v in d.items() if isinstance(v, dict) and v.get("phase") == "holding"}
+        return d, None
+
+    def _journal_unread(self):
+        """Lời «không đọc được sổ đơn» (None = đọc được)."""
+        e = self._journal_all()[1]
+        return self._unread_text(e) if e is not None else None
+
+    def _book(self) -> str:
+        """Tên tệp sổ đơn để nêu trong lời báo (không đường dẫn đầy đủ — xem store.shown)."""
+        return store.shown(getattr(self.journal, "state_file", None) or "api_state.json")
+
+    def _unread_text(self, e):
+        return ("không đọc được sổ đơn của tool «%s» nên không biết máy có đang giữ đơn của khách không (%s) — coi như ĐANG GIỮ%s"
+                % (self._book(), store.err_text(e)[:160],
+                   "; chạy kịch bản nhận đơn thì máy đó cất tệp hỏng rồi dừng chờ đối soát" if isinstance(e, store.DataCorrupt) else ""))
+
+    def journal_corrupt(self) -> bool:
+        """Sổ đơn đang HỎNG (không phải chỉ bị giữ): kịch bản nhận đơn vẫn được chạy để máy đó cất tệp hỏng rồi dừng giữ (xem start_machine) — không
+        thì không ai cất nó đi và mọi máy bị chặn mãi."""
+        return isinstance(self._journal_all()[1], store.DataCorrupt)
+
+    OWED = {"claimed": "đã nhận đơn, chưa xong; web đã đóng đơn đó thì mục này hết khi máy nhận xong đơn kế tiếp", "purchasing": "đơn đang mua dở", "holding": "đơn đang TREO chờ quản trị", "finished": "kết quả đơn chưa gửi được cho web nạp"}
+
+    def owes(self, name):
+        """Câu nói máy `name` còn ĐƠN DỞ trong sổ đơn (đã nhận / đang mua / đang treo / kết quả chưa gửi); None = chắc chắn không. Không đọc được sổ → cũng
+        là một câu. Hỏi trước khi bỏ / đổi TÊN máy: sổ khoá theo tên, tên mất là không ai gửi nốt / đối soát đơn đó."""
+        mem = (self.workers.get(name) or {}).get("hold_mem")
+        if self.journal is None or hasattr(self.journal, "_read"):
+            d, err = self._journal_all()
+            e = d.get(name) if d is not None else None
+        else:
+            e, err = self.journal.get(name), None
+        if err is not None:
+            return self._unread_text(err)
+        if isinstance(e, dict) and not e.get("delivered") and (e.get("job") or e.get("phase") in ("purchasing", "holding")):
+            what, ref = self.OWED.get(e.get("phase"), "đơn dở"), e.get("ref") or e.get("job") or "?"
+        elif mem:
+            what, ref = self.OWED["holding"], mem.get("ref") or mem.get("job") or "?"
+        else:
+            return None
+        return "máy «%s» còn đơn %s trong sổ đơn (%s) — Chạy lại kịch bản nhận đơn trên máy đó để xử lý / gửi nốt" % (name, ref, what)
+
+    def data_trouble(self, name):
+        """Vì sao máy `name` không chạy được lúc này do tệp dữ liệu (đang đổi tên dở, bảng gán iPhone / sổ đơn không đọc được); None = không phải vì tệp."""
+        why = store.rename_block(name)
+        if why:
+            return why
+        try:
+            if self.ident:
+                self.ident(name)
+        except store.DataError as e:
+            return str(e)
         except Exception:
-            return mem
+            pass
+        return self._journal_unread()
+
+    # (`book` ở các hàm dưới: kết quả _journal_all() bên gọi đã đọc — nhiều câu hỏi cùng dựa trên MỘT lần đọc; không nêu = đọc ngay)
+    def _journal_held_names(self, book=None):
+        """Tên các máy có đơn TREO «kẹt sau đăng nhập» trong sổ đơn (bền qua lần khởi động lại) hoặc còn trong bộ nhớ (sổ không ghi được). Sổ không
+        đọc được → theo lần đọc được gần nhất."""
+        mem = [n for n, w in list(self.workers.items()) if w.get("hold_mem")]
+        d, e = book or self._journal_all()
+        if e is not None:
+            d = self._held_last
         return [n for n, v in d.items() if isinstance(v, dict) and v.get("phase") == "holding"] + [n for n in mem if (d.get(n) or {}).get("phase") != "holding"]
 
-    def _journal_hold(self, name):
-        """Lời «đang giữ» khi sổ đơn ghi máy `name` đang có đơn TREO «kẹt sau đăng nhập» (None = không)."""
-        h = self._held_record(name)
+    def _held_known(self, name, book=None):
+        """Như _held_record nhưng để HIỆN / nhận ra máy: sổ không đọc được thì lấy bản ghi của lần đọc được gần nhất (hoặc None)."""
+        try:
+            return self._held_record(name, book)
+        except store.DataError:
+            return self._held_of(self._held_last.get(name))
+
+    def _journal_hold(self, name, book=None):
+        """Lời «đang giữ» khi sổ đơn ghi máy `name` đang có đơn TREO «kẹt sau đăng nhập» (None = không). KHÔNG đọc được sổ → cũng là một lời «đang
+        giữ» (không biết = coi như có)."""
+        try:
+            h = self._held_record(name, book)
+        except store.DataError as e:
+            return self._unread_text(e)
         if h is None:
             return None
         return ("đơn %s đang TREO «kẹt sau đăng nhập» (bước «%s») chờ quản trị — game vẫn ở tài khoản của khách; Chạy lại kịch bản nhận đơn để "
@@ -630,11 +727,22 @@ class Runner:
     def conflict(self, name, udid=None, port=None):
         """Tên máy của khách mà (`name` / iPhone `udid` / cổng `port`) trùng vào — None nếu không trùng máy nào. Trùng theo MÁY THẬT:
         cùng iPhone hoặc cùng board với một máy đang làm đơn / đang giữ thì coi là chính máy đó, dù đang mang tên khác."""
+        c = self.conflict_with(name, udid, port)
+        if c is None:
+            return None
+        return (name or c["name"]) if c["name"] == self.UNREAD else c["name"]     # không đọc được sổ: chính máy đang hỏi có thể đang giữ đơn khách
+
+    def conflict_with(self, name, udid=None, port=None, among=None):
+        """Như conflict() nhưng trả cả MỤC của customers() ({name, hold, …}; name = UNREAD: không đọc được sổ đơn) — cổng chặn dùng thẳng `hold` của mục
+        đó, không hỏi hold_reason thêm một lần đọc nữa. `among`: danh sách customers() bên gọi đã lấy."""
         udid = self.canon_udid(udid)
-        for c in self.customers():
-            if c["name"] == name or (udid and self.canon_udid(c["udid"]) == udid) or (port and c["port"] == port):
-                return c["name"]
-        return None
+        unread = None
+        for c in (self.customers() if among is None else among):
+            if c["name"] == self.UNREAD:
+                unread = c
+            elif c["name"] == name or (udid and self.canon_udid(c["udid"]) == udid) or (port and c["port"] == port):
+                return c
+        return unread
 
     def ack_hold(self, name):
         """Người vận hành XÁC NHẬN đã kiểm tra / đối soát xong máy đang giữ → gỡ giữ. Đây là cách DUY NHẤT gỡ trạng thái giữ mà không chạy lại
@@ -649,6 +757,7 @@ class Runner:
                 return False
             w["hold"] = None
             w["carry_hold"] = None
+        self._take_broken(name)                              # lời xác nhận gồm cả lần sổ đơn hỏng máy này gặp: lần chạy sau không dừng thêm vì nó
         self._log(name, "Người vận hành xác nhận đã kiểm tra xong — gỡ trạng thái chờ kiểm tra")
         return True
 
@@ -661,6 +770,11 @@ class Runner:
             return None
         # máy có đơn TREO «kẹt sau đăng nhập» trong sổ đơn: game vẫn ở tài khoản của khách — giữ dù «Đã kiểm tra xong» / app vừa mở lại
         return ((w.get("hold") or None) if w else None) or self._journal_hold(name)
+
+    def hold_unread(self, name) -> bool:
+        """Lời giữ của máy (hold_reason) CHỈ vì không đọc được sổ đơn — bộ nhớ không ghi máy này đang giữ gì."""
+        w = self.workers.get(name) or {}
+        return not w.get("hold") and not w.get("hold_mem") and name not in self._held_last and self._journal_unread() is not None
 
     def hold_resume(self, name, label, not_bought=False):
         """Người vận hành bấm «Tiếp tục từ bước…» cho máy đang TREO «kẹt sau đăng nhập» (máy phải đang chạy và chờ lệnh): đưa lời vào vòng
@@ -691,6 +805,9 @@ class Runner:
         tiền). Trả (hàm phải gọi khi làm xong, "") hoặc (None, lý do từ chối). Mọi trạng thái khác — đang chạy đơn, ON HOLD đối soát (đã chạm
         tiền), không giữ đơn nào — đều bị từ chối."""
         no = "Máy «%s» không có đơn đang TREO «kẹt sau đăng nhập» chờ lệnh — không thao tác tay." % name
+        unread = self._journal_unread()                  # (hỏi NGOÀI khoá chung: tệp bị giữ thì chờ ở đây, không kéo nút Dừng chờ theo)
+        if unread:
+            return None, "Máy «%s»: %s — không thao tác tay." % (name, unread)
         with self.lock:
             w = self.workers.get(name)
             if w and w["thread"].is_alive():
@@ -716,7 +833,15 @@ class Runner:
         w = self.workers.get(name) or {}
         req = w.get("hold_req") or HoldRequests()
         with req.book:
-            rec = self._held_record(name)
+            try:
+                rec = self._held_record(name)
+            except store.DataError:
+                # KHÔNG BIẾT máy có đang giữ đơn treo không: thao tác tay → từ chối; Tạm dừng (người đã cầm máy) → nhớ trong bộ nhớ là «đã có thao tác
+                # tay» — đơn đang làm mà treo thì «Tiếp tục» phải được người ở app xác nhận
+                if force and w.get("thread") is not None and w["thread"].is_alive():
+                    req.hands = True
+                    req.touches += 1
+                return force
             if rec is None:
                 return True
             if self.journal and (w.get("hold_unsaved") or not rec.get("manual")):
@@ -735,7 +860,8 @@ class Runner:
             return True
 
     def hold_guard(self, name):
-        """(chữ bảng mua / hộp mật khẩu theo kịch bản, tên app game) của đơn đang treo — cho khung «Xử lý tay»."""
+        """(chữ bảng mua / hộp mật khẩu theo kịch bản, tên app game) của đơn đang treo — cho khung «Xử lý tay». Không đọc được sổ đơn → ném
+        (store.DataError): không biết chữ của bảng mua thì không được cho thao tác."""
         rec = self._held_record(name) or {}
         return rec.get("guard"), str(rec.get("app") or "")
 
@@ -767,15 +893,34 @@ class Runner:
             if start_at and not 0 < start_at < len(plan["steps"]):
                 return False                          # «chạy từ bước N» mà kịch bản không có bước N
         mode = plan["mode"]
+        # Đọc bảng gán iPhone + sổ đơn NGOÀI khoá chung (tệp bị giữ thì chờ ở đây, nút Dừng vẫn ăn). Không đọc được → KHÔNG BIẾT tên này đang trỏ vào
+        # máy nào / máy có đang giữ đơn khách không → không chạy. Sổ HỎNG mà là kịch bản nhận đơn thì vẫn cho chạy: vòng nhận đơn đọc sổ TRƯỚC khi chạm
+        # máy, cất tệp hỏng rồi dừng giữ chờ đối soát (kịch bản thường bị chặn ở _journal_hold bên dưới).
+        # (không ghi nhật ký ở đây: bên gọi đang giữ Claims.lock — lý do hỏi ở data_trouble)
+        try:
+            udid, port = self.ident(name) if self.ident else (None, None)
+        except store.DataError:
+            return False
+        except Exception:
+            udid, port = None, None
+        udid, port = self.canon_udid(udid), port or None
+        if store.rename_block(name):
+            return False                                  # đang đổi tên dở: ví / bảng gán có thể còn ở tên kia (lý do: data_trouble)
+        err = self._journal_all()[1]
+        if err is not None and not (mode == "api" and isinstance(err, store.DataCorrupt)):
+            return False
         with self.lock:
             if self.is_running(name):
                 return False
             if name in self.parked:
                 return False                              # máy đang dừng để xử lý tay — bấm Tiếp tục trên máy đó rồi mới chạy được
+            if store.rename_block(name, wait=False):
+                # hỏi LẠI trong khoá: gui ghi dấu đổi tên rồi mới xem máy có đang chạy (cũng trong khoá này). KHÔNG chờ (nút Dừng cần khoá này): tệp dấu
+                # có đó mà đang bị giữ = đang có một lần đổi tên → từ chối; bình thường tệp không tồn tại nên không ai giữ được nó.
+                return False
             held = self.workers.get(name)
             if mode == "api" and not self.allow_api:
                 return False                              # tiến trình này không chạy đơn của khách (chế độ web dev)
-            udid, port = self._ident(name)
             other = self.conflict(name, udid, port)
             if other and other != name:
                 # Tên này đang trỏ vào CÙNG iPhone / board với một máy của khách (đang làm đơn / đang dừng chờ kiểm tra) dưới tên khác:
@@ -842,7 +987,11 @@ class Runner:
                 w["pause"].set()
         if first:
             self._log(name, "Dừng máy để xử lý tay", "warn")
-        if self._held_record(name) is not None:
+        try:                                             # (máy đã dừng ở trên rồi — việc đọc sổ không cản được nút này)
+            held = self._held_record(name) is not None
+        except store.DataError:
+            held = True                                  # không đọc được sổ → coi như có thể đang treo
+        if held:
             self._mark_hands(name, force=True)           # đơn đang treo: người vận hành sắp cầm máy → «Tiếp tục» phải do người ở app xác nhận
         return True
 
@@ -889,11 +1038,12 @@ class Runner:
         try:
             target(name, plan, w)
         except Exception as e:
-            w["status"] = "DỪNG: lỗi không mong đợi — %s" % e
+            why = store.err_text(e)
+            w["status"] = "DỪNG: lỗi không mong đợi — %s" % why
             if w.get("mode") == "api":
-                w["hold"] = "lỗi không mong đợi — %s" % e
-            self._log(name, "Worker dừng vì lỗi không mong đợi: %s" % e, "bad")
-            self._alert(name, "review" if w.get("hold") else "failed", "lỗi không mong đợi — %s" % e, w)
+                w["hold"] = "lỗi không mong đợi — %s" % why
+            self._log(name, "Worker dừng vì lỗi không mong đợi: %s" % why, "bad")
+            self._alert(name, "review" if w.get("hold") else "failed", "lỗi không mong đợi — %s" % why, w)
         finally:
             nav = w.pop("nav", None)
             if nav is not None and getattr(nav, "screen_helper", None) is not None:
@@ -915,9 +1065,17 @@ class Runner:
             if tr is not None:
                 tr.run_end(w.get("status") or "")
             w["job_id"] = w["job_ref"] = None
+            w.pop("wallet", None)                            # (có mật khẩu Apple ID — chỉ giữ trong lúc chạy)
             if w.get("carry_hold") and not w.get("hold"):
                 # «Chạy lại» máy đang giữ nhưng lần chạy này kết thúc TRƯỚC khi kiểm xong game đã đăng xuất → máy vẫn đang giữ như cũ
                 w["hold"] = w["carry_hold"]
+            broken = self._broken(name) if w.get("mode") == "api" else None
+            if broken:
+                # sổ đơn vừa hỏng ở lần chạy này mà lối thoát không đi qua `halt` (lỗi bất ngờ, đơn TREO + Dừng…): LỐI NÀO cũng để máy ở trạng thái giữ rồi
+                # mới gỡ cờ — cờ còn sót thì lần chạy sau dừng thêm một lần vì chuyện đã xử lý
+                w["hold"] = "%s; %s" % (w["hold"], broken) if w.get("hold") else broken
+                w["status"] = "DỪNG: " + w["hold"]
+                self._take_broken(name)
 
     # ====================== chế độ loop / once ======================
     def _run(self, name, plan, w):
@@ -932,9 +1090,9 @@ class Runner:
         try:
             nav = self._session(name)
         except Exception as e:
-            w["status"] = "lỗi mở máy: " + str(e)
+            w["status"] = "lỗi mở máy: " + store.err_text(e)
             import notify
-            self._alert(name, "link" if notify.link_trouble(e) else "failed", "không mở được máy — %s" % e, w)
+            self._alert(name, "link" if notify.link_trouble(e) else "failed", "không mở được máy — %s" % store.err_text(e), w)
             return
         self._seen_nav(w, nav)
         count = 0
@@ -1001,13 +1159,13 @@ class Runner:
                                 step="%d/%d · %s" % (bad["i"] + 1, len(steps), stepexec.observed_what(st, {})))
             except Exception as e:
                 w["last_ok"] = False
-                w["last_msg"] = str(e)
+                why = w["last_msg"] = store.err_text(e)
                 p = dict(w.get("prog") or {})
                 if p.get("at") is not None:                     # lỗi giữa một bước → bước đó là bước lỗi (chạy tiếp thì làm lại bước đó)
-                    p["bad"], p["msg"] = p["at"], stepexec.observed_why(steps[p["at"]], ("lỗi khi chạy bước — %s" % e)[:300])
+                    p["bad"], p["msg"] = p["at"], stepexec.observed_why(steps[p["at"]], ("lỗi khi chạy bước — %s" % why)[:300])
                 w["prog"] = p
                 if not stop.is_set():
-                    self._alert(name, "failed", "lỗi khi chạy kịch bản — %s" % e, w)
+                    self._alert(name, "failed", "lỗi khi chạy kịch bản — %s" % why, w)
             p = w.get("prog")
             if p and p.get("at") is not None:                   # dừng / huỷ giữa chừng: không còn bước nào «đang chạy»
                 w["prog"] = dict(p, at=None)
@@ -1021,6 +1179,28 @@ class Runner:
         w["status"] = "đã dừng" if stop.is_set() else "xong"
 
     # ====================== chế độ api (nhận đơn từ gateway) ======================
+    @staticmethod
+    def _wallet_read(name):
+        """Mọi thứ vòng nhận đơn cần từ ví của máy, đọc trong MỘT lượt trước khi xin đơn. Không đọc được → ném (không bao giờ «không có ví»)."""
+        import wallets
+        return {"apple": wallets.apple(name), "claim": wallets.claim_info(name), "view": wallets.get(name)}
+
+    def _settle_corrupt(self, name, e):
+        """Luồng nhận đơn gặp sổ đơn HỎNG: cất tệp hỏng (báo to), trả lời để máy dừng giữ chờ đối soát; None = sổ vừa đọc lại được."""
+        try:
+            return self.journal.settle_corrupt(name)
+        except Exception as e2:
+            return "sổ đơn «%s» hỏng (%s) mà không cất đi được (%s) — kiểm tra tệp đó, đối soát đơn dở của máy ở web nạp" % (self._book(), store.err_text(e), store.err_text(e2))
+
+    def _broken(self, name):
+        """Lời «sổ đơn hỏng, máy này phải dừng giữ» còn treo cho máy (None = không) — chỉ XEM: gỡ (_take_broken) khi máy đã thật sự ở trạng thái giữ (`halt`,
+        `_guard`) hoặc người vận hành xác nhận đã kiểm tra xong (ack_hold)."""
+        return (getattr(self.journal, "broken", None) or {}).get(name)
+
+    def _take_broken(self, name):
+        if hasattr(self.journal, "take_broken"):
+            self.journal.take_broken(name)
+
     def _adopt_gateway_steps(self, w, api, pool, say):
         """MỘT LẦN cho mỗi kịch bản nhận đơn: chép các bước đời cũ còn lưu ở pool trên web nạp vào những giai đoạn kịch bản đang TRỐNG
         (trước đây giai đoạn trống thì máy chạy bước của web nạp; giờ bước chỉ soạn ở tool). Ghi vào kịch bản đã lưu lẫn cấu hình của lần
@@ -1030,8 +1210,10 @@ class Runner:
         res = None
         try:
             res = store.adopt_gateway_steps(w.get("group_id"), w.get("script_id"), legacy, bad)
+        except store.DataError:
+            raise                                # không đọc / thay được tệp nhóm: không biết bản đã lưu có gì → chưa nhận đơn (vòng nhận đơn thử lại)
         except Exception as e:
-            say("Chưa ghi được bước đời cũ vào kịch bản đã lưu (%s) — lần chạy này vẫn dùng chúng" % e, "warn")
+            say("Chưa ghi được bước đời cũ vào kịch bản đã lưu (%s) — lần chạy này vẫn dùng chúng" % store.err_text(e), "warn")
         if res and res["already"]:               # kịch bản ĐÃ LƯU đã chép từ trước (lần chạy này cầm bản cũ hơn) → chạy theo bước của bản đã lưu
             saved = next((s for s in (store.get_group(w.get("group_id")) or {}).get("scripts", []) if s["id"] == w.get("script_id")), None)
             if saved and saved.get("orders"):
@@ -1062,30 +1244,70 @@ class Runner:
             self._log(name, text, kind)
 
         def status(text):
-            w["status"] = text
+            w["status"] = store.no_paths(text)
 
         def halt(text, hold=False):
             """Dừng máy. `hold=True`: dừng giữa lúc đang làm việc với đơn / phiên đăng nhập của khách → màn hình phải
-            được GIỮ NGUYÊN cho người kiểm tra (xem hold_reason). Lỗi cấu hình, lỗi kiểm bàn phím… thì không cần giữ."""
+            được GIỮ NGUYÊN cho người kiểm tra (xem hold_reason). Lỗi cấu hình, lỗi kiểm bàn phím… thì không cần giữ — trừ khi sổ đơn vừa hỏng ở
+            máy này: dừng vì lý do gì cũng phải giữ chờ đối soát."""
+            broken = self._broken(name)
+            if broken:
+                hold, text = True, text if broken in text else "%s; %s" % (text, broken)
             status("DỪNG: " + text)
-            w["hold"] = text if hold else None
+            w["hold"] = store.no_paths(text) if hold else None
+            if broken:
+                self._take_broken(name)                  # máy đã dừng giữ rồi: «Chạy lại» không dừng thêm lần nữa vì cùng một lần sổ hỏng
             say("Máy dừng: " + text, "bad")
             import notify
             self._alert(name, "review" if hold else ("link" if notify.link_trouble(text) else "failed"), text, w)
 
         if not pool_code:
             return halt("kịch bản nhận đơn chưa chọn pool của web nạp")
-        try:
-            gw = self._gateway()
-        except Exception as e:
-            return halt(e.vi() if isinstance(e, GatewayError) else str(e))
-        try:
-            nav = self._session(name)
-        except Exception as e:
-            return halt("không mở được máy — %s" % e)
-        self._seen_nav(w, nav)
+        waits = {}                # việc đang chờ → số lần liền chưa được (xem blocked)
 
-        say("Bắt đầu nhận đơn từ pool «%s»" % pool_code)
+        def blocked(key, why, event):
+            """Tệp dữ liệu (cài đặt / ví / sổ đơn / nhóm) không đọc / ghi được → KHÔNG nhận đơn ở nhịp này, chờ rồi thử lại. Ghi nhật ký một lần; NOT_READY_ALERT
+            lần liền vẫn chưa được thì báo admin một lần (được lại rồi mới hỏng nữa thì báo lại)."""
+            waits[key] = n = waits.get(key, 0) + 1
+            status("Chờ — " + why)
+            if n == 1:
+                say("Chưa nhận đơn: %s — thử lại" % why, "warn")
+            if n == self.NOT_READY_ALERT:
+                self._alert(name, event, "máy chưa nhận đơn được: " + why, w)
+            stop.wait(self.NOT_READY_WAIT)
+
+        gw = None
+        while gw is None and not stop.is_set():
+            try:
+                gw = self._gateway()
+            except Exception as e:
+                # settings.json / install.json chỉ đang BỊ GIỮ (thường vài giây) → chờ, chưa mở máy, chưa xin đơn; hỏng / chưa cấu hình → dừng, nêu lý do
+                if not (e.file_busy if isinstance(e, GatewayError) else isinstance(e, store.DataBusy)):
+                    return halt(e.vi() if isinstance(e, GatewayError) else store.err_text(e))
+                blocked("cài đặt", "không đọc được cài đặt của tool (%s)" % (e.message if isinstance(e, GatewayError) else store.err_text(e)), "failed")
+
+        def rest():
+            """Một nhịp «tạm dừng nhận đơn» (người vận hành bấm Tạm dừng): không chạm máy, không xin đơn."""
+            if not w["paused"]:
+                w["paused"] = True
+                say("Tạm dừng nhận đơn — xử lý tay rồi bấm Tiếp tục", "warn")
+            status("TẠM DỪNG · không nhận đơn — xử lý tay rồi bấm Tiếp tục")
+            stop.wait(0.5)
+
+        def resumed():
+            if w["paused"]:
+                w["paused"] = False
+                say("Tiếp tục nhận đơn")
+        while gw is not None and w["pause"].is_set() and not stop.is_set():      # bấm Tạm dừng trong lúc chờ ở trên → mở phiên cũng là chạm máy: chờ Tiếp tục đã
+            rest()
+        if gw is not None and not stop.is_set(): # (bấm Dừng trong lúc chờ → qua luôn vòng nhận đơn, kết thúc như mọi lần Dừng)
+            resumed()
+            try:
+                nav = self._session(name)
+            except Exception as e:
+                return halt("không mở được máy — %s" % store.err_text(e))
+            self._seen_nav(w, nav)
+            say("Bắt đầu nhận đơn từ pool «%s»" % pool_code)
         pool, steps, pool_at = None, None, 0.0
 
         def relog():
@@ -1104,11 +1326,34 @@ class Runner:
         opts = {"login_wait": api["login_wait"], "purchase_wait": api["purchase_wait"], "otp_wait": self.OTP_WAIT,
                 "clear_wait": self.CLEAR_WAIT, "reuse_login": api.get("reuse_login") is True,
                 "hold_relaunch": api.get("hold_relaunch") is True}
-
         while not stop.is_set():
             w["in_order"] = False                       # (đặt lại mỗi vòng — xem «máy trống → xin việc» và _usb_heal)
+            # --- sổ đơn đọc được chưa? KHÔNG đọc được thì không biết máy còn nợ kết quả / đang giữ đơn nào → không chạm máy, không xin đơn ---
+            if self._broken(name):                      # sổ vừa bị cất vì hỏng (lúc máy này ghi) — xét TRƯỚC khi đọc: tệp có bị giữ thì máy vẫn dừng
+                break
+            try:
+                st = self.journal.get(name) if self.journal else None
+            except store.DataCorrupt as e:
+                broken = self._settle_corrupt(name, e)
+                if broken:
+                    return halt("%s — xong rồi bấm Chạy lại" % broken, hold=True)
+                stop.wait(self.REREAD_WAIT)             # (vừa đọc lại được)
+                continue
+            except Exception as e:
+                blocked("sổ", "không đọc được sổ đơn của tool (%s)" % store.err_text(e), "failed")
+                continue
+            waits.pop("sổ", None)
+            if w.get("mark_unsaved"):
+                # kết quả đơn trước web ĐÃ nhận mà sổ chưa ghi được «đã gửi» → sổ còn chưa ghi được thì chưa xin đơn (đơn mới cũng không ghi sổ được)
+                try:
+                    self.journal.set(name, delivered=True)
+                except Exception as e:
+                    blocked("ghi sổ", "không ghi được sổ đơn của tool (%s)" % store.err_text(e), "failed")
+                    continue
+                w["mark_unsaved"] = False
+                waits.pop("ghi sổ", None)
+                continue
             # --- kết quả đơn trước còn nợ (tool chết giữa chừng / mất mạng lúc gửi) ---
-            st = self.journal.get(name) if self.journal else None
             if st and st.get("phase") == "purchasing":
                 out = Outcome("review", "Tool bị tắt giữa lúc mua — cần đối soát")
                 try:
@@ -1127,20 +1372,16 @@ class Runner:
                     status("Chưa gửi được kết quả đơn trước — đang thử lại")
                     stop.wait(self.NOT_READY_WAIT)
                     continue
+                if w.get("mark_unsaved"):               # web đã nhận mà sổ chưa ghi được «đã gửi» → ghi cho được đã (đầu vòng), chưa xin đơn
+                    continue
 
             # --- người vận hành bấm «Tạm dừng»: KHÔNG chạm vào máy / không nhận đơn mới (đơn đang làm đã làm nốt ở vòng trước;
             #     kết quả đơn trước còn nợ đã được gửi ở trên — việc đó chỉ dùng mạng, không đụng máy) ---
             if w["pause"].is_set():
-                if not w["paused"]:
-                    w["paused"] = True
-                    clean = False                       # sau khi xử lý tay, game có thể đã khác → kiểm lại «đã đăng xuất chưa» trước khi nhận đơn
-                    say("Tạm dừng nhận đơn — xử lý tay rồi bấm Tiếp tục", "warn")
-                status("TẠM DỪNG · không nhận đơn — xử lý tay rồi bấm Tiếp tục")
-                stop.wait(0.5)
+                clean = False                           # sau khi xử lý tay, game có thể đã khác → kiểm lại «đã đăng xuất chưa» trước khi nhận đơn
+                rest()
                 continue
-            if w["paused"]:
-                w["paused"] = False
-                say("Tiếp tục nhận đơn")
+            resumed()
 
             # --- cấu hình pool (làm mới định kỳ để ăn thay đổi trên gateway) ---
             if pool is None or time.time() - pool_at > self.POOL_REFRESH:
@@ -1156,7 +1397,13 @@ class Runner:
                     stop.wait(self.NOT_READY_WAIT)
                     continue
                 if not api["gw_steps_copied"]:
-                    stuck = self._adopt_gateway_steps(w, api, pool, say)
+                    try:
+                        stuck = self._adopt_gateway_steps(w, api, pool, say)
+                    except store.DataError as e:
+                        pool = None                         # (vòng sau tải lại pool rồi chép lại — không chạy bằng bước có thể thiếu / cũ)
+                        blocked("nhóm", str(e), "failed")
+                        continue
+                    waits.pop("nhóm", None)
                     if stuck:
                         return halt(stuck)
                 steps = jobflow.order_steps(api["steps"])
@@ -1179,7 +1426,15 @@ class Runner:
             #     bước kết thúc), board (reset) — HỎI web trạng thái job TRƯỚC (không xin việc trước: job đã kết thúc thì claim giao đơn MỚI trong
             #     lúc game còn ở tài khoản cũ). Job còn giao cho máy → xin việc để nhận LẠI job đó (vòng chờ lệnh); đã kết thúc → đăng xuất rồi
             #     nhận đơn như thường.
-            hold_rec = self._held_record(name)
+            try:
+                hold_rec = self._held_record(name)
+            except store.DataCorrupt:
+                stop.wait(self.REREAD_WAIT)                 # sổ vừa hỏng → đầu vòng cất nó đi rồi dừng giữ
+                continue
+            except store.DataError as e:                    # (khoá riêng: đầu vòng vừa đọc được nên «sổ» đã về 0 — vẫn chỉ ghi nhật ký một lần)
+                blocked("sổ treo", "không đọc được sổ đơn của tool (%s)" % store.err_text(e), "failed")
+                continue
+            waits.pop("sổ treo", None)
             if hold_rec is not None:
                 verdict = self._held_check(name, w, gw, nav, steps, hold_rec, say, status)
                 if verdict == "wait":
@@ -1224,6 +1479,8 @@ class Runner:
                 if kind == "unread":
                     # CHƯA biết máy đang tiếng gì — không cho qua cả lượt chạy chỉ vì một lần đọc hụt (USB bận / công cụ hết giờ)
                     lang_errors += 1
+                    if problem and lang_errors >= 3:
+                        return halt("chưa biết iPhone đang hiện tiếng gì: %s — xử lý xong rồi bấm Chạy lại" % problem)
                     if lang_errors >= 3:
                         return halt("không đọc được ngôn ngữ của iPhone qua USB 3 lần liền — kiểm tra cáp USB / iPhone đã tin cậy máy tính rồi "
                                     "bấm Chạy lại")
@@ -1269,7 +1526,10 @@ class Runner:
                 try:
                     # máy mang trạng thái chờ kiểm tra («Chạy lại» máy đang giữ), hoặc sổ đơn còn dở (tool bị tắt giữa lúc đăng nhập / mua) —
                     # game có thể còn ở tài khoản của khách: không tự bấm «luật luôn bật»
-                    jst = self.journal.get(name) if self.journal else None
+                    try:
+                        jst = self.journal.get(name) if self.journal else None
+                    except Exception:
+                        jst = {"phase": "claimed"}          # không đọc được sổ → coi như còn đơn dở
                     unsure = bool(w.get("carry_hold")) or bool(jst and jst.get("phase") in ("claimed", "purchasing"))
                     state = self._ensure_logged_out(nav, steps, pool, api["login_wait"], say, abort.is_set, allow_rules=not unsure)
                 except stepexec.Aborted:
@@ -1314,12 +1574,20 @@ class Runner:
             # --- máy trống → xin việc (bấm «Tạm dừng» trong lúc đang kiểm tra ở trên thì KHÔNG xin nữa: quay lại đầu vòng để tạm dừng) ---
             if w["pause"].is_set():
                 continue
-            import wallets
+            # VÍ: đọc MỘT lần ở đây, TRƯỚC khi xin đơn (tài khoản Apple + số gửi kèm lời xin + số hiện nhật ký) — sau khi nhận đơn không đọc lại để quyết
+            # định gì nữa. Đọc hỏng → không xin đơn; KHÔNG BAO GIỜ thay bằng «máy không có ví» (web sẽ giao đơn mà không kiểm tiền).
+            try:
+                w["wallet"] = self._wallet_read(name)
+            except Exception as e:
+                w.pop("wallet", None)
+                blocked("ví", "không đọc được ví của máy (%s)" % store.err_text(e), "wallet")
+                continue
+            waits.pop("ví", None)
             # bước mua cần {{apple.*}} (gõ mật khẩu Apple ID vào bảng mua) mà ví của máy chưa lưu → KHÔNG xin đơn (nhận đơn rồi mới thấy
             # thiếu thì đơn của khách hỏng); báo admin một lần
             need = sorted({k for k in stepexec.PLACEHOLDER.findall(json.dumps((steps.get("purchase") or []) + (steps.get("after") or []), ensure_ascii=False))
                            if k.startswith("apple.")})
-            have = wallets.apple(name) if need else {}
+            have = w["wallet"]["apple"]
             miss = [k for k in need if not have.get(k.split(".", 1)[1])]
             if miss and hold_rec is None:
                 why = "bước mua cần %s nhưng ví của máy chưa lưu — khai ở trang «Ví & Apple» của tool" % ", ".join("{{%s}}" % k for k in miss)
@@ -1342,7 +1610,7 @@ class Runner:
                 stop.wait(self.NOT_READY_WAIT)
                 continue
             try:
-                r = gw.claim(name, pool_code, wallets.claim_info(name))       # ví của máy (tool quản lý): gateway chỉ giao đơn vừa túi
+                r = gw.claim(name, pool_code, w["wallet"]["claim"])           # ví của máy (tool quản lý): gateway chỉ giao đơn vừa túi
             except GatewayError as e:
                 with self.lock:
                     w["in_order"] = False
@@ -1373,14 +1641,20 @@ class Runner:
             if hold_rec is not None and str(job.get("id")) != str(hold_rec.get("job")):
                 # Job treo vừa kết thúc trên web giữa lúc hỏi và lúc xin việc → web giao đơn MỚI trong khi game còn ở tài khoản của khách cũ:
                 # đăng xuất TRƯỚC (bước kết thúc); không được thì KHÔNG làm đơn mới — báo «thất bại» (chắc chắn chưa đụng gì của đơn đó).
-                self._held_gone(name, w, hold_rec, "web giao đơn mới — đơn treo đã kết thúc")
+                if not self._held_gone(name, w, hold_rec, "web giao đơn mới — đơn treo đã kết thúc", say):
+                    return halt("đơn treo %s đã kết thúc trên web nhưng không ghi được sổ đơn «%s» — chưa làm gì cho đơn mới; kiểm tra tệp đó rồi bấm Chạy lại"
+                                % (hold_rec.get("ref") or hold_rec.get("job"), self._book()), hold=True)
                 clean_exit = self._finish(nav, steps, say, status, strict=True)
                 if hold_rec.get("halt") or not clean_exit:
                     out = Outcome("failed", "Máy phải dừng sau đơn treo trước (%s) — chưa làm gì cho đơn này" % (hold_rec.get("halt") or "chưa đăng xuất được tài khoản"),
                                   fault=True, session="unknown")
                     if self.journal:
-                        self.journal.set(name, job=job["id"], ref=job.get("ref") or job["id"], run=run_of(job.get("run")), phase="finished",
-                                         outcome=out.to_dict(), delivered=False, hold=None)
+                        try:
+                            self.journal.set(name, job=job["id"], ref=job.get("ref") or job["id"], run=run_of(job.get("run")), phase="finished",
+                                             outcome=out.to_dict(), delivered=False, hold=None)
+                        except Exception as e:
+                            bad = self._unlogged(e, job.get("ref") or job["id"], "lúc trả lại đơn vừa nhận (chưa chạy bước nào)", out.result, say)
+                            return halt("%s — kiểm tra máy rồi bấm Chạy lại" % bad.message, hold=True)
                     self._deliver(gw, name, job["id"], job.get("ref") or job["id"], out, say, run=run_of(job.get("run")))
                     return halt("đơn treo %s đã kết thúc; %s — kiểm tra máy rồi bấm Chạy lại"
                                 % (hold_rec.get("ref") or hold_rec.get("job"), hold_rec.get("halt") or "bước kết thúc đơn (đăng xuất) lỗi"), hold=True)
@@ -1389,7 +1663,7 @@ class Runner:
             wl = job.get("wallet") if isinstance(job.get("wallet"), dict) else None
             if wl:
                 import notify, wallets
-                mine = wallets.get(name)
+                mine = w["wallet"]["view"]
                 acc = wallets.mask(mine["apple_account"]) if mine else "?"
                 say("Đơn %s — thanh toán bằng tài khoản Apple %s (%s), chi phí %s, ví còn %s" % (
                     job.get("ref") or job.get("id"), acc, wl.get("currency") or "?", notify.money(wl.get("cost"), wl.get("currency")) if "cost" in wl else "?",
@@ -1404,7 +1678,7 @@ class Runner:
             if getattr(outcome, "rejoin", False) and not (stop.is_set() or abort.is_set()):
                 # web trả 409 `holding` cho lời báo kết quả: job vẫn TREO → KHÔNG chạy bước kết thúc, nhận lại job treo ở vòng sau (_held_check)
                 continue
-            if not outcome.held:
+            if not outcome.held and not outcome.unlogged:         # (sổ không ghi được → máy dừng giữ: không quên đơn treo còn trong bộ nhớ)
                 w["login_hold"] = w["hold_mem"] = None
             if outcome.result:
                 w["counts"][outcome.result] = w["counts"].get(outcome.result, 0) + 1
@@ -1487,22 +1761,38 @@ class Runner:
             if faults >= self.MAX_FAULTS:
                 return halt("%d đơn liên tiếp lỗi do máy/tool — kiểm tra máy và cấu hình bước" % faults, hold=True)
 
+        if self._broken(name):
+            # ra khỏi vòng (kể cả vì người vận hành bấm Dừng) mà sổ vừa hỏng trong đơn của máy này → vẫn phải DỪNG GIỮ chờ đối soát, không «đã dừng»
+            return halt("%s — xong rồi bấm Chạy lại" % self._broken(name), hold=True)
         status("đã dừng")
         say("Đã dừng nhận đơn")
 
     # ---------- «kẹt sau đăng nhập — treo chờ quản trị» (FARM-TOOL.md §4.3) ----------
-    def _held_record(self, name):
+    def _held_record(self, name, book=None):
         """Bản ghi đơn TREO của máy: trong sổ đơn (phase «holding»), hoặc trong BỘ NHỚ khi sổ không ghi được (w["hold_mem"]); None nếu không có. Luôn
-        có job / ref / run."""
+        có job / ref / run. BA trạng thái: có / không / KHÔNG BIẾT — sổ không đọc được mà bộ nhớ cũng không có → ném store.DataError (bên gọi coi như
+        đang giữ), không bao giờ trả None."""
         mem = (self.workers.get(name) or {}).get("hold_mem")
-        try:
-            st = self.journal.get(name) if self.journal else None
-        except Exception:
-            st = None
+        if self.journal is None or hasattr(self.journal, "_read"):
+            d, err = book or self._journal_all()
+            st = d.get(name) if d is not None else None
+        else:
+            st, err = self.journal.get(name), None
+        if err is not None:
+            if mem:
+                return dict(mem)
+            raise err if isinstance(err, store.DataError) else store.DataBusy("Không đọc được sổ đơn (%s)" % store.err_text(err))
         if not (isinstance(st, dict) and st.get("phase") == "holding" and st.get("job")):
             return dict(mem) if mem else None
         if mem and str(mem.get("job")) == str(st.get("job")):
             return dict(mem)                         # bộ nhớ luôn mới bằng hoặc hơn sổ
+        return self._held_of(st)
+
+    @staticmethod
+    def _held_of(st):
+        """Mục «holding» của sổ đơn → bản ghi treo (None nếu không phải)."""
+        if not (isinstance(st, dict) and st.get("job")):
+            return None
         h = dict(st.get("hold")) if isinstance(st.get("hold"), dict) else {}
         h.update(job=str(st.get("job")), ref=str(h.get("ref") or st.get("ref") or st.get("job")), run=st.get("run"))
         return h
@@ -1519,7 +1809,11 @@ class Runner:
             if k:
                 time.sleep(0.2)
             try:
-                if (j.get(name) or {}).get("phase") != "purchasing":
+                try:
+                    phase = (j.get(name) or {}).get("phase")
+                except store.DataCorrupt:
+                    phase = None                     # sổ hỏng: j.set bên dưới cất nó đi rồi ghi sổ mới (web / JobFlow chắc đơn này chưa chạm bước mua)
+                if phase != "purchasing":
                     if rec is None:
                         j.set(name, phase="claimed", hold=None)
                     else:
@@ -1558,21 +1852,29 @@ class Runner:
             w["job_id"] = w["job_ref"] = None
             return ("đơn %s đã được quản trị xử lý trên web nhưng bước kết thúc đơn bị lỗi — game có thể còn ở tài khoản của khách; kiểm tra "
                     "rồi bấm Chạy lại" % ref)
-        self._held_gone(name, w, rec, st or "gone")
+        if not self._held_gone(name, w, rec, st or "gone", say):
+            return "đơn treo %s đã kết thúc trên web nhưng không ghi được sổ đơn «%s» — kiểm tra tệp đó rồi bấm Chạy lại" % (ref, self._book())
         if rec.get("halt"):
             return "đơn %s (đang treo) đã được quản trị xử lý trên web; máy DỪNG vì lỗi của máy: %s — sửa xong rồi bấm Chạy lại" % (ref, rec["halt"])
         return "done"
 
-    def _held_gone(self, name, w, rec, st):
-        """Đơn TREO trong sổ đã kết thúc trên web: ghi sổ «finished» (không kết quả để báo), bỏ đơn treo khỏi app."""
+    def _held_gone(self, name, w, rec, st, say) -> bool:
+        """Đơn TREO trong sổ đã kết thúc trên web: ghi sổ «finished» (không kết quả để báo), bỏ đơn treo khỏi app. False = sổ không ghi được: KHÔNG
+        quên đơn treo (sổ + bộ nhớ giữ nguyên) — bên gọi dừng giữ máy, lần chạy sau hỏi lại web."""
         ref = rec.get("ref") or rec.get("job")
         out = Outcome(None, "Đơn treo «kẹt sau đăng nhập» đã kết thúc trên web (%s) — không báo kết quả" % st, session="in", ended=str(st)[:40])
         if self.journal:
-            self.journal.set(name, phase="finished", outcome=out.to_dict(), delivered=True, hold=None)
+            try:
+                self.journal.set(name, phase="finished", outcome=out.to_dict(), delivered=True, hold=None)
+            except Exception as e:
+                say("Đơn treo %s đã kết thúc trên web nhưng không ghi được sổ đơn (%s)" % (ref, store.err_text(e)), "bad")
+                w["job_id"] = w["job_ref"] = None
+                return False
             self.journal.record(device=name, job=rec.get("job"), ref=ref, run=rec.get("run"), **out.to_dict())
         w["job_id"] = w["job_ref"] = None
         w["login_hold"] = w["hold_mem"] = None
         w["last_ok"], w["last_msg"] = None, "%s: %s (%s)" % (ref, HOLD_ENDED_LABEL, st)
+        return True
 
     def _hold_view(self, rec, running=True):
         """Đơn treo cho app (_snap «login_hold»): nhãn bước của kịch bản + lời máy — không chữ màn hình / dữ liệu khách."""
@@ -1615,7 +1917,7 @@ class Runner:
         2026-12-23, nó theo tài khoản vừa chuyển dữ liệu gần nhất, nhớ ở phía game — xoá dữ liệu web Safari không đổi được; bộ chạy đơn chạy cả
         trang tiếng Nhật, xem jobflow.konami_form.) Máy để tiếng khác, hoặc đã ĐẶT English mà chưa khởi động lại (iphonesetup.restart_pending) →
         tự đưa về English qua USB (iphonesetup.ensure_english: đặt ngôn ngữ, tự khởi động lại, mở lại máy) — chưa nhận đơn nào nên làm được.
-        Trả (loại, lời): ("ok", None) · ("changed", None) — vừa khởi động lại máy · ("unread", None) — chưa đọc được ngôn ngữ ·
+        Trả (loại, lời): ("ok", None) · ("changed", None) — vừa khởi động lại máy · ("unread", lý do | None) — chưa đọc được ngôn ngữ ·
         ("halt", lý do) — không đổi được, máy dừng. Máy không có đường đọc ngôn ngữ (phiên không đi qua USB) → ("ok", None)."""
         read = getattr(nav.e, "language", None)
         if read is None:
@@ -1631,6 +1933,9 @@ class Runner:
         udid = getattr(nav.e, "udid", None)
         try:
             pending = bool(udid) and iphonesetup.restart_pending(udid)
+        except store.DataError as e:
+            # không đọc được dấu «đã đặt English, chưa khởi động lại» → CHƯA biết máy đang hiện tiếng gì (lockdown đọc ra «en» ngay từ lúc đặt)
+            return "unread", str(e)
         except Exception:
             pending = False
         if iosdev.base_lang(cur) == "en" and not pending:
@@ -1679,13 +1984,13 @@ class Runner:
             pass
         return True
 
-    def _unlogged(self, e, ref, when, result, say, why=""):
+    def _unlogged(self, e, ref, when, result, say, why="", verb="ghi"):
         """Sổ đơn KHÔNG ghi được (tệp bị khoá / đầy đĩa / sổ hỏng mà không cất được…) `when` — giữ thứ tự «ghi sổ rồi mới gửi»: KHÔNG gửi gì
-        cho web nạp (sổ không có ghi chép thì lần sau không biết đã gửi hay chưa). Máy DỪNG giữ + báo admin ĐÚNG lý do kèm đường dẫn tệp sổ —
+        cho web nạp (sổ không có ghi chép thì lần sau không biết đã gửi hay chưa). Máy DỪNG giữ + báo admin ĐÚNG lý do kèm tên tệp sổ —
         không phải câu chung «lỗi không mong đợi». Lịch sử / trang Theo dõi / kết quả gần nhất: «không ghi được sổ đơn — chưa gửi kết quả,
         cần đối soát» (Outcome.unlogged), KHÔNG phải «web nạp đã đóng đơn». `why`: lý do của kết quả chưa gửi (vd lý do đối soát)."""
-        msg = ("không ghi được sổ đơn %s — kiểm tra tệp sổ «%s» (%s). Đơn %s: kết quả «%s» CHƯA gửi web nạp — đối soát đơn này%s"
-               % (when, self.journal.state_file, str(e)[:120] or type(e).__name__, ref, result or "không có", (" (%s)" % why) if why else ""))
+        msg = ("không %s được sổ đơn %s — kiểm tra tệp sổ «%s» (%s). Đơn %s: kết quả «%s» CHƯA gửi web nạp — đối soát đơn này%s"
+               % (verb, when, self._book(), store.err_text(e)[:120], ref, result or "không có", (" (%s)" % why) if why else ""))
         say(msg, "bad")
         return Outcome(None, msg, halt=True, unlogged=True)
 
@@ -1718,7 +2023,20 @@ class Runner:
         w["job_id"], w["job_ref"] = jid, ref
         w.setdefault("hold_req", HoldRequests())         # (start_machine đã đặt; gọi thẳng không qua bộ chạy thì chưa có)
         j = self.journal
-        st = j.get(name) if j else None
+        try:
+            st = j.get(name) if j else None
+        except Exception as e:
+            # Sổ không đọc được ngay sau khi nhận đơn: KHÔNG coi là «sổ không có gì». Đơn đang TREO mà bộ nhớ còn giữ bản ghi của đúng đơn + lần chạy
+            # này thì đi tiếp bằng bộ nhớ (vào thẳng vòng chờ lệnh, không chạm máy); còn lại: chưa chạy bước nào, không báo gì, dừng giữ — web vẫn
+            # giao đơn cho máy, «Chạy lại» nhận lại đúng đơn đó.
+            mem = w.get("hold_mem") or {}
+            # (sổ HỎNG + job khách cho chạy lại: đi tiếp xuống touched_why bên dưới — nó đóng an toàn, báo «đối soát» kèm lý do rồi máy dừng giữ.)
+            if not (resumed and str(mem.get("job")) == str(jid) and (run_of(mem.get("run")) or 1) == run_n) \
+                    and not (run_n > 1 and isinstance(e, store.DataCorrupt)):
+                if isinstance(e, store.DataCorrupt):
+                    self._settle_corrupt(name, e)
+                return self._unlogged(e, ref, "lúc nhận đơn (chưa chạy bước nào)", None, say, verb="đọc")
+            st = None
 
         def unlogged(e, when, result, why=""):
             return self._unlogged(e, ref, when, result, say, why)
@@ -1856,11 +2174,16 @@ class Runner:
                 say(why, "bad")
                 self._alert(name, "paused", why, w)
 
-        import wallets
+        # ví: dùng ĐÚNG số đã đọc trước khi xin đơn (_run_api) — sau khi nhận đơn không đọc lại ví để quyết định gì nữa
+        if "wallet" in w:
+            apple = w["wallet"]["apple"]
+        else:                                            # (gọi thẳng, không qua vòng nhận đơn)
+            import wallets
+            apple = wallets.apple(name)
         flow = jobflow.JobFlow(nav, gw, job, pool, steps, opts=opts,
                                status=lambda t: status("%s · %s" % (ref, t)), log=say,
                                abort=abort.is_set, on_purchase_start=on_buy,
-                               apple=wallets.apple(name),        # {{apple.account}} / {{apple.password}} cho bảng mua của App Store
+                               apple=apple,                      # {{apple.account}} / {{apple.password}} cho bảng mua của App Store
                                device=name, features=features,
                                hold_resume=hold_rec, on_hold=on_hold, hold_request=w.get("hold_req"),
                                hold_stop=lambda: w["stop"].is_set())
@@ -1889,11 +2212,16 @@ class Runner:
                         (" (lần %s)" % e) if str(e) else "", run or "?", out.message)
         if j:
             try:
-                j.set(name, run=run, phase="finished", outcome=out.to_dict(), delivered=False, hold=None)
+                # (kèm job / ref: sổ vừa hỏng giữa đơn thì mục của máy trong sổ mới còn trống — thiếu mã đơn là không gửi lại kết quả được)
+                j.set(name, job=jid, ref=ref, run=run, phase="finished", outcome=out.to_dict(), delivered=False, hold=None)
             except Exception as e:
                 # Sổ đơn KHÔNG ghi được kết quả sau khi đơn đã chạy — có thể đã mua. Không gửi kết quả (xem unlogged); sổ vẫn còn
                 # phase=purchasing (nếu đã chạm bước mua) → lần sau gặp lại đơn này là đối soát.
-                return unlogged(e, "sau khi mua" if (flow.bought or flow._marked) else "sau khi chạy đơn (chưa tới bước mua)", out.result)
+                # Lời nói đúng số gói ĐÃ mua: `_marked` chỉ là đã tới mốc «đang mua» (bật trước cú bấm); `risky` = đã chạm mà chưa rõ có mua không.
+                when = (("sau khi mua %d gói%s" % (flow.bought, "; lần mua kế tiếp chưa rõ kết quả" if flow.risky else "")) if flow.bought
+                        else "sau khi đã chạm bước mua (chưa rõ có mua được không)" if flow.risky
+                        else "sau khi tới bước mua (chưa mua gói nào)" if flow._marked else "sau khi chạy đơn (chưa tới bước mua)")
+                return unlogged(e, when, out.result)
             j.record(device=name, job=jid, ref=ref, run=run, **out.to_dict())
         self._deliver(gw, name, jid, ref, out, say, run=run)
         return out
@@ -1953,7 +2281,12 @@ class Runner:
         «login_refused»). Trả True khi không cần gửi lại nữa."""
         def done():
             if self.journal:
-                self.journal.set(name, delivered=True)
+                try:
+                    self.journal.set(name, delivered=True)
+                except Exception as e:
+                    # web ĐÃ nhận; chỉ dấu «đã gửi» trong sổ là chưa ghi được → vòng nhận đơn ghi cho được dấu này rồi mới xin đơn khác
+                    say("Đơn %s: đã xong với web nạp nhưng không ghi được «đã gửi» vào sổ đơn (%s) — chưa nhận đơn mới, sẽ thử ghi lại" % (ref, store.err_text(e)), "warn")
+                    (self.workers.get(name) or {})["mark_unsaved"] = True
             return True
 
         if not out.result:

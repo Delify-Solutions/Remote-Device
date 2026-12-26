@@ -75,14 +75,15 @@ def build_parser(tools) -> argparse.ArgumentParser:
     return ap
 
 
-def known_devices() -> set:
-    """Tên + nhãn các máy đã khai (đọc tệp cấu hình tại chỗ, không đụng board) — để biết ô đầu có phải tên máy không."""
+def known_devices():
+    """Tên + nhãn các máy đã khai (đọc tệp cấu hình tại chỗ, không đụng board) — để biết ô đầu có phải tên máy không. Không đọc được → None (không biết:
+    bên gọi không được đoán lại tham số — tên máy mà bị coi là chữ cần gõ / tìm thì lệnh chạy sai chỗ)."""
     try:
         import store
         from eyes import norm_text
         return {norm_text(v) for d in store.get_devices() for v in (d.get("name"), d.get("label")) if v}
     except Exception:
-        return set()
+        return None
 
 
 def collect(tool, ns, devices=None) -> dict:
@@ -93,7 +94,7 @@ def collect(tool, ns, devices=None) -> dict:
     if tool.positional[:1] == ("device",) and given and given[0] is not None and len(tool.positional) > 1:
         from eyes import norm_text
         names = known_devices() if devices is None else {norm_text(x) for x in devices}
-        if norm_text(given[0]) not in names and given[-1] is None:
+        if names is not None and norm_text(given[0]) not in names and given[-1] is None:
             moved = [None] + given[:-1]
             try:                                # chỉ dịch khi các ô sau khi dịch vẫn đúng kiểu (vd x, y phải là số)
                 for n, v in zip(tool.positional, moved):
@@ -151,9 +152,20 @@ def mcp_config(show_token: bool = False) -> str:
              "     claude mcp add iphone-farm -- %s mcp" % ('"%s"' % farm if " " in farm else farm), "",
              "2) Claude Desktop / Cursor / client khác — thêm vào tệp cấu hình MCP:",
              json.dumps({"mcpServers": {"iphone-farm": {"command": farm, "args": ["mcp"]}}}, ensure_ascii=False, indent=2), ""]
-    ep = control.load_endpoint()
-    live = control.remote(timeout=5) is not None
-    if ep and live:
+    import store
+    ep, live, unread, off = None, False, "", False
+    try:
+        ep = control.load_endpoint()
+        live = control.remote(timeout=5) is not None
+    except control.AppOpen:
+        off = True
+    except (store.DataError, control.ToolError) as e:
+        unread = str(e)
+    if off:
+        lines += ["3) Nối thẳng qua HTTP: app ĐANG MỞ nhưng cầu nối chưa bật — xem lý do / bật ở «Cài đặt → Kết nối AI» trong app.", ""]
+    elif unread:
+        lines += ["3) Nối thẳng qua HTTP: chưa đọc được cổng + khoá của app — %s" % unread, ""]
+    elif ep and live:
         tk = ep["token"] if show_token else "<khoá>"
         lines += ["3) Nối thẳng qua HTTP tới app đang mở (không cần chạy lệnh nào):",
                   "     địa chỉ:  http://127.0.0.1:%d/mcp" % ep["port"],
@@ -162,7 +174,7 @@ def mcp_config(show_token: bool = False) -> str:
                   "" if show_token else "     (khoá: xem / copy ở «Cài đặt → Kết nối AI» trong app, hoặc chạy  farm mcp-config --show-token)", ""]
     else:
         lines += ["3) Nối thẳng qua HTTP: mở app iPhone Farm Manager rồi chạy lại lệnh này để xem địa chỉ + khoá.", ""]
-    lines += ["Trạng thái: app %s." % ("ĐANG MỞ — lệnh của AI/CLI sẽ do app thực hiện" if live else "chưa mở — AI/CLI sẽ tự mở cổng của board"),
+    lines += ["Trạng thái: app %s." % ("chưa rõ có đang mở không" if unread else "ĐANG MỞ, cầu nối chưa bật — lệnh của AI/CLI bị từ chối cho tới khi bật" if off else "ĐANG MỞ — lệnh của AI/CLI sẽ do app thực hiện" if live else "chưa mở — AI/CLI sẽ tự mở cổng của board"),
               "Lưu ý: khoá ở mục 3 cho phép điều khiển máy — đừng chia sẻ."]
     return "\n".join(lines)
 

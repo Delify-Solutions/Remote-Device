@@ -80,6 +80,13 @@ class GatewayError(Exception):
         return _KINDS.get(self.error, "refused")
 
     @property
+    def file_busy(self) -> bool:
+        """CHƯA gọi được web chỉ vì tệp của tool (settings.json / install.json) đang BỊ GIỮ — chờ vài giây rồi thử lại là được. Tệp hỏng / chưa cấu hình → False.
+        (Dựa vào `raise … from e` ở gui._gateway và Gateway.__init__.)"""
+        import store
+        return isinstance(self.__cause__, store.DataBusy)
+
+    @property
     def retryable(self) -> bool:
         """Lỗi tạm thời / không phải câu trả lời của API → gửi lại y nguyên được. Web từ chối có mã rõ thì KHÔNG gửi lại."""
         return self.kind == "network"
@@ -163,6 +170,12 @@ def _with_run(body: dict, run) -> dict:
     return body
 
 
+def _said(message, n: int) -> str:
+    """Lời cho người gửi KÈM một lời báo (khách / admin đọc được trên web) — cửa ra chung: không bao giờ mang đường dẫn của máy tính (store.no_paths); cắt `n` chữ."""
+    import store
+    return store.no_paths(message)[:n]
+
+
 class Gateway:
     def __init__(self, base_url: str, key: str, timeout: float = 30.0, install: str | None = None):
         self.base = base_of(base_url)
@@ -174,9 +187,10 @@ class Gateway:
             import store
             try:
                 install = store.install_id()
-            except OSError as e:
-                # không đọc / tạo được mã bản tool (đĩa đầy, quyền thư mục…): báo như lỗi kết nối web nạp — mọi nơi gọi đã xử lý GatewayError
-                raise GatewayError(0, "install_id", "Không đọc / tạo được mã bản tool (app/data/install.json): %s" % e)
+            except (OSError, store.DataError) as e:
+                # không đọc / tạo được mã bản tool (tệp bị giữ / hỏng, đĩa đầy, quyền thư mục…): báo như lỗi kết nối web nạp — mọi nơi gọi đã xử lý
+                # GatewayError. KHÔNG gọi web khi chưa biết mã: mã sai thì web coi mọi máy là của bản tool khác
+                raise GatewayError(0, "install_id", "Không đọc / tạo được mã bản tool (app/data/install.json): %s" % store.err_text(e)) from e
         # mã bản tool: web nạp chỉ giao máy / đơn / tiền của đơn / ví khai trên web cho đúng bản tool giữ máy (nhiều máy tính dùng chung khoá)
         self.install = install
 
@@ -260,7 +274,7 @@ class Gateway:
     def progress(self, job_id: str, stage: str, message: str | None = None, run: int | None = None) -> dict:
         body = {"stage": stage}
         if message:
-            body["message"] = message[:300]
+            body["message"] = _said(message, 300)
         return self._call("POST", f"{PREFIX}/jobs/{job_id}/progress", _with_run(body, run))
 
     def otp_request(self, job_id: str, reason: str = "first", message: str | None = None, attempt: int | None = None,
@@ -271,7 +285,7 @@ class Gateway:
         if attempt:
             body["attempt"] = int(attempt)
         if message:
-            body["message"] = message[:300]
+            body["message"] = _said(message, 300)
         return self._call("POST", f"{PREFIX}/jobs/{job_id}/otp/request", _with_run(body, run))
 
     def otp_read(self, job_id: str, wait: int = 20, run: int | None = None) -> dict:
@@ -292,9 +306,9 @@ class Gateway:
         Gói bỏ qua vì lý do đó trong một đơn còn mua được gói khác: kết quả gói `status: unavailable`, `qty_done: 0` (web hoàn gói đó)."""
         body = {"result": result}
         if message:
-            body["message"] = message[:500]
+            body["message"] = _said(message, 500)
         if items:
-            body["items"] = items
+            body["items"] = [dict(i, message=_said(i["message"], 500)) if isinstance(i, dict) and i.get("message") else i for i in items]
         if reason:
             body["reason"] = reason
         return self._call("POST", f"{PREFIX}/jobs/{job_id}/result", _with_run(body, run))
@@ -306,7 +320,7 @@ class Gateway:
         422 invalid_reason / missing_device / missing_run."""
         body = {"reason": reason, "untouched": True, "device": device}
         if message:
-            body["message"] = message[:300]
+            body["message"] = _said(message, 300)
         return self._call("POST", f"{PREFIX}/jobs/{job_id}/pause", _with_run(body, run))
 
     # ---------- «kẹt sau đăng nhập — treo chờ quản trị» (FARM-TOOL.md §4.3, tính năng `login_hold`) ----------
@@ -317,7 +331,7 @@ class Gateway:
         hold_unavailable; 422 missing_run / invalid_steps / invalid_step."""
         body = {"step": step, "steps": list(steps)}
         if message:
-            body["message"] = message[:300]
+            body["message"] = _said(message, 300)
         return self._call("POST", f"{PREFIX}/jobs/{job_id}/hold", _with_run(body, run))
 
     def hold_ack(self, job_id: str, run: int, token: str) -> dict:

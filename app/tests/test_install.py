@@ -13,6 +13,7 @@ import json, os, shutil, sys, tempfile, threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)            # (Python dạng nhúng không tự thêm thư mục của tệp đang chạy)
 import store, gateway, presence     # noqa: E402
 
 PASS = FAIL = 0
@@ -85,11 +86,47 @@ def main():
                "mã tạo bằng tên máy khác, nay đọc được mã máy → giữ mã, không ghi đè dấu (không đủ căn cứ)")
         finally:
             store.machine_fingerprint = real_fp
-        open(path, "w", encoding="utf-8").write("{hỏng")
+        # tệp bị giữ / hỏng: KHÔNG BAO GIỜ tạo mã mới đè lên (web nạp coi mọi máy là của bản tool khác)
+        from io_faults import fail_read, fail_replace
+        keep = open(path, "rb").read()
+        mine = json.loads(keep)["id"]
+        real_wait, store.BUSY_WAIT = getattr(store, "BUSY_WAIT", None), 0.001
+
+        def ask():
+            fresh()
+            try:
+                return store.install_id()
+            except Exception as e:      # noqa: BLE001
+                return e
+
+        def web():
+            fresh()
+            try:
+                return gateway.Gateway("https://shop.example.com", "farm_test").install
+            except Exception as e:      # noqa: BLE001
+                return e
+        with fail_read(path):
+            held, gw_held = ask(), web()
+        ok(isinstance(held, store.DataBusy) and open(path, "rb").read() == keep, "tệp mã đang bị chương trình khác giữ → báo lỗi, KHÔNG tạo mã mới, tệp nguyên từng byte", repr(held))
+        ok(isinstance(gw_held, gateway.GatewayError) and gw_held.error == "install_id", "…khi đó không dựng được lời gọi web nạp nào (không gửi mã sai) — GatewayError", repr(gw_held))
+        with fail_read(path, 5):
+            ok(ask() == mine, "…bị giữ thoáng qua → thử lại, đúng mã cũ")
+        ok(ask() == mine, "…nhả ra rồi → đọc lại được đúng mã cũ (lần hỏng không bị nhớ)")
+        open(path, "wb").write(b"\xef\xbb\xbf" + keep)
+        ok(ask() == mine, "tệp có BOM (sửa tay bằng Notepad) → vẫn mã cũ")
+        for what, data in (("ghi dở", b'{"id": "ab'), ("rỗng", b""), ("thiếu mã", b'{"machine": "m:1"}'), ("không phải dict", b"[1]")):
+            open(path, "wb").write(data)
+            bad, gw_bad = ask(), web()
+            ok(isinstance(bad, store.DataCorrupt) and isinstance(gw_bad, gateway.GatewayError) and open(path, "rb").read() == data and "install.json" in str(bad),
+               "tệp mã %s → báo lỗi nêu tên tệp, không tạo mã mới, không gọi web, tệp nguyên" % what, (repr(bad), repr(gw_bad)))
+        os.remove(path)
+        with fail_replace(path):
+            no = ask()
+        ok(isinstance(no, store.DataError) and not os.path.exists(path) and not [f for f in os.listdir(tmp) if f.endswith((".tmp", ".lock"))],
+           "chưa có tệp mà không ghi được → báo lỗi, không dùng một mã không nằm trên đĩa, không sót .tmp / .lock", (repr(no), os.listdir(tmp)))
+        open(path, "wb").write(keep)
+        store.BUSY_WAIT = real_wait or 0.05
         fresh()
-        c = store.install_id()
-        fresh()
-        ok(c not in (a, b, c0) and store.install_id() == c, "tệp hỏng → mã mới, ổn định từ đó")
         ok(not os.path.exists(path + ".lock"), "không để lại tệp khoá")
         open(path + ".lock", "w").close()
         os.utime(path + ".lock", (1, 1))                  # khoá bỏ lại của tiến trình đã chết (cũ)

@@ -6,7 +6,7 @@ store.py — lưu trữ cấu hình dạng JSON (app/data/): máy, nhóm + kịc
 - groups.json  : nhóm máy, mỗi nhóm có danh sách kịch bản (các bước nằm trong kịch bản)
 """
 from __future__ import annotations
-import functools, json, os, threading, time, uuid
+import functools, json, os, re, threading, time, uuid
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 DEVICES_FILE = os.path.join(DATA_DIR, "devices.json")
@@ -58,12 +58,204 @@ def _locked(fn):
     return run
 
 
+# ====================== đọc / ghi tệp dữ liệu ======================
+# Quy tắc chung của MỌI tệp dữ liệu (store, sổ đơn, bộ đệm, ví): một lần đọc hỏng KHÔNG BAO GIỜ thành «không có gì»; không ghi gì sau một lần đọc
+# hỏng; «chưa có tệp» chỉ là đúng lỗi không-tìm-thấy. Windows từ chối đọc / thay tệp khi chương trình khác (chống vi-rút, sao lưu, một tiến trình
+# khác của tool) đang mở nó mà không chia sẻ — thường chỉ thoáng qua, nên thử lại rồi mới báo.
+class DataError(Exception):
+    """Không đọc / ghi được một tệp dữ liệu (câu tiếng Việt hiện được ngay)."""
+
+
+class DataBusy(DataError, OSError):
+    """Tệp đang bị chương trình khác giữ (hoặc ổ đĩa / quyền có vấn đề) — thử lại sau thì có thể được."""
+
+
+class DataCorrupt(DataError, ValueError):
+    """Tệp hỏng / sai dạng — đọc lại cũng vậy, cần người xử lý."""
+
+
+def shown(path) -> str:
+    """Tên tệp để NÊU TRONG LỜI BÁO: «app/data/<tên>», không bao giờ đường dẫn đầy đủ — lời báo đi tới web nạp (khách đọc được), Telegram, AI; đường
+    dẫn đầy đủ có tên người dùng của máy tính."""
+    return "app/data/" + os.path.basename(path)
+
+
+# CHỖ BẮT ĐẦU một đường dẫn TUYỆT ĐỐI trong câu (dấu gạch có thể nhân đôi — chuỗi đã repr):
+#   «C:\» / «C:/»  chữ ổ đĩa không dính chữ / số nào phía trước, theo Unicode kể cả dấu tổ hợp («lỗi:/x» không phải);
+#   «\\máy\»       sau khoảng trắng / dấu mở («..\\x» đã repr không phải);
+#   «/Users/»…     một gốc đã biết của macOS / Linux, không phải phần giữa của địa chỉ web hay đường dẫn tương đối («./tmp/»).
+_ABS = (r"(?:(?<![^\W_])(?<![\u0300-\u036f\u3099\u309a])[A-Za-z]:[\\/]" r"|(?<![^\s'\"(\[{<«“=,;|>])\\{2,}[^\\/\s'\"<>|]+[\\/]"
+        r"|(?<![^\W_])(?<![\u0300-\u036f\u3099\u309a/:.~])/(?:Users|home|var|tmp|private|Volumes|opt|etc|usr|root)/)")
+# CHỖ KẾT THÚC: mở ngay sau một dấu nháy → tới đúng dấu nháy đóng cùng loại trên dòng đó (bên trong có thể có dấu cách); không có nháy → tới khoảng trắng, dấu
+# câu đóng, hoặc «.» / «:» cuối câu. Địa chỉ web bắt trước để đi qua nguyên vẹn.
+_PATH = re.compile(r"https?://[^\s'\")\],;<>|»]*"
+                   r"|(?<=')" + _ABS + r"[^'\n]*(?=')" r"|(?<=\")" + _ABS + r"[^\"\n]*(?=\")"
+                   r"|" + _ABS + r"(?:(?![.:](?:\s|\Z))[^\s'\")\],;<>|»])*")
+
+
+def no_paths(text) -> str:
+    """Câu `text` với mọi đường dẫn tuyệt đối rút còn TÊN TỆP CUỐI. Dùng ở mọi CỬA RA (web nạp, Telegram, trạng thái máy, farm status): lỗi của thư viện / hệ
+    điều hành hay kèm đường dẫn đầy đủ, trong đó có tên người dùng của máy tính. Mọi chữ ngoài đường dẫn giữ nguyên. Nhật ký cục bộ không lọc."""
+    text = str(text)
+    if "\\" not in text and "/" not in text:
+        return text
+
+    def cut(m):
+        if m[0].startswith("http"):
+            return m[0]
+        *dirs, last = re.split(r"[\\/]+", m[0])
+        return "(thư mục)" if last and dirs[-1].lower() in ("users", "home") else last      # (dừng ngay ở thư mục người dùng: mẩu cuối chính là tên người dùng)
+    home = os.path.expanduser("~")
+    if len(home) > 3:                                     # thư mục người dùng thật của máy này: rút trước — tên có ký tự lạ (dấu phẩy, nháy…) cũng không lọt
+        for h in {home.replace("\\", "\\\\"), home, home.replace("\\", "/")}:
+            text = re.sub(re.escape(h) + r"(?=[\\/]|\W|$)", lambda m: (home[:3] if home[1:2] == ":" else "/home/_/") + "_", text, flags=re.I)
+    return _PATH.sub(cut, text)
+
+
+def err_text(e) -> str:
+    """Lời của lỗi `e` để đưa vào lời báo. Lỗi hệ điều hành thô mang tên tệp thì chỉ lấy lý do: str() của nó kèm đường dẫn đầy đủ (xem shown); lỗi khác thì
+    lọc đường dẫn (no_paths)."""
+    if isinstance(e, OSError) and not isinstance(e, DataError) and (e.filename is not None or e.filename2 is not None):
+        return e.strerror or type(e).__name__
+    return no_paths(e) or type(e).__name__
+
+
+BUSY_TRIES, BUSY_WAIT = 20, 0.05         # tệp bị giữ: thử lại tối đa chừng này lần, cách nhau chừng này giây (~1 giây)
+BUSY_MEMO = 1.0                          # vừa chờ hết lượt ở một tệp thì trong chừng này giây lời đọc khác chỉ thử MỘT lần (giao diện đọc nhiều lần
+_BUSY = {}                               # liền: không nhân thời gian chờ lên). {đường dẫn: lúc (đồng hồ đơn điệu) chờ hết lượt}
+
+
+def _retry(fn, path, what, tries=None):
+    """fn() — bị từ chối (PermissionError) thì thử lại; hết lượt → DataBusy. Lỗi khác để nguyên."""
+    n = tries or BUSY_TRIES
+    for i in range(n):
+        try:
+            return fn()
+        except PermissionError as e:
+            if i == n - 1:
+                raise DataBusy("Không %s được tệp %s — đang bị chương trình khác giữ hoặc thiếu quyền (%s). Thử lại sau ít giây."
+                               % (what, os.path.basename(path), e.strerror or type(e).__name__)) from e
+            time.sleep(BUSY_WAIT)
+
+
+def read_bytes(path, patient=False, wait=True) -> bytes:
+    """Nội dung tệp. Chưa có tệp → FileNotFoundError (để nguyên); bị giữ → thử lại rồi DataBusy; lỗi đọc khác → DataBusy. `patient`: luôn chờ đủ
+    lượt (bên sắp GHI / luồng nhận đơn), không theo BUSY_MEMO. `wait=False`: chỉ thử MỘT lần (bên gọi đang giữ khoá mà nút Dừng cần)."""
+    def once():
+        with open(path, "rb") as f:
+            return f.read()
+    hot = not wait or (not patient and time.monotonic() - _BUSY.get(path, -1e9) < BUSY_MEMO)
+    try:
+        data = _retry(once, path, "đọc", 1 if hot else None)
+    except FileNotFoundError:
+        raise
+    except DataBusy:
+        if not hot:
+            _BUSY[path] = time.monotonic()
+        raise
+    except OSError as e:
+        raise DataBusy("Không đọc được tệp %s (%s)." % (os.path.basename(path), e.strerror or type(e).__name__)) from e
+    _BUSY.pop(path, None)
+    return data
+
+
+def corrupt(path, why) -> DataCorrupt:
+    return DataCorrupt("Tệp %s bị hỏng (%s) — không dùng, không ghi đè; khôi phục từ bản sao lưu hoặc sửa tay." % (os.path.basename(path), why))
+
+
+def read_json(path, patient=False, wait=True):
+    """Đọc một tệp JSON (có BOM cũng được — sửa tay bằng Notepad). Chưa có → FileNotFoundError; bị giữ → DataBusy; hỏng → DataCorrupt."""
+    data = read_bytes(path, patient, wait)
+    try:
+        return json.loads(data.decode("utf-8-sig"))
+    except json.JSONDecodeError as e:                     # (chỉ nêu vị trí: nội dung tệp có thể chứa khoá)
+        raise corrupt(path, "không phải JSON, dòng %d cột %d" % (e.lineno, e.colno)) from None
+    except (ValueError, RecursionError) as e:
+        raise corrupt(path, "không đọc được chữ — %s" % type(e).__name__) from None
+
+
+def _no_write(path, e) -> DataBusy:
+    """Lỗi hệ điều hành lúc ghi (đầy đĩa, thiếu quyền tạo tệp tạm…) → DataBusy chỉ nêu TÊN tệp (xem shown)."""
+    return DataBusy("Không ghi được tệp %s (%s)." % (os.path.basename(path), e.strerror or type(e).__name__))
+
+
+def replace_retry(tmp, path):
+    """os.replace có thử lại (tệp đích đang có bên mở). Không được thì xoá tệp tạm rồi ném — không bao giờ để sót `tmp`."""
+    try:
+        _retry(lambda: os.replace(tmp, path), path, "ghi")
+    except BaseException as e:
+        _drop(tmp)
+        if isinstance(e, OSError) and not isinstance(e, DataError):
+            raise _no_write(path, e) from e
+        raise
+
+
+def _drop(tmp):
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+
+
+def write_json(path, data, indent=2, mode=None):
+    """Ghi trọn vẹn hoặc không ghi gì: tệp tạm (nằm hẳn trên đĩa) → thay tệp cũ. Hệ điều hành không cho ghi → DataBusy. `mode`: quyền của tệp ngay từ
+    lúc tạo (vd 0o600 cho tệp có khoá)."""
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())      # tên tạm RIÊNG từng tiến trình / luồng: không ai ghi đè tệp tạm của ai
+    private = {} if mode is None else {"opener": lambda p, flags: os.open(p, flags, mode)}
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8", **private) as f:
+            json.dump(data, f, ensure_ascii=False, indent=indent)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as e:
+        _drop(tmp)
+        raise _no_write(path, e) from e
+    except BaseException:
+        _drop(tmp)
+        raise
+    replace_retry(tmp, path)
+
+
+CORRUPT = ".corrupt-"                    # tệp hỏng được đổi tên thành <tệp>.corrupt-<thời điểm> (giữ bằng chứng, không xoá)
+
+
+def set_aside(path) -> str:
+    """Đổi tên tệp hỏng thành <tệp>.corrupt-<thời điểm>[-n] (không trùng tệp nào đã có), trả đường dẫn mới. Lỗi → ném (bên gọi KHÔNG ghi tệp mới)."""
+    stamp = time.strftime("%Y%m%d-%H%M%S") + "-%03d" % (int(time.time() * 1000) % 1000)
+    dst, k = path + CORRUPT + stamp, 1
+    while os.path.exists(dst):
+        dst = "%s%s%s-%d" % (path, CORRUPT, stamp, k)
+        k += 1
+    try:
+        _retry(lambda: os.rename(path, dst), path, "cất")
+    except OSError as e:
+        if isinstance(e, DataError):
+            raise
+        raise DataBusy("Không cất được tệp %s (%s)." % (os.path.basename(path), e.strerror or type(e).__name__)) from e
+    return dst
+
+
+def _missing(path) -> bool:
+    """CHẮC CHẮN chưa có tệp (đúng lỗi không-tìm-thấy) — os.path.exists trả False cả khi không hỏi được (quyền, ổ đĩa lỗi): gieo tệp mặc định đè lên."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 @_locked
 def _ensure():
-    os.makedirs(DATA_DIR, exist_ok=True)
-    if not os.path.exists(_devices_file()):
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+    except OSError as e:
+        raise DataBusy("Không mở được thư mục app/data (%s)." % (e.strerror or type(e).__name__)) from e
+    if _missing(_devices_file()):
         _write(_devices_file(), [])
-    if not os.path.exists(_groups_file()):
+    if _missing(_groups_file()):
         # máy mới cài từ bản phát hành có kèm app/defaults/groups.json → bắt đầu với nhóm + kịch bản có sẵn. Chỉ khi CHƯA có tệp nhóm:
         # giải nén bản mới đè lên máy đang dùng không bao giờ ghi đè nhóm / kịch bản hiện có.
         seed = []
@@ -83,7 +275,7 @@ def _ensure():
         except (OSError, ValueError):
             seed = []
         _write(_groups_file(), seed)
-    if not os.path.exists(_settings_file()):
+    if _missing(_settings_file()):
         # máy mới cài từ bản phát hành có kèm app/defaults/settings.json → điền sẵn ĐỊA CHỈ web nạp (khoá tool người dùng nhập trong app). Chỉ khi
         # CHƯA có tệp cài đặt: cài đè lên máy đang dùng không bao giờ đổi địa chỉ / khoá người dùng đã nhập. Chỉ nhận ô địa chỉ; tệp hỏng → bỏ qua.
         seed = default_settings()
@@ -95,49 +287,53 @@ def _ensure():
                 pass
 
 
-def _read(path):
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return []
-
-
-def _read_strict(path):
-    """Như _read nhưng KHÔNG nuốt lỗi: tệp không đọc được / hỏng thì ném lỗi thay vì trả []. Dùng ở nơi mà «danh sách rỗng» và «đọc lỗi»
-    phải tách bạch (vd luồng tự báo gateway: báo nhầm «không còn máy / kịch bản nào» thì gateway xoá sạch dữ liệu của tool)."""
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+def _read_strict(path, key=None, patient=False):
+    """Tệp danh sách [{key: …}]. Thiếu tệp → FileNotFoundError; bị giữ → DataBusy; hỏng / sai dạng → DataCorrupt. Mọi đường ĐỌC–SỬA–GHI đọc với
+    `patient` (chờ đủ lượt): một lời hỏi của giao diện vừa chờ hết lượt không được làm lần ghi kế tiếp hỏng oan (BUSY_MEMO)."""
+    data = read_json(path, patient)
     if not isinstance(data, list):
-        raise ValueError("%s không phải một danh sách" % os.path.basename(path))
+        raise corrupt(path, "không phải một danh sách")
+    if key and not all(isinstance(x, dict) and x.get(key) for x in data):
+        raise corrupt(path, "có mục thiếu «%s»" % key)
     return data
 
 
+def _read(path, key=None, patient=False):
+    """Như _read_strict, chỉ khác: CHƯA có tệp → [] (chưa khai gì). Đọc hỏng thì ném — trả [] ở đó là lần ghi kế tiếp xoá sạch máy / nhóm."""
+    try:
+        return _read_strict(path, key, patient)
+    except FileNotFoundError:
+        return []
+
+
 def _write(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())      # tên tạm RIÊNG từng tiến trình / luồng: không ai ghi đè tệp tạm của ai
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    write_json(path, data)
 
 
 # ---- devices ----
-def get_devices():
-    _ensure(); return _read(_devices_file())
+def get_devices(patient=False):
+    _ensure(); return _read(_devices_file(), "name", patient)
 
 
 def get_devices_strict():
-    _ensure(); return _read_strict(_devices_file())
+    _ensure(); return _read_strict(_devices_file(), "name")
 
 
 @_locked
 def save_devices(devices):
+    if not all(isinstance(d, dict) and d.get("name") for d in devices):       # ghi xuống là lần đọc sau từ chối CẢ tệp → mọi máy đều kẹt
+        raise DataError("Máy phải có tên — chưa lưu gì vào danh sách máy.")
     _ensure(); _write(_devices_file(), devices); return devices
 
 
 @_locked
 def upsert_device(name, udid, label=None):
-    devs = get_devices()
+    if not (isinstance(name, str) and name.strip()):
+        raise DataError("Máy phải có tên — chưa lưu gì vào danh sách máy.")
+    why = rename_block(name, patient=True)      # hỏi TRONG khoá (save_rename cũng ghi dấu trong khoá này): có dấu rồi thì không ai thêm được dòng cho hai
+    if why:                                     # tên đang đổi dở — thêm được là việc đổi tên kẹt ở bước bảng gán
+        raise DataError(why)
+    devs = get_devices(patient=True)
     for d in devs:
         if d["name"] == name:
             if d.get("udid") != udid:
@@ -151,7 +347,7 @@ def upsert_device(name, udid, label=None):
 
 
 def device_flag(name, key):
-    """Một cờ cấu hình riêng của máy (vd «pointer_ring» — con trỏ có viền màu). Không có / lỗi đọc → None."""
+    """Một cờ cấu hình riêng của máy (vd «pointer_ring» — con trỏ có viền màu). Không có / lỗi đọc → None (chỉ dùng để CHỌN cách nhận con trỏ)."""
     try:
         return next((d.get(key) for d in get_devices() if d.get("name") == name), None)
     except Exception:
@@ -160,7 +356,7 @@ def device_flag(name, key):
 
 @_locked
 def set_device_flag(name, key, value):
-    devs = get_devices()
+    devs = get_devices(patient=True)
     for d in devs:
         if d.get("name") == name:
             d[key] = value
@@ -170,26 +366,105 @@ def set_device_flag(name, key, value):
 
 @_locked
 def delete_device(name):
-    devs = [d for d in get_devices() if d.get("name") != name]
+    devs = [d for d in get_devices(patient=True) if d.get("name") != name]
     return save_devices(devs)
+
+
+def bare_device(d) -> bool:
+    """Dòng CHỈ CÓ TÊN trong danh sách máy: chưa gán iPhone, không nhãn riêng (vd bấm «Sửa» rồi bỏ trống iPhone). Viền con trỏ là của iPhone → không tính."""
+    return not d.get("udid") and d.get("label") in (None, "", d.get("name")) and set(d) <= {"name", "udid", "label", "pointer_ring"}
+
+
+@_locked
+def drop_bare_device(name) -> bool:
+    """Gỡ dòng chỉ-có-tên của máy `name`. Xét lại NGAY TRONG khoá: dòng vừa được gán iPhone / đặt nhãn thì giữ nguyên. True = vừa gỡ."""
+    devs = get_devices(patient=True)
+    keep = [d for d in devs if not (d["name"] == name and bare_device(d))]
+    if len(keep) == len(devs):
+        return False
+    save_devices(keep)
+    return True
 
 
 @_locked
 def rename_device(old_name, new_name):
-    """Đổi tên board: chuyển cấu hình (udid/label) từ tên cũ -> tên mới.
+    """Đổi tên board: chuyển cấu hình (udid/label) từ tên cũ -> tên mới. Gọi lại khi đã chuyển rồi thì không đổi gì. Tên mới đã có dòng: dòng TRƠ
+    (bare_device — không mất gì) thì thay bằng dòng đang chuyển; có iPhone / nhãn riêng → ném (không xoá im bảng gán của máy khác).
     Dùng khi nạp lại firmware đổi tên BLE, để không để lại 'máy cũ tên cũ'."""
     if not old_name or not new_name or old_name == new_name:
         return get_devices()
-    devs = get_devices()
+    devs = get_devices(patient=True)
     old = next((d for d in devs if d.get("name") == old_name), None)
     if not old:
         return devs
-    # bỏ entry trùng tên mới (nếu có) rồi gán tên cũ -> tên mới
-    devs = [d for d in devs if d.get("name") != new_name]
+    devs = [d for d in devs if not (d.get("name") == new_name and bare_device(d))]
+    if any(d.get("name") == new_name for d in devs):
+        raise DataError("Danh sách máy đã có một dòng «%s» với iPhone / nhãn riêng — không ghi đè; xoá dòng «%s» ở trang Thiết bị (vẫn xoá được lúc này), dòng của «%s» sẽ sang "
+                        "tên đó." % (new_name, new_name, old_name))
     old["name"] = new_name
     if old.get("label") in (None, "", old_name):   # nhãn mặc định theo tên -> cập nhật theo tên mới
         old["label"] = new_name
     return save_devices(devs)
+
+
+# ---- dấu «đang đổi tên máy dở» (rename_pending.json) ----
+# Nạp firmware tên khác KHÔNG lùi được, còn dữ liệu của máy (ví, bảng gán, nhóm) phải chuyển theo sau. Dấu ghi TRƯỚC lệnh nạp và chỉ xoá khi mọi bước đã
+# chuyển xong (hoặc board được thấy vẫn mang tên cũ): còn dấu thì không ai được dùng tên cũ lẫn tên mới. {old, new, at, port, flashed}: `flashed` = đã
+# THẤY board mang tên mới — chỉ từ lúc đó mới chuyển dữ liệu; chưa có = chưa rõ board mang tên nào (app tắt giữa lúc nạp…).
+RENAME = "rename_pending.json"
+_RENAME_MEM = {}             # {đường dẫn tệp dấu: dấu} — lần đổi tên đang dở mà KHÔNG ghi được dấu xuống đĩa (xem keep_rename): tiến trình này vẫn coi là có dấu
+
+
+def rename_pending(patient=False, wait=True):
+    """Dấu đổi tên dở, None = CHẮC CHẮN không có. Không đọc được → DataBusy; hỏng / sai dạng → DataCorrupt (bên gọi phải coi như đang dở)."""
+    path = os.path.join(DATA_DIR, RENAME)
+    try:
+        d = read_json(path, patient, wait)
+    except FileNotFoundError:
+        return dict(_RENAME_MEM[path]) if path in _RENAME_MEM else None
+    if not (isinstance(d, dict) and all(isinstance(d.get(k), str) and d[k] for k in ("old", "new")) and d["old"] != d["new"]):
+        raise corrupt(path, "sai dạng")
+    return d
+
+
+@_locked
+def save_rename(old, new, port=None, flashed=False):
+    """Ghi dấu; trả nội dung vừa ghi. Không ghi được → ném. Trong khoá chung: ai đang ghi danh sách máy thì xong hẳn trước khi có dấu (xem upsert_device)."""
+    d = {"old": old, "new": new, "at": time.time(), "port": port, "flashed": bool(flashed)}
+    path = os.path.join(DATA_DIR, RENAME)
+    write_json(path, d)
+    _RENAME_MEM.pop(path, None)
+    return d
+
+
+def keep_rename(old, new, port=None, flashed=False):
+    """Board đã có thể mang tên mới mà KHÔNG ghi được dấu → nhớ cặp tên trong bộ nhớ: mọi chốt chặn và bước làm nốt của tiến trình này vẫn thấy (đóng app là mất)."""
+    _RENAME_MEM[os.path.join(DATA_DIR, RENAME)] = {"old": old, "new": new, "at": time.time(), "port": port, "flashed": bool(flashed), "unsaved": True}
+
+
+def clear_rename():
+    path = os.path.join(DATA_DIR, RENAME)
+    try:
+        _retry(lambda: os.remove(path), path, "xoá")
+    except FileNotFoundError:
+        pass
+    _RENAME_MEM.pop(path, None)
+
+
+def rename_block(name=None, wait=True, patient=False):
+    """Vì sao CHƯA dùng được máy `name` (None = bất kỳ máy nào) do đang đổi tên dở; None = không vướng. Chỉ đọc. Không đọc được dấu = không biết máy nào
+    đang dở → mọi tên đều vướng. `patient` (bên sắp GHI) / `wait=False`: xem read_bytes (tệp dấu CÓ mà đang bị giữ → vướng ngay, không chờ)."""
+    try:
+        d = rename_pending(patient, wait)
+    except DataCorrupt as e:
+        return ("%s Đây là dấu «đang đổi tên máy dở» nên chưa biết máy nào đang dở — mọi máy tạm khoá. Cách gỡ: xem ví, danh sách máy và nhóm đã cùng một "
+                "tên với board chưa (chưa thì hỏi người quản trị), rồi chuyển tệp app/data/%s ra khỏi thư mục đó." % (e, RENAME))
+    except DataError as e:
+        return "%s (Tệp app/data/%s là dấu «đang đổi tên máy dở»: chưa đọc được thì chưa dùng máy nào.)" % (e, RENAME)
+    if d is None or (name is not None and name not in (d["old"], d["new"])):
+        return None
+    return ("Đang đổi tên máy «%s» → «%s» dở (app/data/%s) — hai tên này tạm khoá tới khi dữ liệu chuyển xong; app tự làm nốt khi mở lên hoặc khi bấm "
+            "một lệnh trên máy đó." % (d["old"], d["new"], RENAME))
 
 
 # ---- mã bản tool (install id) ----
@@ -251,7 +526,9 @@ def install_id() -> str:
     """Mã RIÊNG của bản tool này (32 hex), gửi web nạp ở mọi lời gọi (header X-Farm-Install): web nạp biết máy / đơn / tiền của đơn thuộc bản
     tool nào khi nhiều máy tính dùng chung một khoá. Tạo một lần trong app/data/install.json, kèm dấu máy tính (machine_fingerprint): thư mục
     dữ liệu bị CHÉP sang máy tính khác → mã mới (xem _same_machine cho giới hạn khi không đọc được mã máy). Đọc MỘT lần mỗi tiến trình (không đổi giữa chừng). Tạo / thay
-    mã dưới khoá tệp (O_EXCL): các tiến trình của cùng bản tool (app + máy chủ MCP) mở cùng lúc vẫn ra MỘT mã."""
+    mã dưới khoá tệp (O_EXCL): các tiến trình của cùng bản tool (app + máy chủ MCP) mở cùng lúc vẫn ra MỘT mã.
+    CHỈ tạo mã khi chắc chắn chưa có tệp. Tệp đang bị giữ → DataBusy, hỏng → DataCorrupt, không ghi gì: tạo mã mới đè lên thì web nạp coi mọi máy là
+    của bản tool khác. (Không đọc được thì lần hỏi sau đọc lại — chỉ nhớ mã đọc được.)"""
     import secrets
     ddir = DATA_DIR
     with _INSTALL_LOCK:
@@ -261,36 +538,26 @@ def install_id() -> str:
         mach = machine_fingerprint()
 
         def read():
-            """(id, machine) | None (chưa có) | False (có tệp mà chưa đọc được / sai dạng)."""
+            """(id, machine, created) | None = chắc chắn chưa có tệp."""
             try:
-                with open(path, "r", encoding="utf-8") as f:
-                    d = json.load(f)
+                d = read_json(path, patient=True)
             except FileNotFoundError:
                 return None
-            except (OSError, ValueError):
-                return False                           # Windows: tiến trình khác đang ghi → bị từ chối đọc; hoặc đang ghi dở
             i = str(d.get("id") or "") if isinstance(d, dict) else ""
-            return (i, str(d.get("machine") or "")) if len(i) == 32 and all(c in "0123456789abcdef" for c in i) else False
+            if not (len(i) == 32 and all(c in "0123456789abcdef" for c in i)):
+                raise corrupt(path, "không có mã bản tool")
+            return i, str(d.get("machine") or ""), str(d.get("created") or "")
 
-        def settled():
-            got = read()
-            for _ in range(20):                        # có tệp mà chưa đọc được → chờ tối đa ~1 giây, không vội coi là hỏng
-                if got is not False:
-                    return got
-                time.sleep(0.05)
-                got = read()
-            return got
-
-        got = settled()
+        got = read()
         # mã tạo lúc chỉ đọc được TÊN máy (h:), nay đọc được MÃ máy (m:) và tên máy vẫn như cũ → cùng máy tính: ghi dấu m: vào tệp (giữ mã) để
         # từ nay chép thư mục sang máy khác thì nhận ra (không thì mã tạo bằng tên máy theo thư mục đi mãi)
         upgrade = bool(got) and got[1].startswith("h:") and mach.startswith("m:") and got[1] == _host_fingerprint()
         if upgrade or not (got and _same_machine(got[1], mach)):
-            os.makedirs(ddir, exist_ok=True)
             lock = path + ".lock"
             fd = None
             for _ in range(400):                       # ~20 giây (> thời hạn khoá bỏ lại 15 giây): tiến trình khác đang tạo / thay mã
                 try:
+                    os.makedirs(ddir, exist_ok=True)
                     fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                     break
                 except FileExistsError:
@@ -305,46 +572,18 @@ def install_id() -> str:
                     except OSError:
                         pass
                     time.sleep(0.05)
+                except OSError as e:
+                    raise _no_write(lock, e) from e
             if fd is None:
-                raise OSError("không lấy được khoá tạo mã bản tool (app/data/install.json.lock)")
+                raise DataBusy("không lấy được khoá tạo mã bản tool (app/data/install.json.lock)")
             try:
-                got = settled()                        # tiến trình giữ khoá trước có thể đã tạo xong
+                got = read()                           # tiến trình giữ khoá trước có thể đã tạo xong
                 upgrade = bool(got) and got[1].startswith("h:") and mach.startswith("m:") and got[1] == _host_fingerprint()
                 if upgrade or not (got and _same_machine(got[1], mach)):
                     keep = got[0] if upgrade else secrets.token_hex(16)
-                    created = time.strftime("%Y-%m-%dT%H:%M:%S")
-                    if upgrade:
-                        try:
-                            with open(path, "r", encoding="utf-8") as f:
-                                created = str(json.load(f).get("created") or created)
-                        except (OSError, ValueError, AttributeError):
-                            pass
-                    data = json.dumps({"id": keep, "machine": mach, "created": created}).encode("utf-8")
-                    tmp = path + ".%d.tmp" % os.getpid()
-                    try:
-                        with open(tmp, "wb") as f:
-                            f.write(data)
-                            f.flush()
-                            os.fsync(f.fileno())
-                        for i in range(20):
-                            try:
-                                os.replace(tmp, path)
-                                break
-                            except PermissionError:    # Windows: tiến trình khác đang đọc tệp → thử lại
-                                if i == 19:
-                                    raise
-                                time.sleep(0.05)
-                    finally:
-                        if os.path.exists(tmp):
-                            try:
-                                os.remove(tmp)
-                            except OSError:
-                                pass
-                    try:
-                        os.chmod(path, 0o600)
-                    except OSError:
-                        pass
-                    got = settled()
+                    created = (got[2] if upgrade else "") or time.strftime("%Y-%m-%dT%H:%M:%S")
+                    write_json(path, {"id": keep, "machine": mach, "created": created}, indent=None, mode=0o600)
+                    got = read()
             finally:
                 os.close(fd)
                 try:
@@ -379,19 +618,21 @@ def default_settings() -> dict:
     return out
 
 
-def get_settings():
+def get_settings(patient=False):
+    """Cài đặt đã lưu; CHƯA có tệp → {}. Đọc hỏng → ném DataBusy / DataCorrupt (không phải «chưa cấu hình gì»)."""
     _ensure()
     try:
-        with open(_settings_file(), "r", encoding="utf-8") as f:
-            d = json.load(f)
-            return d if isinstance(d, dict) else {}
-    except (OSError, json.JSONDecodeError):
+        d = read_json(_settings_file(), patient)
+    except FileNotFoundError:
         return {}
+    if not isinstance(d, dict):
+        raise corrupt(_settings_file(), "sai dạng")
+    return d
 
 
 @_locked
 def save_settings(patch):
-    s = get_settings()
+    s = get_settings(patient=True)
     s.update(patch)
     _write(_settings_file(), s)
     try:
@@ -405,7 +646,7 @@ def save_settings(patch):
 def update_settings(fn):
     """Đọc → `fn(cài đặt)` sửa tại chỗ → ghi, trong CÙNG một khoá: cho mục nhiều máy cùng sửa một lúc (vd dấu «lang_pending» của
     iphonesetup — đọc ngoài khoá rồi save_settings thì hai máy ghi cùng lúc làm mất dấu của một máy)."""
-    s = get_settings()
+    s = get_settings(patient=True)
     fn(s)
     _write(_settings_file(), s)
     try:
@@ -568,12 +809,12 @@ def pick_script(group, ref=None):
     return hits[0] if len(hits) == 1 else None
 
 
-def get_groups():
-    _ensure(); return [norm_scripts(g) for g in _read(_groups_file())]
+def get_groups(patient=False):
+    _ensure(); return [norm_scripts(g) for g in _read(_groups_file(), "id", patient)]
 
 
 def get_groups_strict():
-    _ensure(); return [norm_scripts(g) for g in _read_strict(_groups_file())]
+    _ensure(); return [norm_scripts(g) for g in _read_strict(_groups_file(), "id")]
 
 
 def get_group(group_id):
@@ -586,7 +827,7 @@ def get_group(group_id):
 @_locked
 def save_group(group):
     _ensure()
-    groups = get_groups()
+    groups = get_groups(patient=True)
     if not group.get("id"):
         group["id"] = uuid.uuid4().hex[:8]
         group["created"] = time.time()
@@ -628,7 +869,7 @@ def adopt_gateway_steps(group_id, script_id, legacy, bad=None):
     đây máy từ chối chạy trong trường hợp đó, không được lặng lẽ chạy thiếu một giai đoạn.
     Trả None nếu nhóm không có kịch bản nhận đơn đó; ngược lại {"copied": {giai đoạn: số bước vừa chép}, "blocked": {giai đoạn: lời báo},
     "already": đã chép từ trước (không ghi gì)}."""
-    groups = get_groups()
+    groups = get_groups(patient=True)
     g = next((x for x in groups if x["id"] == group_id), None)
     sc = next((s for s in (g or {}).get("scripts", []) if s["id"] == script_id), None)
     if sc is None or sc.get("mode") != "orders":
@@ -654,7 +895,7 @@ def adopt_gateway_steps(group_id, script_id, legacy, bad=None):
 
 @_locked
 def delete_group(group_id):
-    groups = [g for g in get_groups() if g["id"] != group_id]
+    groups = [g for g in get_groups(patient=True) if g["id"] != group_id]
     _write(_groups_file(), groups)
     return True
 
@@ -667,7 +908,7 @@ def groups_of_device(name):
 @_locked
 def add_device_to_group(name, group_id):
     """Thêm máy vào nhóm `group_id` (giữ nguyên các nhóm khác của máy). False nếu nhóm không tồn tại."""
-    groups = get_groups()
+    groups = get_groups(patient=True)
     g = next((x for x in groups if x["id"] == group_id), None)
     if g is None:
         return False
@@ -680,7 +921,7 @@ def add_device_to_group(name, group_id):
 @_locked
 def remove_device_from_group(name, group_id):
     """Bỏ máy khỏi MỘT nhóm (các nhóm khác của máy giữ nguyên). False nếu nhóm không tồn tại."""
-    groups = get_groups()
+    groups = get_groups(patient=True)
     g = next((x for x in groups if x["id"] == group_id), None)
     if g is None:
         return False
@@ -695,7 +936,7 @@ def rename_in_groups(old_name, new_name):
     """Máy đổi tên (nạp lại firmware) → đổi tên trong MỌI nhóm chứa nó, giữ vị trí."""
     if not old_name or not new_name or old_name == new_name:
         return
-    groups = get_groups()
+    groups = get_groups(patient=True)
     changed = False
     for g in groups:
         devs = g.get("devices", [])

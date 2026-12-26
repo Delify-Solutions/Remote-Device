@@ -357,6 +357,18 @@ def unit_tests():
     wait = rp2.once()
     ok(rp2.state()["configured"] is False and rp2.state()["ok"] is None and wait == presence.Reporter.IDLE_WAIT, "chưa cấu hình web nạp → nằm im, không báo lỗi", rp2.state())
 
+    # đã cấu hình mà tệp mã bản tool / cài đặt đang bị giữ: nói đúng lỗi (giao diện xét `configured` TRƯỚC), nhịp sau gửi được
+    for code, was in (("install_id", False), ("install_id", None), ("settings_unreadable", None)):
+        errs, gwi = [GatewayError(0, code, "tệp X đang bị giữ (giả)")], FakeGW()
+        rpi = presence.Reporter(lambda: (_ for _ in ()).throw(errs[0]) if errs else gwi, lambda: (world["devs"], world["groups"]), clock=clock)
+        if was is False:                       # nhịp trước chưa cấu hình, người dùng vừa nhập địa chỉ + khoá
+            errs.insert(0, GatewayError(0, "not_configured", "x")); rpi.once(); errs.pop(0)
+        wait, st = rpi.once(), rpi.state()
+        errs.clear(); rpi.once()
+        ok(st["configured"] is not False and st["ok"] is False and "tệp X đang bị giữ" in st["error"] and wait <= presence.Reporter.IDLE_WAIT and rpi.state()["ok"] is True
+           and rpi.state()["error"] == "" and len(gwi.calls) == 1, "%s (trước đó %s) → hiện đúng lỗi, KHÔNG phải «chưa cấu hình»; hết giữ thì nhịp sau báo được"
+           % (code, "chưa cấu hình" if was is False else "chưa báo lần nào"), (st, rpi.state()))
+
     class Stuck(FakeGW):
         def sync(self, body, timeout=12.0):
             super().sync(body, timeout)
@@ -454,7 +466,11 @@ def wiring_tests():
             gui.RUNNER.journal.set("M1", job="J9", ref="NG9", phase="claimed", delivered=False)
             ok(st("M1") == "hold", "sổ thật ghi máy đang giữ một đơn chưa báo xong → không rảnh")
             open(os.path.join(jdir, "api_state.json"), "w").write('{"M1": {"job": "J9", "deliv')          # tệp ghi dở / hỏng
-            ok(gui.RUNNER.journal.get("M1") is None and st("M1") == "hold", "sổ đơn HỎNG: đọc thường trả «không có gì», nhưng luồng tự báo đọc chặt → không dám báo rảnh", st("M1"))
+            try:
+                gui.RUNNER.journal.get("M1"); loose = "khong nem"
+            except store.DataCorrupt:
+                loose = "nem"
+            ok(loose == "nem" and st("M1") == "hold", "sổ đơn HỎNG: đọc thì NÉM (không trả «không có gì»), luồng tự báo → không dám báo rảnh", (loose, st("M1")))
             open(os.path.join(jdir, "api_state.json"), "w").write('["khong", "phai", "so"]')
             ok(st("M1") == "hold", "sổ đơn sai dạng → cũng không báo rảnh")
         finally:
@@ -496,7 +512,12 @@ def wiring_tests():
                 saved[1](); strict = "khong nem"
             except ValueError:
                 strict = "nem"
-            ok(strict == "nem" and store.get_groups() == [] and saved[0]() == [], "tệp nhóm hỏng: bản đọc thường trả [] nhưng bản đọc CHẶT ném lỗi; tệp máy rỗng thật thì trả []", strict)
+            try:
+                store.get_groups(); loose = "khong nem"
+            except ValueError:
+                loose = "nem"
+            ok(strict == "nem" and loose == "nem" and saved[0]() == [], "tệp nhóm hỏng: bản đọc thường lẫn bản đọc CHẶT đều ném lỗi (không thành «không có "
+               "nhóm nào»); tệp máy rỗng thật thì trả []", (strict, loose))
             open(store.GROUPS_FILE, "w").write('{"khong": "phai danh sach"}')
             try:
                 saved[1](); strict = "khong nem"

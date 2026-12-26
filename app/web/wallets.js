@@ -30,7 +30,9 @@ function renderWallets() {
   const curNote = pools.length
     ? pools.map(p => `<b>${esc(p.name)}</b>: ${p.currencies.length ? p.currencies.map(c => `<code>${esc((d.labels || {})[c] || c)}</code>${p.sample && p.sample[c] ? ` <span class="text-muted">(${esc(p.sample[c])})</span>` : ""}`).join(", ") : `<span class="text-warning">chưa khai loại tiền + giá gói</span>`}`).join(" · ")
     : `<span class="text-muted">Chưa đọc được pool nào trên web nạp (kịch bản nhận đơn chưa chọn pool, hoặc web nạp chưa cấu hình).</span>`;
-  if (!devs.length) { box.innerHTML = `<div class="api-note">Chưa có máy nào — thêm máy ở mục «Máy & board».</div>`; return; }
+  // sổ ví còn dòng không đọc được: hiện mãi chừng nào còn (kể cả khi chưa có máy / chưa cấu hình web nạp)
+  const bad = d.ledger_warn ? `<div class="api-note text-danger mb-3" id="wal-ledger-warn"><i class="ti tabler-alert-triangle me-1"></i>${esc(d.ledger_warn)}</div>` : "";
+  if (!devs.length) { box.innerHTML = bad + `<div class="api-note">Chưa có máy nào — thêm máy ở mục «Máy & board».</div>`; return; }
   const rows = devs.map(dev => {
     const w = ws[dev.name];
     const name = `<div class="fw-medium">${esc(dev.label)}</div>${dev.label !== dev.name ? `<div class="small text-muted mono">${esc(dev.name)}</div>` : ""}${dev.gone ? `<span class="pill warn">máy đã gỡ khỏi tool</span>` : ""}`;
@@ -55,7 +57,7 @@ function renderWallets() {
         <button class="btn btn-sm btn-label-danger" data-wal-del="${esc(dev.name)}" title="Bỏ ví của máy (sổ vẫn giữ)"><i class="ti tabler-trash"></i></button>
       </td></tr>`;
   }).join("");
-  box.innerHTML = `
+  box.innerHTML = bad + `
     <div class="api-note mb-3">Loại tiền các pool đang bán — ${curNote}</div>
     <div class="table-responsive"><table class="table table-sm align-middle mb-2">
       <thead><tr><th>Máy</th><th>Tài khoản Apple</th><th class="text-end">Số dư</th><th class="text-end">Đang giữ</th><th class="text-end">Còn dùng được</th><th></th><th></th></tr></thead>

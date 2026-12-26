@@ -30,6 +30,7 @@ class Manager:
         self.board_map = {}     # tên board -> cổng serial
         self.ble_map = {}       # tên board -> True/False/None (đã nối Bluetooth iPhone?)
         self.last_port = {}     # tên board -> cổng lần cuối thấy (board mất kết nối vẫn nói được nó từng ở cổng nào)
+        self.flashed = {}       # tên board -> cổng vừa nạp tên đó (ánh xạ của board vừa nạp bị bỏ tới lượt quét sau — xem _other_board)
         self.sessions = {}      # tên board -> Nav
         self.lock = threading.Lock()
         self.scan_idle = threading.Event()      # set = không có lượt dò board nào đang mở cổng serial
@@ -236,11 +237,12 @@ class UiPusher:
 
 
 UI_NAME = "Giao diện app"       # «tên máy» của các dòng nhật ký / thông báo về chính cửa sổ app
+APP_NAME = "App"                # …về chính app (đổi tên máy còn dở, cầu nối AI) — chỉ là chữ trong nhật ký, không phải một máy
 
 
-def _ui_log(text, kind):
-    """Dòng nhật ký về cửa sổ app. Không qua RUNNER._log: nó mở lịch sử theo máy → hiện thêm một «máy» không có thật."""
-    entry = {"t": time.strftime("%H:%M:%S"), "name": UI_NAME, "text": text, "kind": kind}
+def _ui_log(text, kind, name=UI_NAME):
+    """Dòng nhật ký về chính app (cửa sổ, sổ ví, đổi tên máy còn dở, cầu nối AI). Không qua RUNNER._log: nó mở lịch sử theo máy → hiện thêm một «máy» không có thật."""
+    entry = {"t": time.strftime("%H:%M:%S"), "name": name, "text": text, "kind": kind}
     RUNNER.logs.append(entry)
     RUNNER.on_log(entry)
 
@@ -295,11 +297,16 @@ def _customer_machines():
 def _customer_conflict(name):
     """`name` có phải (hoặc đang trỏ vào) một máy của khách không → tên máy của khách đó, hoặc None. So theo MÁY THẬT ghi lúc bắt đầu chạy:
     cùng tên, cùng iPhone (UDID) hoặc cùng board (cổng) — nên gán lại UDID / đổi tên / xoá máy trong bảng cũng không lách được."""
+    unknown = False
     try:
         udid = MGR._udid(name)
+    except store.DataError:
+        udid, unknown = None, True                   # không đọc được bảng gán: tên này CÓ THỂ đang trỏ vào iPhone của khách
     except Exception:
         udid = None
     hit = RUNNER.conflict(name, udid, MGR.board_map.get(name))
+    if not hit and unknown:
+        hit = next((c["name"] for c in RUNNER.customers()), None)
     if hit:
         return hit
     nav = MGR.sessions.get(name)                     # phiên đã mở sẵn cho tên này có thể đang trỏ vào iPhone / board KHÁC với bảng gán hiện tại
@@ -326,6 +333,8 @@ def _customer_hold(name):
     if not hit:
         return None
     why = RUNNER.hold_reason(hit)
+    if hit == RUNNER.UNREAD:                         # (không có máy nào mang tên này để mà «kiểm tra xong»)
+        return "Máy «%s»: %s — không thao tác lên máy này cho tới khi đọc lại được." % (name, why or "vừa không đọc được sổ đơn")
     return "Máy «%s» %s%s — không thao tác lên máy này cho tới khi người vận hành xử lý xong." % (
         name, ("đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s)" % why) if why else "đang làm đơn của khách",
         "" if hit == name else " (cùng iPhone / board với máy «%s»)" % hit)
@@ -399,8 +408,12 @@ def _origin(url):
 
 
 def _gateway():
-    """Khách gọi web nạp theo cấu hình đã lưu (ném GatewayError nếu chưa cấu hình)."""
-    s = store.get_settings()
+    """Khách gọi web nạp theo cấu hình đã lưu (ném GatewayError nếu chưa cấu hình). Tệp cài đặt không đọc được → GatewayError «settings_unreadable»
+    (mọi nơi gọi đã xử lý GatewayError), KHÔNG phải «chưa cấu hình»."""
+    try:
+        s = store.get_settings()
+    except store.DataError as e:
+        raise GatewayError(0, "settings_unreadable", str(e)) from e
     return Gateway(s.get("gateway_url") or "", s.get("gateway_key") or "")
 
 
@@ -500,6 +513,258 @@ class _Maint:
         return False
 
 
+# ---- đổi tên máy (nạp firmware tên khác): dữ liệu của máy đi theo board ----
+# Dấu store.rename_pending() ghi TRƯỚC lệnh nạp, xoá khi mọi bước đã xong. Còn dấu → mỗi lần gặp chốt chặn thử làm nốt rồi mới từ chối.
+_RENAMING = threading.RLock()       # một lần đổi tên / làm nốt một lúc; esp_flash giữ suốt lúc nạp
+RENAME_SCAN_WAIT = 20.0             # giây chờ lượt quét board xong rồi mới hỏi tên board trên cổng
+
+
+def _rename_keeps(p):
+    """Câu nói việc dở được nhớ ở đâu: tệp dấu trên đĩa, hay chỉ trong bộ nhớ của app này (store.keep_rename)."""
+    if p.get("unsaved"):
+        return "chưa ghi được dấu app/data/%s nên ĐỪNG tắt app trước khi làm xong" % store.RENAME
+    return "đóng mở lại app cũng được (dấu: app/data/%s)" % store.RENAME
+
+
+def _rename_steps(p):
+    """Chuyển dữ liệu của máy sang tên mới (board ĐÃ thấy mang tên mới). Mỗi bước gọi lại được. None = xong, đã xoá dấu; hoặc câu nói bước nào hỏng."""
+    old, new = p["old"], p["new"]
+    # ví TRƯỚC: hỏng ở đây thì tên mới chưa có iPhone gán, không chạy được — không bao giờ có máy chạy mà ví còn ở tên kia
+    for what, fn in (("ví", lambda: wallets.rename(old, new)), ("bảng gán iPhone", lambda: store.rename_device(old, new)),
+                     ("nhóm máy", lambda: store.rename_in_groups(old, new)), ("trạng thái «đang dừng»", lambda: RUNNER.rename_parked(old, new)),
+                     ("xoá dấu đổi tên", store.clear_rename)):
+        try:
+            fn()
+        except Exception as e:
+            try:
+                at = [w["machine"] for w in wallets.all_wallets() if w["machine"] in (old, new)]
+                at = "Ví đang ở tên «%s»." % "», «".join(at) if at else "Máy không có ví."
+            except Exception:
+                at = "Ví đang ở tên «%s»." % (old if what == "ví" else new)
+            return ("Đổi tên máy còn dở: Board ĐÃ mang tên mới «%s», dữ liệu CHƯA chuyển xong: bước «%s» hỏng — %s %s Hai tên «%s» và «%s» tạm khoá. Đóng chương trình đang giữ tệp "
+                    "(hoặc sửa điều vừa nêu) rồi bấm lại một lệnh trên máy đó — app tự làm nốt; %s."
+                    % (new, what, store.err_text(e).rstrip(".") + ".", at, old, new, _rename_keeps(p)))
+    RUNNER._log(new, "Đổi tên máy «%s» → «%s»: đã chuyển xong ví, bảng gán iPhone, nhóm" % (old, new), "ok")
+    return None
+
+
+def _rename_ask(p):
+    """Board đang đổi tên dở giờ mang tên nào: hỏi thẳng board (không tin bảng quét cũ). None = chưa hỏi được / không phải board đó."""
+    if not MGR.scan_idle.is_set():
+        return None
+    used = {MGR.board_map.get(n) for n in _in_use()} | MAINT
+    for port in dict.fromkeys((MGR.board_map.get(p["new"]), MGR.board_map.get(p["old"]), p.get("port"))):
+        if port and port not in used and "*" not in used:
+            name = esp.probe(port).get("name")
+            if name in (p["old"], p["new"]):
+                return name
+    return None
+
+
+def _rename_finish(seen=None, ask=True):
+    """Thử làm nốt việc đổi tên dở. None = không còn gì dở; hoặc câu nói vì sao còn kẹt + cách gỡ. `seen`: tên vừa ĐỌC ĐƯỢC từ board; `ask`: được hỏi board."""
+    try:
+        p = store.rename_pending()
+        if p is None:
+            return None
+        if not _RENAMING.acquire(blocking=False):
+            return store.rename_block() or None            # đang nạp / luồng khác đang làm nốt
+        try:
+            p = store.rename_pending(patient=True)         # (đọc để ghi)
+            if p is None:
+                return None
+            if p.get("unsaved"):                           # dấu mới chỉ ở trong bộ nhớ → thử đưa xuống đĩa; vẫn không được thì cứ làm tiếp theo cặp tên đó
+                try:
+                    p = store.save_rename(p["old"], p["new"], p.get("port"), p.get("flashed"))
+                except (store.DataError, OSError):
+                    pass
+            if not p.get("flashed"):
+                name = seen or (_rename_ask(p) if ask else None)
+                if name == p["old"]:                       # board chưa hề đổi tên: chưa chuyển gì (chỉ chuyển sau khi có «flashed») → chỉ việc bỏ dấu
+                    store.clear_rename()
+                    return None
+                if name != p["new"]:
+                    return ("Lần nạp đổi tên «%s» → «%s» chưa rõ kết quả (board chưa trả lời tên) — hai tên này tạm khoá, chưa chuyển dữ liệu gì. Cách gỡ: cắm lại "
+                            "board (cổng %s), bấm «Quét lại» ở trang ESP32; board vẫn im thì nạp lại firmware cho board đó với tên «%s» (hoặc «%s» để giữ tên cũ); %s."
+                            % (p["old"], p["new"], p.get("port") or "?", p["new"], p["old"], _rename_keeps(p)))
+                try:
+                    p = store.save_rename(p["old"], p["new"], p.get("port"), flashed=True)      # nằm trên đĩa rồi mới chuyển
+                except (store.DataError, OSError):
+                    if not p.get("unsaved"):
+                        raise
+                    store.keep_rename(p["old"], p["new"], p.get("port"), flashed=True)          # (chỉ có trong bộ nhớ: ghi được hay không cũng chuyển theo cặp tên này)
+                    p = store.rename_pending() or p
+            return _rename_steps(p)
+        finally:
+            _RENAMING.release()
+    except store.DataCorrupt:
+        return store.rename_block() or None
+    except (store.DataError, OSError) as e:
+        return "%s Việc đổi tên máy còn dở (dấu: app/data/%s) — thử lại sau ít giây." % (store.err_text(e).rstrip(".") + ".", store.RENAME)
+
+
+def _rename_gate(*names):
+    """Chốt chặn: máy `names` đang đổi tên dở → THỬ làm nốt; vẫn dở thì trả câu từ chối. None = dùng được. (Không gọi khi đang giữ khoá nào.)"""
+    if not any(store.rename_block(n) for n in names):
+        return None
+    why = _rename_finish()
+    return why if why and any(store.rename_block(n) for n in names) else None
+
+
+def _rename_stray(name):
+    """`name` là tên MỚI của lần đổi tên dở mà danh sách máy đang có riêng một dòng mang tên đó (bên cạnh dòng của tên cũ) → việc đổi tên không xong được chừng nào
+    dòng đó còn: trả TÊN CŨ. Không phải vậy / không đọc được → None (vẫn chặn). Gọi khi ĐANG GIỮ _RENAMING, và giữ tiếp tới khi làm nốt xong: buông giữa chừng thì
+    lệnh khác làm nốt trước, dòng mang tên đó thành MÁY THẬT."""
+    try:
+        p = store.rename_pending() or {}
+        names = {d["name"] for d in store.get_devices()} if p.get("new") == name else ()
+    except store.DataError:
+        return None
+    return p["old"] if name in names and p["old"] in names else None
+
+
+def _stray_note(old, name):
+    """Vừa gỡ dòng cũ mang tên `name` chắn việc đổi tên «old» → «name» (đang giữ _RENAMING): làm nốt ngay, trả lời nói rõ «name» trong danh sách bây giờ là gì."""
+    left = _rename_finish()                             # (chưa được thì lệnh sau trên máy đó thử lại)
+    gone = "Đã gỡ dòng cũ mang tên «%s»; " % name
+    if left:
+        return gone + "việc đổi tên máy «%s» → «%s» vẫn CHƯA xong: %s" % (old, name, left)
+    try:
+        moved = name in {d["name"] for d in store.get_devices()}
+    except store.DataError as e:
+        return gone + "chưa đọc lại được danh sách máy (%s) — xem lại danh sách trước khi xoá gì thêm." % str(e).rstrip(".")
+    if moved:
+        return gone + "máy «%s» đã được đổi tên xong thành «%s» — «%s» trong danh sách bây giờ là máy đó, ĐỪNG xoá nữa." % (old, name, name)
+    return gone + "board của máy «%s» vẫn mang tên «%s» nên không đổi tên nữa, dữ liệu của máy giữ nguyên." % (old, old)
+
+
+def _rename_boot():
+    """App vừa mở: làm nốt việc đổi tên dở (chưa hỏi board — giao diện sắp quét). Không bao giờ làm app không mở được. Trả lời cảnh báo hoặc None."""
+    try:
+        why = _rename_finish(ask=False)
+    except Exception as e:
+        why = "chưa kiểm được việc đổi tên máy dở (%s)" % store.err_text(e)
+    if why:
+        _ui_log(why, "bad", APP_NAME)
+    return why
+
+
+def _other_board(name, port):
+    """Cổng của một board KHÁC (không phải ở `port`) đang mang tên `name`, hoặc None. Bảng quét có thể vừa bị xoá để quét lại, hoặc chưa kịp có board vừa nạp →
+    hỏi thẳng board ở các cổng nhớ lần cuối của tên đó (cổng thấy lúc quét, cổng vừa nạp)."""
+    MGR.scan_idle.wait(RENAME_SCAN_WAIT)
+    q = MGR.board_map.get(name)
+    if q and q != port:
+        return q
+    used = {MGR.board_map.get(n) for n in _in_use()} | MAINT
+    for q in dict.fromkeys((MGR.last_port.get(name), MGR.flashed.get(name))):
+        if q and q != port and q not in used and "*" not in used and esp.probe(q).get("name") == name:
+            return q
+    return None
+
+
+def _board_name(port, want):
+    """(tên board đang ở cổng, None) hoặc (None, vì sao chưa nạp được). Tên None = board trắng / không trả lời. Hỏi THẲNG board: bảng quét có thể đã cũ (đổi
+    board ở cùng cổng) mà chuyển nhầm dữ liệu của máy khác là mất ví."""
+    if not MGR.scan_idle.wait(RENAME_SCAN_WAIT):
+        return None, "Đang quét board — chờ quét xong rồi nạp. Chưa nạp gì."
+    known = next((n for n, q in list(MGR.board_map.items()) if q == port), None)
+    if known in MGR.sessions:
+        # phiên đang giữ cổng, mở từ TRƯỚC khi board bị rút: board cắm ở cổng này bây giờ có thể là board khác (vd vừa thay board hỏng) → đóng phiên (máy
+        # đang rảnh — _port_guard) rồi mới hỏi được
+        with MGR.lock:
+            nav = None if known in _in_use() else MGR.sessions.pop(known, None)
+        if nav is None:
+            return known, None
+        try: nav.close()
+        except Exception: pass
+    for _ in range(2):
+        r = esp.probe(port)
+        if r.get("name"):
+            return str(r["name"]), None
+        if r.get("error"):
+            return None, "Không mở được cổng %s để hỏi tên board (%s) — có chương trình khác đang giữ, hoặc board vừa rút? Chưa nạp gì." % (port, r["error"])
+    if known and known != want:
+        return None, ("Cổng %s được ghi là máy «%s» nhưng board không trả lời nên không chắc là board nào. Muốn giữ dữ liệu của «%s»: nạp lại đúng tên «%s» trước, chạy "
+                      "được rồi mới đổi tên. Là board khác vừa cắm vào: bấm «Quét lại» rồi nạp. Chưa nạp gì." % (port, known, known, known))
+    return None, None
+
+
+def _rename_precheck(old, new, port):
+    """Nạp tên `new` lên board đang mang tên `old` được chưa → (vì sao chưa | None = đủ, có phải THAY BOARD không). Nạp không lùi được nên mọi thứ phải kiểm
+    TRƯỚC; không đọc được tệp nào cũng là chưa đủ.
+    THAY BOARD: `new` là máy sẵn có (có trong danh sách máy / có ví) còn tên `old` TRỐNG dữ liệu = board dự phòng lắp cho máy đó → không chuyển gì, không cần
+    dấu. Còn lại là ĐỔI TÊN máy: dữ liệu của `old` sẽ chuyển sang `new` nên `new` phải chưa có gì."""
+    try:
+        devices = store.get_devices()
+        groups = [g.get("name") or g["id"] for g in store.get_groups() if old in g.get("devices", [])]
+        row = next((d for d in devices if d["name"] == new), None)
+        taken = row is not None or wallets.get(new) is not None
+        mine = (["đã gán iPhone"] if any(d["name"] == old and d.get("udid") for d in devices) else []) + wallets.traces(old)
+        why = wallets.rename_problem(new)
+        purse = wallets.get(old)
+    except (store.DataError, wallets.WalletError) as e:
+        return str(e).rstrip("."), False
+    mine += ["nằm trong nhóm «%s»" % "», «".join(groups)] if groups else []
+    mine += ["đang dừng để xử lý tay"] if RUNNER.is_parked(old) else []
+    swap = taken and not mine
+    if taken and mine:
+        why = why or "tên «%s» đã có trong danh sách máy (%s) — xoá máy đó nếu không còn dùng, hoặc chọn tên khác" % (
+            new, "đã gán iPhone" if row and row.get("udid") else "chưa gán iPhone")
+        return ("%s. Tên «%s» của board này cũng đang có dữ liệu (%s): muốn dùng board này thay board của máy «%s» thì «Xoá sạch» board, hoặc gỡ dữ liệu của tên «%s» "
+                "trước, rồi nạp" % (why, old, "; ".join(mine), new, old)), False
+    if why and not swap:
+        return why, False
+    if purse and purse["held"]:
+        # lệnh nhả / trừ khoản này web gửi sau vẫn ghi TÊN CŨ (không còn ví) → số dư ở tên mới sai mãi. Cùng luật với «Bỏ ví».
+        return "ví của máy «%s» đang tạm giữ %s cho đơn chờ đối soát — chờ admin chốt đơn đó rồi mới đổi tên" % (old, purse["held_text"]), False
+    other = _other_board(new, port)
+    if other:
+        return "một board khác (cổng %s) đang mang tên «%s» (đã rút / đổi board đó thì bấm «Quét lại» trước)" % (other, new), False
+    for n in (old, new):
+        owed = RUNNER.owes(n)
+        why = owed or (RUNNER.hold_reason(n) and "máy «%s» đang dừng chờ người kiểm tra (%s)" % (n, RUNNER.hold_reason(n)))
+        if owed and swap and n == new and not RUNNER._journal_unread():
+            # board của máy này đang hỏng (nên mới thay) → «Chạy lại kịch bản» của owes() là lời không làm được
+            why = ("%s — đối soát / kết thúc đơn đó ở web nạp (máy đang dừng chờ kiểm tra thì bấm «Đã kiểm tra xong»). Sổ đơn của tool chỉ bỏ mục này khi máy chạy lại được: "
+                   "board cũ hỏng hẳn thì «Xoá sạch» board dự phòng này rồi nạp tên «%s» — đường đó KHÔNG kiểm đơn dở, người vận hành tự chịu trách nhiệm đã đối soát"
+                   % (owed.rsplit(" — ", 1)[0], new))
+        if why:
+            return why, False
+    return _rename_in_use(old, new), swap
+
+
+def _swap_done(old, new):
+    """Board dự phòng (tên cũ `old`) vừa thành board của máy `new`. Bỏ mọi phiên / cổng còn nhớ của hai tên (của `new` là của board HỎNG) để lượt quét sau nhận
+    board mới; gỡ dòng chỉ-có-tên của `old`, không thì trang ESP32 báo mãi một «board mất». Không đụng dữ liệu của `new`. Trả các câu thêm vào nhật ký nạp."""
+    with MGR.lock:
+        for n in (old, new):
+            nav = MGR.sessions.pop(n, None)
+            for m in (MGR.board_map, MGR.ble_map, MGR.last_port):
+                m.pop(n, None)
+            if nav:
+                try: nav.close()
+                except Exception: pass
+    said = ["Board này giờ là board của máy «%s» (trước mang tên «%s») — ví, iPhone, nhóm của máy giữ nguyên. Bluetooth ghép theo từng board: iPhone của máy phải ghép "
+            "nối với board này." % (new, old)]
+    try:
+        store.drop_bare_device(old)
+        left = any(d["name"] == old for d in store.get_devices())
+    except (store.DataError, OSError) as e:
+        said.append("Chưa gỡ được tên cũ «%s» khỏi danh sách máy (%s) — tên đó còn hiện là board mất kết nối; xoá máy «%s» ở trang Thiết bị." % (old, store.err_text(e).rstrip("."), old))
+    else:
+        if left:                                     # dòng có nhãn người dùng đặt (hoặc vừa được gán iPhone trong lúc nạp): không tự xoá
+            said.append("Tên cũ «%s» còn trong danh sách máy (dòng đó không chỉ có tên) — không dùng nữa thì xoá ở trang Thiết bị." % old)
+    return said
+
+
+def _rename_in_use(*names):
+    with RUNNER.lock:                                      # start_machine đọc dấu + ghi máy vào danh sách chạy trong CÙNG khoá này
+        busy = set(RUNNER.running_names())
+    hit = [n for n in names if n in busy or n in CLAIMS.names()]
+    return "máy «%s» đang chạy / đang được điều khiển" % hit[0] if hit else None
+
+
 def _note_ble(name, status):
     """Ghi trạng thái Bluetooth vừa ĐỌC ĐƯỢC từ board (chuỗi trạng thái của firmware) vào MGR.ble_map — để luồng tự báo không dựa mãi
     vào kết quả của lượt quét board trước đó (vd vừa bấm «Huỷ kết nối BT» thì máy không còn được báo là rảnh)."""
@@ -557,7 +822,7 @@ def _presence_facts():
                 "running": running, "run_mode": mode,
                 "run_group_id": w.get("group_id"), "run_script_id": w.get("script_id"),
                 "run_group": w.get("group_name"), "run_script": w.get("script_name"), "iter": w.get("iter"),
-                "parked": RUNNER.is_parked(name), "hold": hold,
+                "parked": RUNNER.is_parked(name), "hold": hold, "renaming": bool(store.rename_block(name)),
                 "claimed": name in claimed or "*" in MAINT or (bool(port) and port in MAINT)}
 
     for d in devices:
@@ -576,8 +841,18 @@ def _presence_tool():
     return {"app": "iphone-farm", "mode": "web" if WEBDEV is not None else "desktop", "accepting": bool(RUNNER.allow_api), "host": (socket.gethostname() or "")[:80]}
 
 
+def _ledger_alert(*a):
+    """Tin «sổ ví hỏng» cho admin. Chưa đọc được cài đặt Telegram lần nào → ném: luồng tự báo thử lại ở nhịp sau và CHƯA ghi dấu «đã báo» (tin chỉ nằm trong hàng
+    chờ của notify thì tắt app là mất, mà dấu trên đĩa làm lần mở sau không báo lại)."""
+    if RUNNER.alert is not None:
+        if RUNNER.alert == TELEGRAM.notify:
+            TELEGRAM.config()
+        RUNNER.alert(*a)
+
+
 # Luồng tự báo cho gateway: máy nào rảnh ở kịch bản nào + danh mục kịch bản (chạy trong main()).
-PRESENCE = presence.Reporter(_gateway, _presence_facts, _presence_tool, wallets=wallets)     # kèm ví của các máy (tool quản lý)
+PRESENCE = presence.Reporter(_gateway, _presence_facts, _presence_tool, wallets=wallets,     # kèm ví của các máy (tool quản lý)
+                             log=lambda text: _ui_log(text, "bad", "Sổ ví"), alert=_ledger_alert)
 _PRESENCE_LOCK = None           # tệp khoá đang giữ: mỗi bản cài chỉ MỘT tiến trình được báo cho gateway
 PRESENCE_RETRY = 5.0            # tiến trình chưa lấy được khoá thử lại mỗi bấy nhiêu giây (xem _watch_presence_lock)
 
@@ -606,6 +881,8 @@ def _link_probe(name):
     if nav is None or RUNNER.is_running(name) or not MGR.scan_idle.is_set() or "*" in MAINT:
         return None
     if getattr(getattr(nav, "h", None), "port", None) in MAINT:
+        return None
+    if store.rename_block(name):                     # đang đổi tên dở: nhịp hỏi nền không tự đi hỏi board / chuyển dữ liệu (_Using thử làm nốt)
         return None
     with _Using(name, board_only=True) as why:
         if why:
@@ -748,6 +1025,22 @@ class _ai_helper:
         return False
 
 
+def _claim_ui(name, held_order=False):
+    """CLAIMS.acquire cho giao diện, rồi hỏi LẠI dấu đổi tên SAU khi đã giữ máy (như control.AppHost.acquire): _flash ghi dấu rồi mới xem máy có người
+    dùng không — một trong hai bên chắc chắn thấy bên kia. None = đã giữ được máy."""
+    why = CLAIMS.acquire(name, "ui", held_order=held_order)
+    if why:
+        return why
+    try:
+        why = store.rename_block(name)
+    except BaseException:
+        CLAIMS.release(name, "ui")
+        raise
+    if why:
+        CLAIMS.release(name, "ui")
+    return why
+
+
 class _Using:
     """Giữ máy cho MỘT thao tác thử trên giao diện (chạy thử bước / kịch bản). Dùng:  with _Using(name) as why: …
     `why` khác None = không lấy được máy (đang chạy, hoặc AI / dòng lệnh đang điều khiển) → không được làm gì."""
@@ -760,7 +1053,11 @@ class _Using:
         parked = None
         if RUNNER.is_parked(self.name) and not self.board_only:
             parked = "Máy «%s» đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó rồi mới thử." % self.name
-        self.why = parked or _web_hold(self.name) or (None if self.board_only else _customer_hold(self.name)) or CLAIMS.acquire(self.name, "ui")
+        try:
+            self.why = (parked or _web_hold(self.name) or (None if self.board_only else _customer_hold(self.name)) or _rename_gate(self.name)
+                        or _claim_ui(self.name))
+        except store.DataError as e:                    # (không ném qua `with`: mọi nơi gọi chỉ xét `why`)
+            self.why = str(e)
         return self.why
 
     def __exit__(self, *exc):
@@ -792,7 +1089,7 @@ class _ManualHold:
             return "Máy «%s» đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó rồi mới thao tác." % name
         if _customer_conflict(name) != name:
             return "Máy «%s» không có đơn đang TREO «kẹt sau đăng nhập» — không thao tác tay." % name
-        why = CLAIMS.acquire(name, "ui", held_order=True)
+        why = _rename_gate(name) or _claim_ui(name, held_order=True)
         if why:
             return why
         self.done, why = RUNNER.manual_begin(name)
@@ -1040,13 +1337,16 @@ class Api:
         return out
 
     def set_udid(self, name, udid, label=None):
-        why = _busy(name)
+        why = _busy(name) or _rename_gate(name)
         if why:
             return {"ok": False, "error": why}
         hit = RUNNER.conflict(name, udid, MGR.board_map.get(name))
         if hit:         # tên này đang là máy của khách, hoặc iPhone định gán chính là máy của khách (đang làm đơn / đang dừng chờ kiểm tra)
             return {"ok": False, "error": "Máy «%s» đang làm đơn của khách / dừng chờ kiểm tra — chưa đổi bảng gán iPhone liên quan tới máy đó được." % hit}
-        store.upsert_device(name, udid, label)
+        try:
+            store.upsert_device(name, udid, label)
+        except store.DataError as e:                # (tên rỗng, tệp bị giữ / hỏng)
+            return {"ok": False, "error": str(e)}
         with MGR.lock:
             nav = MGR.sessions.pop(name, None)      # phiên cũ đang trỏ vào iPhone CŨ → bỏ, lần sau mở theo bảng gán mới
         if nav:
@@ -1054,15 +1354,42 @@ class Api:
             except Exception: pass
         return {"ok": True}
 
-    def delete_device(self, name):
-        why = _busy(name)
-        if why:
-            return {"ok": False, "error": why}
+    @staticmethod
+    def _delete_row(name):
+        """Xoá dòng `name` khỏi danh sách máy nếu không dính đơn nào của khách. None = đã xoá; hoặc câu nói vì sao chưa."""
         hit = _customer_conflict(name)
         if hit:
-            return {"ok": False, "error": "Máy «%s» đang làm đơn của khách / dừng chờ kiểm tra — xử lý xong («Đã kiểm tra xong») rồi mới xoá." % hit}
-        store.delete_device(name)
-        RUNNER.forget_parked(name)                  # máy không còn → bỏ luôn trạng thái «đang dừng» (không để tên ma trong danh sách)
+            if RUNNER.hold_unread(hit):
+                return "Chưa xoá: %s." % (RUNNER.hold_reason(hit) or "vừa không đọc được sổ đơn — thử lại")
+            return "Máy «%s» đang làm đơn của khách / dừng chờ kiểm tra — xử lý xong («Đã kiểm tra xong») rồi mới xoá." % hit
+        why = RUNNER.owes(name)                     # sổ đơn khoá theo tên máy: xoá tên là không ai gửi nốt kết quả / đối soát đơn đó
+        if why:
+            return "Chưa xoá: %s." % why
+        try:
+            store.delete_device(name)
+        except store.DataError as e:                # (tệp bị giữ / hỏng — như set_udid)
+            return "Chưa xoá: %s" % e
+        return None
+
+    def delete_device(self, name):
+        renaming = store.rename_block(name)
+        why = _busy(name) or _rename_gate(name)
+        if why and renaming and _RENAMING.acquire(blocking=False):      # (đang nạp / đang làm nốt ở luồng khác → cứ từ chối)
+            try:
+                old = _rename_stray(name)           # dòng chắn đường việc đổi tên dở: xoá riêng dòng đó là cách gỡ (xem store.rename_device)
+                if old:
+                    why = _busy(name) or self._delete_row(name)
+                    return {"ok": False, "error": why} if why else {"ok": True, "note": _stray_note(old, name)}
+            finally:
+                _RENAMING.release()
+        if why:
+            return {"ok": False, "error": why}
+        if renaming:                                # chốt vừa làm nốt: tên này giờ là MÁY THẬT vừa chuyển sang, không phải dòng người dùng nhìn thấy lúc bấm
+            return {"ok": False, "error": "Chưa xoá: app vừa xử lý xong lần đổi tên máy còn dở dính tới «%s» — xem lại danh sách máy; vẫn muốn xoá thì bấm Xoá lần nữa." % name}
+        why = self._delete_row(name)
+        if why:
+            return {"ok": False, "error": why}
+        RUNNER.forget_parked(name)                 # máy không còn → bỏ luôn trạng thái «đang dừng» (không để tên ma trong danh sách)
         with MGR.lock:
             nav = MGR.sessions.pop(name, None)      # đóng phiên cũ nếu có (trả cổng serial)
         if nav:
@@ -1073,7 +1400,7 @@ class Api:
     def probe_match(self, board_name):
         """DÒ MÁY: xác định board này đang điều khiển iPhone nào (rung chuột + so màn),
         rồi tự (re)gán board -> UDID. Xử lý được ca thay/đổi máy."""
-        why = _busy()       # dò máy rung chuột + đóng mọi phiên → không làm khi có máy đang chạy
+        why = _busy() or _rename_gate(board_name)       # dò máy rung chuột + đóng mọi phiên → không làm khi có máy đang chạy
         if why:
             return {"ok": False, "error": why}
         if RUNNER.is_parked(board_name):
@@ -1204,35 +1531,40 @@ class Api:
             for port, n in busy.items():
                 _push("window.__devBoard(%s)" % json.dumps({"name": n, "port": port, "ble": MGR.ble_map.get(n)}))
             _push("window.__scanDone(%d)" % len(ports))
+            _rename_finish()                # board đang đổi tên dở vừa cắm lại → biết nó mang tên nào thì làm nốt ngay
         threading.Thread(target=waiter, daemon=True).start()
         return initial
 
     @staticmethod
-    def _held_board(port):
-        """Máy ĐANG GIỮ (đơn khách) mà board của nó đang ở cổng `port` — xét theo TÊN BOARD: cắm lại cáp thì board sang cổng khác với cổng ghi lúc giữ.
-        Tên lấy từ lượt quét; cổng chưa biết tên mà còn máy đang giữ chưa thấy board ở đâu → hỏi thẳng board."""
+    def _held_board(port, customers):
+        """Mục (trong `customers`) của máy ĐANG GIỮ (đơn khách) mà board của nó đang ở cổng `port` — xét theo TÊN BOARD: cắm lại cáp thì board sang cổng
+        khác với cổng ghi lúc giữ. Tên lấy từ lượt quét; cổng chưa biết tên mà còn máy đang giữ chưa thấy board ở đâu → hỏi thẳng board."""
         names = [n for n, p in list(MGR.board_map.items()) if p == port]
         if not names:
-            if not any(c["hold"] and c["name"] not in MGR.board_map for c in RUNNER.customers()):
+            if not any(c["hold"] and c["name"] not in MGR.board_map for c in customers):
                 return None
             try:
                 names = [str(esp.probe(port).get("name") or "")]
             except Exception:
                 return None                          # board trống / không trả lời: không có tên nào để giữ
         for n in names:
-            hit = RUNNER.conflict(n, MGR._udid(n), None) if n else None
-            if hit and RUNNER.hold_reason(hit):
+            hit = RUNNER.conflict_with(n, MGR._udid(n), None, customers) if n else None
+            if hit and hit["hold"]:
                 return hit
         return None
 
     def _port_guard(self, port):
         """Cổng này có đang do một máy ĐANG CÓ NGƯỜI DÙNG giữ không (đang chạy, hoặc AI / dòng lệnh / thao tác thử
-        đang điều khiển) → trả câu báo lỗi, không thì None."""
-        held = RUNNER.conflict(None, None, port)
-        if not (held and RUNNER.hold_reason(held)):
-            held = self._held_board(port) or held
-        if held and RUNNER.hold_reason(held):       # nạp / xoá / đổi tên board của máy đang giữ sẽ làm mất dấu trạng thái giữ
-            return f"Board này thuộc máy «{held}» đang DỪNG CHỜ NGƯỜI KIỂM TRA — kiểm tra máy, bấm «Đã kiểm tra xong» rồi mới thao tác với board."
+        đang điều khiển) → trả câu báo lỗi, không thì None. Mọi câu hỏi về máy đang giữ dựa trên MỘT lần đọc sổ đơn: đọc lại mà hai lần khác nhau
+        thì cổng mở nhầm. Không đọc được bảng gán → ném store.DataError."""
+        customers = RUNNER.customers()
+        held = RUNNER.conflict_with(None, None, port, customers)
+        if not (held and held["hold"]):
+            held = self._held_board(port, customers) or held
+        if held and held["hold"]:                   # nạp / xoá / đổi tên board của máy đang giữ sẽ làm mất dấu trạng thái giữ
+            if held["name"] == RUNNER.UNREAD:
+                return "Chưa rõ board này có thuộc máy đang giữ đơn của khách không: %s. Đọc lại được sổ đơn rồi mới thao tác với board." % held["hold"]
+            return "Board này thuộc máy «%s» đang DỪNG CHỜ NGƯỜI KIỂM TRA — kiểm tra máy, bấm «Đã kiểm tra xong» rồi mới thao tác với board." % held["name"]
         running = set(RUNNER.running_names())
         for n in _in_use():
             if MGR.board_map.get(n) == port:
@@ -1241,7 +1573,10 @@ class Api:
         return None
 
     def esp_chip(self, port):
-        why = self._port_guard(port)
+        try:
+            why = self._port_guard(port)
+        except store.DataError as e:                 # (như esp_flash)
+            why = "Chưa hỏi board — %s" % e
         if why:
             return {"ok": False, "error": why}
         with MGR.lock:
@@ -1250,38 +1585,120 @@ class Api:
 
     def esp_flash(self, port, name):
         """Nạp firmware với tên chọn (dùng để nạp mới hoặc đổi tên)."""
-        why = self._port_guard(port)
+        try:
+            why = self._port_guard(port)
+        except store.DataError as e:                 # không đọc được bảng gán → không biết board này có thuộc máy đang giữ đơn khách không
+            why = "Chưa nạp gì — %s" % e
         if why:
             return {"ok": False, "log": why}
         try:
             name = fwimage.check_name(name)          # tên sai → từ chối NGAY, chưa đóng phiên / chưa bỏ ánh xạ của board nào
         except fwimage.ImageError as e:
             return {"ok": False, "log": "Lỗi: %s" % e}
-        hit = RUNNER.conflict(name, None, None)
-        if hit and RUNNER.hold_reason(hit):          # đặt tên một board KHÁC trùng máy đang giữ đơn khách → hai board một tên, mất dấu máy đang giữ
-            return {"ok": False, "log": "Tên «%s» đang là máy DỪNG CHỜ NGƯỜI KIỂM TRA / giữ đơn khách — xử lý xong rồi mới nạp board tên này." % name}
+        hit = RUNNER.conflict_with(name)
+        if hit and hit["hold"]:                      # đặt tên một board KHÁC trùng máy đang giữ đơn khách → hai board một tên, mất dấu máy đang giữ
+            if hit["name"] == RUNNER.UNREAD:
+                return {"ok": False, "log": "Chưa nạp gì — %s." % hit["hold"]}
+            return {"ok": False, "log": "Tên «%s» đang là máy DỪNG CHỜ NGƯỜI KIỂM TRA / giữ đơn khách — đối soát xong (máy dừng chờ kiểm tra thì bấm «Đã kiểm tra xong») rồi mới "
+                                         "nạp board tên này." % name}
+        with _RENAMING:                              # các lượt nạp xếp hàng ở đây (trước đây: ở MGR.lock)
+            return self._flash(port, name)
+
+    def _flash(self, port, name):
+        """Phần nạp của esp_flash (đang giữ _RENAMING). Tên khác tên board đang mang = ĐỔI TÊN MÁY: kiểm đủ điều kiện + ghi dấu → nạp → chuyển dữ liệu; hoặc
+        THAY BOARD của máy sẵn có bằng board trống dữ liệu (_rename_precheck): kiểm → nạp, không chuyển gì."""
+        stuck = _rename_finish()                     # lần đổi tên trước còn dở → làm nốt trước
+        old, why = _board_name(port, name)
+        if why:
+            return {"ok": False, "log": why}
+        if stuck and old:
+            stuck = _rename_finish(seen=old)
+        p, swap, fresh = None, False, False          # fresh: dấu do CHÍNH lần nạp này ghi (board chưa bị đụng thì bỏ được)
+        if stuck:
+            try:
+                p = store.rename_pending() or {}
+            except store.DataError:
+                return {"ok": False, "log": stuck}
+            mine = name in (p.get("old"), p.get("new"))
+            if mine and not p.get("flashed") and old is None:
+                old = p["old"]                       # board im sau lần nạp dở: nạp lại tên mới / tên cũ là làm tiếp CHÍNH lần đổi tên đó
+            elif mine or old != name:                # dấu chỉ nhớ MỘT lần đổi tên; board khác nạp lại đúng tên đang mang thì không liên quan
+                return {"ok": False, "log": "Chưa nạp gì. " + stuck}
+            else:
+                p = None
+        elif old and old != name:
+            why, swap = _rename_precheck(old, name, port)
+            if why:
+                return {"ok": False, "log": "Chưa nạp gì — không đổi tên «%s» → «%s» được: %s." % (old, name, why)}
+            if not swap:                             # (thay board: không có gì phải chuyển nên không có gì để dở dang → không cần dấu)
+                try:
+                    p = store.save_rename(old, name, port)
+                except (store.DataError, OSError) as e:
+                    return {"ok": False, "log": "Chưa nạp gì — không ghi được dấu đổi tên app/data/%s (%s)." % (store.RENAME, store.err_text(e))}
+                # kiểm lại TẤT CẢ sau khi có dấu: từ đây không ai bắt đầu dùng / gán / khai ví cho hai tên này được nữa, nên lần kiểm này mới là lần chắc chắn
+                fresh = True
+                why = _rename_precheck(old, name, port)[0]
+        if not old:
+            # board trắng / im: không có dữ liệu nào phải chuyển, nhưng không được thành hai board một tên, cũng không nạp tên của máy đang chạy. (Đơn dở / ví của tên
+            # đó CỐ Ý không kiểm: đây là đường thay board đã hỏng hẳn.)
+            why = _rename_in_use(name)
+            other = None if why else _other_board(name, port)
+            if other:
+                why = "board ở cổng %s đang mang tên «%s» — nạp nữa là hai board một tên (đã rút / đổi board đó thì bấm «Quét lại» trước)" % (other, name)
+        if not why:                                  # máy của board này có thể đã chạy lên trong lúc lệnh nạp chờ tới lượt
+            try:
+                why = self._port_guard(port)
+            except store.DataError as e:
+                why = str(e)
+        if why:
+            left = _rename_finish(seen=old) if fresh else None      # board chưa bị đụng, vẫn tên cũ → bỏ dấu
+            return {"ok": False, "log": "Chưa nạp gì — %s.%s" % (why.rstrip("."), " " + left if left else "")}
         with MGR.lock:
-            # tên board đang nạp trên cổng này (để chuyển cấu hình khi đổi tên)
-            old_name = next((n for n, p in MGR.board_map.items() if p == port), None)
             MGR.close_idle(_in_use())
             with _Maint(port):
-                r = esp.flash(port, name)
-        # đổi tên: chuyển gán iPhone + nhãn từ tên cũ -> tên mới, bỏ 'máy cũ tên cũ'
-        if r.get("ok") and old_name and old_name != name:
-            try:
-                store.rename_device(old_name, name)
-                store.rename_in_groups(old_name, name)      # máy đổi tên thì vẫn ở đủ các nhóm cũ
-                RUNNER.rename_parked(old_name, name)        # …và vẫn «đang dừng để xử lý tay» nếu đang dừng
                 try:
-                    wallets.rename(old_name, name)           # …và ví (tài khoản Apple + sổ) đi theo máy — không thì máy mất kiểm tiền
-                except Exception:
-                    pass
-            except Exception:
-                pass
+                    r = dict(esp.flash(port, name))
+                except Exception as e:               # đã có thể ghi dở vào board → đi đường «nạp báo lỗi», không để dấu nằm lại mà không ai xét
+                    r = {"ok": False, "log": "Lỗi nạp: %s" % e}
+        if swap:
+            seen = name if r.get("ok") else None
+            for _ in range(2):                       # (như đổi tên ở dưới: nạp báo lỗi mà board có thể đã mang tên mới)
+                seen = seen or esp.probe(port).get("name")
+            if seen == name:
+                r.update(ok=True, name=name)
+                said = _swap_done(old, name)
+            else:
+                said = ["Board %s — dữ liệu của máy «%s» giữ nguyên; nạp lại với tên «%s»." % ("vẫn mang tên «%s»" % seen if seen else "chưa trả lời", name, name)]
+            r["log"] = "\n".join(x for x in [r.get("log")] + said if x)
+        if p:
+            seen = name if r.get("ok") else None
+            for _ in range(2):                       # nạp báo lỗi: board vẫn có thể đã mang tên mới (vd khởi động chậm) → hỏi lại
+                seen = seen or esp.probe(port).get("name")
+            if seen != p["old"]:
+                try:                                 # ghi lại cả dấu: tiến trình khác của tool (bản web) có thể đã hỏi board trước lúc nạp và bỏ dấu
+                    store.save_rename(p["old"], p["new"], port, flashed=seen == p["new"])
+                except (store.DataError, OSError):
+                    # không ghi được: dấu cũ còn trên đĩa thì _rename_finish thử lại rồi nói rõ; dấu đã mất thì đi tiếp theo cặp tên này trong bộ nhớ
+                    store.keep_rename(p["old"], p["new"], port, flashed=seen == p["new"])
+            left = _rename_finish(seen=seen, ask=False)
+            said = [r.get("log") or ""]
+            if left:
+                r["ok"] = False
+                if seen == p["new"]:
+                    r["renamed"] = seen              # board ĐÃ đổi tên, chỉ dữ liệu chưa chuyển xong: giao diện không được báo «Nạp thất bại» (esp.js flashFailText)
+                said.append(left)
+            elif seen == p["new"]:
+                r.update(ok=True, name=seen)
+                said.append("Dữ liệu của máy (ví, iPhone, nhóm) đã chuyển từ «%s» sang «%s»." % (p["old"], p["new"]))
+            elif not r.get("ok"):
+                said.append("Board vẫn mang tên «%s» — dữ liệu của máy giữ nguyên." % p["old"])
+            r["log"] = "\n".join(x for x in said if x)
         with MGR.lock:                       # bỏ ánh xạ của riêng board này → lượt quét sau dò lại
             for n in [n for n, p in MGR.board_map.items() if p == port]:
                 MGR.board_map.pop(n, None)
                 MGR.ble_map.pop(n, None)
+            if r.get("ok"):
+                MGR.flashed[name] = port
         return r
 
     def esp_missing(self):
@@ -1306,9 +1723,18 @@ class Api:
             return {"ok": False, "error": str(e)}
 
     def esp_erase(self, port):
-        why = self._port_guard(port)
+        try:
+            why = self._port_guard(port)
+        except store.DataError as e:                 # (như esp_flash)
+            why = "Chưa xoá gì — %s" % e
         if why:
             return {"ok": False, "log": why}
+        why = _rename_finish()
+        if why:                                      # còn đổi tên dở: chỉ xoá board chắc chắn KHÔNG phải board đó
+            name, no = _board_name(port, None)
+            why = no or (_rename_finish(seen=name) if name else why)
+            if why and (no or not name or store.rename_block(name)):
+                return {"ok": False, "log": "Chưa xoá gì. " + why}
         with MGR.lock:
             MGR.close_idle(_in_use())
             with _Maint(port):
@@ -1562,14 +1988,25 @@ class Api:
         return store.save_group(group)
 
     def group_delete(self, group_id):
-        g = store.get_group(group_id)
+        try:
+            g = store.get_group(group_id)
+        except store.DataError as e:
+            return {"ok": False, "error": "Chưa xoá nhóm: %s" % e}
         if g:
-            held = [c["name"] for c in RUNNER.customers() if c["hold"] and c["group_id"] == g.get("id")]
+            # (nhóm của máy đang giữ KHÔNG rõ — bản ghi treo cũ không ghi nhóm, sổ đơn không đọc được — thì có thể chính là nhóm này → chưa xoá)
+            held = [c for c in RUNNER.customers() if c["hold"] and c["group_id"] in (None, g.get("id"))]
+            unread = next((c for c in held if c["name"] == RUNNER.UNREAD), None)
+            held = [c["name"] for c in held if c is not unread]
+            if unread is not None and not held:
+                return {"ok": False, "error": "Chưa xoá nhóm: %s." % unread["hold"]}
             if held:        # xoá nhóm không phải lời xác nhận «đã đối soát»: còn máy đang giữ thì chưa xoá
                 return {"ok": False, "error": "Nhóm còn máy đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s) — kiểm tra và bấm «Đã kiểm tra xong» trên các máy đó "
                                               "rồi mới xoá nhóm." % ", ".join(held)}
             RUNNER.stop_group(g)
-        store.delete_group(group_id)
+        try:
+            store.delete_group(group_id)
+        except store.DataError as e:
+            return {"ok": False, "error": "Chưa xoá nhóm (các máy đang chạy theo nhóm này đã được yêu cầu dừng): %s" % e}
         return {"ok": True}
 
     def group_add_device(self, group_id, name):
@@ -1590,7 +2027,11 @@ class Api:
         try:
             _gateway().pool(o["pool"])
         except GatewayError as e:
-            return e.vi()
+            if not e.file_busy:
+                return e.vi()
+            # tệp cài đặt / mã bản tool chỉ đang bị giữ → vẫn cho chạy: vòng nhận đơn tự chờ đọc được rồi mới hỏi pool, mở máy, xin đơn (Runner._run_api)
+            if not o["gw_steps_copied"]:
+                return None                          # bước đời cũ còn chưa chép về nên chưa biết thiếu bước nào — vòng nhận đơn chép rồi kiểm đủ
         if not jobflow.order_steps(o["steps"])["purchase"]:
             return "%s chưa có «các bước mua 1 gói»." % what
         return None
@@ -1674,7 +2115,11 @@ class Api:
         đã gây ra trạng thái đó mới «Chạy lại» được — và ở chế độ web thì không ai được: gỡ giữ là lời xác nhận của người vận hành)."""
         out = {}
         st = RUNNER.status()
+        # sổ đơn HỎNG: kịch bản nhận đơn vẫn chạy được trên máy không mang trạng thái giữ nào khác — máy đó cất tệp hỏng rồi tự dừng giữ, không chạm iPhone
+        settle = WEBDEV is None and Api._takes_orders(g, script) and RUNNER.journal_corrupt()
         for n in names:
+            if settle and not (RUNNER.workers.get(n) or {}).get("hold"):
+                continue
             hold = RUNNER.hold_reason(n)
             w = st.get(n) or {}
             # «Chạy lại» chỉ dành cho CHÍNH lần nhận đơn đã để máy ở trạng thái giữ: cùng nhóm, và (với kịch bản nhận đơn) cùng kịch bản
@@ -1698,7 +2143,9 @@ class Api:
         try:
             g, copied = Api._adopt_gateway_steps(g, script)
         except GatewayError as e:
-            return {"ok": False, "error": e.vi()}
+            if not e.file_busy:                       # (tệp chỉ đang bị giữ → vòng nhận đơn chờ rồi tự chép, xem _orders_ready)
+                return {"ok": False, "error": e.vi()}
+            copied = None
         except stepexec.ConfigError as e:
             return {"ok": False, "error": "Chưa chạy: %s." % e}
         return Api._with_copy(self._group_run(g, names, script), g, copied)
@@ -1714,6 +2161,7 @@ class Api:
             return {"ok": False, "error": "Máy không thuộc nhóm «%s»: %s." % (g.get("name"), ", ".join(map(str, stray)))}
         held = self._held_what(g, targets, script)        # máy đang giữ chờ kiểm tra: KHÔNG khởi động (kể cả cố ý), báo lại cho người bấm
         go = [n for n in targets if n not in held]
+        _rename_gate(*go)                                 # đổi tên dở: thử làm nốt trước; vẫn dở thì start_machine từ chối máy đó, lý do ở data_trouble
         started, why = CLAIMS.start(go, lambda: RUNNER.start_group(g, go, sc))
         if why:
             return {"ok": False, "error": why}
@@ -1722,20 +2170,36 @@ class Api:
         for n in left:
             if n not in busy and RUNNER.is_parked(n):
                 busy[n] = "đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó"
+            elif n not in busy:
+                why = RUNNER.data_trouble(n)
+                if why:
+                    busy[n] = why
         return {"ok": True, "started": started, "busy": busy, "held": held}
 
     def group_stop(self, group_id, force=False, script=None):
         """Dừng các máy đang chạy việc của nhóm này. Có `script` → chỉ những máy đang chạy ĐÚNG kịch bản đó; không nêu → mọi việc của nhóm
         (kể cả máy đang chạy một kịch bản đã bị xoá khỏi nhóm)."""
-        g = store.get_group(group_id)
-        if g:
-            sid = None
-            if script:
+        sid = None
+        if script:
+            # Nút DỪNG không được phụ thuộc việc đọc tệp: nhận ra kịch bản theo VIỆC ĐANG CHẠY (bộ chạy nhớ nhóm + kịch bản của từng máy); không khớp
+            # việc nào mới tra tệp nhóm (vd kịch bản vừa đổi tên)
+            norm = lambda s: " ".join(str(s or "").split()).lower()
+            on = [w for n, w in list(RUNNER.workers.items()) if w.get("group_id") == group_id and RUNNER.is_running(n)]
+            sids = {w.get("script_id") for w in on if w.get("script_id") == script} or {w.get("script_id") for w in on if norm(w.get("script_name")) == norm(script)}
+            if len(sids) == 1:
+                sid = sids.pop()
+            else:
+                try:
+                    g = store.get_group(group_id)
+                except store.DataError as e:
+                    return {"ok": False, "error": "Chưa dừng: không máy nào của nhóm đang chạy đúng kịch bản «%s», và %s" % (script, e)}
+                if g is None:
+                    return {"ok": True}
                 sc = store.pick_script(g, script)
                 if sc is None:
                     return {"ok": False, "error": "Nhóm không có kịch bản «%s»." % script}
                 sid = sc["id"]
-            RUNNER.stop_group(g, bool(force), sid)          # không bao giờ gỡ «dừng chờ kiểm tra» (xem machine_ack)
+        RUNNER.stop_group({"id": group_id}, bool(force), sid)          # không bao giờ gỡ «dừng chờ kiểm tra» (xem machine_ack)
         return {"ok": True}
 
     def machine_run(self, group_id, name, script=None, start_at=None):
@@ -1749,7 +2213,9 @@ class Api:
         try:
             g, copied = Api._adopt_gateway_steps(g, script)
         except GatewayError as e:
-            return {"ok": False, "error": e.vi()}
+            if not e.file_busy:                       # (như group_run)
+                return {"ok": False, "error": e.vi()}
+            copied = None
         except stepexec.ConfigError as e:
             return {"ok": False, "error": "Chưa chạy: %s." % e}
         return Api._with_copy(self._machine_run(g, name, script, start_at), g, copied)
@@ -1775,6 +2241,9 @@ class Api:
         if held:
             return {"ok": False, "error": "Máy đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s) — kiểm tra máy và xác nhận «Đã kiểm tra xong»%s rồi mới chạy việc khác trên máy này."
                                           % (held, " ở app dạng cửa sổ" if WEBDEV is not None else "")}
+        why = _rename_gate(name)
+        if why:
+            return {"ok": False, "error": "Máy «%s» chưa chạy: %s" % (name, why)}
         ok, why = CLAIMS.start([name], lambda: RUNNER.start_machine(name, g, sc, start_at=start))
         if why:
             return {"ok": False, "error": why}
@@ -1784,15 +2253,20 @@ class Api:
                 return {"ok": False, "error": "Máy đang chạy %s — một máy chỉ chạy một kịch bản một lúc, dừng bên đó rồi mới chạy ở đây." % busy}
             if RUNNER.is_parked(name):
                 return {"ok": False, "error": "Máy «%s» đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó rồi mới chạy." % name}
-            return {"ok": False, "error": "Máy không chạy được lúc này."}
+            why = RUNNER.data_trouble(name)
+            return {"ok": False, "error": ("Máy «%s» chưa chạy: %s" % (name, why)) if why else "Máy không chạy được lúc này."}
         return {"ok": True, "started": ok}
 
     def machine_pause(self, name):
         """«Dừng máy» để xử lý tay: máy đang chạy thì tạm dừng (không kết thúc việc đang chạy); máy đang nghỉ thì từ giờ không kịch bản / đơn
         nào chạy lên nó. Máy giữ trạng thái này cho tới khi bấm «Tiếp tục»."""
-        known = {d["name"] for d in store.get_devices()} | set(MGR.board_map)
-        if name not in known and name not in RUNNER.status():
-            return {"ok": False, "error": "Không có máy «%s»." % name}
+        if name not in RUNNER.workers and name not in MGR.board_map:      # (máy đang chạy / đang cắm: dừng ngay, không đọc tệp nào)
+            try:
+                known = {d["name"] for d in store.get_devices()}
+            except store.DataError:
+                known = {name}                       # không đọc được danh sách máy → vẫn cho dừng
+            if name not in known and name not in RUNNER.status():
+                return {"ok": False, "error": "Không có máy «%s»." % name}
         RUNNER.pause_machine(name)
         # in_use: đang có MỘT lệnh chạy dở trên máy (thử bước / thử kịch bản trên giao diện, hoặc AI / dòng lệnh). Lệnh đó làm nốt rồi mới
         # hết — «Dừng máy» chỉ chặn các lệnh SAU đó.
@@ -1830,6 +2304,8 @@ class Api:
             return {"ok": False, "error": "Máy «%s» đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s). Xác nhận «đã kiểm tra xong» chỉ làm được ở app dạng cửa sổ "
                                           "(chạy `python app/gui.py` không kèm --web)." % (name, hold)}
         ok = bool(RUNNER.ack_hold(name))
+        if not ok and RUNNER._journal_unread():
+            return {"ok": False, "error": "Máy «%s»: %s." % (name, RUNNER._journal_unread())}
         if not ok and RUNNER._journal_hold(name):
             return {"ok": False, "error": "Máy «%s» có đơn đang TREO «kẹt sau đăng nhập» (game vẫn ở tài khoản của khách) — chỉ quản trị xử lý trên web "
                                           "(tiếp tục từ bước… / đã nạp tay / huỷ + hoàn), hoặc Chạy lại kịch bản nhận đơn rồi «Tiếp tục từ bước…»." % name}
@@ -1848,7 +2324,10 @@ class Api:
         """MỘT thao tác tay của NGƯỜI VẬN HÀNH lên máy có đơn TREO «kẹt sau đăng nhập» (khung «Xử lý tay»: bấm / kéo trên ảnh, phím, gõ chữ) để tự
         gỡ rồi bấm «Tiếp tục từ bước…». Chỉ app cửa sổ (_ManualHold). Không đổi trạng thái treo, không gọi web; mỗi thao tác một dòng nhật ký."""
         name = str(name)
-        guard, app = RUNNER.hold_guard(name)
+        try:
+            guard, app = RUNNER.hold_guard(name)
+        except store.DataError as e:
+            return {"ok": False, "error": "Chưa thao tác: %s" % e}
         try:
             step, said = _manual_step(action, app)
         except ValueError as e:
@@ -2125,7 +2604,12 @@ class Api:
         if time.time() - c["at"] < 60:
             return c["list"], c["pools"]
         codes = []
-        for g in store.get_groups():
+        try:
+            groups = store.get_groups()
+            store.get_settings()
+        except store.DataError:
+            return c["list"], c["pools"]             # không đọc được nhóm / cài đặt → danh sách của lần trước, lần gọi sau đọc lại (không nhớ «trống» 60 giây)
+        for g in groups:
             for sc in g.get("scripts") or []:
                 pc = ((sc.get("orders") or {}).get("pool") or "") if sc.get("mode") == "orders" else ""
                 if pc and pc not in codes:
@@ -2156,8 +2640,9 @@ class Api:
             if w["machine"] not in known:
                 devs.append({"name": w["machine"], "label": w["machine"], "gone": True})       # máy đã gỡ khỏi tool nhưng ví còn (để tra / bỏ ví)
         cur, pools = self._wallet_currencies()
+        bad = wallets.damage()                                  # sổ ví còn dòng không đọc được → cảnh báo thường trực ở đầu trang
         return {"ok": True, "devices": devs, "wallets": {w["machine"]: w for w in ws}, "currencies": cur, "pools": pools,
-                "labels": {c: wallets.label(c) for c in set(cur) | {w["currency"] for w in ws}},
+                "ledger_warn": bad["text"] if bad else "", "labels": {c: wallets.label(c) for c in set(cur) | {w["currency"] for w in ws}},
                 "sync": PRESENCE.state()}
 
     def _wallet_do(self, fn):
@@ -2168,14 +2653,17 @@ class Api:
             w = fn()
         except wallets.WalletError as e:
             return {"ok": False, "error": str(e)}
-        except OSError as e:                # tệp ví đang bị giữ / đĩa lỗi → báo rõ, không làm hỏng lệnh
-            return {"ok": False, "error": "Không ghi được ví (%s) — thử lại sau ít giây." % e}
+        except (store.DataError, OSError) as e:      # tệp ví đang bị giữ / đĩa lỗi → báo rõ, không làm hỏng lệnh
+            return {"ok": False, "error": "Không ghi được ví (%s) — thử lại sau ít giây." % store.err_text(e).rstrip(".")}
         PRESENCE.kick()                     # báo gateway bản sao mới ngay
         return {"ok": True, "wallet": w}
 
     def wallet_save(self, machine, data=None):
         d = data if isinstance(data, dict) else {}
-        old = wallets.get(str(machine or ""))
+        try:
+            old = wallets.get(str(machine or ""))
+        except (wallets.WalletError, store.DataError, OSError) as e:      # không đọc được ví → không biết có đang đổi loại tiền không → không lưu
+            return {"ok": False, "error": store.err_text(e)}
         # so theo nhãn ĐÃ chuẩn hoá: gõ «¥» cho ví đang là JPY không phải là đổi loại tiền
         if old and (wallets.currency(d.get("currency")) or str(d.get("currency") or "").strip().upper()) != old["currency"] and (RUNNER.is_running(str(machine)) or RUNNER.hold_reason(str(machine))):
             # đơn đang chạy / chờ đối soát còn tính theo loại tiền cũ → tiền của đơn đó sẽ về sau, rơi vào loại tiền không còn ai thấy
@@ -2245,21 +2733,22 @@ class Api:
         return info
 
     def ai_set_enabled(self, on):
-        store.save_settings({"ai_enabled": bool(on)})
-        if CONTROL is not None:
-            if on:
-                CONTROL.start(int(store.get_settings().get("ai_port") or control.DEFAULT_PORT))
-            else:
-                CONTROL.stop()
+        with _BRIDGE_LOCK:
+            store.save_settings({"ai_enabled": bool(on)})
+            if CONTROL is not None:
+                _BRIDGE_WAIT["on"] = False      # áp ngay theo lời vừa gạt; chưa áp được thì _bridge_start mở lượt thử lại mới
+                _bridge_start()
         return self.ai_info()
 
     def ai_renew_token(self):
+        """Đổi khoá. Không ghi được tệp khoá → ném (giao diện báo «Không đổi được khoá»)."""
         if CONTROL is not None:
-            if CONTROL.httpd is not None:
-                CONTROL.renew_token()
-            else:                               # đang tắt: chỉ đổi khoá, không mở cổng
-                control.save_endpoint(0, control.token(renew=True), enabled=False)
-                CONTROL.token = control.token()
+            with _BRIDGE_LOCK:
+                if CONTROL.httpd is not None:
+                    if not CONTROL.renew_token():
+                        raise store.DataError(CONTROL.error or "không mở lại được cầu nối")
+                else:                           # đang tắt: chỉ đổi khoá, không mở cổng
+                    CONTROL.token = control.save_endpoint(0, control.token(renew=True), enabled=False, app_open=CONTROL.app_open)["token"]
         return self.ai_info()
 
     def gateway_pool(self, code):
@@ -2273,6 +2762,85 @@ class Api:
                     "missing_rules": jobflow.missing_rules(pool)}
         except GatewayError as e:
             return {"ok": False, "error": e.vi()}
+
+
+def _boot_settings():
+    """(cài đặt dùng lúc mở app, lời cảnh báo hoặc ""). settings.json bị giữ / hỏng KHÔNG làm app không mở được — nhưng cũng không coi là «chưa cài đặt
+    gì»: người dùng có thể đã TẮT cầu nối AI, nên không tự bật. Không ghi gì."""
+    try:
+        return store.get_settings(), ""
+    except store.DataError as e:
+        return {"ai_enabled": False}, "%s Cầu nối AI / dòng lệnh chưa bật — app tự thử đọc lại, đọc được là áp đúng cài đặt đã lưu." % e
+
+
+# ---- cầu nối AI / lệnh `farm`: bật / tắt ĐÚNG theo cài đặt đã lưu, kể cả khi lúc mở app chưa đọc được tệp ----
+BRIDGE_RETRY = 3.0                  # giây giữa hai lần thử lại
+_BRIDGE_LOCK = threading.RLock()    # «đọc cài đặt → bật / tắt» là MỘT việc: người dùng gạt công tắc giữa lúc luồng nền đang thử lại thì không bên nào đè bên nào
+_BRIDGE_WAIT = {"on": False}        # còn luồng nền đang thử lại
+
+
+def _bridge_mark():
+    """Cầu nối chưa bật mà app đang mở → để dấu cho lệnh `farm` (control.AppServer.mark); cầu nối đang bật thì không làm gì."""
+    fn = getattr(CONTROL, "mark", None)
+    if fn is not None:
+        fn()
+
+
+def _bridge_apply():
+    """Bật / tắt cầu nối theo `ai_enabled` đã lưu. None = đã áp xong; hoặc lời vì sao chưa (không đọc được settings.json / control.json) — KHÔNG đoán, không
+    tự bật. (Không mở được cổng mạng thì coi là đã áp: lý do hiện ở trang AI, thử lại cũng vậy.)"""
+    with _BRIDGE_LOCK:
+        settings, warn = _boot_settings()
+        if warn:
+            _bridge_mark()
+            return warn
+        if settings.get("ai_enabled", True) is not False:
+            CONTROL.start(int(settings.get("ai_port") or control.DEFAULT_PORT))
+            _bridge_mark()                      # (không mở được cổng mạng…)
+            unread = getattr(CONTROL, "unread", None)
+            return "%s Cầu nối AI / dòng lệnh chưa bật — app tự thử lại." % unread if unread else None
+        if getattr(CONTROL, "httpd", None) is not None:
+            CONTROL.stop()
+        _bridge_mark()
+        try:
+            CONTROL.token, CONTROL.error = control.token(), None      # (chỉ để trang AI hiện khoá)
+        except store.DataError as e:
+            CONTROL.error = str(e)
+        return None
+
+
+def _bridge_start():
+    """Áp cài đặt cầu nối; chưa đọc được tệp thì một luồng nền thử lại mỗi BRIDGE_RETRY giây tới khi áp được (tệp hỏng cũng vậy: sửa xong là tự áp). Nhật
+    ký: một dòng khi chưa áp được, một dòng khi áp xong."""
+    why = _bridge_apply()
+    if not why:
+        return
+    with _BRIDGE_LOCK:
+        if _BRIDGE_WAIT["on"]:
+            return
+        _BRIDGE_WAIT["on"] = True
+    _ui_log(why, "bad", APP_NAME)
+    print(why, file=sys.stderr, flush=True)
+    threading.Thread(target=_bridge_wait, daemon=True, name="bridge-retry").start()
+
+
+def _bridge_wait():
+    tick = threading.Event()
+    while True:
+        tick.wait(BRIDGE_RETRY)
+        with _BRIDGE_LOCK:                          # áp xong và «thôi thử lại» trong cùng khoá: lần bật hỏng ngay sau đó mở được luồng mới
+            try:
+                if not _BRIDGE_WAIT["on"]:          # người dùng vừa gạt công tắc và đã áp được
+                    return
+                if _bridge_apply():
+                    continue
+            except Exception as e:                  # luồng này chết là cầu nối tắt cả phiên
+                CONTROL.error = store.err_text(e)
+                continue
+            _BRIDGE_WAIT["on"] = False
+        _ui_log("Đọc lại được tệp — cầu nối AI / dòng lệnh %s theo cài đặt đã lưu" % (
+            "đã bật" if CONTROL.httpd is not None else "không bật được (%s)" % CONTROL.error if CONTROL.error else "đang tắt"), "ok", APP_NAME)
+        return
 
 
 def main(argv=None):
@@ -2297,14 +2865,13 @@ def main(argv=None):
     # Máy chủ điều khiển cho AI (MCP) + lệnh `farm`: chỉ nghe trên máy này (127.0.0.1), cần khoá.
     host = control.AppHost(MGR, RUNNER, api, CLAIMS)
     host.ui_note = _ui_note
+    host.rename_gate = _rename_gate
+    _rename_boot()                              # trước khi mở cầu nối AI / giao diện: đổi tên máy còn dở thì làm nốt
     CONTROL = control.AppServer(host)
-    settings = store.get_settings()
-    if settings.get("ai_enabled", True) is not False:
-        CONTROL.start(int(settings.get("ai_port") or control.DEFAULT_PORT))
-    else:
-        CONTROL.token = control.token()
+    CONTROL.app_open = True                     # từ đây tệp cổng + khoá nói «app đang mở», kể cả lúc cầu nối chưa bật được
+    _bridge_start()
     import atexit
-    atexit.register(CONTROL.stop)               # tắt app → CLI / `farm mcp` biết app không còn nghe
+    atexit.register(getattr(CONTROL, "quit", CONTROL.stop))      # tắt app → CLI / `farm mcp` biết app không còn nghe, không còn mở
     if "--web" in argv:
         import webdev
         port = web_port

@@ -19,6 +19,8 @@ import base64, json, re, threading, time
 
 import cv2
 
+import store
+
 DEFAULT_MODEL = {"anthropic": "claude-opus-5-5", "openai": "gpt-5"}
 TRIES = 3                 # số lần hỏi AI + bấm tối đa cho một màn hình lạ
 AFTER_TAP = 2.0           # nghỉ sau khi bấm nút AI chỉ rồi mới so lại (hộp thoại đóng, màn hình bên dưới hiện ra)
@@ -246,13 +248,13 @@ def _ask_openai(cfg, prompt, cur_b64, ref_b64):
 
 def ask(cfg, img, ref_img, step_text, why):
     """Hỏi AI một lần. Trả dict (xem parse) với x, y đã đổi về toạ độ ẢNH CHỤP gốc."""
-    return _ask(cfg, img, ref_img, lambda w, h: PROMPT.format(step=step_text, why=why, w=w, h=h))
+    return _ask(cfg, img, ref_img, lambda w, h: PROMPT.format(step=step_text, why=store.no_paths(why), w=w, h=h))      # (ra ngoài máy tính: không mang đường dẫn)
 
 
 def ask_step(cfg, img, step_text, why, targets):
     """Hỏi AI về một BƯỚC VỪA HỎNG (xem rescue) — chỉ gửi ảnh màn hình hiện tại. `targets`: chữ của nút bước muốn bấm ([] = bước không bấm)."""
     tl = " | ".join("«%s»" % t for t in targets) if targets else "(this step does not tap anything — it only waits for / checks text)"
-    return _ask(cfg, img, None, lambda w, h: STEP_PROMPT.format(step=step_text, why=why, targets=tl, w=w, h=h))
+    return _ask(cfg, img, None, lambda w, h: STEP_PROMPT.format(step=step_text, why=store.no_paths(why),targets=tl, w=w, h=h))
 
 
 def _ask(cfg, img, ref_img, make_prompt):

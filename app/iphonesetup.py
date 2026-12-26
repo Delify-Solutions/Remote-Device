@@ -852,6 +852,7 @@ def ensure_english(nav, udid, abort=None, log=print, keep=("en",)) -> dict:
     Máy có mật mã / không đọc được có mật mã hay không: chỉ ĐẶT English, KHÔNG tự khởi động lại (khởi động lại xong tool không tự mở khoá
     được) → trả ok False, restart True; người khởi động lại xong thì lần sau dấu tự xoá.
     Trả {"ok", "changed", "restart", "msg", "before"}. Lời trong msg / Failed không kèm «bấm nút nào» — bên gọi tự thêm. Hỏng → ném Failed."""
+    import store
     before = iosdev.get_language(udid)
     if not before:
         raise Failed("không đọc được ngôn ngữ của iPhone qua USB (máy đã tin cậy máy tính này chưa?)")
@@ -866,10 +867,17 @@ def ensure_english(nav, udid, abort=None, log=print, keep=("en",)) -> dict:
         return {"ok": True, "changed": False, "restart": False, "msg": "ngôn ngữ đang hiện là %s" % shown, "before": shown}
     boot = _read_boot(udid, abort, 2)
     if base != "en":
+        # ghi dấu TRƯỚC khi đặt: đặt xong mà không ghi được dấu (tệp cài đặt bị giữ) thì lần sau lockdown đọc ra «en» và máy bị coi là đã English
+        # dù chưa khởi động lại. Dấu có mà đặt hỏng thì vô hại (lần sau vẫn thấy tiếng cũ → đặt lại) — vẫn gỡ cho sạch.
+        _pending_put(udid, boot, before)
         r = iosdev.set_language(udid, "en")
         if not r.get("ok"):
+            if not pending:
+                try:
+                    _pending_drop(udid)
+                except (OSError, store.DataError):     # (DataCorrupt không phải OSError: không được che mất lời «không đặt được ngôn ngữ»)
+                    pass
             raise Failed("không đặt được ngôn ngữ English: %s" % r.get("log"))
-        _pending_put(udid, boot, before)
         log("iPhone đang để ngôn ngữ «%s» → đã đặt English" % before)
     else:
         log("iPhone đã được ĐẶT English nhưng chưa khởi động lại để áp dụng")

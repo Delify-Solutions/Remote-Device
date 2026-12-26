@@ -109,9 +109,14 @@ async function handleMissing(action, btn) {
       const r = await API().esp_flash(port, name);
       w.end();
       if (r && r.ok) { toast(`Đã nạp firmware: ${r.name}`, "ok"); showEspLog(card, r.log); await espScan(); }
-      else { toast("Nạp thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
+      else { toast(flashFailText(r), "bad"); showEspLog(card, (r && r.log) || ""); }
     } catch (e) { w.end(); toast("Lỗi: " + e, "bad"); }
   }
+}
+
+// Thông báo nổi khi lệnh nạp trả về không xong. `renamed`: board ĐÃ nhận tên mới, chỉ dữ liệu của máy (ví, iPhone, nhóm) chưa chuyển xong — app tự làm nốt.
+function flashFailText(r) {
+  return r && r.renamed ? `Board đã mang tên «${r.renamed}», dữ liệu của máy chưa chuyển xong — xem nhật ký trong thẻ` : "Nạp thất bại";
 }
 
 function renderESP() {
@@ -274,7 +279,7 @@ async function handleEsp(action, btn) {
       const r = await API().esp_flash(port, newName.trim());
       w.end();
       if (r && r.ok) { toast(`Đã đổi tên → ${r.name}`, "ok"); showEspLog(card, r.log); await espScan(); }
-      else { toast("Nạp thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
+      else { toast(flashFailText(r), "bad"); showEspLog(card, (r && r.log) || ""); }
     } catch (e) { w.end(); toast("Lỗi: " + e, "bad"); }
 
   } else if (action === "flash") {
@@ -288,7 +293,7 @@ async function handleEsp(action, btn) {
       const r = await API().esp_flash(port, name);
       w.end();
       if (r && r.ok) { toast(`Đã nạp firmware: ${r.name}`, "ok"); showEspLog(card, r.log); await espScan(); }
-      else { toast("Nạp thất bại", "bad"); showEspLog(card, (r && r.log) || ""); }
+      else { toast(flashFailText(r), "bad"); showEspLog(card, (r && r.log) || ""); }
     } catch (e) { w.end(); toast("Lỗi: " + e, "bad"); }
 
   } else if (action === "erase") {
