@@ -1,0 +1,149 @@
+# Đếm tình trạng tệp dữ liệu của bản cài theo ĐÚNG các điều kiện mà bản mới (đọc chặt) đòi — CHỈ ĐỌC, chỉ in SỐ ĐẾM (không in nội dung, không in
+# tên máy / nhãn / khoá). Chỉ chạy khi app ĐÃ ĐÓNG. Tham số: thư mục cài. Dòng cuối: «KET LUAN: DAT» hoặc «KET LUAN: CHAN CAI — …».
+import sys, os, json
+d = os.path.join(sys.argv[1], "app", "data")
+out, stop = [], []
+APPLIED = None
+
+
+def load(name):
+    """(giá trị, None) | (None, lý do) | (None, "thieu") khi chưa có tệp."""
+    p = os.path.join(d, name)
+    try:
+        raw = open(p, "rb").read()
+    except FileNotFoundError:
+        return None, "thieu"
+    except Exception as e:
+        return None, "KHONG MO DUOC (%s)" % type(e).__name__
+    try:
+        return json.loads(raw.decode("utf-8-sig")), ("CO BOM" if raw.startswith(b"\xef\xbb\xbf") else None)
+    except Exception as e:
+        return None, "HONG (%s)" % type(e).__name__
+
+
+def listfile(name, key):
+    v, why = load(name)
+    if why == "thieu":
+        out.append("%s: chua co tep" % name); return
+    if v is None:
+        out.append("%s: %s" % (name, why)); stop.append(name); return
+    if not isinstance(v, list):
+        out.append("%s: SAI DANG (%s)" % (name, type(v).__name__)); stop.append(name); return
+    notdict = sum(1 for x in v if not isinstance(x, dict))
+    nokey = sum(1 for x in v if isinstance(x, dict) and not x.get(key))
+    keys = [x.get(key) for x in v if isinstance(x, dict) and x.get(key)]
+    dup = len(keys) - len(set(map(str, keys)))
+    out.append("%s: %d muc | khong phai doi tuong: %d | thieu '%s': %d | trung '%s': %d%s"
+               % (name, len(v), notdict, key, nokey, key, dup, " | " + why if why else ""))
+    if notdict or nokey:
+        stop.append(name)
+
+
+listfile("devices.json", "name")
+listfile("groups.json", "id")
+
+v, why = load("settings.json")
+if why == "thieu":
+    out.append("settings.json: chua co tep")
+elif v is None or not isinstance(v, dict):
+    out.append("settings.json: %s" % (why or "SAI DANG")); stop.append("settings.json")
+else:
+    out.append("settings.json: %d khoa | co dia chi web: %s | co khoa web: %s%s"
+               % (len(v), bool(str(v.get("gateway_url") or "").strip()), bool(str(v.get("gateway_key") or "").strip()), " | " + why if why else ""))
+
+v, why = load("wallets.json")
+if why == "thieu":
+    out.append("wallets.json: chua co tep")
+elif v is None or not isinstance(v, dict):
+    out.append("wallets.json: %s" % (why or "SAI DANG")); stop.append("wallets.json")
+else:
+    w, ap, ac, web = v.get("wallets", {}), v.get("applied", []), v.get("acks", []), v.get("web")
+    APPLIED = ap
+    bad_shape = not (isinstance(w, dict) and isinstance(ap, list) and isinstance(ac, list))
+    nocur = sum(1 for x in w.values() if not (isinstance(x, dict) and x.get("currency"))) if isinstance(w, dict) else -1
+    out.append("wallets.json: vi: %s | vi thieu loai tien / sai dang: %d | applied: %s | acks: %s | web: %s%s"
+               % (len(w) if isinstance(w, dict) else "SAI DANG", nocur, len(ap) if isinstance(ap, list) else "SAI DANG",
+                  len(ac) if isinstance(ac, list) else "SAI DANG", type(web).__name__, " | " + why if why else ""))
+    if bad_shape or nocur:
+        stop.append("wallets.json")
+
+v, why = load("api_state.json")
+if why == "thieu":
+    out.append("api_state.json: chua co tep")
+elif v is None or not isinstance(v, dict):
+    out.append("api_state.json: %s" % (why or "SAI DANG")); stop.append("api_state.json")
+else:
+    bad = sum(1 for x in v.values() if not (isinstance(x, dict) and isinstance(x.get("touched", []), list)))
+    ph = {}
+    owe = 0
+    for x in v.values():
+        if isinstance(x, dict):
+            ph[str(x.get("phase"))] = ph.get(str(x.get("phase")), 0) + 1
+            if x.get("phase") in ("claimed", "purchasing", "holding") or (x.get("phase") == "finished" and x.get("delivered") is False):
+                owe += 1
+    out.append("api_state.json: %d may | muc sai dang: %d | theo pha: %s | CON DON DO (claimed/purchasing/holding/chua gui): %d%s"
+               % (len(v), bad, ", ".join("%s=%d" % kv for kv in sorted(ph.items())), owe, " | " + why if why else ""))
+    if bad:
+        stop.append("api_state.json")
+    if owe:
+        stop.append("con don do trong so don")
+
+p = os.path.join(d, "wallet-ledger.jsonl")
+try:
+    raw = open(p, "rb").read()
+except FileNotFoundError:
+    out.append("wallet-ledger.jsonl: chua co tep")
+except Exception as e:
+    out.append("wallet-ledger.jsonl: KHONG MO DUOC (%s)" % type(e).__name__); stop.append("wallet-ledger.jsonl")
+else:
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    body = raw[3:] if bom else raw
+    lines = body.split(b"\n")
+    ok = bad_mid = bad_last = blank = 0
+    longest = 0
+    events = set()
+    for n, ln in enumerate(lines, 1):
+        longest = max(longest, len(ln))
+        if not ln.strip():
+            blank += 1; continue
+        try:
+            e = json.loads(ln.decode("utf-8"))
+            good = isinstance(e, dict)
+        except Exception:
+            good = False
+        if good:
+            ok += 1
+            if e.get("event") is not None:
+                events.add(str(e.get("event")))
+        elif n < len(lines):
+            bad_mid += 1
+        else:
+            bad_last += 1
+    out.append("wallet-ledger.jsonl: %d byte | dong doc duoc: %d | HONG o giua: %d | dong cuoi ghi do: %d | ket thuc bang xuong dong: %s | dong dai nhat: %d byte%s"
+               % (len(raw), ok, bad_mid, bad_last, raw.endswith(b"\n") or not raw, longest, " | CO BOM" if bom else ""))
+    if bad_mid:
+        out.append("  LUU Y: so vi co %d dong hong o giua - ban moi BO QUA + bao mot lan (so du co the lech dung bang cac dong do)" % bad_mid)
+
+    if isinstance(APPLIED, list):
+        miss = sum(1 for x in APPLIED if str(x) not in events)
+        out.append("applied: %d id | id KHONG co dong so nao mang ma su kien do: %d (khac 0 = so da mat dong tu truoc, ban moi khong tu bu)" % (len(APPLIED), miss))
+
+for small in ("install.json", "control.json"):
+    v, why = load(small)
+    if why == "thieu":
+        out.append("%s: chua co tep" % small)
+    elif v is None or not isinstance(v, dict):
+        out.append("%s: %s" % (small, why or "SAI DANG")); stop.append(small)
+    else:
+        out.append("%s: doc duoc, %d khoa%s" % (small, len(v), " | " + why if why else ""))
+        if why:
+            stop.append(small + " co BOM")
+
+names = sorted(os.listdir(d)) if os.path.isdir(d) else []
+tmpf = [n for n in names if n.endswith(".tmp")]
+set_aside = [n for n in names if ".torn-" in n or ".corrupt-" in n]
+out.append("tep .tmp sot: %d | tep da cat rieng (.torn- / .corrupt-): %d | dau doi ten do (rename_pending.json): %s" % (len(tmpf), len(set_aside), "CO" if "rename_pending.json" in names else "khong"))
+if "rename_pending.json" in names:
+    stop.append("con dau doi ten do")
+out.append("KET LUAN: " + ("DAT" if not stop else "CHAN CAI — " + "; ".join(stop)))
+print("\n".join(out))

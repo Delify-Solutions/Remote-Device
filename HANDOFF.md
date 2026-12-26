@@ -34,7 +34,8 @@
 
 - **2026-12-26 ~18:25 — ĐỢT 1 «TẦNG ĐỌC / GHI DỮ LIỆU» `53ddd40` ĐÃ CÀI: MÁY 04 NHẬN ĐƠN THẬT TRÊN `v2026.12.19.1-95-g53ddd40` TỪ 18:16:15
   («Chờ đơn» 18:17). ĐỢT 2 (hai việc sát cú bấm MUA) CHƯA LÀM (đọc mục này TRƯỚC NHẤT):**
-  - **Mười quyết định của chủ dự án (hộp chọn, 25–26-12)** — thay cho «phương án ★» ở mục 18:40 bên dưới: (1) sổ ví có dòng hỏng ở GIỮA →
+  - **Chín quyết định của chủ dự án (mười câu trả lời qua hộp chọn, 25–26-12 — việc (3) được hỏi hai lần)** — thay cho «phương án ★» ở
+    mục 18:40 bên dưới: (1) sổ ví có dòng hỏng ở GIỮA →
     **bỏ qua dòng hỏng, máy vẫn nhận đơn, chỉ báo**; (2) không ghi được mốc «đang mua» trước cú bấm MUA → **không bấm, GIỮ MÁY CHỜ NGƯỜI**
     (ĐỢT 2 — hiện vẫn như bản cũ: không mua, đơn thất bại); (3) sổ đơn hỏng → cất tệp, máy gặp đầu dừng giữ; hỏi lại sau khi kiểm thấy «cất
     sổ thì máy KHÁC đang treo đơn bị quên» → **«máy khác chạy tiếp, máy chưa rõ bị chặn»** (ĐỢT 2; có từ trước, cần ≥ 2 máy nhận đơn);
@@ -53,7 +54,7 @@
     đang mở mà cầu nối không bật (kể cả người dùng tự tắt) thì `farm` từ chối, không tự mở cổng board; `--local` như cũ. Test mới:
     `test_dataio` 305, `test_dataguard` 164, `test_rename` 275, `io_faults`, phần 50 (`order_faults`) + 51 (`order_loop_faults`) của
     `test_api_mode` (1385; `--old-shop` 1067), `test_wallets` 239.
-  - **Kiểm độc lập bốn vòng (9 lượt agent chỉ-báo-cáo):** vòng 1 — tầng dữ liệu đạt có ghi chú, đường tiền KHÔNG đạt (mất cờ dừng giữ,
+  - **Kiểm độc lập bốn vòng (8 lượt agent chỉ-báo-cáo: 2 + 3 + 2 + 1):** vòng 1 — tầng dữ liệu đạt có ghi chú, đường tiền KHÔNG đạt (mất cờ dừng giữ,
     `farm stop` hỏng khi tệp bị giữ, cầu nối tắt cả phiên, + lỗi «máy khác bị quên» có từ trước); vòng 2 (ba lượt), vòng 3 (hai lượt), vòng 4
     (một lượt) — đều «đạt có ghi chú, không chặn cài». Tiêm lỗi: tiến trình ngoài giữ 7 tệp khi hai tiến trình đọc / ghi dồn dập — bản mới
     0 lần đọc rỗng, 0 mục mất (Python 3.10 và 3.12); mã cũ 66.831 lần đọc rỗng, mất 2/3 nhóm và khoá web nạp. Hơn 3.800 ca tiêm lỗi sổ ví
@@ -68,7 +69,9 @@
     máy 04 mã mới tính trùng bản sao trên web; bộ vá dữ liệu chạy thử 0 thay đổi; app mở 18:14:29, `farm` trả lời qua cầu nối, đủ 5 board;
     `farm start` 18:16:15 → «Chờ đơn» 18:17:57, web thấy máy xin đơn cách 2–4 giây, ví do bản mới báo lên không đổi; 18:20 không cảnh báo,
     không tệp lạ (chỉ `control.json` được ghi lại lúc mở app); kênh ĐÓNG 18:22 (vòng nhận chết, lịch sử bộ nhớ tạm hai máy đã dọn).
-    Script cài / đếm / cổng đọc nằm ở scratchpad phiên này (`real2lang\x_census2.ps1`, `x_gate.ps1`, `w_inst*.tpl`) — chưa đưa vào `ops/`.
+    18:29:52–18:30:15 tôi lỡ thu nhỏ cửa sổ app ~25 giây (bấm biểu tượng app ở thanh tác vụ lúc nó đang ở trước) rồi đưa lại lên — ảnh
+    chụp 18:30: «Đã kết nối», «Máy & board 5», «Nhóm & Kịch bản 1», máy 04 «Chờ đơn», không dải lỗi. Hai script đếm / cổng đọc nay ở
+    `ops/may-phu/ipf_census.py`, `ipf_gate.py` (cách dùng: CLAUDE.md §5 mục 8); bản bọc để gửi qua bộ nhớ tạm còn ở scratchpad phiên này.
   - **LÙI BẢN (đọc trước khi lùi về `0cfdb33` hay cũ hơn):** đóng app; trong `app\data` KHÔNG được còn `rename_pending.json` (bản cũ không
     hiểu dấu → máy tên mới nhận đơn không kiểm tiền: phải mở lại bản mới cho nó làm nốt việc đổi tên trước) và sổ ví không có BOM / dòng
     hỏng / dòng cuối ghi dở (bản cũ đọc sai số dư hoặc ném lỗi); rồi chép ngược thư mục backup, xoá các tệp trong `<backup>\_tep_moi.txt`,

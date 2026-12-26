@@ -83,9 +83,17 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    `rename_pending.json` (đổi tên máy đang dở; bản cũ không hiểu dấu này → máy tên mới nhận đơn mà web không kiểm tiền): còn thì mở lại bản
    mới cho nó làm nốt việc đổi tên đã; (b) `wallet-ledger.jsonl` không có BOM, không dòng hỏng, không dòng cuối ghi dở (bản cũ đọc sai số
    dư / mất dòng ghi kế tiếp): còn thì sửa tay trước. Bản mới chạy trên dữ liệu của bản cũ thì không cần làm gì.
-8. Từ bản `53ddd40`: trước khi mở app bản mới lần đầu trên một máy, nên cho mã mới đọc thử một BẢN CHÉP của `app\data` (không đọc thẳng
-   dữ liệu thật): bộ đọc mới từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`. App đang mở mà cầu nối AI tắt
-   thì lệnh `farm` từ chối (không tự mở cổng board nữa) — trước khi rời máy ở xa, `farm status` phải trả lời được.
+8. Từ bản `53ddd40` bộ đọc dữ liệu CHẶT (từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`) — hai bước kiểm
+   kèm theo mỗi lần cài, script ở `ops/may-phu/` (tải về `$env:TEMP` như `ipf_update.py`; chỉ đọc, chỉ in số đếm + số dư ví):
+   - **Đếm, lúc app ĐÃ ĐÓNG, TRƯỚC khi chép mã:** `python -I -X utf8 $env:TEMP\ipf_census.py "$env:LOCALAPPDATA\iPhoneFarm"` → dòng cuối phải
+     là `KET LUAN: DAT` (không tệp hỏng / sai dạng, không đơn dở trong sổ đơn, không còn `rename_pending.json`; dòng sổ ví hỏng ở giữa chỉ
+     là LƯU Ý). Cũng chạy bước này trước khi LÙI bản.
+   - **Cổng đọc, SAU khi chép mã, TRƯỚC khi mở app:** chép các tệp của `app\data` sang một thư mục tạm, chạy
+     `& "<thư mục cài>\.venv\Scripts\python.exe" -X utf8 $env:TEMP\ipf_gate.py "<thư mục cài>\app" <thư mục tạm>` → `CONG DOC: DAT`, so số dư
+     ví in ra với bảng `farm_wallets` trên web, rồi XOÁ thư mục tạm (có khoá). Đừng gọi các hàm đọc thẳng trên dữ liệu thật — vài hàm có
+     thể tạo tệp. Không đạt → chép ngược backup, chưa mở app.
+   App đang mở mà cầu nối AI tắt thì lệnh `farm` từ chối (không tự mở cổng board nữa) — trước khi rời máy ở xa, `farm status` phải trả
+   lời được và máy phải «Chờ đơn».
 
 ### 6. Sự cố hay gặp trên máy phụ
 - **App báo không thấy iPhone dù đang cắm**: dịch vụ USB của Apple là app «Apple Devices» (Microsoft Store). B1: `Stop-Process -Name AppleMobileDeviceProcess`
