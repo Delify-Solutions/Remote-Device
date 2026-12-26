@@ -93,6 +93,25 @@
     phải tôi; việc «Huỷ & hoàn tiền» đơn này coi như chủ dự án đã tự xử lý theo cách khác.
   - **Đợt 2:** agent viết phần «máy chưa rõ» vẫn đang chạy trên cây làm việc (chưa commit, chưa kiểm). Phát triển tiếp được; CÀI thì chờ
     lỗi rò luồng.
+  - **Bổ sung 22:40 — đơn 89 (`NG2612269E904`, job #32, cùng tài khoản khách; 190 + 800 + 1.500 Coin Sale) KẸT SAU ĐĂNG NHẬP ba lần, quản
+    trị nạp tay rồi chốt — nguyên nhân: tài khoản Apple TIỀN YÊN, bộ đọc chữ không đọc được dấu «¥»:**
+    - Người ở máy phụ đã bỏ khai ví máy 04 trên web (bảng `farm_wallet_config` không còn dòng nào) và đặt ví ngay ở tool sang JPY (tool
+      báo 50.990 JPY), bật lại máy 04 lúc ~22:06. Web giao đơn 89 lúc 22:07:37 với chi phí 1.870 JPY (= ¥120 + ¥590 + ¥1,160, đúng giá
+      khai trong `tool_meta.prices.JPY.display` của ba gói).
+    - 22:10 OTP, 22:11 đăng nhập xong; 22:17:30, 22:24:02, 22:28:35 tool treo «kẹt sau đăng nhập» ở bước «Mua 1. Tap chữ
+      «{{package.ocr_text}}» có «{{package.price_text}}» ngay dưới»; người vận hành bấm «tiếp tục từ bước «Vào gói 7. Tap chữ «Shop»»» ở app
+      tool hai lần (22:19:47, 22:24:18), lần nào cũng treo lại; 22:35:30 quản trị chốt «đã NẠP TAY … máy chưa mua gì» → đơn hoàn tất.
+      `purchase_touched = 0`, `wallet_state = none` (ví tool KHÔNG bị trừ 1.870 JPY — nếu nạp tay bằng chính iPhone / tài khoản Apple của
+      máy thì ví tool đang cao hơn thật đúng khoản đó; chưa hỏi chủ dự án).
+    - Ảnh lỗi của job (xem tại chỗ, không chép): shop hiện thẻ «190» giá «¥120», thẻ «800» giá «¥590». Chạy bộ đọc chữ của `53ddd40`
+      (RapidOCR) lên chính hai ảnh đó trên laptop: đọc ra «190», «800», «120», «590», «Remaining:1» — **mất hẳn dấu «¥»**. Bước tìm gói so
+      giá theo SỐ TIỀN + LOẠI TIỀN nên không xác nhận được → không bấm → treo. Tức là tool hành xử đúng thiết kế an toàn (không mua khi chưa
+      chắc gói), nhưng **với tài khoản Apple tiền Yên thì hiện đơn nào cũng sẽ treo sau đăng nhập**. Muốn chạy JPY cần một việc riêng (cách
+      xác nhận loại tiền khi bộ đọc không đọc được «¥» mà không nới lỏng chốt nhận diện gói; cả bảng mua App Store cũng hiện «¥») — chưa
+      làm, chờ chủ dự án chọn.
+    - Luồng «treo sau đăng nhập → tiếp tục từ bước… ở app tool → quản trị chốt trên web» chạy đúng trên bản mới (lần đầu có đơn thật đi
+      qua). 22:40 web còn ghi máy 04 «bận» với job #32 (đã chốt 22:35:30) — tool đang đăng xuất tài khoản khách / chưa trả máy; bộ theo dõi
+      sẽ báo nếu quá ~16 phút.
 
 - **2026-12-26 ~18:25 — ĐỢT 1 «TẦNG ĐỌC / GHI DỮ LIỆU» `53ddd40` ĐÃ CÀI: MÁY 04 NHẬN ĐƠN THẬT TRÊN `v2026.12.19.1-95-g53ddd40` TỪ 18:16:15
   («Chờ đơn» 18:17). ĐỢT 2 (hai việc sát cú bấm MUA) CHƯA LÀM (đọc mục này TRƯỚC NHẤT):**
