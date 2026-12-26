@@ -155,6 +155,14 @@
     `8b85191db485b20d`). Hai câu tác giả để lại cho chủ dự án: (a) khi sổ hỏng, các board nghỉ khác của máy phụ cũng hiện «chưa rõ»,
     phải xác nhận từng máy — chấp nhận không; (b) chính máy gặp sổ hỏng chỉ bị giữ trong bộ nhớ (mở lại app là hết giữ, như trước nay) —
     có muốn ghi bền không.
+  - **27-12 ~01:33 — làm SONG SONG (chủ dự án: «tự làm hết đi, xong phần nào báo phần đó»):** ba bản sao cục bộ không remote ở
+    `scratchpad\par\` — `unhold` (web chốt thì máy tự gỡ treo), `alt` (phím Alt lẻ), `yen` (nhận dấu «¥») — đều dựa trên bản chụp «máy
+    chưa rõ»; xong thì lấy `git diff`, GỘP vào cây chính rồi kiểm độc lập BẢN GỘP mới commit / cài. Việc «không ghi được mốc mua → giữ máy
+    chờ người» làm sau `unhold` (cùng đoạn mã).
+  - **Kiểm A phần «máy chưa rõ»: KHÔNG ĐẠT (chưa commit), đang sửa.** Không có đường mua đôi / mua khi chưa ghi mốc. Lỗi chặn: tên máy cũ
+    (đã đổi tên / xoá trong phiên app) bị ghi vào dấu, khoá luôn máy thật mà app không có nút gỡ. Tôi tự quyết (đã báo chủ dự án): chính máy
+    gặp sổ hỏng cũng vào dấu BỀN, kể cả khi chỉ có một máy — trước đó «Chạy lại» đăng xuất khách trước khi hỏi web. Sửa kèm: hỏi web trước
+    khi reset board; web nói «không còn job» thì báo admin tên tệp sổ đã cất; thêm test cho 26 đột biến lọt. Lượt kiểm B còn chạy.
   - **Kế hoạch (thứ tự):** (a) WEB — nút chung thành bộ phân việc tới các hàm chốt sẵn có (treo / đối soát / chờ khách / chờ máy nhận
     lại), chỉ quản trị; ô trừ ví khi nạp tay; làm NGAY ở repo shop (không đụng tệp của agent đợt 2); web lên trước nên phải chạy đúng
     với tool `53ddd40` chưa đổi. (b) TOOL «gỡ treo» — máy đang giữ đơn của khách mà không còn luồng chạy vẫn hỏi web; web đã chốt thì tự
