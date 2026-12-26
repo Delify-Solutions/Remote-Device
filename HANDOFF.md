@@ -163,6 +163,17 @@
     (đã đổi tên / xoá trong phiên app) bị ghi vào dấu, khoá luôn máy thật mà app không có nút gỡ. Tôi tự quyết (đã báo chủ dự án): chính máy
     gặp sổ hỏng cũng vào dấu BỀN, kể cả khi chỉ có một máy — trước đó «Chạy lại» đăng xuất khách trước khi hỏi web. Sửa kèm: hỏi web trước
     khi reset board; web nói «không còn job» thì báo admin tên tệp sổ đã cất; thêm test cho 26 đột biến lọt. Lượt kiểm B còn chạy.
+  - **27-12 ~05:25 — tiến độ (CHƯA có gì commit / lên thật):**
+    - **WEB:** kiểm độc lập ĐẠT CÓ GHI CHÚ (0 lỗi nặng; thử bấm trùng, đua, giả quyền: không ra lỗi tiền). Tác giả đang vá ghi chú trên bản đã
+      gộp `origin/main` của shop (`dc3eee0`, 12 commit + ~7 migration chưa lên thật; bản thật vẫn `e293fab`). `ci.yml` trên main của shop hỏng
+      cú pháp YAML nên CI không chạy từ 08-12 — sửa trong cùng đợt. Trước khi LÙI web về `e293fab` sau đợt này: ngoài `refunded_amount`, kiểm
+      mã giảm giá đặt RIÊNG cho từng game (migration `2026_12_27_coupon_games.sql`) — bản cũ có thể áp cho mọi game.
+    - **Phím Alt:** kiểm vòng một ĐẠT CÓ GHI CHÚ; lõi sau đó VIẾT LẠI (lớp .NET `NativeWindow` thay hàm cửa sổ bằng Python, vì bản Python có
+      thể khoá chết GIL) → đang kiểm độc lập lại (`par\alt_snap2`, `alt_v2.diff`). `ipf_gate.py` cần thêm phép kiểm thiếu `menuguard.py`.
+    - **Tiền Yên / tự gỡ treo:** viết xong, đang kiểm độc lập. Tiền Yên mới thử ảnh cửa hàng thật + ảnh BẢNG MUA dựng giả: chưa cho máy tiền
+      Yên tự nhận đơn tới khi có ảnh bảng mua thật hoặc một đơn có người canh. Trước khi cài: kiểm venv máy phụ có
+      `rapidocr\models\PP-OCRv6_rec_small.onnx`.
+    - **Cài:** chủ dự án đã duyệt «xong thì cài lên máy phụ luôn» (khi bản GỘP đạt kiểm và không có đơn dở). Máy 04 còn giữ job 32 (web `done`).
   - **Kế hoạch (thứ tự):** (a) WEB — nút chung thành bộ phân việc tới các hàm chốt sẵn có (treo / đối soát / chờ khách / chờ máy nhận
     lại), chỉ quản trị; ô trừ ví khi nạp tay; làm NGAY ở repo shop (không đụng tệp của agent đợt 2); web lên trước nên phải chạy đúng
     với tool `53ddd40` chưa đổi. (b) TOOL «gỡ treo» — máy đang giữ đơn của khách mà không còn luồng chạy vẫn hỏi web; web đã chốt thì tự
