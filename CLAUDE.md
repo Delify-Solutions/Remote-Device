@@ -100,6 +100,12 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
   rồi mở lại app. B2 (B1 không đủ): khởi động lại cổng USB của iPhone bằng quyền quản trị — `pnputil /restart-device "USB\VID_05AC&PID_12A8\<mã thiết bị>"`
   (chạy qua `Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -EncodedCommand <base64 UTF-16LE>'`, bấm Yes ở UAC), rồi `farm rescan`.
 - Dán lệnh báo «Clipboard operation did not succeed» / không Enter → chạy lại `rpaste.sh` hoặc `rc.sh press-key --key Return`.
+- **Nhật ký app báo «giao diện app không phản hồi»** (cửa sổ đứng hình, các máy vẫn chạy / nhận đơn): một phím **Alt lẻ** tới cửa sổ app
+  lúc tiêu điểm nằm trong trang đưa cửa sổ vào «chế độ menu» vô hình — lệnh giao diện chờ mãi, luồng dồn lại; đứng lâu (quá ~1.000 lệnh
+  chờ) thì ~1.000 luồng kẹt hẳn tới khi đóng / mở lại app (tái hiện trong phòng thử 2026-12-26 ở cả bản cũ lẫn mới; app chưa sửa).
+  KHÔNG gửi phím Alt sang máy phụ khi cửa sổ app đang ở trước, và không dùng mẹo «bấm Alt giả rồi `SetForegroundWindow`» lúc cửa sổ Remio
+  đang ở trước (Remio chuyển phím sang máy phụ) — `ops/remio/fg.ps1` nay đổi cửa sổ không cần phím. Gỡ: bấm chuột vào cửa sổ app (không
+  phải lần nào cũng ăn); khi không còn đơn dở thì đóng app rồi mở lại.
 
 ### 7. Thử đơn thật
 - Không bao giờ chạy bước MUA thử. Đơn thử dùng tài khoản web thử (email `@example.com`) — tài khoản game giả chỉ tới được bước đăng nhập.

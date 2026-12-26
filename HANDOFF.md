@@ -32,9 +32,41 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-26 ~22:10 — ĐƠN THẬT ĐẦU TIÊN TRÊN `53ddd40` XONG (đơn 88, mua đủ 2/2 gói). PHÁT HIỆN MỚI, CHƯA RÕ NGUYÊN NHÂN: TRÊN BẢN NÀY
-  GIAO DIỆN APP ĐỨNG HÀNG GIỜ + RÒ LUỒNG (44 → ~1.040 luồng trong 3 giờ) — CHẶN CÀI ĐỢT 2 VÀ CHƯA ĐƯỢC COI `53ddd40` LÀ CHẠY KHÔNG NGƯỜI
-  TRÔNG ỔN. MÁY 04 ĐANG «DỪNG» (người ở máy phụ bấm, không phải tôi) (đọc mục này TRƯỚC NHẤT):**
+- **2026-12-26 ~22:10 (đính chính 23:45) — ĐƠN THẬT ĐẦU TIÊN TRÊN `53ddd40` XONG (đơn 88, mua đủ 2/2 gói). GIAO DIỆN APP ĐỨNG HÀNG GIỜ +
+  ~1.000 LUỒNG KẸT HẲN: **KHÔNG PHẢI LỖI CỦA `53ddd40`** — phòng thử cho thấy bản cũ y hệt; mồi nhiều khả năng là PHÍM ALT GIẢ trong công cụ
+  đổi cửa sổ của tôi (đã bỏ); app còn lỗi tiềm ẩn «một phím Alt lẻ làm giao diện đứng» (chưa sửa). MÁY 04 ĐANG DỪNG CHỜ NGƯỜI KIỂM TRA sau
+  đơn 89 (đọc mục này TRƯỚC NHẤT):**
+  - **ĐÍNH CHÍNH 23:45 (thay cho các câu «chỉ thấy trên `53ddd40`», «chặn cài đợt 2», «~520 luồng / giờ», «lùi `0cfdb33` hay không» trong
+    bản ghi 22:10 — commit `c39276e`):** agent điều tra chỉ-báo-cáo (thư mục tạm `uistall\`, 43 lần chạy trên trang thử + mã app của cả
+    hai bản lấy bằng `git archive`, dữ liệu giả, không cổng COM, không mạng; tôi đã kiểm `app/data` thật, `logs/` và `control.json` của bản
+    cài trên laptop không đổi) báo:
+    - **Cơ chế (đã tái hiện, giống hệt ở `0cfdb33` và `53ddd40`):** một thông điệp phím Alt LẺ tới cửa sổ app lúc tiêu điểm nằm trong
+      WebView2 đưa cửa sổ chủ vào «chế độ menu» vô hình của Windows. Từ đó mọi `ExecuteScriptAsync` được nhận nhưng không hoàn tất, trong
+      khi trang vẫn chạy và vẫn gọi API → luồng `_call` của pywebview dồn ở `semaphore.acquire()` (không hạn chờ). Thoát trạng thái: còn
+      ≤ ~995 lệnh chờ thì nhả hết; nhiều hơn thì lệnh thứ 996–1995 (và 2996) không bao giờ hoàn tất → kẹt mãi 1.000–1.001 luồng. App thật
+      bản CŨ trong hộp thử ra 1.012 luồng / 1.001 lệnh kẹt — trùng số đo máy phụ. Vậy 1.001 là TRẦN của cơ chế (không tăng mãi); con số
+      «~520 luồng / giờ, tăng tiếp» tôi ghi lúc 22:10 là SAI.
+    - **Không gây đứng:** thu nhỏ, ẩn, bị che, tải lại trang. Nhánh «tác vụ lỗi» tôi nghi lúc đầu không xảy ra lần nào.
+    - **Vì sao tối 26-12 mới dính (rất có thể, CHƯA chứng minh trên máy thật):** `fgtool.ps1` (công cụ tạm của tôi) bấm một phím Alt giả
+      (`keybd_event`) trước mỗi lần đổi cửa sổ; ở chế độ `desktop` và nửa sau của `kick`, cú Alt rơi lúc cửa sổ Remio đang ở trước → Remio
+      chuyển sang máy phụ. Nhật ký của chính tôi khớp BA lần: 25-12 kick 02:03:36 → đứng từ 02:03:43, kick 02:04:20 → hết 02:04:23 (bản
+      `bb09d31`); 26-12 `desktop` ~18:22 → đứng từ 18:22:37; `desktop` 18:30:24 → đứng từ 18:30:37. Năm lần kick 18:15–18:19 không đứng —
+      chỉ giải thích được nếu lúc đó cửa sổ ở trước trên máy phụ là PowerShell chứ không phải app (không ai ghi lại). Chữ ký này có từ
+      trước: ảnh ngăn xếp 24-12 16:33 (`scratchpad\dwm\hang_dump.txt`) đã có 393 luồng `_call` kẹt đúng chỗ đó. Mắt xích chưa đo: Remio có
+      chuyển phím Alt giả không; ai đưa app lên trước lúc ~18:22.
+    - **Đã làm 23:30–23:45:** `fgtool.ps1` bản 2 và `ops/remio/fg.ps1` (repo) KHÔNG còn phát phím nào — đổi cửa sổ bằng `AttachThreadInput`
+      + `SetForegroundWindow`; đã thử trên laptop (đưa Remio lên / ra sau / kick đều đúng, Remio không bị thu nhỏ, vẫn «Connected»). CHƯA
+      thử một vòng hỏi-đáp qua bộ nhớ tạm với bản 2 — phiên sau `x_ping` trước.
+    - **Còn phải làm (xếp hàng, CHƯA giao):** sửa ở app — cửa sổ chủ nuốt `WM_SYSCOMMAND / SC_KEYMENU` (chữa mồi; mất Alt+Space), các
+      nhịp hẹn giờ của trang (`monitor.js` 2 s, `run.js` 2,5 s, `main.js` 30 s, `core.js` 60 s — không cái nào có cờ «đang gọi dở») thôi
+      gọi khi lệnh trước chưa về, và hạn chờ cho việc đưa giá trị trả về. Là MỘT việc riêng sau khi phần «máy chưa rõ» của đợt 2 commit
+      (`gui.py`, `monitor.js`, `run.js` đang nằm trong phần sửa dở của agent đó). Phép kiểm cuối cần NGƯỜI THẬT bấm Alt một lần ở app.
+    - **Hệ quả đúng:** lỗi rò luồng KHÔNG còn là lý do chặn cài đợt 2, và lùi về `0cfdb33` không chữa được gì (bỏ lựa chọn đó). Vẫn nên
+      đóng / mở lại app máy phụ một lần để xả ~1.000 luồng đang kẹt (730 MB). Người ngồi ở máy phụ lỡ bấm phím Alt lẻ lúc app ở trước sẽ
+      gặp lại hiện tượng (bấm chuột vào cửa sổ đôi khi thoát được) — tới khi app được sửa. Phiên mở kênh kế tiếp: TRƯỚC HẾT đọc các dòng
+      «giao diện» từ 21:45 và số luồng (21:45 tôi còn rời bằng bản 1 có Alt). KHÔNG thử bấm Alt có chủ đích trên app đang chạy đơn.
+    - **Cổng cài đợt 2 hiện giờ:** phần đợt 2 kiểm độc lập xong; máy 04 được NGƯỜI gỡ dừng giữ; kênh bộ nhớ tạm chạy được với công cụ đổi
+      cửa sổ bản 2.
   - **Đơn 88 (`NG26122609FC3`, job #31, khách thật — cùng tài khoản đã đặt đơn 84 / 85; 800 Coin Sale ×1 + 190 Coin Sale ×1):** web giao
     21:12:34, tool bắt đầu 21:13:21, khách nhập OTP 21:16–21:19 (trang KONAMI không phải tiếng Anh → chạy theo cấu trúc), mua gói 1
     21:20–21:21 (bảng App Store đúng tên + giá «$4.29», bấm «Purchase» 1 lần), gói 2 21:22–21:24 («$0.89»), 21:24:38 «HOÀN TẤT — Nạp đủ
@@ -66,33 +98,30 @@
       `semaphore.acquire()` (pywebview 6.2.1 chờ KHÔNG hạn; `release()` chỉ nằm trong hàm nối tiếp của `ExecuteScriptAsync`): trang gọi
       `pywebview.api.…`, hàm Python đã chạy xong, giá trị trả về không bao giờ tới trang. Luồng nhận đơn, `ui-push`, `ui-watch`,
       `gateway-presence`, `mcp-http` đều bình thường — **đường tiền không dính** (đơn 88 chạy trọn sau hai đợt đứng).
-    - **Bản cũ không như vậy:** `0cfdb33` chạy 24 giờ (25-12 18:27 → 26-12 18:12) vẫn 41 luồng và nhật ký KHÔNG có dòng «không phản hồi»
-      nào; `bb09d31` / `dfdf148` 40–48 luồng sau 16 giờ (một đợt đứng 39 giây lúc 02:03 ngày 25, tự hết). Tức là hiện tượng chỉ thấy
-      trên `53ddd40` — nhưng CHƯA chứng minh được dòng mã nào gây ra.
+    - Số đo bản cũ: `0cfdb33` chạy 24 giờ (25-12 18:27 → 26-12 18:12) vẫn 41 luồng và nhật ký không có dòng «không phản hồi» nào;
+      `bb09d31` / `dfdf148` 40–48 luồng sau 16 giờ (một đợt đứng 39 giây lúc 02:03 ngày 25, tự hết). (Lúc 22:10 tôi suy ra «chỉ thấy trên
+      `53ddd40`» — SAI, xem ĐÍNH CHÍNH ở đầu mục: mỗi bản chỉ có một lần so, và khác nhau là ở cửa sổ nào đang ở trước lúc tôi rời.)
     - Trùng giờ đáng ngờ: cả hai đợt đứng bắt đầu trong vòng một phút sau khi tôi rời cửa sổ Remio trên laptop (`fgtool.ps1 desktop` lúc
       ~18:22 và 18:30:24), đợt 1 hết đúng lúc tôi bấm biểu tượng app trên thanh tác vụ máy phụ (18:29:40, app bị thu nhỏ), đợt 2 hết khi
       có người thao tác tại máy phụ. Nhưng 18:14–18:22 Remio cũng ở sau từng quãng 40–97 giây mà không đứng (lúc đó cửa sổ ở trước trên
-      máy phụ là PowerShell), và bản cũ để 24 giờ sau đúng kiểu «rời» ấy thì không đứng. **21:45 tôi lại rời theo cách cũ → có thể đã có
-      đợt đứng thứ ba, số luồng đang tăng tiếp (~520 luồng / giờ khi đứng).** Không kiểm lại được nếu không mở kênh.
-    - Hệ quả: (a) KHÔNG cài đợt 2 lên `53ddd40` khi chưa hiểu lỗi này; (b) chưa coi `53ddd40` là chạy không người trông ổn — app để mở
-      mà đứng cả đêm thì thêm vài nghìn luồng / vài GB; (c) việc cần làm tại máy phụ (CHƯA làm, chờ chủ dự án chọn): đóng app rồi mở
-      lại trước khi để máy 04 chạy không người trông; lùi về `0cfdb33` hay không thì quyết sau khi có kết quả điều tra (điều kiện lùi ở
-      CLAUDE.md §5 mục 7 lúc 21:34 đều đạt — vẫn phải chạy `ipf_census.py` trước khi lùi).
-    - Đang chạy: một agent điều tra chỉ-báo-cáo trên bản chép `git archive` của hai bản ở thư mục tạm (cơ chế rò, khác gì giữa hai bản,
-      tái hiện với cửa sổ ẩn / thu nhỏ, trang gọi gì khi không nhận được trả lời, hướng sửa). Kết quả chưa có.
+      máy phụ là PowerShell), và bản cũ để 24 giờ sau đúng kiểu «rời» ấy thì không đứng. 21:45 tôi lại rời theo cách cũ (còn phím Alt) → có
+      thể đã có đợt đứng thứ ba; không kiểm lại được nếu không mở kênh. (Phần «hệ quả» ghi lúc 22:10 đã được thay bằng ĐÍNH CHÍNH ở đầu
+      mục.)
   - **Lỗi của tôi — bộ theo dõi qua web chết oan 21:13–21:23:** `watch04.sh` ghép chuỗi có `claim_seen_at`, cột này NULL khi máy BẬN →
     cả dòng NULL → tưởng «không hỏi được web» và thoát đúng lúc đơn thật đầu tiên đang chạy (tôi thấy đơn khi nó đang ở bước mua, không
     phải từ đầu). Bản 2 (`watch04b.sh`, thư mục tạm): `IFNULL`, so theo id job đã kết thúc lớn nhất (job đang chạy lúc bật vẫn được báo),
     in số dư ví tool báo + id sự kiện tiền; chỉnh ví tay và máy đổi chế độ `orders ↔ idle` chỉ ghi một dòng; «ngừng xin đơn» chỉ tính khi
     máy đang ở chế độ nhận đơn. Đang chạy tới ~05:45.
   - **Việc chờ chủ dự án (đưa bằng hộp chọn ngay khi họ nhắn):** (1) đóng / mở lại app máy phụ để xả ~1.000 luồng — khi nào, ai làm;
-    (2) lùi `0cfdb33` hay giữ `53ddd40` trong lúc điều tra; (3) hai lần chỉnh ví tay có phải của họ, số dư thật của tài khoản Apple;
+    (2) có sửa app để một phím Alt lẻ không làm giao diện đứng (mất Alt+Space trong cửa sổ app) — tôi khuyên làm, sau phần «máy chưa rõ»;
+    (2b) có làm phần «mua bằng tài khoản Apple tiền Yên» không, có trừ ví 1.870 JPY cho đơn 89 không; (3) hai lần chỉnh ví tay có phải của họ, số dư thật của tài khoản Apple;
     (4) các câu cũ ở mục 18:25 (đơn đã mua đủ mà không ghi được kết quả; tiền tới muộn dưới tên máy cũ; iPhone máy có ví gán sang tên
     chưa có ví; board hỏng lúc còn đơn dở; mã thiết bị viết cứng trong `app/fleet.py`). Việc cũ vẫn chờ: token bot Telegram. Đơn thử
     `NG261224904BF` (40.000 đ, tài khoản thử) web ghi `completed` từ 20:41 ngày 26-12, không hoàn — ai đó chốt trên web tối nay, không
     phải tôi; việc «Huỷ & hoàn tiền» đơn này coi như chủ dự án đã tự xử lý theo cách khác.
-  - **Đợt 2:** agent viết phần «máy chưa rõ» vẫn đang chạy trên cây làm việc (chưa commit, chưa kiểm). Phát triển tiếp được; CÀI thì chờ
-    lỗi rò luồng.
+  - **Đợt 2:** agent viết phần «máy chưa rõ» vẫn đang chạy trên cây làm việc (chưa commit, chưa kiểm). Cổng cài: xem ĐÍNH CHÍNH ở đầu mục.
+  - **Bổ sung 22:55:** từ 22:44 web ghi máy 04 ở chế độ `hold` — «dừng chờ người kiểm tra sau đơn của khách» (đúng quyết định «Luôn dừng»
+    sau đơn treo); máy còn «bận» với job #32 cho tới khi người ở máy phụ bấm «Đã kiểm tra xong». Không đụng máy đang dừng giữ.
   - **Bổ sung 22:40 — đơn 89 (`NG2612269E904`, job #32, cùng tài khoản khách; 190 + 800 + 1.500 Coin Sale) KẸT SAU ĐĂNG NHẬP ba lần, quản
     trị nạp tay rồi chốt — nguyên nhân: tài khoản Apple TIỀN YÊN, bộ đọc chữ không đọc được dấu «¥»:**
     - Người ở máy phụ đã bỏ khai ví máy 04 trên web (bảng `farm_wallet_config` không còn dòng nào) và đặt ví ngay ở tool sang JPY (tool
