@@ -145,6 +145,16 @@
     6. Đưa lên chạy thật: **«Tự lên luôn khi kiểm xong»** (web: sao lưu rồi cập nhật shop thật; tool: cài máy phụ khi máy 04 không có đơn dở).
     7. Lỗi phím Alt lẻ làm đứng giao diện: **«Sửa, cài cùng đợt»** (mất Alt+Space trong cửa sổ app; kiểm cuối cần người thật bấm Alt).
     8. Tài khoản Apple tiền Yên: **«Làm, sau việc gỡ treo»** (nhận chắc dấu «¥» ở ô gói + bảng mua App Store, không nới chốt nhận diện gói).
+    9. (27-12 ~00:05) `main` của repo shop đang đi trước bản chạy thật (`e293fab`) 8 commit + 5 migration của phiên khác (Identity V, giảm
+       giá riêng từng khách, đánh giá mặc định, sửa nhiều gói…): **«Đưa cả main lên cùng lúc»** — phần web viết trên `origin/main`
+       (`4442eb9`, nhánh `feat/farm-admin-close-held` ở worktree `C:\orca\shopgame-wallet`); lúc đưa lên chạy cả các migration đó (sao
+       lưu DB + ảnh trước, theo CLAUDE.md §3).
+  - **27-12 00:10 — đang chạy:** agent viết phần WEB (repo shop, test trước, không commit); phần «máy chưa rõ» của đợt 2 đã viết xong
+    (13 tệp +491/−53, tệp test mới `app/tests/order_unsure_faults.py`, dấu bền `app/data/api_unsure.json`; tác giả báo `test_api_mode`
+    1590 trên 3.10 và 3.12) — CHƯA commit, đang ở hai lượt kiểm độc lập trên bản chụp `scratchpad\b2u1\snap` (dấu vân tay
+    `8b85191db485b20d`). Hai câu tác giả để lại cho chủ dự án: (a) khi sổ hỏng, các board nghỉ khác của máy phụ cũng hiện «chưa rõ»,
+    phải xác nhận từng máy — chấp nhận không; (b) chính máy gặp sổ hỏng chỉ bị giữ trong bộ nhớ (mở lại app là hết giữ, như trước nay) —
+    có muốn ghi bền không.
   - **Kế hoạch (thứ tự):** (a) WEB — nút chung thành bộ phân việc tới các hàm chốt sẵn có (treo / đối soát / chờ khách / chờ máy nhận
     lại), chỉ quản trị; ô trừ ví khi nạp tay; làm NGAY ở repo shop (không đụng tệp của agent đợt 2); web lên trước nên phải chạy đúng
     với tool `53ddd40` chưa đổi. (b) TOOL «gỡ treo» — máy đang giữ đơn của khách mà không còn luồng chạy vẫn hỏi web; web đã chốt thì tự
