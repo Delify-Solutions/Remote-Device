@@ -32,6 +32,68 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-26 ~22:10 — ĐƠN THẬT ĐẦU TIÊN TRÊN `53ddd40` XONG (đơn 88, mua đủ 2/2 gói). PHÁT HIỆN MỚI, CHƯA RÕ NGUYÊN NHÂN: TRÊN BẢN NÀY
+  GIAO DIỆN APP ĐỨNG HÀNG GIỜ + RÒ LUỒNG (44 → ~1.040 luồng trong 3 giờ) — CHẶN CÀI ĐỢT 2 VÀ CHƯA ĐƯỢC COI `53ddd40` LÀ CHẠY KHÔNG NGƯỜI
+  TRÔNG ỔN. MÁY 04 ĐANG «DỪNG» (người ở máy phụ bấm, không phải tôi) (đọc mục này TRƯỚC NHẤT):**
+  - **Đơn 88 (`NG26122609FC3`, job #31, khách thật — cùng tài khoản đã đặt đơn 84 / 85; 800 Coin Sale ×1 + 190 Coin Sale ×1):** web giao
+    21:12:34, tool bắt đầu 21:13:21, khách nhập OTP 21:16–21:19 (trang KONAMI không phải tiếng Anh → chạy theo cấu trúc), mua gói 1
+    21:20–21:21 (bảng App Store đúng tên + giá «$4.29», bấm «Purchase» 1 lần), gói 2 21:22–21:24 («$0.89»), 21:24:38 «HOÀN TẤT — Nạp đủ
+    2 gói». 49 bước, 0 bước hỏng. Web: job `done`, `wallet_state = charged`, 518 (USD nhỏ nhất), đơn `completed`, không hoàn. Sự kiện tiền
+    #14 (−429) và #15 (−89) mỗi cái vào sổ ví của tool ĐÚNG MỘT dòng. Sau đơn máy về «Chờ đơn», xin đơn lại ngay.
+  - **Bắt đầu trễ 47 giây — phía web, tool xử lý đúng:** nhật ký nginx của shop: `POST /api/tool/farm/claim` (lần đã tạo job) và một
+    `POST /sync` cùng lúc bị trả **499** (tool tự ngắt sau 30 giây chờ), lần xin đơn kế 21:13:21 nhận lại job («Nhận lại đơn … lần giao
+    trước chưa tới tool» — nhánh `status == claimed`, an toàn). Cùng lúc đó mọi lệnh cron của shop dồn lại xong một lượt lúc 21:13:12, còn
+    các trang khách hỏi trạng thái vẫn trả bình thường. NGUYÊN NHÂN CHƯA XÁC ĐỊNH (nhật ký chậm của PHP chỉ có vết của một site KHÁC cùng
+    máy chủ, đều đang chờ gọi ra ngoài) — đừng quy cho mã shop. 7 ngày gần nhất chỉ có 2 lần 499 như vậy (22-12 11h, 26-12 21h).
+  - **Số dư ví máy 04 web thấy tụt 352,93 → 2,68 → 0 USD: KHÔNG phải lỗi — có người chỉnh tay ở app máy phụ.** Sổ ví
+    (`wallet-ledger.jsonl`, đọc chỉ-đọc 21:34): 16 dòng lành, không BOM, kết thúc xuống dòng, không tệp `.torn-` / `.corrupt-` /
+    `reported`, không `rename_pending.json`. Dòng 14 = `adjust`, `actor: tool`, 20:20:55, −34507 (ghi chú «admin») → 786; dòng 15–16 = hai
+    sự kiện mua của đơn 88 → 268. `wallets.json`: `applied` 3…15, hàng chờ báo nhận rỗng. Nhật ký tool lúc nhận đơn: «chi phí 5,18 USD, ví
+    còn 7,86 USD». 21:42 tool báo ví = 0 mà web không có sự kiện tiền mới → lần chỉnh tay thứ hai. Cấu hình ví trên web không đổi từ 19-12.
+    Sổ web tự tính (50157 − 15382 = 34775) nay lệch với tool là vì hai lần chỉnh tay này — việc «chỉnh ví máy 04 trên web (đơn 84)» coi như
+    người vận hành đã tự làm ở tool; CHƯA hỏi lại chủ dự án con số nào là số thật của tài khoản Apple.
+  - **Có người đang làm việc tại máy phụ (21:3x–21:4x):** `farm status` 21:35–21:37 «Chưa sẵn sàng: Bluetooth chưa nối với iPhone» (vòng
+    nhận đơn KHÔNG xin đơn khi chưa sẵn sàng — đúng thiết kế); 21:42 máy 04 «nghỉ — đã dừng», iPhone đang ở trang «Account» của App Store
+    (có «Redeem Gift Card or Code» / «Add Money to Account»). Tôi KHÔNG bấm gì trên iPhone, không dừng / chạy máy. Kênh bộ nhớ tạm tôi mở
+    21:33–21:45 (chỉ đọc: sổ ví, lịch sử đơn 88, `farm status`, một lần `farm screen`, một lần chụp ngăn xếp py-spy `--nonblocking`), đã
+    đóng + dọn như mọi lần (vòng nhận thoát, lịch sử bộ nhớ tạm hai máy sạch mục kênh). **Máy 04 hiện KHÔNG nhận đơn cho tới khi người ở
+    máy phụ bấm chạy lại** — đừng tự bật: ví đang 0 và họ đang thao tác tài khoản Apple.
+  - **RÒ LUỒNG + GIAO DIỆN ĐỨNG — số đo, chưa có nguyên nhân:**
+    - App bản mới mở 18:14:29: 44 luồng lúc 18:20. Nhật ký app: «giao diện app không phản hồi từ 18:22:37» → trở lại 18:29:55 (7 phút);
+      «từ 18:30:37» → trở lại 20:19:32 (**108 phút**, «đã bỏ 90 lần cập nhật giao diện cũ»). 21:36: **1.043 luồng**, 730 MB riêng, 12.000
+      handle; 21:37: 1.042; 21:43: 1.034 — KHÔNG tự rút sau khi giao diện đã trở lại → chỉ đóng / mở app mới sạch.
+    - Chụp ngăn xếp 21:39: 1.001 luồng «Thread-N (_call)» cùng kẹt ở `webview/platforms/edgechromium.py` `EdgeChrome.evaluate_js` →
+      `semaphore.acquire()` (pywebview 6.2.1 chờ KHÔNG hạn; `release()` chỉ nằm trong hàm nối tiếp của `ExecuteScriptAsync`): trang gọi
+      `pywebview.api.…`, hàm Python đã chạy xong, giá trị trả về không bao giờ tới trang. Luồng nhận đơn, `ui-push`, `ui-watch`,
+      `gateway-presence`, `mcp-http` đều bình thường — **đường tiền không dính** (đơn 88 chạy trọn sau hai đợt đứng).
+    - **Bản cũ không như vậy:** `0cfdb33` chạy 24 giờ (25-12 18:27 → 26-12 18:12) vẫn 41 luồng và nhật ký KHÔNG có dòng «không phản hồi»
+      nào; `bb09d31` / `dfdf148` 40–48 luồng sau 16 giờ (một đợt đứng 39 giây lúc 02:03 ngày 25, tự hết). Tức là hiện tượng chỉ thấy
+      trên `53ddd40` — nhưng CHƯA chứng minh được dòng mã nào gây ra.
+    - Trùng giờ đáng ngờ: cả hai đợt đứng bắt đầu trong vòng một phút sau khi tôi rời cửa sổ Remio trên laptop (`fgtool.ps1 desktop` lúc
+      ~18:22 và 18:30:24), đợt 1 hết đúng lúc tôi bấm biểu tượng app trên thanh tác vụ máy phụ (18:29:40, app bị thu nhỏ), đợt 2 hết khi
+      có người thao tác tại máy phụ. Nhưng 18:14–18:22 Remio cũng ở sau từng quãng 40–97 giây mà không đứng (lúc đó cửa sổ ở trước trên
+      máy phụ là PowerShell), và bản cũ để 24 giờ sau đúng kiểu «rời» ấy thì không đứng. **21:45 tôi lại rời theo cách cũ → có thể đã có
+      đợt đứng thứ ba, số luồng đang tăng tiếp (~520 luồng / giờ khi đứng).** Không kiểm lại được nếu không mở kênh.
+    - Hệ quả: (a) KHÔNG cài đợt 2 lên `53ddd40` khi chưa hiểu lỗi này; (b) chưa coi `53ddd40` là chạy không người trông ổn — app để mở
+      mà đứng cả đêm thì thêm vài nghìn luồng / vài GB; (c) việc cần làm tại máy phụ (CHƯA làm, chờ chủ dự án chọn): đóng app rồi mở
+      lại trước khi để máy 04 chạy không người trông; lùi về `0cfdb33` hay không thì quyết sau khi có kết quả điều tra (điều kiện lùi ở
+      CLAUDE.md §5 mục 7 lúc 21:34 đều đạt — vẫn phải chạy `ipf_census.py` trước khi lùi).
+    - Đang chạy: một agent điều tra chỉ-báo-cáo trên bản chép `git archive` của hai bản ở thư mục tạm (cơ chế rò, khác gì giữa hai bản,
+      tái hiện với cửa sổ ẩn / thu nhỏ, trang gọi gì khi không nhận được trả lời, hướng sửa). Kết quả chưa có.
+  - **Lỗi của tôi — bộ theo dõi qua web chết oan 21:13–21:23:** `watch04.sh` ghép chuỗi có `claim_seen_at`, cột này NULL khi máy BẬN →
+    cả dòng NULL → tưởng «không hỏi được web» và thoát đúng lúc đơn thật đầu tiên đang chạy (tôi thấy đơn khi nó đang ở bước mua, không
+    phải từ đầu). Bản 2 (`watch04b.sh`, thư mục tạm): `IFNULL`, so theo id job đã kết thúc lớn nhất (job đang chạy lúc bật vẫn được báo),
+    in số dư ví tool báo + id sự kiện tiền; chỉnh ví tay và máy đổi chế độ `orders ↔ idle` chỉ ghi một dòng; «ngừng xin đơn» chỉ tính khi
+    máy đang ở chế độ nhận đơn. Đang chạy tới ~05:45.
+  - **Việc chờ chủ dự án (đưa bằng hộp chọn ngay khi họ nhắn):** (1) đóng / mở lại app máy phụ để xả ~1.000 luồng — khi nào, ai làm;
+    (2) lùi `0cfdb33` hay giữ `53ddd40` trong lúc điều tra; (3) hai lần chỉnh ví tay có phải của họ, số dư thật của tài khoản Apple;
+    (4) các câu cũ ở mục 18:25 (đơn đã mua đủ mà không ghi được kết quả; tiền tới muộn dưới tên máy cũ; iPhone máy có ví gán sang tên
+    chưa có ví; board hỏng lúc còn đơn dở; mã thiết bị viết cứng trong `app/fleet.py`). Việc cũ vẫn chờ: token bot Telegram. Đơn thử
+    `NG261224904BF` (40.000 đ, tài khoản thử) web ghi `completed` từ 20:41 ngày 26-12, không hoàn — ai đó chốt trên web tối nay, không
+    phải tôi; việc «Huỷ & hoàn tiền» đơn này coi như chủ dự án đã tự xử lý theo cách khác.
+  - **Đợt 2:** agent viết phần «máy chưa rõ» vẫn đang chạy trên cây làm việc (chưa commit, chưa kiểm). Phát triển tiếp được; CÀI thì chờ
+    lỗi rò luồng.
+
 - **2026-12-26 ~18:25 — ĐỢT 1 «TẦNG ĐỌC / GHI DỮ LIỆU» `53ddd40` ĐÃ CÀI: MÁY 04 NHẬN ĐƠN THẬT TRÊN `v2026.12.19.1-95-g53ddd40` TỪ 18:16:15
   («Chờ đơn» 18:17). ĐỢT 2 (hai việc sát cú bấm MUA) CHƯA LÀM (đọc mục này TRƯỚC NHẤT):**
   - **Chín quyết định của chủ dự án (mười câu trả lời qua hộp chọn, 25–26-12 — việc (3) được hỏi hai lần)** — thay cho «phương án ★» ở
