@@ -32,11 +32,11 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-26 ~22:10 (đính chính 23:45) — ĐƠN THẬT ĐẦU TIÊN TRÊN `53ddd40` XONG (đơn 88, mua đủ 2/2 gói). GIAO DIỆN APP ĐỨNG HÀNG GIỜ +
+- **2026-12-26 ~22:10 (đính chính 23:30) — ĐƠN THẬT ĐẦU TIÊN TRÊN `53ddd40` XONG (đơn 88, mua đủ 2/2 gói). GIAO DIỆN APP ĐỨNG HÀNG GIỜ +
   ~1.000 LUỒNG KẸT HẲN: **KHÔNG PHẢI LỖI CỦA `53ddd40`** — phòng thử cho thấy bản cũ y hệt; mồi nhiều khả năng là PHÍM ALT GIẢ trong công cụ
   đổi cửa sổ của tôi (đã bỏ); app còn lỗi tiềm ẩn «một phím Alt lẻ làm giao diện đứng» (chưa sửa). MÁY 04 ĐANG DỪNG CHỜ NGƯỜI KIỂM TRA sau
   đơn 89 (đọc mục này TRƯỚC NHẤT):**
-  - **ĐÍNH CHÍNH 23:45 (thay cho các câu «chỉ thấy trên `53ddd40`», «chặn cài đợt 2», «~520 luồng / giờ», «lùi `0cfdb33` hay không» trong
+  - **ĐÍNH CHÍNH 23:30 (thay cho các câu «chỉ thấy trên `53ddd40`», «chặn cài đợt 2», «~520 luồng / giờ», «lùi `0cfdb33` hay không» trong
     bản ghi 22:10 — commit `c39276e`):** agent điều tra chỉ-báo-cáo (thư mục tạm `uistall\`, 43 lần chạy trên trang thử + mã app của cả
     hai bản lấy bằng `git archive`, dữ liệu giả, không cổng COM, không mạng; tôi đã kiểm `app/data` thật, `logs/` và `control.json` của bản
     cài trên laptop không đổi) báo:
@@ -54,7 +54,7 @@
       chỉ giải thích được nếu lúc đó cửa sổ ở trước trên máy phụ là PowerShell chứ không phải app (không ai ghi lại). Chữ ký này có từ
       trước: ảnh ngăn xếp 24-12 16:33 (`scratchpad\dwm\hang_dump.txt`) đã có 393 luồng `_call` kẹt đúng chỗ đó. Mắt xích chưa đo: Remio có
       chuyển phím Alt giả không; ai đưa app lên trước lúc ~18:22.
-    - **Đã làm 23:30–23:45:** `fgtool.ps1` bản 2 và `ops/remio/fg.ps1` (repo) KHÔNG còn phát phím nào — đổi cửa sổ bằng `AttachThreadInput`
+    - **Đã làm 23:20–23:30:** `fgtool.ps1` bản 2 và `ops/remio/fg.ps1` (repo) KHÔNG còn phát phím nào — đổi cửa sổ bằng `AttachThreadInput`
       + `SetForegroundWindow`; đã thử trên laptop (đưa Remio lên / ra sau / kick đều đúng, Remio không bị thu nhỏ, vẫn «Connected»). CHƯA
       thử một vòng hỏi-đáp qua bộ nhớ tạm với bản 2 — phiên sau `x_ping` trước.
     - **Còn phải làm (xếp hàng, CHƯA giao):** sửa ở app — cửa sổ chủ nuốt `WM_SYSCOMMAND / SC_KEYMENU` (chữa mồi; mất Alt+Space), các
