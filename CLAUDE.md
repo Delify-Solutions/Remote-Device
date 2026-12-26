@@ -79,6 +79,13 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    `groups.json.bak-data-<giờ>` (bộ vá tự tạo cạnh tệp) đè lại `groups.json` TRƯỚC khi mở app. Dữ liệu mới chạy với code cũ là nguy hiểm
    (đã thử 2026-12-23: luật «OK» của chặng vào gói thành luật luôn bật thường; đơn nhiều gói dừng sau gói 1; đơn treo rồi «Tiếp tục» thì
    bản cũ tự đóng hộp «mua thành công» rồi mua tiếp — người vận hành đã nạp tay là MUA ĐÔI). Thứ tự cài luôn là: code trước, vá dữ liệu sau.
+   **Lùi từ bản `53ddd40` trở lên về bản CŨ hơn:** sau khi đóng app, kiểm `app\data` trước khi chép ngược — (a) KHÔNG còn
+   `rename_pending.json` (đổi tên máy đang dở; bản cũ không hiểu dấu này → máy tên mới nhận đơn mà web không kiểm tiền): còn thì mở lại bản
+   mới cho nó làm nốt việc đổi tên đã; (b) `wallet-ledger.jsonl` không có BOM, không dòng hỏng, không dòng cuối ghi dở (bản cũ đọc sai số
+   dư / mất dòng ghi kế tiếp): còn thì sửa tay trước. Bản mới chạy trên dữ liệu của bản cũ thì không cần làm gì.
+8. Từ bản `53ddd40`: trước khi mở app bản mới lần đầu trên một máy, nên cho mã mới đọc thử một BẢN CHÉP của `app\data` (không đọc thẳng
+   dữ liệu thật): bộ đọc mới từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`. App đang mở mà cầu nối AI tắt
+   thì lệnh `farm` từ chối (không tự mở cổng board nữa) — trước khi rời máy ở xa, `farm status` phải trả lời được.
 
 ### 6. Sự cố hay gặp trên máy phụ
 - **App báo không thấy iPhone dù đang cắm**: dịch vụ USB của Apple là app «Apple Devices» (Microsoft Store). B1: `Stop-Process -Name AppleMobileDeviceProcess`

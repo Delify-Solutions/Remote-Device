@@ -32,8 +32,77 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-26 ~18:25 — ĐỢT 1 «TẦNG ĐỌC / GHI DỮ LIỆU» `53ddd40` ĐÃ CÀI: MÁY 04 NHẬN ĐƠN THẬT TRÊN `v2026.12.19.1-95-g53ddd40` TỪ 18:16:15
+  («Chờ đơn» 18:17). ĐỢT 2 (hai việc sát cú bấm MUA) CHƯA LÀM (đọc mục này TRƯỚC NHẤT):**
+  - **Mười quyết định của chủ dự án (hộp chọn, 25–26-12)** — thay cho «phương án ★» ở mục 18:40 bên dưới: (1) sổ ví có dòng hỏng ở GIỮA →
+    **bỏ qua dòng hỏng, máy vẫn nhận đơn, chỉ báo**; (2) không ghi được mốc «đang mua» trước cú bấm MUA → **không bấm, GIỮ MÁY CHỜ NGƯỜI**
+    (ĐỢT 2 — hiện vẫn như bản cũ: không mua, đơn thất bại); (3) sổ đơn hỏng → cất tệp, máy gặp đầu dừng giữ; hỏi lại sau khi kiểm thấy «cất
+    sổ thì máy KHÁC đang treo đơn bị quên» → **«máy khác chạy tiếp, máy chưa rõ bị chặn»** (ĐỢT 2; có từ trước, cần ≥ 2 máy nhận đơn);
+    (4) nạp firmware đổi tên khi còn đơn dở / tên mới đã có ví hay iPhone → từ chối; (5) mở app mà tệp cài đặt không đọc được → cầu nối
+    `farm` **tự thử lại rồi bật / tắt theo cài đặt đã lưu**; (6) sổ đơn hỏng, chưa máy nhận đơn nào cất đi → kịch bản thường bị chặn;
+    (7) **cách cài: «đợt này trước, hai việc sát cú mua đợt sau»**; (8) đổi tên máy khi ví còn tiền tạm giữ → từ chối; (9) thay board hỏng
+    bằng board dự phòng mang tên khác → **cho nạp thẳng nếu tên hiện tại của board dự phòng trống dữ liệu**. Tôi tự quyết thêm (cùng nguyên
+    tắc «chờ ở trạng thái an toàn»): bấm Chạy đúng lúc `settings.json` / `install.json` bị giữ → máy chờ rồi tự chạy.
+  - **`53ddd40` gồm gì** (chi tiết ở lời commit): lõi `store.py` (`DataError / DataBusy / DataCorrupt`, `read_json / write_json /
+    replace_retry / set_aside`, `no_paths` lọc đường dẫn khỏi lời gửi web / Telegram / trạng thái / nhà cung cấp AI); sổ ví (`wallets.py`:
+    dòng cuối ghi dở cất sang `wallet-ledger.jsonl.torn-<giờ>`, dòng hỏng giữa bỏ qua + báo một lần — dấu `wallet-ledger.reported.json`,
+    Telegram loại `ledger`, dòng thường trực ở trang Ví; lệnh ghi tiền không báo lỗi sau khi đã ghi); vòng nhận đơn chờ / dừng giữ khi tệp
+    bị giữ / hỏng (`runner.py`, `jobflow.Journal`); đổi tên / xoá máy lúc nạp firmware (`gui.py`: kiểm trước khi nạp, dấu
+    `app/data/rename_pending.json`, chuyển «ví trước» chạy lại được, còn dấu thì khoá cả hai tên); board dự phòng; `farm stop` không phụ
+    thuộc tệp dữ liệu; cầu nối tự thử lại; dấu «app đang mở» trong `control.json` (`app_open` + pid + `marked_at`) — **đổi hành vi:** app
+    đang mở mà cầu nối không bật (kể cả người dùng tự tắt) thì `farm` từ chối, không tự mở cổng board; `--local` như cũ. Test mới:
+    `test_dataio` 305, `test_dataguard` 164, `test_rename` 275, `io_faults`, phần 50 (`order_faults`) + 51 (`order_loop_faults`) của
+    `test_api_mode` (1385; `--old-shop` 1067), `test_wallets` 239.
+  - **Kiểm độc lập bốn vòng (9 lượt agent chỉ-báo-cáo):** vòng 1 — tầng dữ liệu đạt có ghi chú, đường tiền KHÔNG đạt (mất cờ dừng giữ,
+    `farm stop` hỏng khi tệp bị giữ, cầu nối tắt cả phiên, + lỗi «máy khác bị quên» có từ trước); vòng 2 (ba lượt), vòng 3 (hai lượt), vòng 4
+    (một lượt) — đều «đạt có ghi chú, không chặn cài». Tiêm lỗi: tiến trình ngoài giữ 7 tệp khi hai tiến trình đọc / ghi dồn dập — bản mới
+    0 lần đọc rỗng, 0 mục mất (Python 3.10 và 3.12); mã cũ 66.831 lần đọc rỗng, mất 2/3 nhóm và khoá web nạp. Hơn 3.800 ca tiêm lỗi sổ ví
+    (dòng cuối cắt ở mọi byte, hỏng giữa lúc ghi / đổi tên) số dư luôn đúng. Không ca nào mua đôi, bấm mua khi chưa ghi mốc, xin đơn khi
+    chưa đọc được ví. Python 3.12 (bản máy phụ dùng) bản cuối: `test_api_mode` 1385, `test_wallets` 239, `test_dataio` 305,
+    `test_dataguard` 164, `test_rename` 275 đạt. **Chưa thử bằng:** đơn thật, board / iPhone thật (nạp, đổi tên), cửa sổ pywebview thật.
+  - **Cài 2026-12-26 18:12–18:22 (máy 04 nghỉ ~5,5 phút):** kênh bộ nhớ tạm mở lại 18:11 (bàn phím laptop nghỉ > 2 giờ); cổng dừng đạt
+    (không đơn dở); `farm stop` 18:12; đóng app; hai script cài khớp mã băm; **đếm dữ liệu lúc app đóng: ĐẠT** (2 dòng `devices.json`, 1
+    nhóm, 1 ví, sổ ví 13 dòng 0 hỏng, mọi id trong `applied` đều có dòng sổ, sổ đơn không đơn dở, không tệp `.tmp` / `.torn-` / `.corrupt-`
+    / dấu đổi tên); `--dry` = đúng 31 tệp của `git diff --name-only 0cfdb33 53ddd40 -- app/`; chép 18:13:39, sao lưu
+    `backup-v2026.12.19.1-93-g0cfdb33-20261226-181339`; **cổng đọc** (mã mới đọc một BẢN CHÉP `app\data`, rồi xoá bản chép): ĐẠT, số dư ví
+    máy 04 mã mới tính trùng bản sao trên web; bộ vá dữ liệu chạy thử 0 thay đổi; app mở 18:14:29, `farm` trả lời qua cầu nối, đủ 5 board;
+    `farm start` 18:16:15 → «Chờ đơn» 18:17:57, web thấy máy xin đơn cách 2–4 giây, ví do bản mới báo lên không đổi; 18:20 không cảnh báo,
+    không tệp lạ (chỉ `control.json` được ghi lại lúc mở app); kênh ĐÓNG 18:22 (vòng nhận chết, lịch sử bộ nhớ tạm hai máy đã dọn).
+    Script cài / đếm / cổng đọc nằm ở scratchpad phiên này (`real2lang\x_census2.ps1`, `x_gate.ps1`, `w_inst*.tpl`) — chưa đưa vào `ops/`.
+  - **LÙI BẢN (đọc trước khi lùi về `0cfdb33` hay cũ hơn):** đóng app; trong `app\data` KHÔNG được còn `rename_pending.json` (bản cũ không
+    hiểu dấu → máy tên mới nhận đơn không kiểm tiền: phải mở lại bản mới cho nó làm nốt việc đổi tên trước) và sổ ví không có BOM / dòng
+    hỏng / dòng cuối ghi dở (bản cũ đọc sai số dư hoặc ném lỗi); rồi chép ngược thư mục backup, xoá các tệp trong `<backup>\_tep_moi.txt`,
+    mở lại app. `control.json` do bản mới ghi thì bản cũ đọc được (đã thử).
+  - **QUY TẮC TẠM «không đổi tên máy có ví» — CHỈ NỚI MỘT PHẦN:** đổi tên bằng «nạp firmware tên mới» lên board mà app ĐÃ BIẾT tên cũ
+    (đã quét) nay an toàn (kiểm trước, chuyển ví trước, có dấu). VẪN ĐỪNG: «Xoá sạch» board rồi nạp tên KHÁC, hay nạp tên mới lên board
+    im / trắng của một máy có ví — đường này không chuyển dữ liệu, ví ở lại tên cũ; gán iPhone của máy đó sang tên mới thì máy tên mới
+    nhận đơn mà web KHÔNG kiểm tiền (lỗ có từ trước, chờ chủ dự án quyết).
+  - **ĐỢT 2 (đã chốt hướng, chưa làm — làm + kiểm riêng rồi cài lần nữa):** (a) không ghi được mốc «đang mua» → treo máy theo cơ chế «kẹt
+    sau đăng nhập» (phải đổi thứ tự trong `jobflow`: ghi đĩa → đặt `_marked` → báo web `purchasing` → bấm; thử ghi lại 10–15 giây ngoài
+    khoá; đã mua 1/2 gói thì giữ «đối soát»; bản ghi treo chỉ trong bộ nhớ mà tắt app là mất — cần dấu riêng trên đĩa; phân tích của người
+    kiểm ở scratchpad `stageA\vA`); (b) «máy chưa rõ» sau khi cất sổ đơn hỏng (dấu trên đĩa, hỏi web trước khi chạm iPhone); (c) đơn đã mua
+    đủ mà sổ bị giữ > ~1 giây lúc ghi `finished` → nay thành «đối soát» với lời sai «Tool bị tắt giữa lúc mua» (có từ trước; nên giữ kết
+    quả trong bộ nhớ và ghi lại tới khi được).
+  - **Còn mở, CÓ TỪ TRƯỚC, cần chủ dự án quyết (chưa hỏi):** tiền của đơn web gửi MUỘN dưới tên máy cũ sau khi đổi tên rơi vào sổ tên cũ;
+    gán iPhone của máy có ví sang tên chưa có ví; board hỏng đúng lúc máy còn đơn dở / đơn treo (không nạp được tên máy đó lên board nào);
+    `install.json` hỏng hẳn thì mọi lời gọi web dừng tới khi sửa tay (có cần nút «tạo mã mới»?); `app/fleet.py` có hằng UDID trong repo
+    public và `Manager.rescan` ghi chúng vào `devices.json` khi danh sách máy trống.
+  - **Điểm nhỏ còn lại của `53ddd40` (không chặn):** `control._alive` — đồng hồ Windows bị chỉnh LÙI > 2 giây giữa lúc app bắt đầu và lúc
+    ghi dấu, hoặc nhảy TIẾN nhiều khi app chạy quyền khác, thì app đang mở có thể bị `farm` coi là đã đóng (chỉ hại khi cầu nối không trả
+    lời); mở HAI app thì app sau đóng sẽ xoá dấu của app trước (bản cài có khoá `.install.lock` chặn); tắt máy kiểu Fast Startup có thể để
+    `farm` báo nhầm «app ĐANG MỞ» (lời báo có cách gỡ; dùng «Khởi động lại»); `no_paths` còn sót phần sau của tên thư mục có dấu cách khi
+    đường dẫn không nằm trong nháy và không thuộc thư mục nhà của máy; tin Telegram «sổ ví hỏng» là «nhiều nhất một lần» (mất mạng đúng lúc
+    thì mất, dòng ở trang Ví vẫn còn); `wallets.lock` bị giữ hẳn thì mỗi lệnh ví chờ ~1,2 giây; vài bộ test (`test_presence`, `test_webdev`,
+    `test_mcp`) còn tạo / đọc tệp trong `app/data` MẶC ĐỊNH → chạy test trên một BẢN CHÉP của cây, đừng chạy từ repo có dữ liệu thật.
+  - **Hai sự cố trong lúc làm (để rút kinh nghiệm):** (1) agent sửa mã chạy `cleanup.run` mà quên đổi `cleanup.ROOT` → xoá 2 tệp nhật ký cũ
+    trong `logs/` của laptop (dữ liệu `app/data` không bị đụng) → từ đó mọi agent chạy test trên bản chép trong scratchpad; (2) tôi mở hộp
+    hỏi lúc 22:25 ngày 25-12 khi chủ dự án đã rời máy → cả dây chuyền đứng 14 giờ (hộp hỏi chặn luôn việc nhận kết quả agent).
+  - **Việc chờ chủ dự án (không đổi):** bấm «Huỷ & hoàn tiền» đơn thử `NG261224904BF`; chỉnh ví máy 04 trên web (đơn 84); token bot
+    Telegram; nói «gửi mã» để thử OTP đúng; `gitnexus` cài toàn cục + thư mục `.gitnexus/` trên laptop (agent phân tích để lại). **Vẫn chưa
+    có đơn MUA thật nào chạy trên các bản từ `07a709e` tới nay** — đơn thật đầu tiên phải xem kỹ.
+
 - **2026-12-25 ~18:40 — ĐỢT GIAO DIỆN THỨ HAI `0cfdb33` ĐÃ CÀI: MÁY 04 NHẬN ĐƠN THẬT TRÊN `v2026.12.19.1-93-g0cfdb33` TỪ 18:28:52. TẦNG
-  ĐỌC / GHI DỮ LIỆU PYTHON CÓ LỖI TIỀM ẨN TRÊN ĐƯỜNG TIỀN — CHỦ DỰ ÁN ĐÃ DUYỆT SỬA, CHƯA CÀI (đọc mục này TRƯỚC NHẤT):**
+  ĐỌC / GHI DỮ LIỆU PYTHON CÓ LỖI TIỀM ẨN TRÊN ĐƯỜNG TIỀN — CHỦ DỰ ÁN ĐÃ DUYỆT SỬA (đọc SAU mục «2026-12-26 18:25» ở trên — đợt 1 đã cài):**
   - **QUY TẮC TẠM cho tới khi cài xong đợt Python:** KHÔNG đổi tên máy, KHÔNG nạp firmware với tên mới cho máy đang có ví (xem «đổi tên máy»
     bên dưới). Không sửa tay các tệp trong `app\data` bằng Notepad / PowerShell (tệp có BOM bị đọc thành rỗng).
   - **Chủ dự án chốt 2026-12-25:** ~10:25 «ok làm hết» = ba việc tôi nêu (lỗi «số đếm nhóm = 0», nút bị khoá khi Python không trả lời, hai
