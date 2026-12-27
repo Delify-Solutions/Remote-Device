@@ -22,6 +22,8 @@ Mô-đun này CHỈ thêm một nguồn đọc chữ; nơi gọi (eyes.py, contr
 from __future__ import annotations
 import os, threading, time, unicodedata
 
+import yenmark
+
 LANGS = ("vi-VT", "en-US")              # «vi-VT» là mã Apple đặt cho tiếng Việt trong Vision
 _lock = threading.Lock()
 _state = {"tried": False, "ok": False, "engine": "", "ns": {}, "rapid": None, "error": "", "retry_at": 0.0}
@@ -430,6 +432,10 @@ def _rapid_raw(img):
             for p, q in pieces:
                 cboxes += [_quad_box(q, w, h)] * len(p.replace(" ", ""))
         out.append({"text": raw.strip(), "raw": raw, "conf": float(conf), "box": _quad_box(quad, w, h), "cboxes": cboxes, "w": w, "h": h})
+    # Mô hình Latin KHÔNG có «¥» trong từ điển: giá «¥120» luôn ra «120». Trả lại dấu khi chính ảnh có đủ bằng chứng (xem yenmark.py); màn
+    # hình không có nét dáng «¥» trước con số nào thì chỉ tốn vài ms.
+    with _rapid_lock:
+        yenmark.restore(out, img)
     return _reading_order(out)
 
 

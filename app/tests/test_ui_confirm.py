@@ -340,7 +340,7 @@ const document = new Proxy({}, { get(t, k) {
   return any("document." + String(k));
 } });
 const location = { hash: "", href: "http://127.0.0.1/", reload() {} };
-const win = { document, console, Promise, JSON, Math, Date, Object, Array, String, Number, Boolean, RegExp, Map, Set, WeakMap, Symbol, Error, Proxy, parseInt, parseFloat, isNaN,
+const win = { document, console, Promise, JSON, Math, Date, Object, Array, String, Number, Boolean, RegExp, Map, Set, WeakMap, Symbol, Error, Proxy, parseInt, parseFloat, isNaN, performance,
   // nghỉ ngắn của trang (< 3 giây) rút còn 2 ms; GIỚI HẠN CHỜ Python (≥ 3 giây) không bao giờ tự tới: bài nào thử quá hạn thì tự cho hết giờ (G.long)
   setTimeout: (f, ms) => { if (ms >= 3000) { const t = { f, ms, on: true }; G.long.push(t); return t; } return setTimeout(f, Math.min(ms || 0, 2)); },
   clearTimeout: (t) => { if (t && t.f) t.on = false; else clearTimeout(t); }, setInterval: () => 0, clearInterval() {}, location, URL,

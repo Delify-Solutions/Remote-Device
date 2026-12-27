@@ -14,12 +14,14 @@ sys.path.insert(0, os.path.dirname(__file__))
 import cv2
 import webview
 
+import menuguard
 import store, engine, fleet, esp, fwimage, ios, iosdev, sysinfo, prober, jobflow, stepexec, control, boardhealth, presence, history, notify, aiscreen, wallets, pointerfix, iphonesetup
 from nav import Nav
 from hands import Hands
 from eyes import Eyes
 from runner import Runner
 from gateway import Gateway, GatewayError
+import yenmark
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 
@@ -115,14 +117,22 @@ class UiPusher:
     MỘT luồng nền gọi evaluate_js lần lượt, đúng thứ tự.
       • Hàng có giới hạn `cap`; đầy thì bỏ lệnh CŨ NHẤT: lúc giao diện sống lại, dòng nhật ký / trạng thái mới nhất mới là thứ cần thấy.
       • Lệnh kẹt quá `retry` giây: bỏ mặc luồng đang kẹt, luồng thay thế gửi một câu dò vô hại trước, trả lời được thì gửi tiếp hàng đợi — pywebview có
-        đường làm mất hẳn câu trả lời của MỘT lệnh dù trang vẫn khoẻ, không được để lệnh đó khoá mọi lệnh sau. Các lần thay giãn dần tới RETRY_MAX.
+        đường làm mất hẳn câu trả lời của MỘT lệnh dù trang vẫn khoẻ, không được để lệnh đó khoá mọi lệnh sau. Các lần thay giãn dần tới RETRY_MAX;
+        mỗi luồng bị bỏ mặc còn nằm đó tới khi giao diện trả lời, nên cứ HELD_STEP luồng như vậy (tính trong đợt đứng này) thì mọi hạn gấp đôi thêm một
+        lần, nhưng không quá WAIT_CAP: cửa sổ sống lại thì chậm nhất chừng đó là biết. Đứng liên tục 24 giờ giữ ~120 luồng, 7 ngày ~410
+        (chỉ có trần 5 phút thì ~290 và ~2.000).
+      • Rảnh `beat` giây thì đẩy một «nhịp sống»: trang dựa vào đó để biết cầu nối còn sống mà gửi lại câu hỏi đã mất trả lời (core.js — tickFree), và cửa
+        sổ đứng lúc không máy nào chạy cũng được phát hiện. Bắt đầu sau lệnh đầu tiên (trang vừa mở luôn quét board → có `__scanDone`).
       • Không lệnh nào được trả lời suốt `limit` giây = một ĐỢT ĐỨNG: gọi `on_stall(đợt)` một lần; gửi hết hàng đợi thì gọi `on_resume(đợt)`."""
     PROBE = "0"
+    BEAT = "window.__uiBeat && window.__uiBeat()"
     RETRY_MAX = 300.0
+    HELD_STEP = 40
+    WAIT_CAP = 1800.0               # bằng TICK_CAP_MS của trang
 
-    def __init__(self, on_stall=None, on_resume=None, limit=30.0, retry=15.0, cap=1000, tick=1.0):
+    def __init__(self, on_stall=None, on_resume=None, limit=30.0, retry=15.0, cap=1000, tick=1.0, beat=30.0):
         self.on_stall, self.on_resume = on_stall, on_resume
-        self.limit, self.retry, self.cap, self.tick = limit, retry, cap, tick
+        self.limit, self.retry, self.cap, self.tick, self.beat = limit, retry, cap, tick, beat
         self.dropped = 0                # tổng số lệnh đã bỏ vì hàng đầy
         self._cv = threading.Condition()
         self._q = collections.deque()   # (cửa sổ, js)
@@ -132,6 +142,8 @@ class UiPusher:
         self._call_at = None            # lệnh đang gửi bắt đầu lúc nào (None = luồng gửi đang rảnh)
         self._wait_from = None          # chờ giao diện trả lời từ lúc nào (qua cả các lần thay luồng)
         self._delay = retry             # lệnh đang gửi kẹt chừng này thì thay luồng gửi
+        self._held = set()              # các luồng gửi (số thứ tự) bị bỏ mặc từ lần hết đứng gần nhất mà còn đang kẹt
+        self._idle_at = None            # luồng gửi rảnh từ lúc nào (để đẩy nhịp sống)
         self._drop0 = 0                 # `dropped` lúc bắt đầu chờ
         self._stall = None              # đợt đứng đang diễn ra: {"since": giờ, "t0": đồng hồ đơn điệu, "drop0"}
 
@@ -157,9 +169,9 @@ class UiPusher:
             self._closed = window
             self._q = collections.deque(x for x in self._q if x[0] is not window)
             if self._window is window and self._call_at is not None:
-                self._gen += 1                          # luồng đang kẹt với cửa sổ này: bỏ mặc (daemon)
+                self._abandon()                         # luồng đang kẹt với cửa sổ này
                 self._sender, self._call_at, self._delay = None, None, self.retry
-            self._wait_from = self._stall = None
+            self._wait_from = self._stall = self._idle_at = None
 
     def stalled(self):
         """Đợt đứng đang diễn ra {"since", "secs", "dropped"}, hoặc None."""
@@ -171,9 +183,15 @@ class UiPusher:
         s = self._stall
         return {"since": s["since"], "secs": time.monotonic() - s["t0"], "dropped": self.dropped - s["drop0"]}
 
+    def _abandon(self):
+        """(đang giữ khoá) Bỏ mặc luồng gửi hiện hành (daemon); còn sống thì ghi vào `_held`, nó được nhả thì tự gỡ tên."""
+        if self._sender is not None and self._sender.is_alive():
+            self._held.add(self._gen)
+        self._gen += 1
+
     def _start_sender(self, probe=None):
         """(đang giữ khoá) Luồng gửi mới; `probe` = cửa sổ phải dò trước khi gửi tiếp hàng đợi."""
-        self._gen += 1
+        self._abandon()
         self._sender = threading.Thread(target=self._send_loop, args=(self._gen, probe), name="ui-push", daemon=True)
         self._sender.start()
 
@@ -182,6 +200,7 @@ class UiPusher:
         while True:
             with self._cv:
                 if gen != self._gen:                    # đã bị thay trong lúc kẹt: không gửi tiếp, không đụng trạng thái của luồng mới
+                    self._held.discard(gen)
                     return
                 if answered:
                     probe, self._wait_from, self._delay = None, None, self.retry
@@ -190,6 +209,7 @@ class UiPusher:
                 answered = None
                 while probe is None and not self._q:
                     self._call_at = self._wait_from = None
+                    self._idle_at = time.monotonic()
                     self._cv.wait()
                 window, js = (probe, self.PROBE) if probe is not None else self._q.popleft()
                 if window is self._closed:
@@ -226,12 +246,17 @@ class UiPusher:
             elif self._call_at is None and not self._q:
                 call, episode = self.on_resume, self._episode()
                 self._stall = None
-            if self._call_at is not None and now - self._call_at >= self._delay:
+                self._held.clear()                      # giao diện đã trả lời: luồng nào còn kẹt là mất hẳn câu trả lời, không được làm chậm đợt sau
+            if self._call_at is not None and now - self._call_at >= min(self._delay * 2 ** (len(self._held) // self.HELD_STEP), self.WAIT_CAP):
                 self._call_at, self._delay = now, min(self._delay * 2, self.RETRY_MAX)
                 try:
                     self._start_sender(probe=self._window)
                 except RuntimeError:                    # không mở được luồng lúc này: lần xem sau thử lại, thông báo bên dưới vẫn phải đi
                     pass
+            elif self._idle_at is not None and now - self._idle_at >= self.beat and self._call_at is None and not self._q:
+                self._idle_at = None                    # đẩy một lần; luồng gửi rảnh lại thì tính lại từ đầu (đóng cửa sổ thì close() xoá)
+                self._q.append((self._window, self.BEAT))
+                self._cv.notify()
         if call is not None:
             call(episode)                               # ngoài khoá: bên nhận có thể gọi lại push()
 
@@ -262,8 +287,14 @@ def _ui_stalled(ep):
 
 
 def _ui_resumed(ep):
+    _push("window.__uiAlive && window.__uiAlive()")         # các nhịp hẹn giờ của trang thôi chờ những câu trả lời đã mất (core.js — tickFree)
     _ui_log("giao diện app đã phản hồi trở lại sau khi đứng %s%s" % (
         _ui_span(ep), "; đã bỏ %d lần cập nhật giao diện cũ" % ep["dropped"] if ep["dropped"] else ""), "ok")
+
+
+def _menu_guard_failed(e):
+    _ui_log("chưa chặn được phím Alt của cửa sổ app (%s) — app vẫn chạy bình thường, nhưng ĐỪNG bấm phím Alt một mình trong cửa sổ app: giao diện có thể "
+            "đứng hình" % store.err_text(e), "bad")
 
 
 def _ui_note():
@@ -498,6 +529,23 @@ MAINT = set()
 # bộ chạy chỉ tự khởi động lại phần nhận iPhone DÙNG CHUNG của «Apple Devices» (usbheal) khi không có việc nào ngoài nó đang dùng iPhone:
 # điều khiển tay (AI / dòng lệnh / thao tác thử), bảo trì, cài / gỡ driver
 RUNNER.usb_busy = lambda: bool(CLAIMS.names()) or bool(MAINT) or bool(_driver_job())
+
+
+def _auto_launch(name, g, sc, auto):
+    """(Runner.launch) Web nạp đã chốt đơn máy `name` đang giữ → chạy lại kịch bản nhận đơn `sc` để máy tự dọn rồi nhận đơn tiếp. Cùng cổng với nút «Chạy lại»: không khi
+    đang quét / nạp / dò board, cài driver, hay máy đang có người / AI dùng. Trả (đã chạy?, vì sao chưa) — nhịp sau tự thử lại, không báo hỏng."""
+    port = MGR.board_map.get(name)
+    if not MGR.scan_idle.is_set() or "*" in MAINT or (port and port in MAINT):
+        return False, "đang quét / nạp board"
+    if not port:
+        return False, "không thấy board của máy (cáp USB / nguồn, hoặc bấm «Quét board») — thấy lại là tự chạy"
+    why = _driver_job() or store.rename_block(name)
+    if why:
+        return False, why
+    return CLAIMS.start([name], lambda: RUNNER.start_machine(name, g, sc, auto=auto))
+
+
+RUNNER.launch = _auto_launch
 
 
 class _Maint:
@@ -826,7 +874,7 @@ def _presence_facts():
                 "running": running, "run_mode": mode,
                 "run_group_id": w.get("group_id"), "run_script_id": w.get("script_id"),
                 "run_group": w.get("group_name"), "run_script": w.get("script_name"), "iter": w.get("iter"),
-                "parked": RUNNER.is_parked(name), "hold": hold, "unsure": bool(w.get("unsure")), "renaming": bool(store.rename_block(name)),
+                "parked": RUNNER.is_parked(name), "hold": hold, "hold_note": RUNNER.watch_text(name), "unsure": bool(w.get("unsure")), "renaming": bool(store.rename_block(name)),
                 "claimed": name in claimed or "*" in MAINT or (bool(port) and port in MAINT)}
 
     for d in devices:
@@ -857,6 +905,7 @@ def _ledger_alert(*a):
 # Luồng tự báo cho gateway: máy nào rảnh ở kịch bản nào + danh mục kịch bản (chạy trong main()).
 PRESENCE = presence.Reporter(_gateway, _presence_facts, _presence_tool, wallets=wallets,     # kèm ví của các máy (tool quản lý)
                              log=lambda text: _ui_log(text, "bad", "Sổ ví"), alert=_ledger_alert)
+yenmark.on_error = lambda text: _ui_log(text, "bad", "Bộ đọc chữ")       # (chỉ xếp hàng cho giao diện, không chờ — nơi gọi đang giữ khoá đọc chữ)
 _PRESENCE_LOCK = None           # tệp khoá đang giữ: mỗi bản cài chỉ MỘT tiến trình được báo cho gateway
 PRESENCE_RETRY = 5.0            # tiến trình chưa lấy được khoá thử lại mỗi bấy nhiêu giây (xem _watch_presence_lock)
 
@@ -1079,7 +1128,7 @@ class _ManualHold:
     QUIET = {"observer": None, "evidence": None, "step_helper": None, "rules": None, "close_banners": False}
 
     def __init__(self, name):
-        self.name, self.why, self.done, self.nav, self.saved = name, None, None, None, {}
+        self.name, self.why, self.done, self.nav, self.saved, self.cancel = name, None, None, None, {}, None
 
     def __enter__(self):
         self.why = self._take()
@@ -1108,6 +1157,7 @@ class _ManualHold:
         self.nav = nav
         for k, v in self.QUIET.items():
             setattr(nav, k, v)
+        nav.cancel = nav.h.cancel = self.cancel = RUNNER.manual_cancel(self.name)      # «Dừng» cắt được thao tác đang dở, và không thao tác nào kéo dài mãi
         return nav
 
     def __exit__(self, *exc):
@@ -1115,6 +1165,8 @@ class _ManualHold:
             try:
                 for k, v in self.saved.items():
                     setattr(self.nav, k, v)
+                if self.nav is not None:
+                    self.nav.cancel = self.nav.h.cancel = None
             finally:
                 self.done()
                 CLAIMS.release(self.name, "ui")
@@ -1656,7 +1708,7 @@ class Api:
                 why = _rename_precheck(old, name, port)[0]
         if not old:
             # board trắng / im: không có dữ liệu nào phải chuyển, nhưng không được thành hai board một tên, cũng không nạp tên của máy đang chạy. (Đơn dở / ví của tên
-            # đó CỐ Ý không kiểm: đây là đường thay board đã hỏng hẳn.)
+            # đó CỐ Ý không kiểm: đây là đường thay board đã hỏng hẳn. Máy đang GIỮ đơn khách — kể cả app tắt giữa lúc mua — thì esp_flash đã chặn: «Đã kiểm tra xong» trước.)
             why = _rename_in_use(name)
             other = None if why else _other_board(name, port)
             if other:
@@ -2011,7 +2063,9 @@ class Api:
         if g:
             # (nhóm của máy đang giữ KHÔNG rõ — bản ghi treo cũ không ghi nhóm, sổ đơn không đọc được — thì có thể chính là nhóm này → chưa xoá)
             # Máy «chưa rõ» thì chỉ cản nhóm có nó (dấu «mọi máy»: cản mọi nhóm).
-            mine = lambda c: (c["any"] or c["name"] in (g.get("devices") or [])) if c.get("unsure") else c["group_id"] in (None, g.get("id"))
+            # Máy giữ đơn đối soát / treo MÀ CÒN chưa rõ (`lost`) thì cản cả hai loại nhóm.
+            has = lambda c: c["any"] or c["name"] in (g.get("devices") or [])
+            mine = lambda c: has(c) if c.get("unsure") else c["group_id"] in (None, g.get("id")) or bool(c.get("lost") and has(c))
             held = [c for c in RUNNER.customers() if c["hold"] and mine(c)]
             unread = next((c for c in held if c["name"] == RUNNER.UNREAD), None)
             held = [c["name"] for c in held if c is not unread]
@@ -2186,15 +2240,20 @@ class Api:
         if why:
             return {"ok": False, "error": why}
         left = [n for n in go if n not in (started or [])]
-        busy = self._running_what(left)
+        busy, stuck = self._running_what(left), {}
         for n in left:
             if n not in busy and RUNNER.is_parked(n):
                 busy[n] = "đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó"
             elif n not in busy:
-                why = RUNNER.data_trouble(n)
-                if why:
-                    busy[n] = why
-        return {"ok": True, "started": started, "busy": busy, "held": held}
+                # máy không bận gì mà không chạy được: tệp dữ liệu / khoá chủ sổ
+                stuck[n] = busy[n] = RUNNER.data_trouble(n, orders=(sc or {}).get("mode") == "orders") or "không chạy được lúc này"
+        out = {"ok": True, "started": started, "busy": busy, "held": held}
+        if stuck and not started:            # không máy nào chạy mà không phải vì các máy đang bận / đang giữ → không phải «đã chạy»
+            says = {}
+            for n, why in stuck.items():
+                says.setdefault(why, []).append(n)
+            out.update(ok=False, error="Không máy nào chạy được — %s" % "; ".join("%s: %s" % (", ".join(ns), why) for why, ns in says.items()))
+        return out
 
     def group_stop(self, group_id, force=False, script=None):
         """Dừng các máy đang chạy việc của nhóm này. Có `script` → chỉ những máy đang chạy ĐÚNG kịch bản đó; không nêu → mọi việc của nhóm
@@ -2259,6 +2318,8 @@ class Api:
                 return {"ok": False, "error": "Kịch bản «%s» không có bước %s (có %d bước)." % (sc["name"], start_at if start < 0 else start + 1, len(sc.get("steps") or []))}
         held = self._held_what(g, [name], script).get(name)
         if held:
+            if RUNNER.viewing():                              # (lời giữ đã nói phải mở cửa sổ nào)
+                return {"ok": False, "error": "Máy «%s» chưa chạy: %s." % (name, held)}
             return {"ok": False, "error": "Máy đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s) — kiểm tra máy và xác nhận «Đã kiểm tra xong»%s rồi mới chạy việc khác trên máy này."
                                           % (held, " ở app dạng cửa sổ" if WEBDEV is not None else "")}
         why = _rename_gate(name)
@@ -2273,7 +2334,7 @@ class Api:
                 return {"ok": False, "error": "Máy đang chạy %s — một máy chỉ chạy một kịch bản một lúc, dừng bên đó rồi mới chạy ở đây." % busy}
             if RUNNER.is_parked(name):
                 return {"ok": False, "error": "Máy «%s» đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó rồi mới chạy." % name}
-            why = RUNNER.data_trouble(name)
+            why = RUNNER.data_trouble(name, orders=(sc or {}).get("mode") == "orders")
             return {"ok": False, "error": ("Máy «%s» chưa chạy: %s" % (name, why)) if why else "Máy không chạy được lúc này."}
         return {"ok": True, "started": ok}
 
@@ -2310,7 +2371,7 @@ class Api:
         force=True: bỏ dở ngay — chưa chạm luồng mua thì báo failed, đã chạm thì báo review."""
         hold = RUNNER.hold_reason(name)
         if hold:            # máy đã dừng và đang giữ: «Dừng» không làm gì và KHÔNG phải lời xác nhận — dùng «Đã kiểm tra xong» (machine_ack)
-            return {"ok": False, "error": "Máy «%s» đã dừng và đang CHỜ NGƯỜI KIỂM TRA (%s). Kiểm tra máy rồi bấm «Đã kiểm tra xong»." % (name, hold)}
+            return {"ok": False, "error": "Máy «%s» đã dừng và đang CHỜ NGƯỜI KIỂM TRA (%s).%s" % (name, hold, "" if RUNNER.viewing() else " Kiểm tra máy rồi bấm «Đã kiểm tra xong».")}
         RUNNER.stop_machine(name, bool(force))
         return {"ok": True}
 
@@ -2324,14 +2385,20 @@ class Api:
             return {"ok": False, "error": "Máy «%s» đang DỪNG CHỜ NGƯỜI KIỂM TRA (%s). Xác nhận «đã kiểm tra xong» chỉ làm được ở app dạng cửa sổ "
                                           "(chạy `python app/gui.py` không kèm --web)." % (name, hold)}
         ok = bool(RUNNER.ack_hold(name))
+        if not ok and RUNNER.viewing():
+            return {"ok": False, "error": "Máy «%s»: CHƯA gỡ — %s." % (name, RUNNER.viewing())}
         if not ok and RUNNER._journal_unread():
             return {"ok": False, "error": "Máy «%s»: %s." % (name, RUNNER._journal_unread())}
         if not ok and RUNNER._journal_hold(name):
             return {"ok": False, "error": "Máy «%s» có đơn đang TREO «kẹt sau đăng nhập» (game vẫn ở tài khoản của khách) — chỉ quản trị xử lý trên web "
                                           "(tiếp tục từ bước… / đã nạp tay / huỷ + hoàn), hoặc Chạy lại kịch bản nhận đơn rồi «Tiếp tục từ bước…»." % name}
-        if not ok and RUNNER.hold_unread(name):
+        if not ok and RUNNER.lock_trouble():                  # (lời xác nhận ghi vào sổ đơn / dấu «chưa rõ», mà hai tệp đó chỉ ghi được khi mở được tệp khoá)
+            return {"ok": False, "error": "Máy «%s»: CHƯA gỡ — %s." % (name, RUNNER.lock_trouble())}
+        if not ok and (RUNNER.hold_unread(name) or RUNNER._unsure_hold(name)):      # (máy mang cả hai dấu: ack_hold ghi dấu này trước)
             return {"ok": False, "error": "Máy «%s»: CHƯA gỡ — không ghi được lời xác nhận vào app/data/%s (tệp đang bị chương trình khác giữ / hết chỗ / thiếu quyền). "
                                           "Bấm lại sau ít giây." % (name, RUNNER.journal.UNSURE)}
+        if not ok and RUNNER._review_hold(name):
+            return {"ok": False, "error": "Máy «%s»: CHƯA gỡ — không ghi được lời xác nhận vào sổ đơn «%s». Bấm lại sau ít giây." % (name, RUNNER._book())}
         return {"ok": ok}
 
     def machine_hold_resume(self, name, step, not_bought=False):
@@ -2359,8 +2426,12 @@ class Api:
         with hold as why:
             if why:
                 return {"ok": False, "error": why}
+            t0 = time.monotonic()
             try:
                 nav = hold.session()
+                bad = jobflow.preflight(nav)
+                if bad:                                  # Bluetooth rớt / board im: từng lệnh chờ hết hạn, một cú vuốt có thể đứng nhiều phút → từ chối ngay
+                    raise RuntimeError(bad)
                 # không mua qua app: đang có bảng mua App Store / hộp mật khẩu Apple → chỉ cho bấm để ĐÓNG chúng (jobflow.manual_gate); nhìn màn hình
                 # MỚI trước khi làm và lần nữa lúc con trỏ tới nơi
                 with stepexec.careful_ocr(nav):
@@ -2374,14 +2445,16 @@ class Api:
                             again, why2 = jobflow.manual_gate(nav, step, guard, im)
                             late[:] = [] if again == do else [why2 or "màn hình vừa đổi — chưa bấm, chụp lại rồi thử"]
                             return not late
-                        ok, msg, _ = stepexec._tap(nav, do["x"], do["y"], verify=still)
+                        ok, msg, _ = stepexec._tap(nav, do["x"], do["y"], verify=still, abort=hold.cancel)
                         if not ok and late:
                             msg = late[0]
                     else:
-                        ok, msg, _ = stepexec.exec_step(nav, step, {})
+                        ok, msg, _ = stepexec.exec_step(nav, step, {}, hold.cancel)
+            except stepexec.Aborted:
+                ok, msg = False, "đã cắt giữa chừng (bấm Dừng, hoặc thao tác quá lâu)"
             except Exception as e:
                 ok, msg = False, "lỗi %s: %s" % (e.__class__.__name__, e)
-            RUNNER._log(name, "Thao tác tay (đơn đang treo): %s%s" % (said, "" if ok else " — không được"), "" if ok else "warn")
+            RUNNER._log(name, "Thao tác tay (đơn đang treo): %s%s" % (said, "" if ok else " — không được (sau %d giây)" % (time.monotonic() - t0)), "" if ok else "warn")
         return {"ok": True} if ok else {"ok": False, "error": "%s: %s" % (said, msg or "không làm được")}
 
     def run_status(self):
@@ -2479,6 +2552,14 @@ class Api:
         url = (url or "").strip().rstrip("/")
         if url and not re.match(r"^https?://[^\s/]+", url):
             return {"ok": False, "error": "Địa chỉ web nạp phải bắt đầu bằng http:// hoặc https://"}
+        was = _origin(store.get_settings().get("gateway_url"))
+        held = [c for c in RUNNER.customers() if c["hold"]] if was and was != _origin(url) else []
+        if held:
+            # Máy đang giữ đơn hỏi web theo MÃ ĐƠN: sang web khác thì mã đó là đơn của người khác (đã chốt → máy tự gỡ nhầm), và «không còn giao đơn nào» của web mới làm mất
+            # dấu máy chưa rõ
+            unread = next((c["hold"] for c in held if c["name"] == RUNNER.UNREAD), None)
+            return {"ok": False, "error": "Chưa đổi sang web nạp khác: %s." % (unread or "còn máy đang DỪNG CHỜ NGƯỜI KIỂM TRA, giữ đơn của web nạp hiện tại (%s) — xử lý xong các "
+                                                                               "máy đó («Đã kiểm tra xong») rồi mới đổi" % ", ".join(c["name"] for c in held))}
         patch = {"gateway_url": url}
         new_key = str(key).strip() if key else ""
         if new_key:
@@ -2701,6 +2782,9 @@ class Api:
         return self._wallet_do(lambda: wallets.adjust(str(machine or ""), amount, note or ""))
 
     def wallet_remove(self, machine):
+        why = RUNNER.hold_reason(str(machine or ""))
+        if why:             # tiền của đơn máy đang giữ chỉ được trừ / nhả khi web chốt — lúc đó ví phải còn
+            return {"ok": False, "error": "Chưa bỏ ví: máy «%s» đang dừng chờ người kiểm tra (%s)." % (machine, why)}
         return self._wallet_do(lambda: wallets.remove(str(machine or "")))
 
     def wallet_ledger(self, machine, limit=200):
@@ -2910,11 +2994,13 @@ def main(argv=None):
         except KeyboardInterrupt:
             return
     _start_presence()
+    RUNNER.start_watch()                        # máy đã dừng mà còn giữ đơn khách (kể cả từ lần mở app trước): hỏi web, chốt xong thì tự gỡ
     WINDOW = webview.create_window(
         "iPhone Farm Manager",
         os.path.join(WEB_DIR, "index.html"),
         js_api=api, width=1280, height=840, min_size=(1024, 640),
     )
+    menuguard.install(WINDOW, _menu_guard_failed)
     try:
         webview.start()
     finally:

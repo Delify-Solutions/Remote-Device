@@ -73,7 +73,8 @@ def reset(root, check):
     state = data / 'api_state.json'
     if state.exists():
         jobs = json.loads(state.read_text(encoding='utf-8-sig'))
-        if any(j.get('phase') != 'finished' or not j.get('delivered') or
+        # (`human` / web_wait.settled: web đã chốt đơn nhưng máy còn phải dừng chờ người — game có thể còn ở tài khoản khách)
+        if any(j.get('phase') != 'finished' or not j.get('delivered') or j.get('human') or (j.get('web_wait') or {}).get('settled') or
                (j.get('outcome') or {}).get('result') == 'review' for j in jobs.values()):
             raise RuntimeError('Kiểm tra sổ đơn trước khi đặt lại cấu hình')
     if check:

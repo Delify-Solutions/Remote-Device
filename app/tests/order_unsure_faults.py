@@ -342,8 +342,10 @@ def run(env, shop, rig, rigs):
         ok(j["status"] == "review" and name in j["message"] and name in f.hold() and not f.game["A"].purchases, "sổ hỏng không còn dấu vết đơn của A → vẫn đối soát, lời vẫn nêu tên tệp đã cất", (j["message"], f.hold()))
         f.off()
 
-        # web chưa trả lời rõ (mất mạng / bản web đòi cập nhật): không chạm iPhone, vẫn chưa rõ
-        for how in ("mat-mang", "doi-cap-nhat"):
+        # web chưa trả lời rõ (mất mạng / bản web đòi cập nhật / câu trả lời lạ): không chạm iPhone, vẫn chưa rõ
+        ODD = {"thieu-job": {"ok": True}, "job-rong": {"ok": True, "job": {}}, "job-chuoi": {"ok": True, "job": "77"}, "job-false": {"ok": True, "job": False},
+               "job-khong-ma": {"ok": True, "job": {"ref": "x", "status": "running"}, "resumed": True}, "danh-sach": []}
+        for how in ("mat-mang", "doi-cap-nhat") + tuple(ODD):
             f = Farm("cho")
             prepare(f, "none")
             f.spoil()
@@ -354,11 +356,15 @@ def run(env, shop, rig, rigs):
                 asked.append(1)
                 if _how == "mat-mang":
                     raise env["GatewayError"](0, "network", "mất mạng (giả)")
+                if _how in ODD:
+                    return ODD[_how]
                 return {"ok": True, "job": None, "paused": False, "update_required": "cập nhật (giả)"}
             f.web.claim = claim
             r.start()
             wait_until(lambda: len(asked) >= 3, 15)
             ok(len(asked) >= 3 and (f.name["A"], "chạm") not in f.ev[start:] and r.running(), "web chưa trả lời rõ (%s) → A chờ, không chạm iPhone" % how, (len(asked), f.ev[start:]))
+            if how in ODD:
+                ok(f.unsure() and r.text().count("trả lời lạ") == 1, "…còn nguyên dấu «chưa rõ», nhật ký nói một lần", (f.unsure(), r.text()[-300:]))
             ok(f.run.ack_hold(f.name["A"]) is False and f.unsure(), "…đang chạy thì «Đã kiểm tra xong» không gỡ được")
             f.journal.set(f.name["B"], phase="finished", delivered=True)
             f.cut()
@@ -1180,10 +1186,10 @@ def marks(ok, tmp0):
         for who in (A, "ten-khac", "may-trong"):
             for what, fn in (("read_screen", lambda: c.read_screen(who)), ("find_text", lambda: c.find_text("x", who)), ("wait_for_text", lambda: c.wait_for_text("x", who, timeout=0))):
                 try:
-                    looks[who, what] = str(fn())
+                    looks["%s · %s" % (who, what)] = str(fn())
                 except Exception as e:
-                    looks[who, what] = str(e)
-        locked = [v for (who, _), v in looks.items() if who != "may-trong"]
+                    looks["%s · %s" % (who, what)] = str(e)
+        locked = [v for k, v in looks.items() if not k.startswith("may-trong · ")]
         ok(len(locked) == 6 and all(WORD in v and "MỞ app" in v for v in locked) and set(seen) == {"UDID-may-trong"} and len(seen) == 3,
            "app đóng: ba lệnh NHÌN màn hình cũng bị chặn ở máy chưa rõ (kể cả dưới tên khác), không chụp gì; máy trống vẫn xem được", (looks, seen))
         with fail_read(j.state_file):

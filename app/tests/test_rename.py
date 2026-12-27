@@ -249,8 +249,8 @@ def precheck_tests():
     r = flash()
     ok(bool(r["ok"]) is readable and bool(FLASHED) is readable, "sổ ví có dòng hỏng: kiểm trước theo đúng hàm đọc ví (%s)" % ("đọc được" if readable else "không đọc được"), r)
     for what, f in PHASES.items():
-        refused("tên CŨ còn đơn dở: %s" % what, prep=lambda f=f: owe(OLD, **f), say_not=what != "đơn treo")
-        refused("tên MỚI còn đơn dở: %s" % what, prep=lambda f=f: owe(NEW, **f), say_not=what != "đơn treo")
+        refused("tên CŨ còn đơn dở: %s" % what, prep=lambda f=f: owe(OLD, **f), say_not=what not in ("đơn treo", "đang mua dở"))
+        refused("tên MỚI còn đơn dở: %s" % what, prep=lambda f=f: owe(NEW, **f), say_not=what not in ("đơn treo", "đang mua dở"))
     refused("tên MỚI đã có ví", prep=lambda: wallets.save(NEW, "c@example.com", "JPY"), tell="ví")
     refused("tên MỚI đã gán iPhone", prep=lambda: store.upsert_device(NEW, "udid-9"), tell="iPhone")
 
@@ -1083,6 +1083,9 @@ def blank_board_tests():
     r = [A.esp_flash(BLANK, "iPhoneFarm-33"), A.esp_flash("COM8", "iPhoneFarm-33")]
     ok([x["ok"] for x in r] == [True, False] and len(FLASHED) == 1, "hai board trắng nạp liền nhau cùng một tên → board thứ hai bị từ chối", (r, FLASHED))
     r = blank(prep=lambda: (owe(OLD, phase="purchasing"), gui.MGR.board_map.pop(OLD), BOARDS.pop(P1)))
+    ok(r["ok"] is False and not FLASHED and "Đã kiểm tra xong" in r["log"] and gui.RUNNER.ack_hold(OLD) is True and A.esp_flash(BLANK, OLD)["ok"] is True,
+       "app tắt giữa lúc mua = máy đang giữ → board trắng phải bấm «Đã kiểm tra xong» trước, rồi nạp được", (r, FLASHED))
+    r = blank(prep=lambda: (owe(OLD, phase="claimed"), gui.MGR.board_map.pop(OLD), BOARDS.pop(P1)))
     ok(r["ok"] is True, "(đơn dở của máy KHÔNG cản board trắng — đường gỡ có chủ ý khi board hỏng hẳn)", r)
 
 

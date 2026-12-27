@@ -95,10 +95,13 @@ def system_info():
 
 
 def _ocr_engine() -> str:
-    """Bộ đọc chữ app đang dùng (Apple Vision / RapidOCR / không có — kèm lý do)."""
+    """Bộ đọc chữ app đang dùng (Apple Vision / RapidOCR / không có — kèm lý do; RapidOCR không nhận được dấu «¥» thì cũng nói rõ vì sao)."""
     try:
-        import ocr
-        return ocr.engine_name() if ocr.available() else "không có — " + ocr.why_unavailable()
+        import ocr, yenmark
+        if not ocr.available():
+            return "không có — " + ocr.why_unavailable()
+        why = yenmark.problem() if ocr.engine() == "rapid" else ""      # (Apple Vision tự đọc được «¥»)
+        return ocr.engine_name() + (" — KHÔNG nhận được giá tiền Yên («¥»): " + why if why else "")
     except Exception as e:
         return "lỗi: %s" % e
 

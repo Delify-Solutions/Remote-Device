@@ -707,7 +707,8 @@ function renderMembers() {
     const ro = runOf(name, GROUP.id);
     const st = ro.other ? null : RUN_STATUS[name];                      // máy đang chạy việc của nhóm khác → không hiện trạng thái của việc đó ở đây
     const running = !!(st && st.running);
-    const halted = !running && st && st.group_id === GROUP.id && /^DỪNG/.test(st.status || "");     // máy tự dừng, cần người xem
+    // máy dừng, cần người xem: đang giữ chờ kiểm tra (máy «chưa rõ» không ghi nhóm nào), hoặc tự dừng ở việc của nhóm này
+    const halted = isHeld(st) || (!running && st && st.group_id === GROUP.id && /^DỪNG/.test(st.status || ""));
     const label = d ? (d.label || d.name) : name;
     const online = d ? d.board_online : false;
     const stAny = RUN_STATUS[name];
@@ -720,7 +721,7 @@ function renderMembers() {
     const acts = (ro.other ? `<span class="pill warn" title="Một máy chỉ chạy một kịch bản một lúc — đang chạy ${esc(whatRuns(stAny))}">bận ở nhóm khác</span>` : "")
                + runControlsHtml(name, stAny);
     const row = document.createElement("div");
-    row.className = "mem-row" + (halted ? " halted" : "");
+    row.className = "mem-row" + (halted ? " halted" : "") + (halted || (stAny && stAny.login_hold) ? " stack" : "");       // stack: nhiều nút + lời dài → lời xuống dòng riêng
     row.innerHTML = `
       <span class="dot ${running ? "on" : ""}" style="${dotStyle}"></span>
       <div class="mem-info">

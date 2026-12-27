@@ -36,6 +36,8 @@
   ~1.000 LUỒNG KẸT HẲN: **KHÔNG PHẢI LỖI CỦA `53ddd40`** — phòng thử cho thấy bản cũ y hệt; mồi nhiều khả năng là PHÍM ALT GIẢ trong công cụ
   đổi cửa sổ của tôi (đã bỏ); app còn lỗi tiềm ẩn «một phím Alt lẻ làm giao diện đứng» (chưa sửa). MÁY 04 ĐANG DỪNG CHỜ NGƯỜI KIỂM TRA sau
   đơn 89 (đọc mục này TRƯỚC NHẤT):**
+  - **TRẠNG THÁI MỚI NHẤT nằm ở gạch đầu dòng «27-12 ~22:30» trong chính mục này.** Từ đó lỗi phím Alt ĐÃ SỬA trong mã (`app/menuguard.py`);
+    các câu «chưa sửa» / «CHƯA giao» ngay dưới đây là ghi chép của 26-12 và chỉ còn đúng với bản đang cài trên máy phụ (`53ddd40`).
   - **ĐÍNH CHÍNH 23:30 (thay cho các câu «chỉ thấy trên `53ddd40`», «chặn cài đợt 2», «~520 luồng / giờ», «lùi `0cfdb33` hay không» trong
     bản ghi 22:10 — commit `c39276e`):** agent điều tra chỉ-báo-cáo (thư mục tạm `uistall\`, 43 lần chạy trên trang thử + mã app của cả
     hai bản lấy bằng `git archive`, dữ liệu giả, không cổng COM, không mạng; tôi đã kiểm `app/data` thật, `logs/` và `control.json` của bản
@@ -204,8 +206,20 @@
     tách khỏi việc gỡ máy. Đổi hành vi: không ghi được sổ sau gói 1 thì DỪNG, không mua gói 2; sổ «đang mua» của app đã chết thì phải «Đã kiểm
     tra xong» mới đổi tên / nạp board / đổi loại tiền ví / xoá kết nối. Khe còn lại: app chết sau khi tiền trừ mà chưa đọc thấy chữ của Apple /
     game, web chốt «chưa nạp», màn sạch → máy nhận khách kế; nên xem lịch sử App Store trước khi chốt «chưa nạp».
-  - **Đang chạy:** gộp «máy chưa rõ» + Alt + Yên + gỡ treo v3 ở `scratchpad\par\merge`; kiểm bù v3; kiểm độc lập tiền Yên. Xong → kiểm độc lập BẢN
-    GỘP → commit → cài.
+  - **27-12 ~22:30 — BẢN GỘP (tự gỡ treo + chặn phím Alt + tiền Yên) đạt kiểm độc lập, 0 lỗi nặng; commit cùng mục này. CHƯA cài máy phụ (vẫn `53ddd40`).**
+    - Test bản chốt: `test_api_mode` 2475/2475 trên 3.10 và 3.12, `--old-shop` 1902/1902 cả hai; mọi bộ còn lại đạt trên 3.10. Python 3.12 của
+      phòng thử thiếu RapidOCR → đọc giá Yên trên 3.12 phải thử ngay trên máy phụ (sau khi chép mã, trước khi mở app).
+    - Người kiểm giết tiến trình 123 + 54 lần quanh các chỗ ghi sổ: không mua thừa, lời báo web khớp bằng chứng. Vá sau kiểm: mọi lần ghi sổ có
+      đủ mã đơn (thiếu mã → giữ máy, người gỡ được); so mã đơn trong trả lời `GET jobs/{id}`; 429 chỉ là sai khoá khi web nói `rate_limited`;
+      chỉ `job: null` mới tính là máy không giữ đơn; hàng máy đang giữ trong trang nhóm hết vỡ cột; cổng đọc cảnh báo khi thiếu mô hình «¥».
+    - **Điều kiện cài:** (1) người bấm «Chạy lại» trên máy 04 (sổ còn `holding` job #32 → census chặn; đơn 89 web đã chốt); (2) tạm dừng nhận đơn
+      trên web TRƯỚC khi mở app mới — máy 04 dùng ví Yên mà chưa có ảnh thật nào của bảng mua App Store tiền Yên; (3) census + cổng đọc +
+      `yenmark.problem()` + thử đọc ảnh mẫu ¥ bằng venv máy phụ; (4) cài xong người thật bấm Alt một lần ở app. Census báo «thiếu mã đơn» → dừng.
+    - **Chờ chủ dự án chọn:** máy có bằng chứng đã mua mà web chốt «chưa nạp» → A dừng chờ người (đang đặt, `Runner.STOP_WHEN_PAID_BUT_FAILED`)
+      hay B nhận đơn tiếp.
+    - Để sau: `_unsure_resume` (`runner.py`), `_pause_check` / `_hold_wait` (`jobflow.py`) chưa so mã đơn trong trả lời của web (web thật luôn trả
+      đúng); thêm ca test cho `Journal.nameless` (dấu giữ còn lại trên mục đã gửi) và cho dòng bỏ mục không mã đơn trước khi gửi nợ; việc
+      «không ghi được mốc đang mua → giữ máy chờ người» chưa làm.
   - **Kế hoạch (thứ tự):** (a) WEB — nút chung thành bộ phân việc tới các hàm chốt sẵn có (treo / đối soát / chờ khách / chờ máy nhận
     lại), chỉ quản trị; ô trừ ví khi nạp tay; làm NGAY ở repo shop (không đụng tệp của agent đợt 2); web lên trước nên phải chạy đúng
     với tool `53ddd40` chưa đổi. (b) TOOL «gỡ treo» — máy đang giữ đơn của khách mà không còn luồng chạy vẫn hỏi web; web đã chốt thì tự

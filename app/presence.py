@@ -124,7 +124,7 @@ def device_status(f: dict) -> tuple:
     if f.get("unsure"):                                     # (lời đầy đủ kèm tên tệp ở app / farm status; web nạp cắt ghi chú ở 200 chữ)
         return HOLD, "CHƯA RÕ máy có đang giữ đơn của khách không (sổ đơn của tool đã hỏng) — kiểm tra máy rồi bấm «Đã kiểm tra xong» trong app"
     if f.get("hold"):
-        return HOLD, "dừng chờ người kiểm tra sau đơn của khách"
+        return HOLD, (("máy dừng, còn giữ đơn của khách: %s" % f["hold_note"])[:200] if f.get("hold_note") else "dừng chờ người kiểm tra sau đơn của khách")
     if f.get("parked"):
         return PAUSED, "người vận hành bấm Dừng máy để xử lý tay"
     if f.get("running"):
@@ -148,7 +148,7 @@ def device_status(f: dict) -> tuple:
 
 def build(devices, groups, tool=None) -> tuple:
     """Dựng thân lời báo. `devices`: danh sách dữ kiện từng máy — {name, label, board_online, udid (có gán hay không), ios_connected, ble,
-    running, run_mode, run_group_id, run_script_id, run_group, run_script, iter, parked, hold, unsure (giữ CHỈ vì chưa rõ có đơn khách không), renaming
+    running, run_mode, run_group_id, run_script_id, run_group, run_script, iter, parked, hold, hold_note (còn giữ đơn khách: đang chờ web chốt / vì sao chưa tự gỡ), unsure (giữ CHỈ vì chưa rõ có đơn khách không), renaming
     (đang đổi tên dở), claimed}.
     Trả (thân KHÔNG kèm danh mục, danh mục). Thân chỉ đổi khi có gì đó thật sự đổi → dùng làm dấu để biết có cần báo ngay không."""
     rows, rev = catalog(groups)

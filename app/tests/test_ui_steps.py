@@ -878,6 +878,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
         real4 = [function_source(js, f) for f in ("setScanning", "renderMonLive", "refreshMonitor", "refreshCurrentView")]
         real4 += ["async " + function_source(js, f) for f in ("espScan", "loadDevices", "pollMonitor")]
         real4 += ["let DEV_SEQ = 0, DEV_GOT = 0, IOS_GOT = 0, ESP_SEQ = 0, ESP_GOT = 0;", holds_source(js)]
+        real4 += ["let DATA_TURN = 0;", function_source(js, "takeData"), function_source(js, "dataAge")] + [re.search(r"^const %s = .*$" % c, js, re.M).group(0) for c in ("RUN_DATA", "DATA_OLD_MS", "askData", "monAge")]
         real4.append(re.search(r"window\.__scanDone = function \(\) \{.*?\n\};", js, re.S).group(0))
         h4 = """
 const els = {};
@@ -887,7 +888,7 @@ const esc = (s) => String(s);
 const window = {};
 let DEVICES = [], DEVICES_READY = false, DEVICES_LOADING = false, DEVICES_ERROR = "", IOS = [], IOS_LOADING = false, GROUP = null, RUN_STATUS = {}, PROBING = false;
 let ESP = [], ESP_SCANNED = false, SCANNING = false, SCAN_WATCH = null; const SCAN_MAX_MS = 120;
-const MON = { timer: 1, live: {}, now: 0, machine: "", sig: "", tab: "machine" };
+const MON = { timer: 1, live: {}, now: 0, machine: "", sig: "", tab: "machine", turn: 0 };
 const calls = [], n = (name) => calls.filter(c => c === name).length;
 let failScan = false, failLive = false, failList = false;
 const API = () => ({
@@ -1227,7 +1228,7 @@ process.stdout.write(JSON.stringify(out));
         # toast «ĐANG CHẠY» của việc lâu (trackRun qua API()): hiện sau RUN_TOAST_AFTER, mỗi việc một toast, không bị đẩy ra; xong → «Xong / Lỗi»
         src7 = "\n".join([re.search(r"const TOAST_MAX = \d+, TOAST_BAD_MS = \d+;", js).group(0), "function toastDock() {}", function_source(js, "toast"),
                           const_source(js, "LONG_OPS"), const_source(js, "RUN_TOAST_AFTER"), const_source(js, "fmtSecs"), function_source(js, "trackRun"),
-                          const_source(js, "_API_WRAP"), const_source(js, "API")])
+                          const_source(js, "_API_WRAP"), const_source(js, "API"), const_source(js, "CALLS"), "let CALL_SEQ = 0, LIFE_SEQ = 0, ANSWER_SEQ = 0, ALIVE_SEQ = 0, HELD = 0, SENT_AT = 0;", function_source(js, "countCall")])
         h7 = """
 const timers = [], ivs = [];
 let now = 0;
@@ -1244,7 +1245,7 @@ const mk = () => { const cls = new Set(); const e = { dataset: {}, attrs: {}, _h
 const box = { children: [], appendChild: (e) => { box.children.push(e); } };
 const releases = {};
 const raw = { iphone_setup: (n) => new Promise(res => { releases.setup = res; }), pointer_fix: (n) => new Promise((res, rej) => { releases.ptr = rej; }),
-              list_devices: () => Promise.resolve([1]), catalog_check: () => Promise.resolve({ ok: true }) };
+              list_devices: function (...a) { return Promise.resolve([this === raw, ...a]); }, hong: () => Promise.reject(new Error("hỏng")), so: 7, catalog_check: () => Promise.resolve({ ok: true }) };
 const window = { pywebview: { api: raw } };
 const Date = { now: () => now };
 const [api, toastFn] = new Function("setTimeout", "clearTimeout", "setInterval", "clearInterval", "$", "document", "esc", "window", "Date", %s + "; return [API, toast];")(
@@ -1253,7 +1254,7 @@ const runs = () => box.children.filter(e => e.classList.contains("run") && !e.cl
 const heads = () => box.children.filter(e => !e.classList.contains("out")).map(e => e._html.replace(/<[^>]+>/g, "|"));
 (async () => {
   const out = {};
-  out.passthru = (await api().list_devices()).length === 1 && api().list_devices === raw.list_devices && api() === api();
+  out.passthru = JSON.stringify(await api().list_devices(2, "x")) === '[true,2,"x"]' && await api().hong().then(() => "", e => e.message) === "hỏng" && api().so === 7 && api().khong_co === undefined && api() === api();
   const fast = api().catalog_check("M1"); await fast; run(t => t.ms === 700); out.fast = box.children.length;
   const p1 = api().iphone_setup("iPhoneFarm-04"), p2 = api().pointer_fix("iPhoneFarm-05", "green");
   out.before = runs().length;
@@ -1273,7 +1274,7 @@ const heads = () => box.children.filter(e => !e.classList.contains("out")).map(e
         g7r = json.loads(r7.stdout) if r7.returncode == 0 and r7.stdout else {}
         why7 = g7r or r7.stderr[-600:]
         ok(g7r.get("passthru") is True and g7r.get("fast") == 0 and g7r.get("before") == 0,
-           "API(): hàm thường đi thẳng (không bọc); việc lâu xong nhanh hơn 0,7 giây thì không hiện toast «đang chạy»; chưa tới 0,7 giây thì chưa hiện", why7)
+           "API(): hàm thường giữ nguyên tham số, kết quả, lỗi (chỉ đếm thêm), không toast; việc lâu xong nhanh hơn 0,7 giây thì không hiện toast «đang chạy»; chưa tới 0,7 giây thì chưa hiện", why7)
         two = g7r.get("two") or []
         ok(len(two) == 2 and "Đang chạy: Setup iPhone · iPhoneFarm-04" in two[0] and "thường 5–10 phút" in two[0] and "Đang chạy: Chỉnh con trỏ · iPhoneFarm-05" in two[1]
            and g7r.get("tick", "").startswith("đã chạy 1 phút 15 giây"),

@@ -69,7 +69,7 @@ const document = new Proxy({}, {
 });
 const store = {};
 const win = {
-  document, console, Promise, JSON, Math, Date, Object, Array, String, Number, Boolean, RegExp, Map, Set, WeakMap, Symbol, Error, Proxy,
+  document, console, Promise, JSON, Math, Date, Object, Array, String, Number, Boolean, RegExp, Map, Set, WeakMap, Symbol, Error, Proxy, performance,
   parseInt, parseFloat, isNaN, encodeURIComponent, decodeURIComponent, structuredClone: (x) => JSON.parse(JSON.stringify(x)),
   setTimeout, clearTimeout, setInterval: (f, ms) => 0, clearInterval: () => {}, requestAnimationFrame: (f) => setTimeout(f, 0),
   localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },

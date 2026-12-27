@@ -182,11 +182,13 @@ class Hands:
             time.sleep(1)
         return False
 
+    cancel = None       # () → bên gọi muốn CẮT việc đang làm (chỉ thao tác tay đặt — xem Nav.cancel); None = không ai cắt
+
     def do(self, cmd: str, retries: int = 3, wait: float = 0.5) -> str:
         """Gửi lệnh, tự chờ kết nối + thử lại nếu rớt."""
         for _ in range(retries):
             r = self.send(cmd, wait=wait)
-            if r.startswith("OK") or r == "pong":
+            if r.startswith("OK") or r == "pong" or (self.cancel is not None and self.cancel()):
                 return r
             if "not-connected" in r or r == "":
                 self.wait_connected(8)

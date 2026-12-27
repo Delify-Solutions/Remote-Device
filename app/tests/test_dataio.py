@@ -360,6 +360,7 @@ def api_tests():
             for how in ("bị giữ", "hỏng"):
                 seed()
                 gui.RUNNER.journal = jobflow.Journal(store.DATA_DIR)
+                gui.RUNNER.journal.set(N1, phase="claimed")          # («purchasing» mà máy không chạy = đang giữ đơn khách: cổng đó từ chối trước, không tới lỗi tệp)
                 gui.Api._WCUR.update(at=0.0, list=[], pools={})
                 gui.RUNNER.workers.clear()
                 if how == "hỏng":

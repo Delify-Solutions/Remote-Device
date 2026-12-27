@@ -458,7 +458,14 @@ html.ask-open #toasts { z-index: 3120; }
   border: 1px solid var(--bs-border-color); background: var(--bs-body-bg); color: var(--bs-body-color); }
 .api-opt input[type=checkbox] { margin: 0; }
 .mem-counts { font-size: .7rem; font-weight: 500; color: var(--bs-secondary-color); margin-left: .35rem; white-space: nowrap; }
-.mem-row.halted .mem-sub { color: var(--bs-danger); white-space: normal; }
+/* máy đang giữ đơn / dừng chờ người: lời dài + nhiều nút. Dòng trên: tên + các nút (cụm nút xuống dòng được); lời một dòng riêng rộng hết hàng, đủ chữ */
+.mem-row.stack { flex-wrap: wrap; }
+.mem-row.stack .mem-info { display: contents; }
+.mem-row.stack .mem-name { flex: 1 1 5rem; min-width: 0; }
+.mem-row.stack .mem-act { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin-inline-start: auto; }
+.mem-row.stack .mem-act select { max-width: 100%; }
+.mem-row.stack .mem-sub { order: 1; flex: 1 0 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.mem-row.halted .mem-sub { color: var(--bs-danger); }
 
 /* bước «bỏ qua nếu lỗi» */
 .opt-tag { font-size: .66rem; padding: .05rem .4rem; border-radius: 20px; margin-left: .35rem; white-space: nowrap;

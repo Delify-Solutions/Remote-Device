@@ -169,6 +169,80 @@ def episode_tests():
     # đúng: 0,1 + 7 × 0,2 = 1,5 giây; không có trần thì 0,1 + 0,2 + … + 12,8 = 25,5 giây
     ok(until(lambda: w.calls >= 9, 8), "nhịp dò giãn dần nhưng không vượt trần", w.calls)
     ui.close(w); w.gate.set()
+    ok(until(lambda: not ui._held), "đóng cửa sổ rồi các luồng kẹt được nhả → không còn tính là đang giữ luồng nào", ui._held)
+    w = Win(False)
+    ui, stalls, resumes = pusher(limit=60, retry=0.1, tick=0.01)
+    ok(ui.HELD_STEP == 40, "cứ 40 luồng bị bỏ mặc thì mọi hạn gấp đôi", ui.HELD_STEP)
+    ui.RETRY_MAX, ui.HELD_STEP = 0.1, 3
+    ui.push(w, "d")
+    time.sleep(2.2)
+    # đúng: 3 lần × 0,1 + 3 × 0,2 + 3 × 0,4 = 2,1 giây → ~10 lệnh; không chặn thì 22
+    n = w.calls
+    ok(n <= 11 and until(lambda: w.calls >= 4 and len(ui._held) == w.calls - 1, 5), "đứng mãi: càng nhiều luồng bị giữ thì dò càng thưa (đếm đúng số luồng đang giữ)", (n, w.calls, ui._held))
+    w.gate.set()
+    ok(until(lambda: not ui._held and ui._call_at is None), "giao diện trả lời → các luồng bị giữ tự thoát, đếm về 0", ui._held)
+    w.gate.clear(); n = w.calls; ui.push(w, "d2")
+    ok(until(lambda: w.calls >= n + 3, 1.5), "…đợt đứng sau lại dò nhanh như lần đầu", w.calls - n)
+    ui.close(w); w.gate.set()
+
+    # đồng hồ giả, không mở luồng: chạy thẳng _check() suốt mấy ngày đứng
+    class Stuck:
+        is_alive = staticmethod(lambda: True)
+    clock, real_time = [0.0], gui.time
+    gui.time = types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0])
+    try:
+        ui, stalls, resumes = gui.UiPusher(), [], []
+        ui.on_stall, ui.on_resume, sent = stalls.append, resumes.append, []
+
+        def start(probe=None):
+            ui._abandon(); ui._sender = Stuck(); sent.append(clock[0])
+        ui._start_sender, ui._sender, ui._window = start, Stuck(), object()
+
+        def run(secs):
+            for _ in range(int(secs)):
+                clock[0] += 1; ui._check()
+        ui._call_at = ui._wait_from = 0.0
+        run(86400); day = len(ui._held)
+        run(6 * 86400); gaps = [b - a for a, b in zip(sent, sent[1:])]
+        ok(100 <= day <= 130 and 390 <= len(ui._held) <= 430, "đứng liền 24 giờ / 7 ngày: giữ ~120 / ~410 luồng", (day, len(ui._held)))
+        ok(max(gaps) == ui.WAIT_CAP == 1800, "đứng bao lâu thì vẫn dò lại chậm nhất 30 phút một lần", max(gaps))
+        ui._wait_from = ui._call_at = None; ui._delay = ui.retry      # luồng dò được trả lời, các luồng cũ thì mất hẳn (không luồng nào thoát)
+        run(1)
+        ok(len(stalls) == len(resumes) == 1 and not ui._held, "hết đứng → các luồng mất hẳn của đợt trước thôi tính vào hạn dò", (len(resumes), len(ui._held)))
+        ui._call_at = ui._wait_from = clock[0]; n = len(sent); run(16)
+        ok(len(sent) == n + 1, "…đợt sau thay luồng ngay sau `retry` giây như lần đầu", len(sent) - n)
+        old = ui._gen - 1
+        ui._send_loop(old, None)
+        ok(old not in ui._held and not ui._held, "luồng bị bỏ mặc sống lại → tự gỡ đúng tên nó", ui._held)
+        ui._sender = types.SimpleNamespace(is_alive=lambda: False); ui._abandon()
+        ok(not ui._held, "luồng gửi đã chết (hoặc chưa từng mở được) → không tính là đang giữ", ui._held)
+        ui._send_loop(1, None)
+        ok(not ui._held, "luồng của đợt đã qua sống lại muộn → không làm sai số đếm", ui._held)
+    finally:
+        gui.time = real_time
+
+    print("\n== 8b. Nhịp sống lúc rảnh ==")
+    beat = gui.UiPusher.BEAT
+    w = Win()
+    ui, stalls, resumes = pusher(limit=0.6, retry=0.2, tick=0.01, beat=0.15)
+    ok(gui.UiPusher().beat == 30, "app thật: rảnh 30 giây thì đẩy một nhịp", gui.UiPusher().beat)
+    ui.push(w, "a")
+    ok(until(lambda: w.got.count(beat) >= 3) and w.got[0] == "a" and w.calls < 60, "rảnh → cứ mỗi khoảng `beat` lại đẩy đúng một nhịp", w.got[:6])
+    w.gate.clear()                                          # không ai đẩy gì nữa
+    ok(until(lambda: stalls), "cửa sổ đứng lúc không có gì để đẩy → vẫn phát hiện (nhờ nhịp sống)", len(stalls))
+    time.sleep(0.5)
+    ok(not ui._q, "đang đứng → nhịp sống không dồn vào hàng đợi (hàng đầy là mất dòng nhật ký thật)", list(ui._q)[:3])
+    w.gate.set()
+    ok(until(lambda: resumes) and len(stalls) == 1, "…sống lại → báo hết đứng", (len(stalls), len(resumes)))
+    ui.close(w); time.sleep(0.05); n = w.calls; time.sleep(0.5)
+    ok(w.calls == n and not ui._q and ui._idle_at is None, "đóng cửa sổ rồi → không đẩy nhịp sống nữa", (n, w.calls))
+    w = Win()
+    ui, _, _ = pusher(limit=60, retry=60, tick=0.01, beat=0.6)
+    ui.push(w, "a"); until(lambda: w.got == ["a"] and ui._idle_at is not None)
+    w.gate.clear(); ui.push(w, "b"); until(lambda: w.calls == 2)
+    time.sleep(1.0)
+    ok(w.calls == 2 and not ui._q, "một lệnh thật đang kẹt → không xếp nhịp sống sau nó", (w.calls, list(ui._q)[:2]))
+    ui.close(w); w.gate.set()
 
     print("\n== 9. Hàm báo chậm / lỗi, hết luồng, đóng cửa sổ ==")
     for which in ("đứng", "hết đứng"):
@@ -213,6 +287,7 @@ def episode_tests():
         ok(until(lambda: stalls) and len(stalls) == 1, "máy hết luồng, không thay được luồng gửi: vẫn báo đứng", len(stalls))
         spent.clear(); w.gate.set()
         ok(until(lambda: resumes) and w.sent() == ["g1", "g2"], "mở lại được luồng → gửi tiếp phần còn lại, báo hết đứng", (w.got, len(resumes)))
+        ok(until(lambda: not ui._held), "…các lần không mở được luồng không bị tính là luồng đang giữ", ui._held)
     finally:
         gui.threading = real_threading
 
@@ -357,6 +432,7 @@ def main():
     ok(until(lambda: logs("phản hồi trở lại")) and "KHÔNG PHẢN HỒI" not in status() and ui.stalled() is None, "nhả ra → ghi nhận hết đứng, farm status hết cảnh báo", status())
     ok(until(lambda: '"kind": "ok"' in w.got[-1]) and w.got[0] == "c0" and w.got[1:5] == ["c4", "c5", "c6", "c7"],
        "các lệnh còn trong hàng được gửi tiếp, đúng thứ tự", w.got)
+    ok([i for i, x in enumerate(w.got) if "window.__uiAlive()" in x] == [len(w.got) - 2], "hết đứng → báo cho TRANG đúng một lần (window.__uiAlive), trước dòng nhật ký: các nhịp của trang chạy lại ngay", w.got[5:])
     ok(len(alerts) == 1 and "đã bỏ 3 " in logs("phản hồi trở lại")[0]["text"], "hết đứng chỉ ghi nhật ký (kèm số lần bỏ), không bắn thông báo", (alerts, logs("phản hồi trở lại")))
     time.sleep(0.1); w.gate.clear()
     gui._push("d1")
@@ -413,6 +489,8 @@ def main():
     w = Win(False)
     ui = use(w)
     real_main = (gui.webview, gui.control.AppServer, gui._start_presence, gui._start_link_watch, store.get_settings, gui.CONTROL)
+    real_guard, guards = gui.menuguard.install, []
+    gui.menuguard.install = lambda window, on_error: guards.append((window, on_error))
     hosts = []
     gui.webview = types.SimpleNamespace(create_window=lambda *a, **k: w, start=lambda: gui._push("h1"))
     gui.control.AppServer = lambda host, *a, **k: hosts.append(host) or types.SimpleNamespace(start=lambda p: True, stop=lambda: None, token="")
@@ -422,6 +500,13 @@ def main():
         gui.main([])
     finally:
         gui.webview, gui.control.AppServer, gui._start_presence, gui._start_link_watch, store.get_settings, gui.CONTROL = real_main
+        gui.menuguard.install = real_guard
+    n = len(gui.RUNNER.logs)
+    if len(guards) == 1:
+        guards[0][1](OSError("thử: không gắn được"))        # đúng hàm báo mà main() đưa cho bộ chặn phím Alt
+    said = list(gui.RUNNER.logs)[n:]
+    ok(len(guards) == 1 and guards[0][0] is w and len(said) == 1 and said[0]["kind"] == "bad" and said[0]["name"] == gui.UI_NAME
+       and "thử: không gắn được" in said[0]["text"] and "ĐỪNG bấm phím Alt" in said[0]["text"], "main(): gắn bộ chặn phím Alt vào đúng cửa sổ; gắn hỏng → nhật ký ghi lỗi gì + phải tránh gì", (len(guards), said))
     gui._push("h2")
     ok(ui._closed is w and not ui._q and hosts[0].ui_note is gui._ui_note, "main(): cửa sổ đóng thì ngừng đẩy; farm status được gắn câu cảnh báo", (len(ui._q),))
     code = ("import sys,threading,types; sys.path.insert(0, sys.argv[1]); sys.modules['webview'] = types.SimpleNamespace(); import gui; "

@@ -62,6 +62,7 @@ OFFSCREEN = "điểm cần bấm nằm ngoài màn hình"     # lý do «không 
 # ĐÚNG chỗ cũ khi gặp câu này là vô nghĩa (stepexec._tap không làm); các bước bấm ngoài giai đoạn mua thì TÌM LẠI đích từ đầu một lần
 # (stepexec._moved_on).
 VANISHED = "con trỏ đã tới nơi nhưng thứ cần bấm không còn ở đó"
+CANCELLED = "đã cắt giữa chừng (bấm Dừng, hoặc thao tác quá lâu) — chưa nhấn gì"      # Nav.cancel
 
 
 # Ngưỡng của phép chứng minh «nút chỉ đổi màu dưới con trỏ» (_hover_block / _hover_same / _hover_still, dùng trong _tap_at → hover_park).
@@ -286,6 +287,10 @@ class Nav:
         if udid in Nav._learned:
             self.gain, self.gain_sure = Nav._learned[udid]
         self.h.wait_connected(15)
+
+    # () → CẮT việc đang làm. Chỉ thao tác tay của người vận hành đặt (gui._ManualHold): đưa con trỏ lúc Bluetooth rớt / chụp màn chậm có thể mất cả chục phút (mỗi lệnh chờ
+    # hết hạn ~26 giây, 34 lần nhìn), trong lúc đó «Dừng» phải chờ theo. Luồng chạy đơn không đặt (None) — cách đưa con trỏ khi mua không đổi.
+    cancel = None
 
     def home(self, reps: int = 2):
         """Ghim con trỏ về góc trên-trái (0,0) — dùng lệnh 'home' nhanh của firmware."""
@@ -1032,6 +1037,8 @@ class Nav:
             return None
 
         for i in range(iters):
+            if self.cancel is not None and self.cancel():      # (chưa nhấn gì: cắt ở đây là chắc chắn chưa chạm vào app)
+                return miss(CANCELLED)
             if keep_base:
                 keep_base = False          # `move` vừa được cộng dồn / đặt lại kèm ảnh gốc của nó → giữ cmd_img
             elif move is not move_tag:
@@ -1291,6 +1298,8 @@ class Nav:
                     why = hover_park(p, img, now)
                     if why is not None:
                         return miss(VANISHED + " (%s)" % why)
+                if self.cancel is not None and self.cancel():
+                    return miss(CANCELLED)
                 note("     (%s → %s)" % ("đã qua phép thử đi–về (đi → đứng yên → về)" if confirm else "tới điểm đầu cú vuốt (không làm phép thử đi–về)",
                                      "bấm" if click else "tới nơi, không bấm"))
                 if click: self.h.click()

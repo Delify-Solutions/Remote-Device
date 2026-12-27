@@ -68,8 +68,18 @@ else:
     if bad_shape or nocur:
         stop.append("wallets.json")
 
+def nameless(x):
+    """Muc so THIEU MA DON - cung luat voi jobflow.Journal.nameless: may co the con giu don khach ma khong ro don nao."""
+    if not isinstance(x, dict) or x.get("job"):
+        return False
+    o = x.get("outcome") or {}
+    return not (x.get("phase") == "finished" and x.get("delivered") is True and not (x.get("web_wait") or x.get("human") or x.get("hold")) and isinstance(o, dict) and o.get("result") != "review")
+
+
 v, why = load("api_state.json")
 BOOK = v if isinstance(v, dict) else {}
+NONAME = 0                                           # may co muc thieu ma don
+WAIT = HUMAN = 0                                     # may dang giu don cho web chot / chi nguoi go duoc (dem o duoi)
 if why == "thieu":
     out.append("api_state.json: chua co tep")
 elif v is None or not isinstance(v, dict):
@@ -81,10 +91,30 @@ else:
     for x in v.values():
         if isinstance(x, dict):
             ph[str(x.get("phase"))] = ph.get(str(x.get("phase")), 0) + 1
-            if x.get("phase") in ("claimed", "purchasing", "holding") or (x.get("phase") == "finished" and x.get("delivered") is False):
+            NONAME += nameless(x)
+            if nameless(x) or x.get("phase") in ("claimed", "purchasing", "holding") or (x.get("phase") == "finished" and x.get("delivered") is False):
                 owe += 1
     out.append("api_state.json: %d may | muc sai dang: %d | theo pha: %s | CON DON DO (claimed/purchasing/holding/chua gui): %d%s"
                % (len(v), bad, ", ".join("%s=%d" % kv for kv in sorted(ph.items())), owe, " | " + why if why else ""))
+    wait = human = 0
+    for x in v.values():
+        r = x.get("web_wait") if isinstance(x, dict) else None
+        # (web_wait co tu luc nhan don; chi con nghia khi don cho doi soat, hoac `settled` = web da chot ma may con phai dung)
+        held = isinstance(r, dict) and x.get("phase") == "finished" and str(r.get("job")) == str(x.get("job")) and (
+            bool(r.get("settled")) or (isinstance(x.get("outcome"), dict) and x["outcome"].get("result") == "review"))
+        if held or (isinstance(x, dict) and x.get("phase") in ("holding", "purchasing")):
+            human += bool(x.get("human"))
+            wait += held and not x.get("human")
+    WAIT, HUMAN = wait, human
+    if NONAME:
+        out.append("  LUU Y: %d may co muc THIEU MA DON (da tinh vao don do) - co the con giu don khach ma khong ro don nao: kiem tra may + don tren web; "
+                   "chi ban app co lenh go muc nay moi go duoc bang «Da kiem tra xong»" % NONAME)
+    if wait:
+        out.append("  LUU Y: %d may con dung cho web chot don DOI SOAT (web_wait) - mo lai app thi may van giu, web chot xong tu nhan don tiep; ban CU hon khong hieu muc nay "
+                   "(lui ban thi may do KHONG con bi giu)" % wait)
+    if human:
+        out.append("  LUU Y: %d may CHI NGUOI go duoc (human: don hong / con hop Apple / loi may / Apple bao da mua ma web chot chua nap...) - ban CU hon khong hieu muc nay: "
+                   "kiem tra may va xu ly xong TRUOC khi lui ban" % human)
     if bad:
         stop.append("api_state.json")
     if owe:
@@ -160,7 +190,9 @@ elif why != "thieu":
     n = sum(1 for k, x in v["machines"].items() if x.get("live") is not True or k not in BOOK) if shape else 0
     lost = "MOI may" if not shape or v["all"] else "%d may" % n if n else ""
     out.append("  LUU Y: con dau «chua ro co giu don khach» (api_unsure.json%s): %s - kiem tra may roi bam «Da kiem tra xong» trong app" % ("" if shape else ", HONG", lost or "0 may"))
-# DAT = CAI duoc ban moi. Con may chua ro thi LUI ve ban cu hon la KHONG duoc: ban cu khong hieu dau nay, cac may do het bi chan khi game con o tai khoan khach
-out.append("KET LUAN: " + ("CHAN CAI — " + "; ".join(stop) if stop else "DAT" if not lost else
-                           "DAT (chi de CAI ban moi) — KHONG DUOC LUI ve ban cu hon: con %s chua ro co giu don khach (api_unsure.json)" % lost))
+# DAT = CAI duoc ban moi. Con mot trong cac dau duoi day thi LUI ve ban cu hon la KHONG duoc: ban cu khong hieu, cac may do het bi chan khi game con o tai khoan khach
+keep = (["%s chua ro co giu don khach (api_unsure.json)" % lost] if lost else []) + (["%d may cho web chot don doi soat (web_wait)" % WAIT] if WAIT else []) \
+    + (["%d may chi nguoi go duoc (human)" % HUMAN] if HUMAN else []) + (["%d may co muc so thieu ma don" % NONAME] if NONAME else [])
+no_back = "KHONG DUOC LUI ve ban cu hon: con " + "; ".join(keep) if keep else ""
+out.append("KET LUAN: " + ("CHAN CAI — " + "; ".join(stop) + (" — " + no_back if keep else "") if stop else "DAT" if not keep else "DAT (chi de CAI ban moi) — " + no_back))
 print("\n".join(out))

@@ -109,6 +109,10 @@ class StaleRun(JobGone):
     không gọi thêm gì cho job đó (mọi lời báo sau cũng sẽ bị từ chối). `str(e)` = lần chạy hiện tại của web (nếu web cho biết)."""
 
 
+class LedgerLost(stepexec.Aborted):
+    """Sổ đơn không ghi được bằng chứng đã mua (JobFlow._prove) → dừng ngay. Là một loại Aborted để đi XUYÊN qua các chỗ «bỏ qua mọi lỗi» quanh bước / ảnh bằng chứng."""
+
+
 class JobHolding(Exception):
     """Web trả 409 `holding`: job đang TREO «kẹt sau đăng nhập» — chỉ quản trị kết thúc được. KHÔNG phải «đơn đã đóng»: máy phải quay lại vòng treo,
     không bao giờ chạy bước kết thúc (đăng xuất tài khoản khách)."""
@@ -264,6 +268,84 @@ def manual_gate(nav, step: dict, guard=None, img=None):
                           "OK / Đóng / Huỷ / Xong) hoặc «Mở game»; việc khác thì xử lý trên iPhone")
         return None, "có vẻ đang có BẢNG MUA App Store nhưng không đọc được chữ — chưa bấm gì; bấm «Chụp lại» rồi thử, hoặc xử lý trên iPhone"
     return step, ""
+
+
+# Đầu câu trong lời «đối soát» khi có bằng chứng tiền ĐÃ đi (JobFlow.STORE_SAID / STORE_GAME / NO_STORE) — khác với «đã bấm mua, không rõ kết quả»
+APPLE_SAID = "Apple ĐÃ báo mua thành công"
+GAME_SAID = "game báo «nạp thành công» nhưng chưa thấy hộp xác nhận của Apple"
+# chữ các hộp báo của Apple quanh việc mua (ngoài bảng mua + hộp mật khẩu): thấy một trong các chữ này = hộp của Apple còn mở (apple_box)
+# (câu riêng của Apple, không lấy chữ chung như «purchase» / «購入» / «payment method» — cửa hàng của game cũng có, nhận nhầm là đơn nào cũng phải chờ người; không có
+# «iTunes» trần: màn hình chính có biểu tượng «iTunes Store»)
+#   tên tài khoản / cách xác nhận của Apple ở bất cứ hộp nào (cũng là thứ DUY NHẤT đọc được trên hộp tiếng Nhật ở Windows — bộ đọc chữ Latin không đọc được cả kana lẫn
+#   chữ Hán, đo 2026-12-27); kết quả mua; đòi đăng nhập / xác minh / điều khoản; tiếng Việt; chữ Hán (chỉ bộ đọc của macOS đọc được)
+APPLE_BOX = "|".join((
+    "Apple ID", "ID Apple", "Apple Account", "Tài khoản Apple", "Face ID", "Touch ID", "Double Click to", "Confirm with Side Button", "Apple Media Services", "iTunes Support", "Hỗ trợ iTunes",
+    "You're all set", "Your purchase was successful", "purchase could not be completed", "could not complete your purchase", "Unable to Purchase", "Unable to Process Request",
+    "Your In-App Purchase", "this In-App Purchase", "Do you want to buy", "already purchased this", "Your payment method", "Payment information is required", "Billing Info", "Insufficient Remaining Store Credit",
+    "Require password for", "Always Require", "Require After 15", "Sign-In Required", "Sign In Required", "Verification Required", "Verification Failed", "Cannot Connect to App Store",
+    "Terms and Conditions have changed", "Change Store", "Environment: Sandbox",
+    "Bạn Đã Hoàn Tất", "Giao dịch mua của bạn", "Giao dịch mua trong ứng dụng", "hoàn tất giao dịch mua", "Mua hàng trong ứng dụng", "Bạn có muốn mua", "Phương thức thanh toán của bạn",
+    "thông tin thanh toán", "tín dụng cửa hàng", "Yêu cầu mật khẩu",
+    "Luôn yêu cầu", "Yêu cầu đăng nhập", "Bắt buộc đăng nhập", "Cần đăng nhập", "Yêu cầu xác minh", "Không thể kết nối với App Store", "Điều khoản và điều kiện đã thay đổi",
+    "App内課金", "App内購入", "購入手続", "購入を完了", "購入の確認", "購入しますか", "支払い情報", "支払い方法", "請求先情報", "残高不足", "残高が不足"))
+# hộp hỏi quyền của iOS («Yêu cầu đăng nhập bằng ID Apple», …): có một nút từ chối, NGUYÊN một dòng
+APPLE_ASK = "Don't Allow|Dont Allow|Không cho phép|許可しない"
+# nút của hộp thoại: trên MÀN HÌNH CHÍNH không có dòng nào chỉ gồm chữ này → còn = một hộp đang đè lên (kể cả hộp mà bộ đọc không đọc ra chữ nào khác)
+APPLE_BUTTONS = "OK|0K|Cancel|Huỷ|Hủy|Continue|Tiếp tục|Allow|Cho phép|Not Now|Để sau|Close|Đóng"
+APPLE_LOOKS = 2
+
+
+def apple_box(nav, steps=None, home=False) -> str:
+    """Trên máy còn hộp / bảng của Apple / App Store không — CHỈ NHÌN (APPLE_LOOKS lần), không gửi lệnh nào xuống máy. "" = không; hoặc lời (không có chữ đọc từ
+    màn hình). Không đọc được màn hình cũng là một lời: không biết thì không coi là sạch. Dùng quanh việc dọn máy sau khi web chốt đơn (Runner._clean_held): bước
+    kết thúc của kịch bản bấm «OK» — không được rơi vào hộp của Apple. Màn hình chính có biểu tượng «App Store», nền có thể trắng: một mình không phải bảng mua.
+    `home`: máy phải đang ở MÀN HÌNH CHÍNH (vừa về đó) → còn thấy nút của một hộp thoại cũng là chưa sạch, dù không đọc ra hộp của ai.
+    Hộp «yêu cầu đăng nhập bằng ID Apple»: chủ dự án chốt 2026-12-24 là được bấm «Không Cho Phép» (lần đó, bằng tay qua `farm tap`; hiện lại thì báo, không tự bấm).
+    Việc dọn này đứng TRƯỚC và không bấm: luật luôn bật của kịch bản không chạy lúc dọn (kịch bản nhận đơn: nav.rules = None), nên không có hai luật cùng nhìn một hộp."""
+    import money, ocr
+    buy = [x for x in (steps or {}).get("purchase") or [] if isinstance(x, dict)]
+    guards = [MANUAL_GUARD] + [x for x in buy if stepexec.is_sheet(x)]
+    bare = lambda s: re.sub("['’‘`´]", "", str(s or ""))         # iOS viết «You’re», bộ đọc có lúc bỏ mất dấu nháy
+    said = [bare(a) for a in stepexec.alternatives(APPLE_BOX) + JobFlow._store_alts(buy)]
+    asks = APPLE_ASK + ("|" + APPLE_BUTTONS if home else "")
+    whole = lambda ln, text: any(ocr.whole_line(stepexec._flat(ln.get("text")), stepexec._flat(a)) for a in stepexec.alternatives(str(text or "")))
+    for k in range(APPLE_LOOKS):
+        if k:
+            stepexec._sleep(stepexec.LOOK_SETTLE)
+        try:
+            img = nav.e.screenshot()
+            lines = nav.e.text_lines(img) or []
+        except Exception as e:
+            return "không đọc được màn hình (%s) nên không biết còn hộp nào của Apple không" % e.__class__.__name__
+        txt = norm_text(" ".join(str(ln.get("text") or "") for ln in lines))
+        if any(text_has(txt, a) for g in guards for a in stepexec.alternatives(str(g.get("confirm") or ""))) or all(any(whole(ln, t) for ln in lines) for t in MANUAL_PASSWORD):
+            return "HỘP MẬT KHẨU Apple còn mở trên máy"
+        if any(text_has(bare(txt), a) for a in said):
+            return "hộp báo của Apple / App Store còn mở trên máy"
+        if any(whole(ln, asks) for ln in lines):
+            return "hộp hỏi của Apple / iOS còn mở trên máy" if any(whole(ln, APPLE_ASK) for ln in lines) else "một hộp thoại (có thể của Apple) còn mở trên màn hình chính"
+        words = [ln for ln in lines if sum(ch.isalnum() for ch in str(ln.get("text") or "")) >= 2]
+        for g in guards:
+            sheet, button, panel = sheet_signs(img, lines, g)
+            if (sheet and button) or (panel and (button or len(words) < MANUAL_WORDS or (sheet and any(money.parse(str(ln.get("text") or "")) for ln in lines)))):
+                return "có vẻ BẢNG MUA App Store còn mở trên máy"
+    return ""
+
+
+def fresh_game(steps: dict) -> list:
+    """Bước «tắt hẳn rồi mở lại game» khi dọn máy sau khi web chốt đơn: đúng bước mở app `fresh` của kịch bản đổi tài khoản ở bước Đăng nhập (Data Transfer — game không
+    có đăng xuất), chờ một lúc cho game lên, về màn hình chính. [] = kịch bản không mở game kiểu đó (kịch bản có đăng xuất: vòng nhận đơn tự mở game kiểm lại)."""
+    login = (steps or {}).get("login") or []
+    st = next((x for x in open_prefix(login) if x.get("type") == "launch" and stepexec._truthy(x.get("fresh")) and str(x.get("app") or "").strip()), None)
+    if st is None or switch_login(login) is None:
+        return []
+    return [{"type": "launch", "app": st["app"], "fresh": True}, {"type": "wait", "seconds": 8}, {"type": "home"}]
+
+
+def blind_taps_off(finish) -> list:
+    """Bước kết thúc bỏ các bước BẤM «không thấy thì thôi» (vd «Đóng|OK|Close» — còn hộp nào thì đóng): khi ngay sau đó tắt hẳn game (fresh_game) thì chúng không để làm gì,
+    mà có thể rơi trúng nút OK của một hộp Apple bộ đọc không đọc ra (hộp tiếng Nhật chỉ còn đọc được «OK»)."""
+    return [x for x in finish or [] if not (isinstance(x, dict) and stepexec._truthy(x.get("optional")) and str(x.get("type") or "").startswith("tap"))]
 
 
 def hold_message(msg: str, sheet, box: bool = False) -> str:
@@ -974,6 +1056,26 @@ class Outcome:
                        bool(d.get("unlogged")), str(d.get("held") or ""), str(d.get("hold_ended") or ""))
 
 
+CUT_ITEM = "đơn bị ngắt giữa lúc mua — chưa rõ gói này đã mua chưa"
+
+
+def cut_outcome(why: str, proof=None) -> Outcome:
+    """Lời «đối soát» của đơn bị ngắt GIỮA LÚC MUA, dựng từ bằng chứng đã nằm trong sổ (JobFlow._prove; None / sai dạng = không có gì): đã mua mấy gói, gói nào, gói đang mua dở thì
+    Apple / game đã nói gì. Hai câu bằng chứng giữ đúng chữ như khi đơn không bị ngắt (web + Runner._paid_proof nhận ra chúng)."""
+    p = proof if isinstance(proof, dict) else {}
+    items = [dict(x) for x in p.get("items") or [] if isinstance(x, dict)] if isinstance(p.get("items"), list) else []
+    for x in items:
+        if x.get("status") not in ("done", "unavailable"):
+            x.update(status="failed", message=CUT_ITEM)
+    got = sum(int(x.get("qty_done") or 0) for x in items)
+    if got:
+        why += ". Đã mua chắc %d/%d gói (%s)" % (got, int(p.get("total") or got), str(p.get("got") or "")[:120])
+    said = {APPLE_SAID: JobFlow.STORE_SAID % "", GAME_SAID: JobFlow.NO_STORE}.get(p.get("said"))
+    if said:
+        why += ". Gói «%s»: %s" % (str(p.get("name") or "?")[:60], said.strip())
+    return Outcome("review", why, items)
+
+
 def ident_problem(pool: dict, steps: dict, scan_all: bool = False) -> str:
     """Lý do tool KHÔNG áp được nhận diện gói thêm (chữ phụ / quét hết) với pool + kịch bản này; "" = áp được. Cần: luật «card_marker»
     của pool có chữ, và bước bấm gói trong «Mua» tìm theo Ô (bấm chữ {{package.ocr_text}} kèm chữ giá đi kèm hoặc lướt danh sách)."""
@@ -1017,8 +1119,9 @@ class JobFlow:
 
     def __init__(self, nav, gw, job: dict, pool: dict, steps: dict, opts: dict | None = None,
                  status=None, log=None, abort=None, on_purchase_start=None, apple=None, device: str | None = None, features=None,
-                 hold_resume=None, on_hold=None, hold_request=None, hold_stop=None):
+                 hold_resume=None, on_hold=None, hold_request=None, hold_stop=None, on_proof=None):
         self.nav, self.gw, self.job, self.pool, self.steps = nav, gw, job, pool, steps
+        self.on_proof = on_proof      # (bằng chứng tiền) → None: ghi xuống sổ đơn ngay lúc biết (_prove); ném lỗi = chưa ghi được
         # «kẹt sau đăng nhập» (FARM-TOOL.md §4.3) — xem _after_login / _hold:
         #   hold_resume  bản ghi treo (sổ đơn, hoặc dựng từ `job.hold` của web) khi tool nhận LẠI job đang treo (khởi động lại / Chạy lại): KHÔNG
         #                đăng nhập lại, vào thẳng vòng chờ lệnh;
@@ -1399,6 +1502,8 @@ class JobFlow:
             self._shots.append((kind, buf.tobytes()))
             if kind == "login" and not stepexec.money(self.nav):
                 self._login_img = img            # đọc số lượt còn lại SAU (lúc gửi ảnh — _flush_shots): không làm chậm cú bấm ngay sau đây
+        except LedgerLost:
+            raise                                    # (ngoại lệ duy nhất: bằng chứng đã mua không ghi được xuống sổ → không được bấm tiếp)
         except Exception:
             pass
 
@@ -1455,6 +1560,8 @@ class JobFlow:
             # dừng ngay / rớt cổng / web lỗi… SAU khi Apple đã báo mua xong. Hộp thấy được không phải của lần mua này thì KHÔNG nói vậy
             if self._store_mine and not self._store_old and "Apple ĐÃ báo" not in reason:
                 reason = self.STORE_SAID % "" + reason
+            elif self._game_said and APPLE_SAID not in reason and GAME_SAID not in reason:
+                reason = self.NO_STORE + " " + reason
             return Outcome("review", reason, items)
         if skipped and total == 0 and not self.bought:
             # mọi gói của đơn đều là gói «1 lần» tài khoản đã mua (chưa chạm luồng mua): thất bại kèm lý do — web huỷ + hoàn (như login_refused)
@@ -1515,6 +1622,8 @@ class JobFlow:
                 return Outcome(None, "Web nạp báo đơn đã sang lần chạy khác%s — bỏ lần chạy %s của máy này, không báo gì thêm"
                                % ((" (lần %s)" % e) if str(e) else "", self.run_no or "?"), stale=True)
             return Outcome(None, "Web nạp đã đóng đơn này (%s) — dừng, không báo kết quả" % e)
+        except LedgerLost as e:
+            return self._finalize("Lỗi tool: %s" % e, fault=True)
         except stepexec.Aborted:
             return self._finalize("Người vận hành dừng máy giữa chừng")
         except StaleSession:
@@ -2247,7 +2356,7 @@ class JobFlow:
         return tuple(pt)
 
     def _hold_ended(self, rec, st: str) -> Outcome:
-        self._hold_save(None)
+        # (KHÔNG xoá bản ghi treo ở đây: game còn ở tài khoản khách. Bộ chạy bỏ nó sau khi đã dọn sạch máy — app tắt / dọn hỏng giữa chừng thì máy vẫn giữ)
         what = {"done": "«đã nạp tay → hoàn tất»", "failed": "«huỷ + hoàn tiền» / chuyển xử lý tay"}.get(st, "trạng thái «%s»" % st)
         self._say("Quản trị đã kết thúc đơn đang treo trên web (%s) — máy chạy bước kết thúc (đăng xuất tài khoản khách) rồi nhận đơn mới" % what, "warn")
         return Outcome(None, "Đơn treo «kẹt sau đăng nhập» đã được quản trị xử lý trên web (%s) — không báo kết quả%s" % (
@@ -2314,19 +2423,26 @@ class JobFlow:
                 if not lazy:
                     mark()
                 self._shot_scope = "%s#%d" % (item.get("code"), n + 1)       # ảnh «store» mỗi lần mua một ảnh
-                self._card_tapped = False
+                self._card_tapped, self._buying = False, str(name)
                 with stepexec.careful_ocr(self.nav):        # giai đoạn MUA: chỉ đọc chữ bằng bộ đọc chính (không dùng đường nhanh)
                     verdict, why = self._buy_one(item, pv, mark if lazy else None)
                 if verdict == "ok":
                     res["qty_done"] += 1
                     self.bought += 1
-                    self._halt_why = ""
+                    self._halt_why = self._buying = ""
+                    lost = None
+                    try:
+                        self._prove()                        # «đã mua gói này» nằm trên đĩa trước mọi việc khác
+                    except LedgerLost as e:
+                        lost = e                             # ảnh hoá đơn (không chạm máy) vẫn lấy nốt ở dưới, rồi mới dừng
                     if self.nav is not None and getattr(self.nav, "card_blockers", None):
                         self.nav.card_blockers = [a for r in self._buy_blockers() for a in r["alts"]]     # (xem _buy_blockers: đã mua được một gói)
                     self._say("Đã mua %s (%d/%d)" % (name, n + 1, qty), "ok")
                     bill = self._capture("bill")             # chụp «Purchase Successful» NGAY, rồi mới gửi ảnh chờ («store») và bill
                     self._flush_shots()
                     self._upload("bill", data=bill)
+                    if lost is not None:
+                        raise lost
                     last = item is buy_items[-1] and n == qty - 1
                     # «Sau khi mua» (đóng hộp «nạp thành công», quay lại danh sách gói — giữa hai lần mua khi qty > 1) vẫn nằm trong luồng TIỀN:
                     # như giai đoạn MUA — chỉ bộ đọc chính, không xét «nút chỉ đổi màu dưới con trỏ» (nav hover_park), không đưa lại con trỏ khi
@@ -2806,7 +2922,7 @@ class JobFlow:
         last = ""                                       # loại bước GẦN NHẤT của lần mua này đã thật sự gửi lệnh ra board (hoặc bước gõ)
         means = self._proof_means(self.steps["purchase"])
         submit = max((k for k, s in enumerate(plist) if s.get("type") in stepexec.INPUT_TYPES and not s.get("optional")), default=-1)
-        self._store_ok = self._store_mine = self._store_old = False
+        self._store_ok = self._store_mine = self._store_old = self._game_said = False
         self._pay_sent = None
         # bước sớm nhất có thể trả tiền: mốc tiền; kịch bản không khai mốc thì bước bảng mua (ô gói chỉ mở bảng), không có bảng thì bước đầu như `paid`
         pay_at = mi if mi is not None else next((k for k, s in enumerate(plist) if stepexec.is_sheet(s)), 0)
@@ -2866,6 +2982,7 @@ class JobFlow:
                     # chờ / nhìn, bước có điều kiện không thấy gì để bấm, cất con trỏ đều không tính); có bước khác đã gửi lệnh (có thể chính là cú xác
                     # nhận) thì chưa chắc hộp là cũ → không kết luận.
                     self._store_old = self._store_old or (boxed and before == "type")
+                    self._prove()                       # (hộp hoá ra là cũ: rút lại lời «Apple ĐÃ báo» nếu đã ghi)
                 if self._pay_sent is None and i >= pay_at:
                     self._pay_sent = getattr(self.nav, "_hid_sent", 0)       # hộp Apple chỉ là bằng chứng khi thấy SAU một lệnh ra board từ đây (_saw_store)
                 do = st
@@ -2904,6 +3021,9 @@ class JobFlow:
                         pre_acted = self._card_tapped = True
                 elif not ok and stepexec.is_sheet(st):
                     paid = False                        # bảng mua chưa được bấm lần nào (kể cả kịch bản không khai mốc: ô gói đã bấm chỉ mở bảng)
+                if store and early and paid and state["marked"]:
+                    self._game_said = True              # (từ đây kết luận chỉ còn «đã mua» hoặc «game báo mà thiếu hộp Apple» — không bao giờ «chưa mua»)
+                    self._prove()
                 if not ok and not st.get("optional"):
                     failed, fail_why = True, "%s — %s" % (stepexec.said(st, pv), stepexec.observed_why(st, why))
                     break
@@ -2941,6 +3061,9 @@ class JobFlow:
         no_box = bool(store) and (self._store_old or not self._store_mine)
         if w == "purchase_success" and (unproven or no_box):
             w, stale_ok = None, True
+        if store and stale_ok and paid and touched:
+            self._game_said = True                       # ghi sổ trước các việc còn lại (lần nhìn cuối, gửi ảnh — có thể lâu)
+            self._prove()
         if w == "purchase_success":   # (chỉ được xét khi đã có cú chạm trả tiền + bằng chứng — xem `paid` ở trên)
             self.risky = False
             return "ok", ""
@@ -2965,6 +3088,7 @@ class JobFlow:
         still = self._store_on_screen(plist)
         if not paid:                                     # chưa cú bấm trả tiền nào chạy (vd board từ chối lệnh): không hộp nào là của lần mua này
             self._store_mine = False
+            self._prove()
         apple = self._store_mine and not self._store_old
         # (câu chính đứng ĐẦU ở mọi nhánh — WHY_MAX chỉ cắt đuôi)
         pkg = " Gói «%s»%s" % (item.get("name") or item.get("code"), (" (" + fail_why + ")") if failed else "")
@@ -2982,6 +3106,7 @@ class JobFlow:
         return "uncertain", why[:self.WHY_MAX]
 
     WHY_MAX = 400           # lời đối soát của một lần mua (web nhận ≤ 500 ký tự cho lời kết quả — gateway.result)
+    # (hai câu của Apple dưới đây bắt đầu bằng APPLE_SAID, câu NO_STORE bằng GAME_SAID: Runner._paid_conflict nhận ra bằng chứng đã mua qua đúng các chữ đó)
     STORE_SAID = "Apple ĐÃ báo mua thành công («You're all set») nhưng %schưa thấy game xác nhận — kiểm coin trong game. "
     NO_STORE = ("game báo «nạp thành công» nhưng chưa thấy hộp xác nhận của Apple («You're all set») của lần mua này — không tự tính là đã nạp; "
                 "kiểm coin trong game.")
@@ -3002,6 +3127,33 @@ class JobFlow:
         self._store_ok = True
         if self._pay_sent is not None and getattr(self.nav, "_hid_sent", 0) > self._pay_sent:
             self._store_mine = True
+            self._prove()
+
+    _game_said = False      # game đã báo «nạp thành công» mà chưa có hộp Apple của lần mua này (chỉ kịch bản có `shot: store`) → lời NO_STORE
+    _buying = ""            # tên gói đang mua (_buy_one), "" = không ở giữa lần mua nào
+    _proved = None          # bằng chứng đã ghi xuống sổ gần nhất
+
+    def _prove(self):
+        """BẰNG CHỨNG TIỀN xuống sổ NGAY lúc biết, trước lệnh kế tiếp ra máy (on_proof — Runner ghi, fsync): đã mua chắc mấy gói, gói nào; gói đang mua thì Apple / game
+        đã nói gì. App chết ngay sau đó thì lời đối soát vẫn nói đủ (cut_outcome). Không có gì mới → không ghi. Ghi không được → LedgerLost: không làm gì thêm
+        trên máy, không mua tiếp."""
+        if self.on_proof is None or not self._marked:
+            return
+        said = "" if not self._buying else APPLE_SAID if self._store_mine and not self._store_old else GAME_SAID if self._game_said else ""
+        if not (said or self.bought or self._proved):
+            return
+        names = {it.get("code"): it.get("name") or it.get("code") for it in self.job.get("items") or []}
+        rec = {"bought": self.bought, "total": sum(int(it.get("qty") or 1) for it in self.job.get("items") or [] if id(it) not in self._skip),
+               "got": ", ".join("%s×%d" % (names.get(r["code"]) or r["code"], r["qty_done"]) for r in self.results if r["qty_done"]),
+               "items": self._items(), "said": said, "name": self._buying if said else ""}
+        if rec == self._proved:
+            return
+        try:
+            self.on_proof(rec)
+        except Exception as e:
+            self._say("Không ghi được vào sổ đơn: đã mua %d/%d gói%s — dừng, không mua tiếp" % (rec["bought"], rec["total"], ("; gói «%s»: %s" % (rec["name"], said)) if said else ""), "bad")
+            raise LedgerLost("không ghi được sổ đơn sau khi đã mua (%s)" % store.err_text(e)[:120]) from e
+        self._proved = rec
 
     @staticmethod
     def _store_alts(plist) -> list:
@@ -4080,6 +4232,50 @@ class JobFlow:
 
 
 # ====================== sổ cục bộ (chống mua trùng khi tool khởi động lại) ======================
+# CHỦ SỔ: sổ còn ghi «đang mua» mà máy không chạy ở tiến trình NÀY chỉ có nghĩa «app chết giữa lúc mua» khi chắc chắn không tiến trình nào khác đang chạy trên cùng thư mục dữ
+# liệu. Chứng cứ = khoá của HỆ ĐIỀU HÀNH trên app/data/orders.lock (như presence.lock): giữ suốt đời tiến trình nhận đơn, tiến trình chết kiểu gì cũng tự nhả — tệp còn
+# nằm lại không khoá ai. Khoá tính theo từng lần mở tệp nên một tiến trình giữ MỘT lần cho mỗi thư mục (_OWNED), mọi Journal trong tiến trình dùng chung.
+OWNER = "orders.lock"
+OWNER_AT = 1 << 20           # Windows: khoá một byte ở XA cuối tệp (tệp luôn rỗng) — khoá byte 0 thì không ai đọc / chép được tệp này, kéo theo việc chép cả app/data lúc app mở hỏng
+_OWNED, _TURN, _OWN = {}, {}, threading.RLock()      # thư mục → tệp đang khoá: giữ lâu dài / chỉ trong một lần ghi
+
+
+class NotOwner(store.DataBusy):
+    """Tiến trình khác đang làm chủ sổ đơn → tiến trình này không được ghi (bên gọi xử lý như mọi lần sổ không ghi được)."""
+
+
+def _grab(path, tries=5):
+    """Khoá tệp `path`; None = tiến trình khác đang giữ. Không tạo / mở được tệp → ném OSError."""
+    for k in range(tries):
+        f = open(path, "a+")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(OWNER_AT)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            f.close()
+        if k + 1 < tries:
+            time.sleep(0.02)                         # (có thể chỉ là một lần ghi / một lần hỏi thoáng qua của tiến trình khác)
+    return None
+
+
+def _ungrab(f):
+    """Nhả khoá rồi đóng tệp (chỉ đóng thì Windows nhả lúc nào tuỳ nó)."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(OWNER_AT)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    f.close()
+
+
 class Journal:
     """Ghi lại đơn mỗi máy đang giữ + đã tới giai đoạn nào, BỀN qua lần khởi động lại.
 
@@ -4105,6 +4301,88 @@ class Journal:
         self.unsure_file = os.path.join(directory, self.UNSURE)
         # () → {máy: {udid, port, live, busy}}: các máy bộ chạy đang nhớ — Runner._machines_now (gắn vào; chỉ đọc bộ nhớ, không xin khoá)
         self.memory = None
+        self._foreign_at = (0.0, False)
+        self.own_error = ""           # lần xin khoá chủ sổ gần nhất không tạo / mở được TỆP khoá: lỗi gì ("" = mở được, dù khoá có đang ở tay tiến trình khác)
+
+    # ---------- chủ sổ ----------
+    def _own_key(self):
+        return os.path.normcase(os.path.abspath(self.dir))
+
+    def own(self) -> bool:
+        """Làm CHỦ sổ tới khi tiến trình tắt (gọi lại được). False = tiến trình khác đang là chủ, hoặc không tạo được tệp khoá (không chứng minh được thì không phải chủ)."""
+        key = self._own_key()
+        if key in _OWNED:
+            self.own_error = ""
+            return True
+        with _OWN:
+            if key in _OWNED:
+                self.own_error = ""
+                return True
+            try:
+                os.makedirs(self.dir, exist_ok=True)
+                f = _TURN.get(key) or _grab(os.path.join(self.dir, OWNER))
+            except OSError as e:
+                self.own_error = store.err_text(e)
+                return False
+            self.own_error = ""
+            if f is None:
+                return False
+            _OWNED[key] = f
+            return True
+
+    def disown(self):
+        """Thôi làm chủ (bài thử dọn thư mục tạm; app thật thì để hệ điều hành tự nhả lúc tiến trình tắt)."""
+        with _OWN:
+            f = _OWNED.pop(self._own_key(), None)
+            if f is not None:
+                _ungrab(f)
+
+    def foreign(self) -> bool:
+        """Tiến trình KHÁC đang làm chủ sổ? (chỉ hỏi — nhớ 2 giây vì giao diện hỏi liên tục; không bao giờ đứng chờ luồng khác: bên gọi có thể đang giữ Runner.lock)"""
+        if self._own_key() in _OWNED:
+            return False
+        at, was = self._foreign_at
+        if (time.monotonic() - at > 2.0 or not at) and _OWN.acquire(blocking=False):
+            try:
+                with self._turn():
+                    was = False
+            except NotOwner:
+                was = True
+            except OSError:
+                was = False                          # (không tạo được tệp khoá: không biết là có ai — nơi GHI vẫn từ chối)
+            finally:
+                _OWN.release()
+            self._foreign_at = (time.monotonic(), was)
+        return was
+
+    @contextlib.contextmanager
+    def _turn(self):
+        """Giữ khoá chủ sổ trong lúc làm một lần đọc-sửa-ghi (đã là chủ thì không phải làm gì; lồng nhau được)."""
+        key = self._own_key()
+        if key in _OWNED:
+            yield
+            return
+        with _OWN:
+            if key in _OWNED or key in _TURN:
+                yield
+                return
+            path = os.path.join(self.dir, OWNER)
+            try:
+                os.makedirs(self.dir, exist_ok=True)
+                f = _grab(path)
+            except OSError as e:
+                self.own_error = store.err_text(e)
+                raise store.DataBusy("không tạo được tệp khoá «%s» (%s)" % (store.shown(path), self.own_error)) from e
+            self.own_error = ""
+            if f is None:
+                raise NotOwner("một cửa sổ / tiến trình khác của app đang làm chủ sổ đơn «%s» — cửa sổ này chỉ xem" % store.shown(self.state_file))
+            _TURN[key] = f
+            try:
+                yield
+            finally:
+                _TURN.pop(key, None)
+                if _OWNED.get(key) is not f:         # (vừa được own() nhận luôn thì giữ tiếp)
+                    _ungrab(f)
 
     def _read(self, patient=False) -> dict:
         """Cả sổ (bên gọi giữ khoá). CHƯA có tệp = chưa từng có đơn ({}). Bị giữ → store.DataBusy; hỏng / sai dạng → store.DataCorrupt — không bao giờ
@@ -4169,7 +4447,7 @@ class Journal:
         """Máy nhận đơn gặp sổ HỎNG lúc đọc: cất tệp hỏng + báo to như lúc ghi (_load_for_write). Trả lời báo để máy đó DỪNG GIỮ, hoặc None nếu sổ
         đọc lại được. Chỉ luồng nhận đơn gọi: lời HỎI của giao diện chỉ ném lỗi — cất đi ở đó thì không máy nào còn biết mà dừng."""
         try:
-            with self.lock:
+            with self._turn(), self.lock:
                 self._load_for_write(device)
         finally:
             self._raise_alerts()
@@ -4285,10 +4563,17 @@ class Journal:
         stuck = sorted(n for n, v in machines.items() if not v["live"])
         return ("mọi máy (không đọc được danh sách máy)" if mark["all"] else ", ".join(stuck)), machines[device]["files"]
 
+    def _marked(self) -> bool:
+        """Có dấu «chưa rõ» nào không (không có thì các hàm dưới không ghi gì → không cần là chủ sổ)."""
+        with self.lock:
+            return self.read_unsure(patient=True) is not None
+
     def clear_unsure(self, name, known=()):
         """Máy `name` đã rõ → gỡ khỏi dấu, BỀN trên đĩa rồi mới trả về; không đọc / ghi được → ném store.DataError (vẫn chưa rõ). `known`: tên mọi máy đang có —
         dấu «mọi máy» hết khi tên nào cũng đã rõ (rỗng = không biết → còn dấu)."""
-        with self.lock:
+        if not self._marked():
+            return
+        with self._turn(), self.lock:
             m = self.read_unsure(patient=True)
             if m is None:
                 return
@@ -4307,7 +4592,9 @@ class Journal:
 
     def keep_unsure(self, name):
         """Máy đang chạy lúc cất sổ (`live`) mà không tự biết trạng thái của mình → chưa rõ như máy khác: mục mới của nó trong sổ không còn tự gỡ dấu."""
-        with self.lock:
+        if not self._marked():
+            return
+        with self._turn(), self.lock:
             m = self.read_unsure(patient=True)
             t = m and m["machines"].get(name)
             if t and t.get("live"):
@@ -4316,7 +4603,9 @@ class Journal:
 
     def rename_unsure(self, old, new):
         """Máy đổi tên → dấu đi theo sang tên mới (gọi lại được)."""
-        with self.lock:
+        if not self._marked():
+            return
+        with self._turn(), self.lock:
             m = self.read_unsure(patient=True)
             if m is None:
                 return
@@ -4335,7 +4624,7 @@ class Journal:
 
     def set(self, device: str, **fields):
         try:
-            with self.lock:
+            with self._turn(), self.lock:
                 d = self._load_for_write(device)
                 cur = dict(d.get(device) or {})
                 cur.update(fields)
@@ -4346,11 +4635,48 @@ class Journal:
         finally:
             self._raise_alerts()
 
-    def mark_purchasing(self, device: str, job=None):
+    def set_same(self, device: str, job, run, was=None, **fields) -> bool:
+        """Ghi `fields` CHỈ KHI mục của máy vẫn là đúng `job` + lần chạy `run` (`was`: và còn ở đúng `phase` đó); False = mục đã là của đơn khác (không ghi gì). Cho việc làm từ NGOÀI luồng nhận đơn (bộ theo
+        dõi máy đã dừng, «Đã kiểm tra xong»): máy có thể vừa được chạy lại và nhận đơn mới. Không đọc / ghi được → ném store.DataError; không cất sổ hỏng."""
+        with self._turn(), self.lock:
+            d = self._read(patient=True)
+            cur = d.get(device) or {}
+            if not cur.get("job") or str(cur.get("job")) != str(job) or (run_of(cur.get("run")) or 1) != (run_of(run) or 1) or (was is not None and cur.get("phase") != was):
+                return False
+            d[device] = dict(cur, **fields)
+            self._write(d)
+            return True
+
+    @staticmethod
+    def nameless(e) -> bool:
+        """Mục sổ THIẾU MÃ ĐƠN (bản tool cũ ghi đúng lúc sổ vừa bị cất vì hỏng) → máy có thể đang giữ đơn khách mà không rõ đơn nào; chỉ người gỡ được (free_nameless).
+        Mục nói rõ không còn gì — đã xong, đã gửi, không dấu giữ nào — thì không phải: có mã đơn hay không nó cũng không giữ máy. (ops/may-phu đếm cùng luật này.)"""
+        if not isinstance(e, dict) or e.get("job"):
+            return False
+        out = e.get("outcome") or {}
+        return not (e.get("phase") == "finished" and e.get("delivered") is True and not (e.get("web_wait") or e.get("human") or e.get("hold"))
+                    and isinstance(out, dict) and out.get("result") != "review")
+
+    def free_nameless(self, device: str) -> bool:
+        """Người đã kiểm tra xong máy có mục thiếu mã đơn → mục về «không còn gì», BỀN trên đĩa; `touched` (đơn từng tới bước mua) giữ nguyên, nội dung cũ chép sang lịch sử.
+        False = mục không còn như vậy (không ghi gì). Không đọc / ghi được → ném store.DataError; không cất sổ hỏng."""
+        with self._turn(), self.lock:
+            d = self._read(patient=True)
+            cur = d.get(device)
+            if not self.nameless(cur):
+                return False
+            d[device] = {"phase": "finished", "outcome": None, "delivered": True, "at": time.time(), "touched": cur.get("touched") or []}
+            self._write(d)
+            self._record({"event": "nameless_freed", "device": device, "entry": cur})
+            return True
+
+    def mark_purchasing(self, device: str, job=None, **fields):
         """Máy BẮT ĐẦU chạm luồng mua của đơn đang giữ: phase=purchasing + ghi mã job vào `touched` (một chiều) — MỘT lần ghi xuống đĩa
-        (fsync) TRƯỚC khi bấm mua. `job`: mã job bên gọi đang làm — ghi vào `touched` kể cả khi sổ vừa hỏng (bản ghi của máy mất `job`)."""
+        (fsync) TRƯỚC khi bấm mua. `job`: mã job bên gọi đang làm — ghi vào `touched` kể cả khi sổ vừa hỏng (bản ghi của máy mất `job`).
+        `fields`: ghi cùng lần đó — `proof` = bằng chứng đã mua (JobFlow._prove) kèm job + run của đơn (bản tool cũ không biết trường này: bỏ qua, và không xoá nó khi nhận đơn
+        khác → chỉ tin khi đúng đơn + lần chạy)."""
         try:
-            with self.lock:
+            with self._turn(), self.lock:
                 d = self._load_for_write(device)
                 cur = dict(d.get(device) or {})
                 if job is not None and not cur.get("job"):
@@ -4359,7 +4685,7 @@ class Journal:
                 touched = [str(x) for x in (cur.get("touched") or []) if str(x) != jid]
                 if jid:
                     touched.append(jid)
-                cur.update(phase="purchasing", touched=touched[-self.TOUCHED_KEEP:], at=time.time())
+                cur.update(fields, phase="purchasing", touched=touched[-self.TOUCHED_KEEP:], at=time.time())
                 d[device] = cur
                 self._write(d)
                 return cur
@@ -4373,8 +4699,19 @@ class Journal:
         except FileNotFoundError:
             return []
 
+    ASIDE_SHOWN = 3
+
+    @classmethod
+    def few_files(cls, files) -> str:
+        """Tên các tệp sổ đã cất cho lời GỬI ĐI (web cắt 500 chữ, tin Telegram cũng có hạn): mới trước, quá ASIDE_SHOWN tệp thì «và N tệp nữa». `files`: cũ trước. Lời hiện
+        trong app thì nêu đủ (Runner._aside)."""
+        names = [os.path.basename(str(x)) for x in reversed(list(files))]
+        more = len(names) - cls.ASIDE_SHOWN
+        return "«%s»" % "», «".join(names[:cls.ASIDE_SHOWN]) + (" và %d tệp nữa" % more if more > 0 else "") if names else ""
+
     def aside_note(self, job) -> str:
-        """Câu chỉ (các) tệp sổ hỏng đã cất cần mở để đối soát `job`: tệp có nhắc mã đơn; không tệp nào nhắc (đuôi tệp có thể đã mất) thì nêu hết. "" = không có tệp nào."""
+        """Lời dặn người đối soát `job` mở (các) tệp sổ hỏng đã cất: tệp có nhắc mã đơn; không tệp nào nhắc (đuôi tệp có thể đã mất) thì mọi tệp. Lời dặn đứng TRƯỚC danh sách
+        tệp (few_files). "" = không có tệp nào."""
         with self.lock:
             olds = self._quarantined()
         hits = []
@@ -4384,8 +4721,9 @@ class Journal:
                     hits.append(path)
             except OSError:
                 pass
-        names = "«%s»" % "», «".join(os.path.basename(p) for p in hits or olds)
-        return "sổ đơn hỏng đã cất %s có nhắc tới mã đơn này" % names if hits else "ghi chép có thể đã mất cùng sổ đơn hỏng đã cất %s" % names if olds else ""
+        if not olds:
+            return ""
+        return "đối chiếu sổ đơn hỏng đã cất TRƯỚC KHI chốt là «chưa nạp» — %s: %s" % ("có nhắc tới mã đơn này" if hits else "ghi chép có thể đã mất cùng", self.few_files(hits or olds))
 
     @staticmethod
     def _mentions(text: str, jid: str) -> bool:

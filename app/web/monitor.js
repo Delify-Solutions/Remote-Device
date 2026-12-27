@@ -4,7 +4,8 @@
 /* =========================================================
    THEO DÕI — máy nào đang chạy bước nào + lịch sử theo máy / theo đơn (dữ liệu từ app/history.py)
    ========================================================= */
-let MON = { timer: null, live: {}, now: 0, machine: "", events: [], tab: "machine", sig: "", order: null };
+// turn / at / wall / note / where: lượt hỏi ra MON.live đang hiện (core.js — takeData, dataAge)
+let MON = { timer: null, live: {}, now: 0, machine: "", events: [], tab: "machine", sig: "", order: null, turn: 0, at: null, wall: 0, note: null, where: "" };
 
 // Khoảng thời gian đọc được: «6 giây», «2 phút 10 giây», «1 giờ 3 phút».
 function monDur(sec) {
@@ -83,6 +84,7 @@ function monBlocksHtml(events, empty) {
 }
 
 function monName(n) { const d = DEVICES.find(x => x.name === n); return d ? (d.label || d.name) : n; }
+const monAge = () => dataAge(MON, "mon-live", (note) => $("#mon-live").before(note));      // «Dữ liệu lúc…» ngay trên danh sách máy
 function renderMonLive() {
   const box = $("#mon-live");
   const names = [...new Set([...DEVICES.filter(d => d.board_online || d.udid).map(d => d.name), ...Object.keys(MON.live), ...Object.keys(RUN_STATUS)])];
@@ -126,16 +128,22 @@ function renderMonLive() {
   if (keep && names.includes(keep)) sel.value = keep;
   if (!MON.machine && sel.value) pickMonMachine(sel.value);
 }
-async function pollMonitor() {
+async function pollMonitor(auto) {       // auto = nhịp hẹn giờ gọi (không phải một cú bấm)
+  const ask = askData();
   try {
     const [r, st] = await Promise.all([API().history_live(), API().run_status()]);
-    if (st) RUN_STATUS = st;
-    if (r && r.ok) { MON.live = r.live || {}; MON.now = r.now || Date.now() / 1000; }
+    // hai loại số liệu xét RIÊNG: một lượt có thể hỏng một nửa (history_live trả ok:false) mà nửa kia vẫn là số mới nhất
+    if (st && takeData(RUN_DATA, ask)) RUN_STATUS = st;
+    if (r && r.ok && takeData(MON, ask)) { MON.live = r.live || {}; MON.now = r.now || Date.now() / 1000; monAge(); }
   } catch (e) { renderMonLive(); return; }      // hỏi không được (máy chủ dừng / phiên web hết hạn): vẫn vẽ — danh sách máy nạp lỗi thì dòng báo lỗi phải hiện ra
   renderMonLive();
   // máy đang xem vừa có bước mới xong → nạp lại lịch sử của nó (không nạp lại mỗi nhịp: tránh làm trôi chỗ người dùng đang đọc)
   const v = MON.live[MON.machine], sig = v ? JSON.stringify([v.last && v.last.t, v.order && v.order.id, !!v.step]) : "";
-  if (sig !== MON.sig) { MON.sig = sig; if (MON.tab === "machine") loadMonMachine(); else loadMonOrders(); }
+  if (sig === MON.sig) return;
+  const orders = MON.tab !== "machine";
+  if (auto && !tickFree(orders ? "history_orders" : "history_machine")) return;      // lần nạp trước chưa về: giữ MON.sig cũ → nhịp sau nạp
+  MON.sig = sig;
+  if (orders) loadMonOrders(); else loadMonMachine();
 }
 async function pickMonMachine(n) { MON.machine = n; MON.sig = ""; $("#mon-machine").value = n; await loadMonMachine(); }
 async function loadMonMachine(older) {
@@ -184,7 +192,7 @@ function setMonTab(tab) {
 function startMonitor() {
   if (!DEVICES_READY && !DEVICES_LOADING) loadDevices();
   pollMonitor();
-  if (!MON.timer) MON.timer = setInterval(pollMonitor, 2000);
+  if (!MON.timer) MON.timer = setInterval(() => { monAge(); if (tickFree("history_live", "run_status")) pollMonitor(true); }, 2000);
 }
 function stopMonitor() { if (MON.timer) { clearInterval(MON.timer); MON.timer = null; } }
 // «Nạp lại» ở thanh trên / tự đọc lại khi đang ở «Theo dõi»: QUÉT BOARD — trang này vẫn làm vậy từ trước (quét xong tự nạp lại danh sách máy).

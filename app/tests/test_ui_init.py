@@ -43,14 +43,14 @@ const NAMES = [...new Set(CFG.files.flatMap(f => [...fs.readFileSync(path.join(W
 // Một trang mới tinh. `mode`: "pywebview" (chưa có gì — bài test tự chạy hai script), "mock" (trang thử), "web" (bản web)
 async function page(mode, hash) {
   __DOM__
-  const p = { T: 1000, timers: [], posted: [], toasts: [], closed: [], errors: [], reloads: 0, reply: {}, el };
+  const p = { T: 1000, skew: 0, timers: [], posted: [], toasts: [], closed: [], errors: [], reloads: 0, reply: {}, el };
   let N = 0;
   const add = (f, ms, every) => { p.timers.push({ id: ++N, f, at: p.T + (ms || 0), every }); return N; };
   const clear = (id) => { p.timers = p.timers.filter(t => t.id !== id); };
-  class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(p.T); } static now() { return p.T; } }
+  class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(p.T + p.skew); } static now() { return p.T + p.skew; } }
   const L = {}, location = { hash: hash || "", href: "http://127.0.0.1/", reload() { p.reloads++; } };
   class Ev { constructor(t) { this.type = t; } }
-  const win = { document, console: { log() {}, error() {}, warn() {} }, Date: FakeDate, URL, location, CustomEvent: Ev, Event: Ev, Window: class {}, Node: class {},
+  const win = { document, console: { log() {}, error() {}, warn() {} }, Date: FakeDate, performance: { now: () => p.T }, URL, location, CustomEvent: Ev, Event: Ev, Window: class {}, Node: class {},
     setTimeout: (f, ms) => add(f, ms), clearTimeout: clear, setInterval: (f, ms) => add(f, ms, ms || 1), clearInterval: clear,
     history: { pushState(a, b, h) { location.hash = h; }, replaceState(a, b, h) { location.hash = h; } }, localStorage: { getItem: () => null, setItem() {} }, navigator: {}, CSS: { escape: String },
     addEventListener: (ev, f) => { (L[ev] = L[ev] || []).push(f); }, dispatchEvent: (e) => { (L[e.type] || []).slice().forEach(f => { try { f(e); } catch (x) { p.errors.push(String(x)); } }); return true; },

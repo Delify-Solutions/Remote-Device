@@ -307,7 +307,16 @@ def data_fault_tests(shop, rig):
             calls = bad_mark(r, fr, upto=1)
             r.start()
             j = shop.wait_job(h, ends, 30)
-        ok(j["status"] == "done" and len(g.purchases) == 2 and len(calls) == 1, "đơn 2 gói: mốc chỉ ghi MỘT lần (gói đầu), gói 2 không phụ thuộc việc ghi sổ", (j["status"], len(calls), g.purchases))
+        ok(j["status"] == "review" and len(g.purchases) == 1 and "đã mua 1/2 gói" in r.text() and not unexpected(r), "đơn 2 gói: mua xong gói 1 mà không ghi được điều đó vào sổ → không mua gói 2, ĐỐI SOÁT, nhật ký nói đã mua mấy gói",
+           (j["status"], g.purchases, j["message"], unexpected(r)))
+        off(r)
+        g, r = machine("hai-goi-du")
+        real_mark, calls = r.journal.mark_purchasing, []
+        r.journal.mark_purchasing = lambda *a, **k: (calls.append((k.get("proof") or {}).get("bought")), real_mark(*a, **k))[1]
+        h = order("T-050hai-goi-du", two)
+        r.start()
+        j = shop.wait_job(h, ends, 30)
+        ok(j["status"] == "done" and len(g.purchases) == 2 and calls == [None, 1, 2], "đơn 2 gói: mốc «đang mua» ghi MỘT lần (trước gói đầu), rồi mỗi gói mua xong ghi thêm một lần số gói đã mua", (j["status"], calls, g.purchases))
         off(r)
         g, r = machine("hai-goi-moc")
         h = order("T-050hai-goi-moc", two)
@@ -350,18 +359,18 @@ def data_fault_tests(shop, rig):
         off(r)
 
         # đã mua xong mà không ghi được kết quả
-        def bad_set(r, fr, when):
-            real = r.journal.set
+        def bad_set(r, fr, when, name="set"):
+            real = getattr(r.journal, name)
 
-            def set_(device, **f):
+            def set_(*a, **f):
                 if not when(f):
-                    return real(device, **f)
+                    return real(*a, **f)
                 fr.left = None
                 try:
-                    return real(device, **f)
+                    return real(*a, **f)
                 finally:
                     fr.left = 0
-            r.journal.set = set_
+            setattr(r.journal, name, set_)
             return real
         g, r = machine("sau-mua")
         h = order("T-050sau-mua")
@@ -384,13 +393,13 @@ def data_fault_tests(shop, rig):
         g, r = machine("co-gui")
         h = order("T-050co-gui")
         with fail_replace(r.journal.state_file, 0) as fr:
-            real_set = bad_set(r, fr, lambda f: f == {"delivered": True})
+            real_set = bad_set(r, fr, lambda f: f == {"delivered": True}, "set_same")
             r.start()
             j = shop.wait_job(h, ends, 20)
             h2 = order("T-050co-gui2")
             time.sleep(1.5)
             obs = {"đơn": j["status"], "còn chạy": r.running(), "mua": len(g.purchases), "đơn sau": shop.job(h2)["status"], "gửi": list(r.client.results), "lỗi không mong đợi": unexpected(r)}
-            r.journal.set = real_set
+            r.journal.set_same = real_set
         show("không ghi được «đã gửi kết quả»", obs)
         ok(j["status"] == "done" and obs["còn chạy"] and len(g.purchases) <= 1 and obs["đơn sau"] == "queued" and not unexpected(r) and set(obs["gửi"]) == {"done"},
            "đã gửi kết quả mà không ghi được sổ → luồng không chết, KHÔNG xin đơn mới khi sổ chưa ghi được, chỉ gửi lại đúng kết quả đó", obs)

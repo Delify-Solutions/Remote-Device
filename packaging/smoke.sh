@@ -3,7 +3,8 @@
 # Chặn mạng của bước cài (proxy chết) để chắc là cài được khi KHÔNG có mạng.
 #
 #   bắt buộc đạt : cài xong, nạp được mọi thư viện, lệnh pymobiledevice3 / farm chạy được, bộ đọc chữ, dữ liệu mặc định, firmware dựng sẵn còn
-#                  nguyên vẹn, cài lại thư viện từ wheel kèm theo khi không có mạng, test_portable, test_wallets, test_mcp, test_webdev, test_firmware
+#                  nguyên vẹn, cài lại thư viện từ wheel kèm theo khi không có mạng, test_portable, test_wallets, test_mcp, test_webdev, test_firmware,
+#                  mô hình đọc chữ thứ hai + test_yenmark (dấu «¥»; test này trên macOS chỉ báo cáo)
 #   chỉ báo cáo  : các bộ test còn lại — kết quả in ra để xem, không làm hỏng lần dựng. (test_ocr viết cho Apple Vision: trên Windows bộ
 #                  RapidOCR đọc sai DẤU tiếng Việt nên các mục so nguyên văn có dấu không đạt; app tìm chữ theo dạng bỏ dấu.)
 set -uo pipefail
@@ -78,6 +79,15 @@ sys.path.insert(0, 'app')
 import ocr
 assert ocr.available(), ocr.why_unavailable()
 print('  bộ đọc chữ:', ocr.engine_name())"
+
+step "mô hình đọc chữ thứ hai (nhận dấu «¥» của giá tiền Yên) có trong bản cài và nạp được (không mạng)"
+must "${OFFLINE[@]}" "$PY" -c "
+import sys
+sys.path.insert(0, 'app')
+import yenmark
+assert not yenmark.problem(), yenmark.problem()
+assert yenmark._reader._load() is not None, yenmark._reader.error
+print('  mô hình thứ hai:', yenmark.MODEL)"
 
 step "firmware ESP32 dựng sẵn: đủ tệp, đúng dấu kiểm, ghi tên vào vẫn hợp lệ (không cần arduino-cli)"
 must "$PY" -c "
@@ -157,15 +167,17 @@ else
   echo "  (bản dựng này không kèm dữ liệu mặc định)"
 fi
 
+# test_yenmark (nhận dấu «¥») bắt buộc trên Windows — nơi app đọc chữ bằng RapidOCR; macOS đọc bằng Apple Vision nên ở đó chỉ báo cáo
+[ "$PLATFORM" = windows ] && YEN_MUST=test_yenmark YEN_MORE= || { YEN_MUST=; YEN_MORE=test_yenmark; }
 step "bộ test bắt buộc"
-for t in test_portable test_wallets test_mcp test_webdev test_firmware test_install test_cleanup; do
+for t in test_portable test_wallets test_mcp test_webdev test_firmware test_install test_cleanup $YEN_MUST; do
   out="$("$PY" "app/tests/$t.py" 2>&1)"; rc=$?
   echo "  $t rc=$rc :: $(printf '%s\n' "$out" | tail -1)"
   [ $rc -eq 0 ] || { printf '%s\n' "$out" | grep -E '✗|Error|Traceback' | head -20; bad=$((bad + 1)); }
 done
 
 step "bộ test còn lại (chỉ báo cáo)"
-for t in test_history test_groups test_screencheck test_board test_notify test_ocr test_aiscreen test_nav; do
+for t in test_history test_groups test_screencheck test_board test_notify test_ocr test_aiscreen test_nav $YEN_MORE; do
   out="$("$PY" "app/tests/$t.py" 2>&1)"; rc=$?
   echo "  $t rc=$rc :: $(printf '%s\n' "$out" | tail -1)"
   [ $rc -eq 0 ] || printf '%s\n' "$out" | grep -E '✗|Error|Traceback' | head -8 | sed 's/^/      /'

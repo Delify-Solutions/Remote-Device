@@ -339,8 +339,13 @@ async function loadRunLog() {
 let STATUS_TIMER = null;
 let RUN_SIG = "";                      // dấu vết trạng thái chạy lần vẽ trước (để khỏi vẽ lại khi không có gì đổi)
 async function pollStatus(force = true) {
-  try { RUN_STATUS = await API().run_status() || {}; } catch (e) { return; }
-  refreshGwSync();
+  const ask = askData();
+  let got;
+  try { got = await API().run_status() || {}; } catch (e) { return; }
+  if (takeData(RUN_DATA, ask)) RUN_STATUS = got;
+  else if (!force) return;                               // lượt cũ về muộn: lượt mới hơn đã vẽ rồi (gọi tay thì vẫn vẽ lại như đã hứa, bằng số mới đang có)
+  statusAge();
+  if (force || tickFree("gateway_sync")) refreshGwSync();
   updateDirty();
   const active = $(".view.active");
   DEVICES.forEach(d => {                                 // trang Thiết bị: «đang chạy {nhóm} · {kịch bản}» theo trạng thái mới nhất
@@ -365,10 +370,14 @@ async function pollStatus(force = true) {
     else { renderMembers(); renderScripts(); }
   }
 }
+function statusAge() {                                   // «Dữ liệu lúc…» ở đầu trang đang mở («Nhóm & Kịch bản» / «Thiết bị»)
+  const view = $(".view.active");
+  if (view && STATUS_TIMER) dataAge(RUN_DATA, view.id, (note) => view.prepend(note));
+}
 function startStatusPoll() {
   if (STATUS_TIMER) return;
   pollStatus();
-  STATUS_TIMER = setInterval(() => pollStatus(false), 2500);     // định kỳ: chỉ vẽ lại khi có thay đổi; gọi tay (sau một cú bấm) thì luôn vẽ lại
+  STATUS_TIMER = setInterval(() => { statusAge(); if (tickFree("run_status")) pollStatus(false); }, 2500);     // định kỳ: lệnh trước chưa về thì chờ, chỉ vẽ lại khi có thay đổi; gọi tay (sau một cú bấm) thì luôn vẽ lại
 }
 function stopStatusPoll() {
   if (STATUS_TIMER) { clearInterval(STATUS_TIMER); STATUS_TIMER = null; }

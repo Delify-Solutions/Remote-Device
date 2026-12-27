@@ -85,7 +85,16 @@ def run(env, shop, rig, rigs):
             g, r = machine(tag)
             h = order("T-051" + tag)
             with fail_read(r.journal.state_file, 0) as f:
-                spoil_at(r, finished, lambda k: hold_read and k == {"delivered": True} and setattr(f, "left", 25))
+                spoil_at(r, finished)
+                sent = []
+
+                def sent_mark(dev, job, run, _r=r, _f=f, _s=sent, **k):          # (tệp sổ mới bị giữ ngay sau khi ghi «đã gửi»)
+                    out = Journal.set_same(_r.journal, dev, job, run, **k)
+                    if k == {"delivered": True} and not _s:
+                        _s.append(out)
+                        _f.left = 25 if hold_read else _f.left
+                    return out
+                r.journal.set_same = sent_mark
                 r.start()
                 # (hạn chót rộng: ca đầu của phần này có thể phải chờ nạp bộ đọc chữ; điều được khẳng định vẫn là máy TỰ DỪNG, không mua lần hai)
                 j = shop.wait_job(h, ends, 90)
@@ -93,9 +102,9 @@ def run(env, shop, rig, rigs):
                 stopped = fin(r, 90)
                 time.sleep(0.3)
             obs = (j["status"], shop.job(h2)["status"], len(g.purchases), stopped, r.runner.hold_reason(r.name))
-            ok(j["status"] == "done" and stopped and "HỎNG" in (obs[4] or "") and len(g.purchases) == 1 and shop.job(h2)["status"] == "queued",
+            ok(j["status"] == "done" and sent == [True] and stopped and "HỎNG" in (obs[4] or "") and len(g.purchases) == 1 and shop.job(h2)["status"] == "queued",
                "%s → máy DỪNG GIỮ chờ đối soát, không nhận đơn kế tiếp" % say, obs)
-            del r.journal.set
+            del r.journal.set, r.journal.set_same
             r.start()
             j2 = shop.wait_job(h2, ends, 90)
             ok(j2["status"] == "done" and len(g.purchases) == 2, "…«Chạy lại» → chạy tiếp, không dừng lần nữa vì cùng một lần sổ hỏng", (j2["status"], r.status().get("status")))
@@ -151,11 +160,11 @@ def run(env, shop, rig, rigs):
         g, r = machine("no-dau")
         h = order("T-051no-dau")
 
-        def no_mark(dev, **k):
+        def no_mark(dev, job, run, **k):
             if k == {"delivered": True}:
                 raise PermissionError(13, "tệp đang bị giữ (giả)", r.journal.state_file)
-            return Journal.set(r.journal, dev, **k)
-        r.journal.set = no_mark
+            return Journal.set_same(r.journal, dev, job, run, **k)
+        r.journal.set_same = no_mark
         r.start()
         j = shop.wait_job(h, ends, 20)
         h2 = order("T-051no-dau2")
@@ -323,12 +332,12 @@ def run(env, shop, rig, rigs):
                       outcome=Outcome("done", "Nạp đủ 1 gói", [{"code": "coin_1050", "qty_done": 1, "status": "done", "message": ""}]).to_dict())
         h2, bad, tries = order("T-051no-lai2"), [True], []
 
-        def mark_late(dev, **k):
+        def mark_late(dev, job, run, **k):
             if k == {"delivered": True} and bad:
                 tries.append(r.client.claims)
                 raise PermissionError(13, "tệp đang bị giữ (giả)", r.journal.state_file)
-            return Journal.set(r.journal, dev, **k)
-        r.journal.set = mark_late
+            return Journal.set_same(r.journal, dev, job, run, **k)
+        r.journal.set_same = mark_late
         r.start()
         j = shop.wait_job(h, ends, 20)
         wait_until(lambda: len(tries) >= 4 or r.client.claims, 20)

@@ -15,7 +15,7 @@ import store
 
 # tên tệp / thư mục KHÔNG BAO GIỜ bị dọn (kể cả khi khớp mẫu của một loại — vd bản sao lưu của ví)
 PROTECTED = ("devices.json", "groups.json", "settings.json", "install.json", "control.json", "webdev.json",
-             "wallets.json", "wallet-ledger.jsonl", "secret.key", "presence.lock")
+             "wallets.json", "wallet-ledger.jsonl", "secret.key", "presence.lock", "orders.lock")
 # bản sao lưu / tệp tạm của ví, khoá, mã bản tool, sổ đơn của tool (api_*), CÀI ĐẶT (bản sao lưu cài đặt là đường khôi phục địa chỉ + khoá):
 # giữ — người vận hành tự quyết
 PROTECTED_PREFIX = ("wallet", "secret", "install", "api_", "settings")

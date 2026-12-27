@@ -4425,6 +4425,38 @@ def store_proof_tests():
         v, why, marks, fl = buy(nv)
         ok(v == "uncertain" and nv.taps == ["card"] and "có thể của lần mua trước" in why and "chưa có cú bấm trả tiền nào" in why and said not in why and red not in told(fl, why),
            "board từ chối cú bấm «Purchase», hai hộp cũ hiện ra → ĐỐI SOÁT, lời giữ ý «có thể của lần mua trước», không nói Apple đã báo", (v, why, nv.taps))
+        # --- bằng chứng ghi xuống sổ (on_proof): câu của Apple ghi lúc thấy hộp, RÚT LẠI khi biết hộp là cũ / chưa có cú bấm trả tiền nào
+        def proving(recs):
+            def tweak(f):                                 # (như lúc run() đang mua gói đó, đã qua mốc tiền)
+                f._marked, f._buying, f.on_proof = True, "Starter Set", lambda rec: recs.append(rec["said"])
+            return tweak
+        at = next(i for i, st in enumerate(full) if st.get("text") == "Sign In")
+        early_shot = full[:at] + [{"type": "wait_text", "text": "You're all set", "timeout": 3, "shot": "store", "optional": True}] + full[at:]
+        for kw, plist, label in ((dict(game_ok=False, old="pw"), early_shot, "đã chụp hộp Apple rồi mới biết nó có từ trước «Sign In»"), (dict(reject=True), full, "board từ chối cú bấm trả tiền")):
+            recs, nv, at_sign = [], ProofNav(Clock, **kw), []
+            click = nv.click
+            nv.click = lambda x, y, lb, click=click, recs=recs, at_sign=at_sign: (at_sign.extend(recs[-1:] if (x, y) == ProofNav.PW["Sign In"] else []), click(x, y, lb))[1]
+            v, why, marks, fl = buy(nv, plist=plist, tweak=proving(recs))
+            ok(v == "uncertain" and jobflow.APPLE_SAID in recs and recs[-1] == "" and at_sign == ([""] if "Sign In" in nv.taps else []),
+               "%s → sổ đã ghi lời của Apple thì ghi lại, bỏ lời đó (trước khi bấm tiếp)" % label, (v, recs, at_sign, nv.taps))
+        recs = []
+        v, why, marks, fl = buy(ProofNav(Clock), tweak=proving(recs))
+        ok(v == "ok" and recs[-1:] == [jobflow.APPLE_SAID], "(đối chứng) hộp của chính lần mua → lời của Apple còn trong sổ", recs)
+        # --- game đã báo thành công (thiếu hộp Apple) rồi đơn bị cắt ngang trước khi kết luận: lời đối soát vẫn nói điều game đã báo
+        recs, got = [], []
+
+        def cut(f):
+            proving(recs)(f)
+            got.append(f)
+            f._store_on_screen = lambda plist: (_ for _ in ()).throw(ConnectionError("rớt cổng (giả)"))
+        try:
+            buy(ProofNav(Clock, apple=None), tweak=cut)
+            cutted = False
+        except ConnectionError:
+            cutted = True
+        out = got[0]._finalize("Bấm Dừng ngay")
+        ok(cutted and recs[-1:] == [jobflow.GAME_SAID] and out.result == "review" and out.message.count(jobflow.GAME_SAID) == 1 and out.message.endswith("Bấm Dừng ngay"),
+           "game báo nạp thành công rồi đơn bị cắt ngang → lời đối soát mở đầu bằng câu của game", (cutted, recs, out.message))
         # --- lần nhìn trước «Sign In»: chữ của game đã thấy từ trước → kịch bản không có hộp Apple để tìm thì KHÔNG nhìn thêm (như trước giờ)
         for plist, n, label in ((noshot, 0, "không có `shot: store` → không nhìn thêm"), (full, 1, "có `shot: store` → vẫn nhìn để tìm hộp Apple cũ")):
             nv = ProofNav(Clock, apple=None, old_game=3)
@@ -7677,6 +7709,18 @@ def run_all(shop, rigs):
             x.stop(force=True, wait=5)
     shop.move_all_queued_to_manual()
     order_unsure_faults.run(globals(), shop, rig, rigs)
+    import order_unhold_faults
+    for x in rigs:
+        if x.running():
+            x.stop(force=True, wait=5)
+    shop.move_all_queued_to_manual()
+    order_unhold_faults.run(globals(), shop, rig, rigs)
+    import order_merge_faults
+    for x in rigs:
+        if x.running():
+            x.stop(force=True, wait=5)
+    shop.move_all_queued_to_manual()
+    order_merge_faults.run(globals(), shop, rig, rigs)
 
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)

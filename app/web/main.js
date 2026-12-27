@@ -144,7 +144,10 @@ function init() {
   loadTelegram();
   alertsBadge();                                     // nhãn ở thẻ «Thông báo & AI» (mục Cài đặt): đã cài Telegram / AI chưa
   loadGateway();                                     // chấm màu ở thẻ «Web nạp» + nút ở trang nhóm đúng ngay từ đầu
-  setInterval(() => { loadTelegram(); loadAiScreen(); alertsBadge(); }, 30000);   // lần gửi Telegram gần nhất lỗi thì chấm đỏ
+  setInterval(() => {
+    if (!tickFree("telegram_get", "ai_screen_get")) return;
+    loadTelegram(); loadAiScreen(); alertsBadge();   // lần gửi Telegram gần nhất lỗi thì chấm đỏ
+  }, 30000);
   $("#group-add-dev").onchange = (e) => { const v = e.target.value; if (v) { addMember(v); e.target.value = ""; } };
 
   // màn hình thử

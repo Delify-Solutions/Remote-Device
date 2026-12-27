@@ -91,6 +91,12 @@ class GatewayError(Exception):
         """Lỗi tạm thời / không phải câu trả lời của API → gửi lại y nguyên được. Web từ chối có mã rõ thì KHÔNG gửi lại."""
         return self.kind == "network"
 
+    @property
+    def bad_key(self) -> bool:
+        """Web từ chối KHOÁ Tool → người vận hành phải nhập lại, chờ không tự hết: 401, hoặc 429 mà web nói rõ `rate_limited` (sai khoá quá nhiều lần —
+        FarmApiController). 429 khác (nginx / WAF / Cloudflare) = quá nhiều lượt gọi, khoá vẫn đúng: thử lại sau."""
+        return self.status == 401 or (self.status == 429 and self.error == "rate_limited")
+
     def vi(self) -> str:
         """Câu ngắn tiếng Việt để hiện cho người vận hành."""
         if self.status == 0:
@@ -98,7 +104,7 @@ class GatewayError(Exception):
         if self.status == 401:
             return "Web nạp từ chối khoá Tool (sai hoặc đã bị khoá)"
         if self.status == 429:
-            return "Web nạp tạm chặn vì sai khoá quá nhiều lần"
+            return "Web nạp tạm chặn vì sai khoá quá nhiều lần" if self.bad_key else "Web nạp tạm chặn vì quá nhiều lượt gọi, tool tự thử lại sau"
         if self.error == "device_owned_elsewhere":
             return self.message or "Máy này đang thuộc một bản tool khác dùng cùng khoá"
         return self.message or f"Web nạp trả lỗi {self.status} ({self.error})"
@@ -168,6 +174,9 @@ def _with_run(body: dict, run) -> dict:
     if n is not None:
         body["run"] = n
     return body
+
+
+RESULT_SAID = 500          # số chữ web nhận ở lời báo kết quả (phần sau bị cắt → điều phải tới được người đối soát thì nằm trong chừng này: Runner._do_job)
 
 
 def _said(message, n: int) -> str:
@@ -306,9 +315,9 @@ class Gateway:
         Gói bỏ qua vì lý do đó trong một đơn còn mua được gói khác: kết quả gói `status: unavailable`, `qty_done: 0` (web hoàn gói đó)."""
         body = {"result": result}
         if message:
-            body["message"] = _said(message, 500)
+            body["message"] = _said(message, RESULT_SAID)
         if items:
-            body["items"] = [dict(i, message=_said(i["message"], 500)) if isinstance(i, dict) and i.get("message") else i for i in items]
+            body["items"] = [dict(i, message=_said(i["message"], RESULT_SAID)) if isinstance(i, dict) and i.get("message") else i for i in items]
         if reason:
             body["reason"] = reason
         return self._call("POST", f"{PREFIX}/jobs/{job_id}/result", _with_run(body, run))

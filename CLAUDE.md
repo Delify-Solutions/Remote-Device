@@ -90,7 +90,11 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    mới cho nó làm nốt việc đổi tên đã; (b) `wallet-ledger.jsonl` không có BOM, không dòng hỏng, không dòng cuối ghi dở (bản cũ đọc sai số
    dư / mất dòng ghi kế tiếp): còn thì sửa tay trước; (c) `ipf_census.py` không in «KHONG DUOC LUI» — còn máy nào trong dấu
    «máy chưa rõ» `api_unsure.json` (có từ bản sau `53ddd40`) thì bản cũ không hiểu, cho chạy kịch bản trên máy có thể còn nợ đơn khách: mở
-   lại bản mới, đối chiếu từng máy rồi bấm «Đã kiểm tra xong» đã. Tệp còn đó mà census báo 0 máy chưa rõ thì lùi được. Bản mới chạy trên dữ liệu của bản cũ thì không cần làm gì.
+   lại bản mới, đối chiếu từng máy rồi bấm «Đã kiểm tra xong» đã. Tệp còn đó mà census báo 0 máy chưa rõ thì lùi được.
+   Dòng đó cũng hiện khi sổ đơn còn máy mang `web_wait` / `human` (đang giữ đơn chờ web chốt / chỉ người gỡ được): bản cũ coi máy đó là rảnh
+   trong khi game có thể còn ở tài khoản khách → mở lại bản mới, xử lý xong máy đó đã. Máy có «mục thiếu mã đơn» (sổ từng hỏng đúng lúc đang ghi)
+   thì `CHAN CAI` lẫn cấm lùi: ĐỪNG xoá mục đó để qua cổng — dừng lại, đối chiếu máy với đơn trên web, hỏi chủ dự án. Bản mới chạy trên dữ
+   liệu của bản cũ thì không cần làm gì. `app\data\orders.lock` là tệp khoá của app (không chứa dữ liệu; bản cũ bỏ qua nó) — không chép, không xoá lúc app đang mở.
 8. Từ bản `53ddd40` bộ đọc dữ liệu CHẶT (từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`) — hai bước kiểm
    kèm theo mỗi lần cài, script ở `ops/may-phu/` (tải về `$env:TEMP` như `ipf_update.py`; chỉ đọc, chỉ in số đếm + số dư ví):
    - **Đếm, lúc app ĐÃ ĐÓNG, TRƯỚC khi chép mã:** `python -I -X utf8 $env:TEMP\ipf_census.py "$env:LOCALAPPDATA\iPhoneFarm"` → dòng cuối phải
@@ -100,7 +104,10 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    - **Cổng đọc, SAU khi chép mã, TRƯỚC khi mở app:** chép các tệp của `app\data` sang một thư mục tạm, chạy
      `& "<thư mục cài>\.venv\Scripts\python.exe" -X utf8 $env:TEMP\ipf_gate.py "<thư mục cài>\app" <thư mục tạm>` → `CONG DOC: DAT`, so số dư
      ví in ra với bảng `farm_wallets` trên web, rồi XOÁ thư mục tạm (có khoá). Đừng gọi các hàm đọc thẳng trên dữ liệu thật — vài hàm có
-     thể tạo tệp. Không đạt → chép ngược backup, chưa mở app.
+     thể tạo tệp. Không đạt → chép ngược backup, chưa mở app. ĐỌC CẢ dòng `!!!!! CANH BAO` nếu có: kết luận vẫn `DAT` nhưng bộ đọc dấu «¥»
+     không dùng được (thiếu tệp mô hình trong `rapidocr`) → đơn tiền Yên sẽ treo sau đăng nhập, đừng cho máy ví Yên nhận đơn.
+   Mỗi thư mục dữ liệu chỉ MỘT app làm chủ sổ đơn (`orders.lock`): mở app thứ hai thì cửa sổ đó chỉ xem, mọi nút xử lý đơn bị từ chối; app kia
+   tắt thì nó tự tiếp quản. App báo «không mở được tệp khoá» → gỡ chương trình đang giữ tệp / dấu «chỉ đọc» trước, chưa nhận đơn tới khi hết.
    App đang mở mà cầu nối AI tắt thì lệnh `farm` từ chối (không tự mở cổng board nữa) — trước khi rời máy ở xa, `farm status` phải trả
    lời được và máy phải «Chờ đơn».
 
@@ -111,8 +118,9 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
 - Dán lệnh báo «Clipboard operation did not succeed» / không Enter → chạy lại `rpaste.sh` hoặc `rc.sh press-key --key Return`.
 - **Nhật ký app báo «giao diện app không phản hồi»** (cửa sổ đứng hình, các máy vẫn chạy / nhận đơn): một phím **Alt lẻ** tới cửa sổ app
   lúc tiêu điểm nằm trong trang đưa cửa sổ vào «chế độ menu» vô hình — lệnh giao diện chờ mãi, luồng dồn lại; đứng lâu (quá ~1.000 lệnh
-  chờ) thì ~1.000 luồng kẹt hẳn tới khi đóng / mở lại app (tái hiện trong phòng thử 2026-12-26 ở cả bản cũ lẫn mới; app chưa sửa).
-  KHÔNG gửi phím Alt sang máy phụ khi cửa sổ app đang ở trước, và không dùng mẹo «bấm Alt giả rồi `SetForegroundWindow`» lúc cửa sổ Remio
+  chờ) thì ~1.000 luồng kẹt hẳn tới khi đóng / mở lại app (tái hiện trong phòng thử 2026-12-26). Bản từ 2026-12-27 tối trở đi chặn phím Alt lẻ ở
+  cửa sổ app (`app/menuguard.py`; đổi lại mất Alt+Space); lời dặn dưới đây còn đúng cho `53ddd40` trở về trước, hoặc khi nhật ký có dòng
+  «chưa chặn được phím Alt của cửa sổ app». KHÔNG gửi phím Alt sang máy phụ khi cửa sổ app đang ở trước, và không dùng mẹo «bấm Alt giả rồi `SetForegroundWindow`» lúc cửa sổ Remio
   đang ở trước (Remio chuyển phím sang máy phụ) — `ops/remio/fg.ps1` nay đổi cửa sổ không cần phím. Gỡ: bấm chuột vào cửa sổ app (không
   phải lần nào cũng ăn); khi không còn đơn dở thì đóng app rồi mở lại.
 

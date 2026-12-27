@@ -4,7 +4,8 @@
 
 const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-// API() bọc thêm một lớp: hàm nằm trong LONG_OPS (việc chạy lâu trên máy thật) được theo dõi bằng toast «đang chạy» (trackRun, bên dưới).
+// API() bọc thêm một lớp: lệnh nào cũng được đếm «đã trả lời chưa» (countCall, ngay dưới); hàm nằm trong LONG_OPS (việc chạy lâu trên máy thật) còn được
+// theo dõi bằng toast «đang chạy» (trackRun, bên dưới).
 const _API_WRAP = new WeakMap();
 const API = () => {
   const raw = window.pywebview.api;
@@ -13,12 +14,64 @@ const API = () => {
   if (!w) {
     w = new Proxy(raw, { get(t, k) {
       const f = t[k];
-      return typeof f === "function" && Object.prototype.hasOwnProperty.call(LONG_OPS, k) ? (...a) => trackRun(LONG_OPS[k], a, () => f.apply(t, a)) : f;
+      if (typeof f !== "function") return f;
+      const send = (a) => countCall(k, () => f.apply(t, a));
+      return Object.prototype.hasOwnProperty.call(LONG_OPS, k) ? (...a) => trackRun(LONG_OPS[k], a, () => send(a)) : (...a) => send(a);
     } });
     _API_WRAP.set(raw, w);
   }
   return w;
 };
+
+/* ---- NHỊP HẸN GIỜ KHÔNG DỒN LỆNH ----
+   Mỗi lệnh gửi sang Python mà trang không nhận được trả lời giữ MỘT luồng của app tới khi tắt app; nhịp 2 giây cứ gửi tiếp thì cửa sổ đứng 108 phút là
+   ~1.000 luồng (máy thật 2026-12-26). Luật: nhịp hẹn giờ chỉ gửi khi `tickFree(các hàm nó sẽ gọi)`; gọi TAY sau một cú bấm thì không hỏi gì cả.
+   Hạn chờ một câu trả lời là TICK_WAIT_MS, GẤP ĐÔI sau mỗi lệnh mất LIÊN TIẾP (có trả lời của một lệnh gửi SAU thì các lệnh mất trước đó thôi giữ nhịp):
+     • cầu nối CÒN SỐNG mà mất riêng một câu → hạn không quá TICK_WAIT_MAX_MS (5 phút). «Còn sống» = từ lúc gửi lệnh mất đó, trang có nhận được gì từ
+       Python: câu trả lời của bất kỳ hàm nào, hoặc «nhịp sống» __uiBeat Python đẩy lên 30 giây một lần lúc rảnh (gui.py — UiPusher);
+     • cả cầu nối IM (cửa sổ đứng) → chỉ gấp đôi mãi: hỏi lại 5 phút một lần thì mỗi hàm giữ 288 luồng một ngày mà chẳng được gì.
+   Chặn chung: cứ TICK_HELD_STEP lệnh mất (cộng mọi hàm, tính từ lần __uiAlive gần nhất) thì mọi hạn, cả trần 5 phút, gấp đôi thêm một lần.
+   Trần tuyệt đối TICK_CAP_MS (30 phút) cho mọi hạn trên, để một đợt treo dài không làm nhịp chết sau khi Python sống lại: có hàm KHÁC đã được trả lời kể từ
+   lúc gửi lệnh mất → trần tính riêng từng hàm; chưa hàm nào được trả lời → trần tính CHUNG cả trang (30 phút kể từ lệnh gần nhất của bất kỳ hàm nào): một
+   lượt dò là đủ biết Python đã trả lời lại chưa, mười hàm cùng dò thì 7 ngày giữ hàng nghìn luồng.
+   Sống lại thì nhịp chạy lại khi nào: các câu trả lời cũ về → ngay; mất hẳn mà cửa sổ từng bị báo đứng → lúc UiPusher dò được và đẩy __uiAlive (nó dò thưa
+   nhất 30 phút một lần); không thì ở nhịp sống kế tiếp (30 giây một lần khi UiPusher rảnh) nếu trần 5 phút đã qua, chậm nhất là hết trần 30 phút.
+   Số luồng sau 24 giờ / 7 ngày liên tục, ĐỨNG YÊN một trang (số của trang tốn nhất ở mỗi mốc), không tính các cú bấm tay (mỗi lệnh bấm tay mất trả lời thêm
+   một luồng) — tests/test_ui_ticks.py:
+     • cầu nối im: trang ~160 / ~740, UiPusher ~120 / ~410 → cả thảy ~280 / ~1.150, chạm 1.000 khoảng ngày thứ 6;
+     • mọi hàm treo mà cầu nối còn sống: ~270 («Theo dõi») / ~1.060 («Nhóm & Kịch bản»).
+   Đánh đổi: trần 15 phút thì phần tăng sau ngày đầu gấp đôi; không trần thì 7 ngày chỉ ~100 / ~350 luồng nhưng sống lại rồi vẫn nghỉ hàng giờ.
+   Đồng hồ là performance.now(): giờ hệ thống lùi / nhảy không làm nhịp dừng. */
+const TICK_WAIT_MS = 30000, TICK_WAIT_MAX_MS = 300000, TICK_CAP_MS = 1800000, TICK_HELD_STEP = 40;
+// tên hàm → { open: số thứ tự → lúc gửi, của các lệnh CHƯA có trả lời; seen: số thứ tự lớn nhất đã có trả lời }
+const CALLS = new Map();
+// Các lệnh tới số này được gửi TRƯỚC lần gần nhất: LIFE_SEQ = trang nhận được gì đó từ Python; ANSWER_SEQ = có một câu trả lời; ALIVE_SEQ = __uiAlive
+let CALL_SEQ = 0, LIFE_SEQ = 0, ANSWER_SEQ = 0, ALIVE_SEQ = 0;
+let HELD = 0, SENT_AT = 0;             // số lệnh chưa có trả lời gửi từ lần __uiAlive gần nhất; lúc gửi lệnh gần nhất (của bất kỳ hàm nào)
+function countCall(name, send) {       // gửi một lệnh + ghi sổ; trả về đúng lời hứa của lệnh đó (bị từ chối cũng là «đã trả lời»)
+  const p = send();
+  if (!p || typeof p.then !== "function") return p;
+  if (!CALLS.has(name)) CALLS.set(name, { open: new Map(), seen: 0 });
+  const c = CALLS.get(name), id = ++CALL_SEQ;
+  const back = () => { c.open.delete(id); if (id > ALIVE_SEQ) HELD--; c.seen = Math.max(c.seen, id); LIFE_SEQ = ANSWER_SEQ = CALL_SEQ; };
+  c.open.set(id, SENT_AT = performance.now()); HELD++;
+  p.then(back, back);
+  return p;
+}
+function tickFree(...names) {          // nhịp hẹn giờ gọi các hàm này được chưa? (chỉ hỏi, không ghi gì)
+  const now = performance.now();
+  return names.every(n => {
+    const c = CALLS.get(n);
+    let lost = 0, newest = 0, last = 0;            // các lệnh đang giữ nhịp: mấy lệnh, lệnh mới nhất là số mấy, gửi lúc nào
+    if (c) for (const [id, at] of c.open) if (id > c.seen) { lost++; newest = id; last = at; }
+    if (!lost) return true;
+    const wait = TICK_WAIT_MS * 2 ** (lost - 1);
+    return now - last >= (newest <= LIFE_SEQ ? Math.min(wait, TICK_WAIT_MAX_MS) : wait) * 2 ** Math.floor(HELD / TICK_HELD_STEP)
+      || now - (newest <= ANSWER_SEQ ? last : SENT_AT) >= TICK_CAP_MS;
+  });
+}
+window.__uiBeat = () => { LIFE_SEQ = CALL_SEQ; };                         // Python đẩy lúc rảnh: cầu nối còn sống
+window.__uiAlive = () => { ALIVE_SEQ = CALL_SEQ; HELD = 0; CALLS.forEach(c => { c.seen = CALL_SEQ; }); };      // cửa sổ vừa hết đứng: thôi chờ các câu trả lời đã mất, nhịp chạy lại ngay
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 let DEVICES = [];
@@ -30,6 +83,31 @@ let ESP = [];
 let GROUPS = [];                       // danh sách nhóm
 let GROUP = null;                      // nhóm đang chọn (bản sao để sửa)
 let RUN_STATUS = {};                   // trạng thái chạy từng máy (poll)
+
+/* ---- SỐ LIỆU ĐANG HIỆN LÀ CỦA LƯỢT HỎI NÀO ----
+   Mỗi loại số liệu hỏi định kỳ có một sổ { turn: lượt hỏi thứ mấy, at / wall: lúc HỎI (đồng hồ đơn điệu để tính tuổi / giờ để hiện), note, where }.
+   Tính từ lúc hỏi, không phải lúc trả lời: câu trả lời đi mất 5 phút thì số liệu đã cũ 5 phút. */
+const RUN_DATA = { turn: 0, at: null, wall: 0, note: null, where: "" };      // của RUN_STATUS (pollStatus và pollMonitor cùng ghi)
+const DATA_OLD_MS = 30000;             // cũ quá chừng này thì nói ra là số liệu của lúc nào
+let DATA_TURN = 0;
+const askData = () => ({ turn: ++DATA_TURN, at: performance.now(), wall: Date.now() / 1000 });
+function takeData(o, ask) {            // nhận câu trả lời của lượt `ask`? Lượt CŨ mà về sau lượt mới hơn thì không: số cũ sẽ đè số mới
+  if (ask.turn < o.turn) return false;
+  Object.assign(o, ask);
+  return true;
+}
+function dataAge(o, where, put) {      // số liệu cũ (Python im / chậm): một dòng nhỏ «Dữ liệu lúc…», `put(dòng)` đặt vào chỗ `where`; có số mới là mất
+  const age = o.at === null ? 0 : performance.now() - o.at, old = age > DATA_OLD_MS;
+  if (!o.note) {
+    if (!old) return;
+    o.note = document.createElement("div");
+    o.note.className = "api-note";
+  }
+  o.note.hidden = !old;
+  if (!old) return;
+  if (o.where !== where) { o.where = where; put(o.note); }
+  o.note.textContent = `Dữ liệu lúc ${monClock(o.wall, age > 12 * 3600000).slice(0, -3)}`;      // hh:mm, cũ quá nửa ngày thì kèm ngày
+}
 let SEL = null;                        // tên board đang chọn để thử (tab Nhóm)
 let GROUP_PAGE = "list";               // tab Nhóm: "list" = danh sách nhóm, "detail" = trang quản lý 1 nhóm
 let GROUP_SUB = "home";                // trong 1 nhóm: "home" = máy + danh sách kịch bản, "script" = trình sửa 1 kịch bản
@@ -637,9 +715,14 @@ function refreshCurrentView(manual = false) {
   else espScan();
 }
 
+// Các hàm mà một lượt TỰ đọc lại của trang đang mở gọi tới (kể cả phần chạy tiếp khi quét xong) — hàm nào trong đó chưa trả lời thì lượt này bỏ qua.
+const AUTO_CALLS = { "view-overview": ["sys_overview", "cleanup_scan"], "view-flows": ["list_devices", "ios_list"], "view-ai": ["ai_info"],
+                     "view-gateway": ["gateway_get", "gateway_pools", "gateway_pool"], "": ["esp_scan", "list_devices", "ios_list", "esp_missing", "esp_why_empty"] };
+const autoCalls = () => AUTO_CALLS[($(".view.active") || {}).id] || AUTO_CALLS[""];
+
 function setAuto(secs) {
   AUTO_SECS = secs | 0;
   try { localStorage.setItem("ipf-auto", String(AUTO_SECS)); } catch (e) {}
   if (AUTO_TIMER) { clearInterval(AUTO_TIMER); AUTO_TIMER = null; }
-  if (AUTO_SECS > 0) AUTO_TIMER = setInterval(() => refreshCurrentView(false), AUTO_SECS * 1000);
+  if (AUTO_SECS > 0) AUTO_TIMER = setInterval(() => { if (tickFree(...autoCalls())) refreshCurrentView(false); }, AUTO_SECS * 1000);
 }
