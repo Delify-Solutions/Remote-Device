@@ -112,7 +112,8 @@ function renderMonLive() {
       + (v.step ? `<div class="mon-live-step ${v.running ? "" : (v.ok === false ? "bad" : "done")}">${v.running ? "" : (v.ok === false ? "✗ " : "✓ ")}${esc(v.step)}${v.msg ? ` — ${esc(v.msg)}` : ""}`
         + (v.since ? `<span class="mon-dur">${v.running ? esc(monDur(MON.now - v.since)) : "xong " + esc(monDur(MON.now - v.since)) + " trước"}</span>` : "") + `</div>` : "") : "";
     // đơn TREO «kẹt sau đăng nhập»: nhãn + ô «Tiếp tục từ bước…» (run.js — loginHoldHtml)
-    const held = st.login_hold ? `<div class="mon-live-hold">${loginHoldHtml(n, st)}</div>` : "";
+    const held = st.login_hold ? `<div class="mon-live-hold">${loginHoldHtml(n, st)}</div>`
+      : st.unsure ? `<div class="mon-live-step bad">${esc(st.hold)}</div>` : "";          // «chưa rõ có giữ đơn khách không»: nói đủ lời, không chỉ ở chú thích
     return `<div class="mon-live-row ${running ? "on" : ""}" data-mon-pick="${esc(n)}" role="button" tabindex="0" title="Xem lịch sử của máy này">
       <span class="dot ${running ? "on" : ""}"></span><div class="mon-live-main"><div class="mon-live-name">${esc(monName(n))} ${state}</div>${held}${line}</div></div>`;
   }).join("");

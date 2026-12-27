@@ -251,6 +251,35 @@ def main():
             ok(False, "tiến độ bị từ chối vì đơn thuộc bản khác → dừng đơn")
         except jobflow.JobGone:
             ok(True, "đang làm đơn mà web nạp báo đơn thuộc bản tool khác → dừng đơn (JobGone), không mua tiếp")
+
+        print("\n== Bộ cài «đặt lại cấu hình»: còn việc đối soát thì từ chối, không xoá gì ==")
+        import install_defaults
+        from pathlib import Path
+        for name, body in (("api_unsure.json", b'{"files": []}'), ("api_state.json.corrupt-20260101-000000-000", b'{"x'), (None, b"")):
+            root = Path(tmp) / ("cai-%s" % (name or "sach")) / "app"
+            (root / "data").mkdir(parents=True)
+            (root / "gui.py").write_text("")
+            (root.parent / "VERSION").write_text("v0")
+            (root / "data" / "api_state.json").write_text('{"may": {"phase": "finished", "delivered": true}}')
+            if name:
+                (root / "data" / name).write_bytes(body)
+            before = {p.name: p.read_bytes() for p in (root / "data").iterdir()}
+            real_check, install_defaults.validate = install_defaults.validate, lambda r: None
+            said = []
+            try:
+                for check in (True, False):
+                    try:
+                        install_defaults.reset(root, check)
+                        said.append("")
+                    except RuntimeError as e:
+                        said.append(str(e))
+            finally:
+                install_defaults.validate = real_check
+            if name:
+                ok(all(name in s and "đối soát" in s for s in said) and {p.name: p.read_bytes() for p in (root / "data").iterdir()} == before,
+                   "còn %s → --check lẫn --apply đều từ chối, nêu tên tệp, dữ liệu còn nguyên" % name, said)
+            else:
+                ok(said == ["", ""] and not (root / "data").exists(), "không còn gì phải đối soát → đặt lại được như cũ", said)
     finally:
         store.DATA_DIR = real
         shutil.rmtree(tmp, ignore_errors=True)

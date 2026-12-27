@@ -65,6 +65,11 @@ def reset(root, check):
             else:
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # Dấu «chưa rõ máy có giữ đơn khách không» / sổ đơn hỏng đã cất = còn việc đối soát; đặt lại là xoá cả dấu lẫn bằng chứng.
+    left = sorted(p.name for p in data.iterdir() if p.name == 'api_unsure.json' or p.name.startswith('api_state.json.corrupt-'))
+    if left:
+        raise RuntimeError('Còn đơn chưa đối soát (%s): mở app xác nhận «Đã kiểm tra xong» từng máy, chuyển sổ hỏng đã cất ra khỏi app/data rồi mới đặt lại cấu hình'
+                           % ', '.join(left))
     state = data / 'api_state.json'
     if state.exists():
         jobs = json.loads(state.read_text(encoding='utf-8-sig'))

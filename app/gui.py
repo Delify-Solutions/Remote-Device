@@ -532,6 +532,8 @@ def _rename_steps(p):
     # ví TRƯỚC: hỏng ở đây thì tên mới chưa có iPhone gán, không chạy được — không bao giờ có máy chạy mà ví còn ở tên kia
     for what, fn in (("ví", lambda: wallets.rename(old, new)), ("bảng gán iPhone", lambda: store.rename_device(old, new)),
                      ("nhóm máy", lambda: store.rename_in_groups(old, new)), ("trạng thái «đang dừng»", lambda: RUNNER.rename_parked(old, new)),
+                     # (sau bảng gán: sổ hỏng đúng lúc này thì dấu ghi theo tên đang có trong bảng gán, chỗ này chuyển nốt)
+                     ("dấu «chưa rõ có giữ đơn khách»", lambda: RUNNER.journal and RUNNER.journal.rename_unsure(old, new)),
                      ("xoá dấu đổi tên", store.clear_rename)):
         try:
             fn()
@@ -753,7 +755,9 @@ def _swap_done(old, new):
     except (store.DataError, OSError) as e:
         said.append("Chưa gỡ được tên cũ «%s» khỏi danh sách máy (%s) — tên đó còn hiện là board mất kết nối; xoá máy «%s» ở trang Thiết bị." % (old, store.err_text(e).rstrip("."), old))
     else:
-        if left:                                     # dòng có nhãn người dùng đặt (hoặc vừa được gán iPhone trong lúc nạp): không tự xoá
+        if not left:
+            RUNNER.forget_parked(old)                # tên cũ không còn máy nào
+        else:                                        # dòng có nhãn người dùng đặt (hoặc vừa được gán iPhone trong lúc nạp): không tự xoá
             said.append("Tên cũ «%s» còn trong danh sách máy (dòng đó không chỉ có tên) — không dùng nữa thì xoá ở trang Thiết bị." % old)
     return said
 
@@ -822,7 +826,7 @@ def _presence_facts():
                 "running": running, "run_mode": mode,
                 "run_group_id": w.get("group_id"), "run_script_id": w.get("script_id"),
                 "run_group": w.get("group_name"), "run_script": w.get("script_name"), "iter": w.get("iter"),
-                "parked": RUNNER.is_parked(name), "hold": hold, "renaming": bool(store.rename_block(name)),
+                "parked": RUNNER.is_parked(name), "hold": hold, "unsure": bool(w.get("unsure")), "renaming": bool(store.rename_block(name)),
                 "claimed": name in claimed or "*" in MAINT or (bool(port) and port in MAINT)}
 
     for d in devices:
@@ -1334,6 +1338,11 @@ class Api:
                 out.append(enrich({"name": name, "udid": None, "label": name,
                                    "board_online": True, "port": port,
                                    "ble": MGR.ble_map.get(name), "configured": False, "win": sys.platform.startswith("win")}))
+        # tên đang GIỮ mà không còn máy nào mang (dấu «chưa rõ» / sổ đơn còn nhớ tên cũ): vẫn chặn iPhone đó nên phải hiện ra để bấm «Đã kiểm tra xong»
+        for c in RUNNER.customers():
+            if c["hold"] and c["name"] != RUNNER.UNREAD and not any(o["name"] == c["name"] for o in out):
+                out.append(enrich({"name": c["name"], "udid": c["udid"], "label": "%s (tên cũ, không còn trong danh sách máy)" % c["name"], "board_online": False,
+                                   "port": None, "ble": None, "configured": False, "win": sys.platform.startswith("win")}))
         return out
 
     def set_udid(self, name, udid, label=None):
@@ -1405,6 +1414,9 @@ class Api:
             return {"ok": False, "error": why}
         if RUNNER.is_parked(board_name):
             return {"ok": False, "error": "Máy «%s» đang DỪNG để xử lý tay — bấm «Tiếp tục» trên máy đó rồi mới dò (dò sẽ rung chuột trên máy)." % board_name}
+        held = _customer_hold(board_name)               # dò = rung chuột trên iPhone đang giữ của khách, rồi đổi bảng gán của máy đó
+        if held:
+            return {"ok": False, "error": held}
         if WEBDEV is not None and _web_gate("probe_match"):     # dò = rung chuột + chụp MỌI iPhone, kể cả máy đang giữ màn hình của khách
             return {"ok": False, "error": _web_gate("probe_match")}
         try:
@@ -1427,6 +1439,10 @@ class Api:
                 return {"ok": False, "error": note or "Không xác định được máy.", "ranked": ranked_out}
 
             udid = best["udid"]
+            hit = RUNNER.conflict(board_name, udid, port)
+            if hit:                                 # iPhone dò ra lại là iPhone của máy đang giữ đơn khách (dưới tên khác)
+                return {"ok": False, "error": "Board «%s» đang nối iPhone của máy «%s» — máy đó đang làm đơn của khách / dừng chờ kiểm tra: chưa đổi bảng gán. Xử lý xong máy đó "
+                                              "(«Đã kiểm tra xong») rồi dò lại." % (board_name, hit), "ranked": ranked_out}
             # giữ nhãn người dùng đặt riêng; nếu chưa đặt thì dùng tên máy dò được
             cur = next((d for d in store.get_devices() if d["name"] == board_name), None)
             keep = cur.get("label") if cur else None
@@ -1994,7 +2010,9 @@ class Api:
             return {"ok": False, "error": "Chưa xoá nhóm: %s" % e}
         if g:
             # (nhóm của máy đang giữ KHÔNG rõ — bản ghi treo cũ không ghi nhóm, sổ đơn không đọc được — thì có thể chính là nhóm này → chưa xoá)
-            held = [c for c in RUNNER.customers() if c["hold"] and c["group_id"] in (None, g.get("id"))]
+            # Máy «chưa rõ» thì chỉ cản nhóm có nó (dấu «mọi máy»: cản mọi nhóm).
+            mine = lambda c: (c["any"] or c["name"] in (g.get("devices") or [])) if c.get("unsure") else c["group_id"] in (None, g.get("id"))
+            held = [c for c in RUNNER.customers() if c["hold"] and mine(c)]
             unread = next((c for c in held if c["name"] == RUNNER.UNREAD), None)
             held = [c["name"] for c in held if c is not unread]
             if unread is not None and not held:
@@ -2121,6 +2139,8 @@ class Api:
             if settle and not (RUNNER.workers.get(n) or {}).get("hold"):
                 continue
             hold = RUNNER.hold_reason(n)
+            if hold and WEBDEV is None and Api._takes_orders(g, script) and RUNNER.unsure_only(n):
+                hold = None                                               # máy «chưa rõ»: vòng nhận đơn hỏi web nạp TRƯỚC khi chạm iPhone — đó là một cách gỡ
             w = st.get(n) or {}
             # «Chạy lại» chỉ dành cho CHÍNH lần nhận đơn đã để máy ở trạng thái giữ: cùng nhóm, và (với kịch bản nhận đơn) cùng kịch bản
             same_orders = Api._takes_orders(g, script) and w.get("group_id") == g.get("id") and w.get("script_id") == (store.pick_script(g, script) or {}).get("id")
@@ -2309,6 +2329,9 @@ class Api:
         if not ok and RUNNER._journal_hold(name):
             return {"ok": False, "error": "Máy «%s» có đơn đang TREO «kẹt sau đăng nhập» (game vẫn ở tài khoản của khách) — chỉ quản trị xử lý trên web "
                                           "(tiếp tục từ bước… / đã nạp tay / huỷ + hoàn), hoặc Chạy lại kịch bản nhận đơn rồi «Tiếp tục từ bước…»." % name}
+        if not ok and RUNNER.hold_unread(name):
+            return {"ok": False, "error": "Máy «%s»: CHƯA gỡ — không ghi được lời xác nhận vào app/data/%s (tệp đang bị chương trình khác giữ / hết chỗ / thiếu quyền). "
+                                          "Bấm lại sau ít giây." % (name, RUNNER.journal.UNSURE)}
         return {"ok": ok}
 
     def machine_hold_resume(self, name, step, not_bought=False):

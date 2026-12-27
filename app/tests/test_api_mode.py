@@ -7671,6 +7671,12 @@ def run_all(shop, rigs):
             x.stop(force=True, wait=5)
     shop.move_all_queued_to_manual()
     order_loop_faults.run(globals(), shop, rig, rigs)
+    import order_unsure_faults
+    for x in rigs:
+        if x.running():
+            x.stop(force=True, wait=5)
+    shop.move_all_queued_to_manual()
+    order_unsure_faults.run(globals(), shop, rig, rigs)
 
     print("\n== 16. Bí mật không lọt vào nhật ký ==")
     everything = " ".join(x.text() for x in rigs)

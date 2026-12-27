@@ -10,7 +10,7 @@ Test MCP + CLI + lõi điều khiển (không cần iPhone):   ./.venv/bin/pytho
   6. app đang mở thì lệnh đi qua app, chưa mở thì tự làm tại chỗ.
 """
 from __future__ import annotations
-import base64, io, json, os, re, shutil, sys, tempfile, threading, time, urllib.error, urllib.request
+import base64, io, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -36,6 +36,17 @@ def ok(cond, name, ctx=None):
     else:
         FAIL += 1
         print("  ✗ " + name + ("" if ctx is None else "   → %s" % (ctx,)))
+
+
+def free_port():
+    """Một cổng đang trống do hệ điều hành chọn. KHÔNG dùng số cố định: trên Windows hai lần chạy bộ thử cùng lúc mở được CÙNG một cổng, lời gọi của bên này
+    rơi vào máy chủ của bên kia (remote() thấy sai tiến trình → None, kết nối bị cắt giữa chừng)."""
+    while True:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            p = s.getsockname()[1]
+        if p < 65000:                    # (còn chỗ cho «thử cổng kế tiếp»)
+            return p
 
 
 # ====================== máy giả cho lõi điều khiển ======================
@@ -198,7 +209,7 @@ def run_all(tmp, real_ocr):
     ok(len(img) == 1 and img[0]["mimeType"] == "image/jpeg" and base64.b64decode(img[0]["data"])[:2] == b"\xff\xd8", "read_screen trả ẢNH (JPEG, base64) cho AI nhìn")
 
     print("\n== 3. Đường truyền HTTP (app mở sẵn trên 127.0.0.1) ==")
-    httpd, port = serve_http(server, "khoa-bi-mat-123", 47900, extra_health=lambda: {"mode": "test"})
+    httpd, port = serve_http(server, "khoa-bi-mat-123", free_port(),extra_health=lambda: {"mode": "test"})
     base = "http://127.0.0.1:%d" % port
     def http(method, path, payload=None, headers=None, token="khoa-bi-mat-123"):
         h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
@@ -569,7 +580,7 @@ def run_all(tmp, real_ocr):
     try:
         ok(control.load_endpoint() is None and control.remote() is None, "chưa có tệp cổng/khoá → coi như app chưa mở")
         tk = control.token()
-        httpd, port = serve_http(server, tk, 47930)
+        httpd, port = serve_http(server, tk, free_port())
         try:
             control.save_endpoint(port, tk)
             mode = os.stat(control.ENDPOINT_FILE).st_mode & 0o777
@@ -734,7 +745,7 @@ def run_all(tmp, real_ocr):
             ok(why_parked and "xử lý tay" in why_parked and ah.active() == [], "máy đang dừng để xử lý tay → AI / dòng lệnh không xin được máy", why_parked)
             del runner.is_parked
             srv = control.AppServer(ah)
-            okstart = srv.start(47960)
+            okstart = srv.start(free_port())
             info = srv.info()
             ok(okstart and info["running"] and info["url"] == "http://127.0.0.1:%d/mcp" % srv.port and info["claude_code"].startswith("claude mcp add iphone-farm -- ")
                and info["claude_code"].endswith("\\farm.bat mcp" if os.name == "nt" else "/farm mcp") and '"mcpServers"' in info["json"], "app mở máy chủ điều khiển + có sẵn câu lệnh / JSON để dán cho AI", {k: info[k] for k in ("running", "url", "error")})
@@ -772,13 +783,39 @@ def run_all(tmp, real_ocr):
             srv.stop()
             ok(control.remote() is None and Remote(port_was, srv.token).health() is None and control.load_endpoint()["token"] == srv.token,
                "tắt máy chủ điều khiển → CLI biết app không còn nghe; khoá vẫn được giữ cho lần mở sau")
-            blocker = __import__("socket").socket(); blocker.bind(("127.0.0.1", 47990)); blocker.listen(1)
+            blocker = socket.socket(); blocker.bind(("127.0.0.1", 0)); blocker.listen(1)
+            taken = blocker.getsockname()[1]
             try:
                 s2 = control.AppServer(ah)
-                ok(s2.start(47990) and s2.port != 47990, "cổng mặc định đang bận → tự lấy cổng kế tiếp", s2.port)
+                ok(s2.start(taken) and s2.port != taken,"cổng mặc định đang bận → tự lấy cổng kế tiếp", s2.port)
                 s2.stop()
             finally:
                 blocker.close()
+            # hai app THẬT (hai tiến trình) cùng một cổng: trên Windows «dùng lại địa chỉ» cho cả hai cùng mở được, lời gọi rơi vào app nào không biết trước
+            code = ("import sys; sys.path.insert(0, sys.argv[1]); import mcpserver as m; h, p = m.serve_http(m.McpServer([], version='1', instructions=''), 'k' * 20, int(sys.argv[2])); "
+                    "print(p, flush=True); sys.stdin.readline()")
+            spawn = lambda at: subprocess.Popen([sys.executable, "-c", code, os.path.dirname(HERE), str(at)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            want, apps = free_port(), []
+            try:
+                got = []
+                for _ in range(2):
+                    apps.append(spawn(want))
+                    got.append(int(apps[-1].stdout.readline()))
+                s2 = control.AppServer(ah)
+                ok(got[0] == want and len(set(got)) == 2 and s2.start(want) and s2.port not in got, "hai tiến trình thật cùng xin một cổng → mỗi bên một cổng", (want, got, s2.port))
+                s2.stop()
+                # đóng rồi mở lại NGAY, còn một kết nối của client chưa đóng → vẫn đúng cổng cũ (địa chỉ đã khai cho Claude Code không đổi)
+                s2.start(want + 10)
+                kept, live = s2.port, socket.create_connection(("127.0.0.1", s2.port))
+                live.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                live.recv(100)
+                s2.stop()
+                ok(s2.start(kept) and s2.port == kept, "đóng rồi mở lại ngay (còn kết nối cũ) → vẫn cổng cũ", (kept, s2.port))
+                s2.stop()
+                live.close()
+            finally:
+                for a in apps:
+                    a.communicate("\n", timeout=20)
             # --- sổ dùng chung: AI / giao diện / bộ chạy không bao giờ cùng vào một máy (verify vòng 5, W-1..W-3) ---
             claims = control.Claims(running=runner.is_running)
             ok(claims.acquire("m1", "ai") is None and claims.acquire("m1", "ai") is None and "AI / dòng lệnh" in (claims.acquire("m1", "ui") or ""),
@@ -815,7 +852,7 @@ def run_all(tmp, real_ocr):
             # --- máy dừng chờ đối soát: giữ nguyên màn hình (W-6) ---
             real_eyes_early = control.Eyes
             ah2 = control.AppHost(mgr, runner, api)
-            srv2 = control.AppServer(ah2); srv2.start(47975)
+            srv2 = control.AppServer(ah2); srv2.start(free_port())
             rm2 = control.remote()
             runner.holds["iPhoneFarm-01"] = "đơn T-9 cần đối soát — kiểm tra máy rồi bấm Chạy lại"
             asked0 = list(mgr.asked)
@@ -871,11 +908,13 @@ def run_all(tmp, real_ocr):
             def rt(img=None, **kw):
                 flagged.set(); return orig_rt(img, **kw)
             e1.read_text = rt
+            # («mắt» giả: để bản thật thì lệnh đi chụp một iPhone không có thật bằng công cụ ngoài — không hề chờ chữ, và lâu mau là do máy tính đang bận hay không)
+            control.Eyes = lambda udid: e1
             res = {}
             th = threading.Thread(target=lambda: res.update(r=rm2.call("wait_for_text", {"device": "iPhoneFarm-01", "text": "Không bao giờ có", "timeout": 60})))
-            t0 = time.time(); th.start(); flagged.wait(5); srv2.stop(); th.join(10)
-            e1.read_text = orig_rt
-            ok(not th.is_alive() and time.time() - t0 < 10, "tắt cầu nối trong lúc AI đang chạy một lệnh dài → lệnh đó dừng theo (không chạy ngầm tiếp)", round(time.time() - t0, 1))
+            t0 = time.time(); th.start(); began = flagged.wait(5); srv2.stop(); th.join(10)
+            e1.read_text, control.Eyes = orig_rt, real_eyes
+            ok(began and not th.is_alive() and time.time() - t0 < 10 and "Đã dừng chờ" in json.dumps(res, ensure_ascii=False), "tắt cầu nối trong lúc AI đang chạy một lệnh dài → lệnh đó dừng theo (không chạy ngầm tiếp)", (began, round(time.time() - t0, 1), res))
         finally:
             control.store.get_devices, control.store.get_groups = store_devs, store_groups
     finally:

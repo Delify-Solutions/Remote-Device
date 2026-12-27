@@ -192,6 +192,20 @@
   - **Phần «tự gỡ treo» — kiểm độc lập: gộp được, CHƯA cài được** (0 lỗi nặng, 7 cảnh báo đang vá: dấu giữ máy phải bền qua lần mở lại app,
     hộp Apple nhận sót, một lỗi thoáng qua làm máy dừng hẳn…). Mặc định an toàn tôi đặt, CHỜ chủ dự án quyết: sổ của máy ghi «Apple ĐÃ báo mua
     thành công» mà web chốt «chưa nạp» thì máy dừng chờ người thay vì tự nhận khách kế.
+  - **27-12 ~14:45 — «máy chưa rõ» XONG, đạt kiểm độc lập (0 lỗi nặng), commit riêng; CHƯA cài máy phụ.** Sổ đơn hỏng thì cất tệp + ghi dấu bền
+    `app/data/api_unsure.json`: chính máy đó và mọi máy có thể còn nợ đơn bị chặn (kịch bản thường, AI, `farm` cả khi app đóng, đổi tên, nạp
+    board, đặt lại dữ liệu) tới khi web trả lời hoặc người bấm «Đã kiểm tra xong»; máy khác chạy tiếp. Hỏi web TRƯỚC khi chạm iPhone / cứu
+    board / USB. Lời báo nêu mọi tệp sổ đã cất. Cầu nối: hai app trên Windows không còn chung một cổng. Test: `test_api_mode` 1694/1694 trên
+    3.12, 1693/1694 trên 3.10 (ca «chờ vùng ảnh 0,3 giây» lúc đỏ lúc xanh ở cả bản cũ).
+    - Để sau: board sạch dò trúng iPhone của máy chưa rõ thì chuột vẫn rung trước khi app từ chối (bảng gán không đổi); `app/webdev.py` còn cho
+      dùng chung cổng trên Windows; `test_rename` có thể đỏ oan khi bộ khác để `ipf_drv_*` trong thư mục tạm chung.
+  - **27-12 ~14:35 — «tự gỡ treo» v3:** kiểm vòng 2 gộp được, 0 lỗi nặng, không mua đôi; đã vá thêm: bằng chứng đã mua ghi xuống sổ ngay sau
+    từng gói (app chết ở gói 2 vẫn biết gói 1 đã mua), khoá `app/data/orders.lock` (app mở sau trên cùng dữ liệu chỉ xem), gửi kết quả còn nợ
+    tách khỏi việc gỡ máy. Đổi hành vi: không ghi được sổ sau gói 1 thì DỪNG, không mua gói 2; sổ «đang mua» của app đã chết thì phải «Đã kiểm
+    tra xong» mới đổi tên / nạp board / đổi loại tiền ví / xoá kết nối. Khe còn lại: app chết sau khi tiền trừ mà chưa đọc thấy chữ của Apple /
+    game, web chốt «chưa nạp», màn sạch → máy nhận khách kế; nên xem lịch sử App Store trước khi chốt «chưa nạp».
+  - **Đang chạy:** gộp «máy chưa rõ» + Alt + Yên + gỡ treo v3 ở `scratchpad\par\merge`; kiểm bù v3; kiểm độc lập tiền Yên. Xong → kiểm độc lập BẢN
+    GỘP → commit → cài.
   - **Kế hoạch (thứ tự):** (a) WEB — nút chung thành bộ phân việc tới các hàm chốt sẵn có (treo / đối soát / chờ khách / chờ máy nhận
     lại), chỉ quản trị; ô trừ ví khi nạp tay; làm NGAY ở repo shop (không đụng tệp của agent đợt 2); web lên trước nên phải chạy đúng
     với tool `53ddd40` chưa đổi. (b) TOOL «gỡ treo» — máy đang giữ đơn của khách mà không còn luồng chạy vẫn hỏi web; web đã chốt thì tự

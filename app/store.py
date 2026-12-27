@@ -197,6 +197,18 @@ def _drop(tmp):
         pass
 
 
+def remove(path):
+    """Xoá một tệp dữ liệu; vốn không có thì thôi. Bị giữ → thử lại rồi DataBusy, lỗi khác → DataBusy (tệp còn nguyên)."""
+    try:
+        _retry(lambda: os.remove(path), path, "xoá")
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        if isinstance(e, DataError):
+            raise
+        raise DataBusy("Không xoá được tệp %s (%s)." % (os.path.basename(path), e.strerror or type(e).__name__)) from e
+
+
 def write_json(path, data, indent=2, mode=None):
     """Ghi trọn vẹn hoặc không ghi gì: tệp tạm (nằm hẳn trên đĩa) → thay tệp cũ. Hệ điều hành không cho ghi → DataBusy. `mode`: quyền của tệp ngay từ
     lúc tạo (vd 0o600 cho tệp có khoá)."""
@@ -220,13 +232,20 @@ def write_json(path, data, indent=2, mode=None):
 CORRUPT = ".corrupt-"                    # tệp hỏng được đổi tên thành <tệp>.corrupt-<thời điểm> (giữ bằng chứng, không xoá)
 
 
-def set_aside(path) -> str:
-    """Đổi tên tệp hỏng thành <tệp>.corrupt-<thời điểm>[-n] (không trùng tệp nào đã có), trả đường dẫn mới. Lỗi → ném (bên gọi KHÔNG ghi tệp mới)."""
+def aside_name(path) -> str:
+    """Tên sẽ đặt cho tệp hỏng: <tệp>.corrupt-<thời điểm>[-n], không trùng tệp nào đã có."""
     stamp = time.strftime("%Y%m%d-%H%M%S") + "-%03d" % (int(time.time() * 1000) % 1000)
     dst, k = path + CORRUPT + stamp, 1
     while os.path.exists(dst):
         dst = "%s%s%s-%d" % (path, CORRUPT, stamp, k)
         k += 1
+    return dst
+
+
+def set_aside(path, dst=None) -> str:
+    """Đổi tên tệp hỏng thành aside_name (hoặc `dst` — tên bên gọi đã lấy trước để ghi vào chỗ khác TRƯỚC khi đổi tên), trả đường dẫn mới. Lỗi → ném (bên
+    gọi KHÔNG ghi tệp mới)."""
+    dst = dst or aside_name(path)
     try:
         _retry(lambda: os.rename(path, dst), path, "cất")
     except OSError as e:

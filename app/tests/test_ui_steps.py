@@ -250,7 +250,8 @@ out.clearType = [stepSentence({ type: "type", text: "{{username}}", clear: true 
 const G = { id: "g1" }, S = { id: "s1", mode: "orders" };
 out.rerun = [canRerunHeld({ hold: "đơn cần đối soát", group_id: "g1", script_id: "s1" }, G, S), canRerunHeld({ hold: "x", group_id: "g1", script_id: "khac" }, G, S),
              canRerunHeld({ hold: "x", group_id: "khac", script_id: "s1" }, G, S), canRerunHeld({ hold: "x", group_id: "g1", script_id: "s1", running: true }, G, S),
-             canRerunHeld({ group_id: "g1", script_id: "s1" }, G, S), canRerunHeld({ hold: "x", group_id: "g1", script_id: "s1" }, G, { id: "s1", mode: "once" }), canRerunHeld(null, G, S)];
+             canRerunHeld({ group_id: "g1", script_id: "s1" }, G, S), canRerunHeld({ hold: "x", group_id: "g1", script_id: "s1" }, G, { id: "s1", mode: "once" }), canRerunHeld(null, G, S),
+             canRerunHeld({ hold: "x", unsure: true }, G, S), canRerunHeld({ hold: "x", unsure: true }, G, { id: "s1", mode: "once" }), canRerunHeld({ hold: "x", unsure: true, running: true }, G, S)];
 
 // ---- 10. kịch bản nhận đơn: bước chỉ nằm trong kịch bản; chép MỘT LẦN bước đời cũ từ gateway ----
 const own = { type: "tap_text", text: "Mua" };
@@ -526,8 +527,8 @@ def main():
     ok(o["fresh"] == ['Mở app <b>efootball</b> <span class="flow-dim">tắt hẳn rồi mở mới</span>', "Mở app <b>efootball</b>", "efootball (mở mới)", "efootball"], "câu của «Mở app» nói rõ khi chọn tắt hẳn rồi mở mới", o["fresh"])
     ok("từng ký tự, cách nhau 0.4 giây" in o["gap"][0] and "từng ký tự" not in o["gap"][1] and "từng ký tự" not in o["gap"][2] and "<img" not in o["gap"][2], "câu của «Gõ chữ» nói rõ khi gõ từng ký tự; giá trị lạ không được in ra", o["gap"])
     ok(o["clearType"][0].startswith("Xoá ô rồi gõ ") and o["clearType"][1].startswith("Gõ ") and o["clearType"][2].startswith("Gõ "), "câu của «Gõ chữ» nói rõ khi xoá chữ cũ trong ô trước; clear: \"false\" là TẮT (cùng luật với bên chạy)", o["clearType"])
-    ok(o["rerun"] == [True, False, False, False, False, False, False],
-       "«Chạy lại» chỉ hiện cho máy đang DỪNG CHỜ KIỂM TRA sau đơn của CHÍNH nhóm + kịch bản nhận đơn đang mở (không phải kịch bản khác, nhóm khác, máy đang chạy, máy không giữ, kịch bản thường)", o["rerun"])
+    ok(o["rerun"] == [True, False, False, False, False, False, False, True, False, False],
+       "«Chạy lại» chỉ hiện cho máy đang DỪNG CHỜ KIỂM TRA sau đơn của CHÍNH nhóm + kịch bản nhận đơn đang mở, hoặc máy «chưa rõ» với kịch bản nhận đơn (không phải kịch bản khác, nhóm khác, máy đang chạy, máy không giữ, kịch bản thường)", o["rerun"])
 
     print("== 10. Kịch bản nhận đơn: bước chỉ nằm trong kịch bản; chép một lần bước đời cũ từ gateway ==")
     phases = ["login", "otp", "nav", "purchase", "after", "finish"]

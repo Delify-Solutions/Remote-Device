@@ -451,6 +451,9 @@ def make_handler(server: McpServer, token: str, extra_health=None):
 class _QuietServer(ThreadingHTTPServer):
     """Client ngắt kết nối giữa chừng (tắt AI, Ctrl-C lệnh farm) là chuyện thường — không in cả chồng lỗi ra nhật ký app."""
     daemon_threads = True
+    # Windows hiểu «dùng lại địa chỉ» là cho hai tiến trình CÙNG nghe một cổng (macOS: chỉ là mở lại được ngay sau khi đóng) → hai app chung một cổng, lời gọi rơi vào
+    # app nào không biết trước. Tắt ở Windows: cổng đang có app khác (kể cả bản cũ còn bật) thì bind báo bận; mở lại ngay sau khi đóng vẫn được
+    allow_reuse_address = os.name != "nt"
 
     def handle_error(self, request, client_address):
         exc = sys.exc_info()[1]

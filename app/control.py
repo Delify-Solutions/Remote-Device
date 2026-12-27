@@ -966,6 +966,9 @@ class StandaloneHost:
         udid = self.udid(name)
         if not udid:
             raise ToolError("Máy «%s» chưa gán iPhone (mở app → mục «Máy & board» để gán)." % name)
+        why = self._customer_block(name)                        # như lúc app mở (AppHost.eyes): màn hình có thể đang hiện tài khoản / mã OTP của khách
+        if why:
+            raise ToolError(why)
         return Eyes(udid)
 
     def session(self, name):
@@ -1027,7 +1030,27 @@ class StandaloneHost:
                     pass
 
     def acquire(self, name):
-        return store.rename_block(name)     # không có app: không ai khác trong tiến trình này tranh máy (cổng đã khoá độc quyền); đổi tên dở → để app làm nốt
+        # không có app: không ai khác trong tiến trình này tranh máy (cổng đã khoá độc quyền); đổi tên dở → để app làm nốt
+        return store.rename_block(name) or self._customer_block(name)
+
+    def _customer_block(self, name):
+        """App đóng thì không có bộ chạy nào canh máy của khách → đọc thẳng sổ đơn + dấu «chưa rõ» (cùng các hàm app dùng). Câu từ chối, None = điều khiển được.
+        Không gỡ gì ở đây: lời xác nhận chỉ có ở app."""
+        import jobflow
+        from runner import Runner
+        runner = Runner(lambda n: None, journal=jobflow.Journal(store.DATA_DIR))
+        runner.ident = lambda n: (self.udid(n), (self.boards or {}).get(n))
+        try:
+            udid = self.udid(name)
+        except store.DataError as e:                            # không biết máy này trỏ vào iPhone nào → có thể là máy của khách
+            return "Máy «%s»: %s — chưa điều khiển qua AI / dòng lệnh." % (name, e)
+        hit = runner.conflict_with(name, udid, (self.boards or {}).get(name))
+        why = (hit or {}).get("hold") or runner.owes(name)
+        if not why:
+            return None
+        other = "" if not hit or hit["name"] in (name, runner.UNREAD) else " (cùng iPhone / board với máy «%s»)" % hit["name"]
+        return ("Máy «%s»%s: %s. Không điều khiển, không xem màn hình máy này khi app đang đóng — MỞ app iPhone Farm Manager để kiểm tra và xác nhận («Đã kiểm tra xong», hoặc «Chạy lại» kịch bản "
+                "nhận đơn) rồi mới dùng lệnh này." % (name, other, str(why).rstrip(".")))
 
     def release(self, name):
         pass

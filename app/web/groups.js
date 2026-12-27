@@ -238,7 +238,9 @@ async function rerunHeld(n, sid) {
   const sc = currentScript();
   if (!GROUP || !sc || sc.id !== sid) return;
   const gid = GROUP.id, was = JSON.stringify(sc), hold = (RUN_STATUS[n] || {}).hold;
-  if (!(await confirmBox(`Chạy lại kịch bản «${sc.name}» trên máy ${n}?\n\nMáy đang DỪNG CHỜ KIỂM TRA: ${hold || "(không rõ lý do)"}\n\nChạy lại là gỡ trạng thái đó và máy nhận ĐƠN THẬT tiếp theo của khách.\nKịch bản có bước đăng xuất: máy tự đăng xuất + kiểm game sạch trước. Kịch bản đổi tài khoản ở bước Đăng nhập (eFootball): nhận đơn ngay, đơn sau tự sang tài khoản của khách mới.`))) return;
+  const unsure = !!(RUN_STATUS[n] || {}).unsure;
+  if (!(await confirmBox(unsure ? `Chạy kịch bản nhận đơn «${sc.name}» trên máy ${n} để hỏi web nạp?\n\n${hold}\n\nMáy HỎI WEB NẠP trước khi chạm iPhone. Đơn cũ còn treo: máy quay lại chờ lệnh; đơn cũ đang dở: chuyển đối soát, không chạy lại. Không còn đơn cũ nào: máy đăng xuất tài khoản có thể còn trong game rồi nhận ĐƠN THẬT tiếp theo của khách.`
+    : `Chạy lại kịch bản «${sc.name}» trên máy ${n}?\n\nMáy đang DỪNG CHỜ KIỂM TRA: ${hold || "(không rõ lý do)"}\n\nChạy lại là gỡ trạng thái đó và máy nhận ĐƠN THẬT tiếp theo của khách.\nKịch bản có bước đăng xuất: máy tự đăng xuất + kiểm game sạch trước. Kịch bản đổi tài khoản ở bước Đăng nhập (eFootball): nhận đơn ngay, đơn sau tự sang tài khoản của khách mới.`))) return;
   if (!scriptUnchanged(gid, sid, was)) { toast(`Nhóm / kịch bản «${sc.name}» đã đổi trong lúc hỏi — CHƯA chạy máy ${n}. Mở lại kịch bản rồi bấm lại`, "warn", 10000); return; }
   const now = RUN_STATUS[n];
   if (!canRerunHeld(now, GROUP, currentScript()) || now.hold !== hold) { toast(`Trạng thái chờ kiểm tra của máy ${n} đã đổi trong lúc hỏi — CHƯA chạy lại. Xem lại máy rồi bấm lại`, "warn", 10000); return; }

@@ -53,6 +53,17 @@ def so():
     if owe: bad.append("con don do trong so don")
     return "%d may trong so | con don do: %d" % (len(d), owe)
 step("so don", so)
+def chua_ro():
+    # (chi la LUU Y, khong chan) may bi chan vi so don hong da cat; ban truoc khi co dau nay thi khong co ham doc
+    jr = jobflow.Journal(D)
+    if not hasattr(jr, "read_unsure"): return "ban nay khong co dau"
+    m = jr.read_unsure()
+    if m is None: return "khong"
+    d = jr._read()
+    return "LUU Y: con dau - %s; kiem tra may roi bam «Da kiem tra xong»" % ("MOI may" if m["all"] else "%d may" % sum(1 for n in m["machines"] if jr.unsure_in(m, d, n)))
+step("may chua ro co giu don khach", chua_ro)
+books = [f for f in os.listdir(D) if f.startswith("api_state.json.corrupt-")]
+if books: print("  LUU Y: con %d so don hong da cat (%s) - doi soat xong thi chuyen ra khoi thu muc" % (len(books), ", ".join(books)))
 left = [f for f in os.listdir(D) if re.search(r"\.tmp$|\.torn-|\.corrupt-", f)]
 print("tep .tmp / da cat rieng: %d" % len(left))
 print("CONG DOC: " + ("DAT" if not bad else "KHONG DAT — " + "; ".join(bad)))

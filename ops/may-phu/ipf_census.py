@@ -1,5 +1,6 @@
 # Đếm tình trạng tệp dữ liệu của bản cài theo ĐÚNG các điều kiện mà bản mới (đọc chặt) đòi — CHỈ ĐỌC, chỉ in SỐ ĐẾM (không in nội dung, không in
 # tên máy / nhãn / khoá). Chỉ chạy khi app ĐÃ ĐÓNG. Tham số: thư mục cài. Dòng cuối: «KET LUAN: DAT» hoặc «KET LUAN: CHAN CAI — …».
+# Chạy trước khi LÙI bản cũng bằng script này: dòng cuối có chữ «KHONG DUOC LUI» thì chỉ được cài bản mới, không được chép ngược bản cũ hơn.
 import sys, os, json
 d = os.path.join(sys.argv[1], "app", "data")
 out, stop = [], []
@@ -68,6 +69,7 @@ else:
         stop.append("wallets.json")
 
 v, why = load("api_state.json")
+BOOK = v if isinstance(v, dict) else {}
 if why == "thieu":
     out.append("api_state.json: chua co tep")
 elif v is None or not isinstance(v, dict):
@@ -145,5 +147,20 @@ set_aside = [n for n in names if ".torn-" in n or ".corrupt-" in n]
 out.append("tep .tmp sot: %d | tep da cat rieng (.torn- / .corrupt-): %d | dau doi ten do (rename_pending.json): %s" % (len(tmpf), len(set_aside), "CO" if "rename_pending.json" in names else "khong"))
 if "rename_pending.json" in names:
     stop.append("con dau doi ten do")
-out.append("KET LUAN: " + ("DAT" if not stop else "CHAN CAI — " + "; ".join(stop)))
+books = [n for n in names if n.startswith("api_state.json.corrupt-")]
+if books:
+    out.append("  LUU Y: con %d so don hong da cat (%s) - doi soat xong thi chuyen ra khoi thu muc" % (len(books), ", ".join(books)))
+v, why = load("api_unsure.json")
+lost = ""                                            # may chua ro co giu don khach (dem dung nhu Journal.read_unsure + unsure_in, ipf_gate.py dung chinh hai ham do)
+if why and why.startswith("KHONG MO DUOC"):
+    out.append("api_unsure.json: %s" % why); stop.append("api_unsure.json")
+elif why != "thieu":
+    shape = isinstance(v, dict) and isinstance(v.get("all"), bool) and isinstance(v.get("clear"), list) and isinstance(v.get("files"), list) \
+        and isinstance(v.get("machines"), dict) and all(isinstance(x, dict) for x in v["machines"].values())
+    n = sum(1 for k, x in v["machines"].items() if x.get("live") is not True or k not in BOOK) if shape else 0
+    lost = "MOI may" if not shape or v["all"] else "%d may" % n if n else ""
+    out.append("  LUU Y: con dau «chua ro co giu don khach» (api_unsure.json%s): %s - kiem tra may roi bam «Da kiem tra xong» trong app" % ("" if shape else ", HONG", lost or "0 may"))
+# DAT = CAI duoc ban moi. Con may chua ro thi LUI ve ban cu hon la KHONG duoc: ban cu khong hieu dau nay, cac may do het bi chan khi game con o tai khoan khach
+out.append("KET LUAN: " + ("CHAN CAI — " + "; ".join(stop) if stop else "DAT" if not lost else
+                           "DAT (chi de CAI ban moi) — KHONG DUOC LUI ve ban cu hon: con %s chua ro co giu don khach (api_unsure.json)" % lost))
 print("\n".join(out))

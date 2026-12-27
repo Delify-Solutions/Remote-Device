@@ -121,6 +121,8 @@ def _blob(obj) -> bytes:
 def device_status(f: dict) -> tuple:
     """(trạng thái, ghi chú) của một máy từ các dữ kiện `f`. Thứ tự ưu tiên: thứ gì CẤM chạy thì báo trước.
     Chỉ «idle» mới nghĩa là máy sẵn sàng nhận việc ngay — khi không chắc thì KHÔNG báo rảnh."""
+    if f.get("unsure"):                                     # (lời đầy đủ kèm tên tệp ở app / farm status; web nạp cắt ghi chú ở 200 chữ)
+        return HOLD, "CHƯA RÕ máy có đang giữ đơn của khách không (sổ đơn của tool đã hỏng) — kiểm tra máy rồi bấm «Đã kiểm tra xong» trong app"
     if f.get("hold"):
         return HOLD, "dừng chờ người kiểm tra sau đơn của khách"
     if f.get("parked"):
@@ -146,7 +148,8 @@ def device_status(f: dict) -> tuple:
 
 def build(devices, groups, tool=None) -> tuple:
     """Dựng thân lời báo. `devices`: danh sách dữ kiện từng máy — {name, label, board_online, udid (có gán hay không), ios_connected, ble,
-    running, run_mode, run_group_id, run_script_id, run_group, run_script, iter, parked, hold, renaming (đang đổi tên dở), claimed}.
+    running, run_mode, run_group_id, run_script_id, run_group, run_script, iter, parked, hold, unsure (giữ CHỈ vì chưa rõ có đơn khách không), renaming
+    (đang đổi tên dở), claimed}.
     Trả (thân KHÔNG kèm danh mục, danh mục). Thân chỉ đổi khi có gì đó thật sự đổi → dùng làm dấu để biết có cần báo ngay không."""
     rows, rev = catalog(groups)
     by_dev = {}

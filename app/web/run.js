@@ -281,9 +281,10 @@ async function stopAllNow(btn) {
   pollStatus();
 }
 
-// Máy đang dừng chờ kiểm tra có «Chạy lại» được bằng kịch bản `sc` của nhóm `group` không: chỉ khi nó dừng sau một đơn của CHÍNH kịch bản nhận đơn đó.
+// Máy đang dừng chờ kiểm tra có «Chạy lại» được bằng kịch bản `sc` của nhóm `group` không: chỉ khi nó dừng sau một đơn của CHÍNH kịch bản nhận đơn đó, hoặc
+// máy «chưa rõ có giữ đơn khách không» (st.unsure — kịch bản nhận đơn nào cũng hỏi web nạp trước khi chạm iPhone).
 function canRerunHeld(st, group, sc) {
-  return !!(st && !st.running && st.hold && group && sc && sc.mode === "orders" && st.group_id === group.id && st.script_id === sc.id);
+  return !!(st && !st.running && st.hold && group && sc && sc.mode === "orders" && (st.unsure || (st.group_id === group.id && st.script_id === sc.id)));
 }
 async function runMachine(name, scriptId) {       // chạy kịch bản `scriptId` của nhóm đang mở trên MỘT máy («Chạy lại» máy đang dừng chờ kiểm tra)
   if (!GROUP) return;

@@ -4102,6 +4102,9 @@ class Journal:
         self.lock = threading.Lock()
         self._alerts = []             # (máy, lời) sổ hỏng vừa gặp, chờ báo sau khi nhả khoá
         self.broken = {}              # máy → lời: máy vừa gặp + cất sổ hỏng, vòng nhận đơn của nó phải dừng giữ (take_broken)
+        self.unsure_file = os.path.join(directory, self.UNSURE)
+        # () → {máy: {udid, port, live, busy}}: các máy bộ chạy đang nhớ — Runner._machines_now (gắn vào; chỉ đọc bộ nhớ, không xin khoá)
+        self.memory = None
 
     def _read(self, patient=False) -> dict:
         """Cả sổ (bên gọi giữ khoá). CHƯA có tệp = chưa từng có đơn ({}). Bị giữ → store.DataBusy; hỏng / sai dạng → store.DataCorrupt — không bao giờ
@@ -4148,13 +4151,18 @@ class Journal:
             if self._shape_ok(d):
                 return d
             why = "sai dạng"
-        dst = self._quarantine()
+        dst = store.aside_name(self.state_file)
+        unsure, mine = self._mark_unsure(device, os.path.basename(dst))      # dấu nằm trên đĩa RỒI mới đổi tên sổ; không ghi được → ném, sổ hỏng còn nguyên chỗ cũ
+        self._quarantine(dst)
         msg = ("Sổ đơn của tool bị HỎNG (%s) — đã đổi tên thành «%s» (giữ nguyên để đối soát) và bắt đầu sổ mới. Job nào nhắc tới trong tệp "
                "đó bị coi là ĐÃ chạm bước mua (không chạy lại). Kiểm tra đơn dở của các máy ở web nạp; xử lý xong thì chuyển tệp đó ra khỏi thư mục."
                % (why, os.path.basename(dst)))
+        if unsure:
+            msg += (" CHƯA RÕ có đang giữ đơn của khách không, đã bị chặn: %s — kiểm tra từng máy rồi bấm «Đã kiểm tra xong», hoặc chạy kịch bản nhận đơn trên "
+                    "máy đó để tool hỏi web nạp." % unsure)
         self._record({"event": "journal_corrupt", "device": device, "file": os.path.basename(dst), "why": why})
         self._alerts.append((device, msg))       # báo SAU khi nhả khoá (xem _raise_alerts) — bên nhận có thể đọc lại sổ
-        self.broken[device] = "sổ đơn của tool bị HỎNG — đã cất thành «%s»; đối soát đơn dở của máy ở web nạp" % os.path.basename(dst)
+        self.broken[device] = "sổ đơn của tool bị HỎNG — đã cất thành «%s»; đối soát đơn dở của máy ở web nạp" % "», «".join(mine)
         return {}
 
     def settle_corrupt(self, device: str):
@@ -4187,9 +4195,140 @@ class Journal:
             except Exception:
                 pass
 
-    def _quarantine(self) -> str:
+    def _quarantine(self, dst=None) -> str:
         """Đổi tên tệp sổ hỏng thành <tệp>.corrupt-<thời điểm>[-n] (không trùng tệp nào đã có). Lỗi → ném ra (bên gọi KHÔNG ghi sổ mới)."""
-        return store.set_aside(self.state_file)
+        return store.set_aside(self.state_file, dst)
+
+    # ---------- máy «CHƯA RÕ» (api_unsure.json) ----------
+    # Sổ là MỘT tệp cho mọi máy: một máy cất sổ hỏng đi thì bản ghi của các máy KHÁC mất theo (đơn treo, đơn mua dở, kết quả chưa gửi). Máy nào không tự
+    # biết trạng thái của mình lúc đó là «chưa rõ»: bị chặn như đang giữ đơn khách tới khi người vận hành xác nhận / web nạp trả lời (Runner).
+    #   {"files": [mọi tệp đã cất từ lúc có dấu, mới nhất cuối], "at": giờ, "all": bool, "clear": [máy đã rõ — chỉ dùng khi all],
+    #    "machines": {máy: {"live", "udid", "port", "files": [các tệp có thể còn bản ghi của máy này]}}}
+    # `all`: lúc cất không đọc được danh sách máy → MỌI tên đều chưa rõ trừ `clear`. `live`: máy đang chạy vòng nhận đơn lúc cất — nó biết việc của nó; chỉ
+    # thành chưa rõ nếu dừng / tắt app mà chưa ghi được mục nào của mình vào sổ mới.
+    # Dấu nằm ở TỆP RIÊNG, ghi TRƯỚC khi đổi tên sổ: không có khe «cất rồi mà chưa có dấu», sổ mới hỏng nữa cũng không mất dấu, và sổ đơn không có mục lạ
+    # nào để bản tool cũ hiểu nhầm. Tệp hỏng → mọi máy chưa rõ; bị giữ → ném (bên gọi coi như không đọc được sổ).
+    UNSURE = "api_unsure.json"
+
+    def read_unsure(self, patient=False):
+        """Dấu «chưa rõ» (bên gọi giữ khoá), None = không có. Bị giữ → store.DataBusy; hỏng / sai dạng → dấu «mọi máy»."""
+        try:
+            m = store.read_json(self.unsure_file, patient)
+        except FileNotFoundError:
+            return None
+        except store.DataCorrupt:
+            m = None
+        if not (isinstance(m, dict) and isinstance(m.get("all"), bool) and isinstance(m.get("clear"), list) and isinstance(m.get("files"), list)
+                and isinstance(m.get("machines"), dict) and all(isinstance(v, dict) for v in m["machines"].values())):
+            return {"files": [os.path.basename(p) for p in self._quarantined()], "at": None, "all": True, "clear": [], "machines": {}, "bad": True}
+        # giờ chỉ để NÓI trong lời báo: số vô lý (đồng hồ sai, tệp sửa tay) → coi như không ghi, không được làm hỏng cổng chặn / nút gỡ
+        at = m.get("at")
+        good = isinstance(at, (int, float)) and not isinstance(at, bool) and 0 < at < 4e9
+        return dict(m, at=at if good else None, machines={n: dict(v, live=v.get("live") is True) for n, v in m["machines"].items()})
+
+    @staticmethod
+    def aside_files(mark, name) -> list:
+        """Tên MỌI tệp sổ hỏng đã cất có thể còn bản ghi của máy `name` (cũ trước). Sổ hỏng nhiều lần thì đơn của máy thường nằm ở tệp ĐẦU chứ không phải tệp
+        mới nhất. Dấu không ghi riêng cho máy → mọi tệp trong dấu."""
+        own = (mark["machines"].get(name) or {}).get("files")
+        return [str(x) for x in (own if isinstance(own, list) and own else mark["files"])]
+
+    @staticmethod
+    def unsure_in(mark, book, name) -> bool:
+        """Máy `name` có chưa rõ không, theo dấu `mark` (read_unsure) + sổ `book`. Không xét máy có đang chạy hay không."""
+        if mark is None:
+            return False
+        t = mark["machines"].get(name)
+        if t is None:
+            return mark["all"] and name not in mark["clear"]
+        return not t.get("live") or name not in book
+
+    def _put_unsure(self, m):
+        """Ghi dấu xuống đĩa; không còn máy nào → xoá tệp. Lỗi → ném (dấu cũ còn nguyên)."""
+        if m["all"] or m["machines"]:
+            return store.write_json(self.unsure_file, {k: m[k] for k in ("files", "at", "all", "clear", "machines")})
+        store.remove(self.unsure_file)
+
+    def _mark_unsure(self, device, file) -> tuple:
+        """Ghi dấu cho mọi máy đã biết, gộp với dấu còn sót của lần trước. Kể cả `device` (máy gặp sổ hỏng, như máy đang chạy: `live`) — nó dừng giữ trong bộ
+        nhớ (take_broken) nhưng mở lại app là hết, mà bản ghi của chính nó cũng nằm trong sổ hỏng. Trả (lời kể các máy KHÁC bị chặn — "" = không máy nào,
+        các tệp có thể còn bản ghi của `device`).
+        Đang giữ khoá sổ nên chỉ đọc thẳng tệp danh sách máy, không gọi hàm nào có khoá."""
+        old = self.read_unsure(patient=True) or {"files": [], "all": False, "clear": [], "machines": {}}
+        rows = {n: dict(v) for n, v in (self.memory() if self.memory else {}).items()}
+        try:
+            devs = store.read_json(os.path.join(self.dir, "devices.json"), patient=True)
+            known = isinstance(devs, list) and all(isinstance(d, dict) and d.get("name") for d in devs)
+        except FileNotFoundError:
+            devs, known = [], True
+        except store.DataError:
+            known = False
+        if known:
+            # tên trong bộ nhớ mà không còn trong danh sách máy, không đang chạy / giữ = tên CŨ (máy đã đổi tên / bị xoá): ghi vào dấu là khoá oan máy thật
+            # đang dùng iPhone đó. iPhone + cổng của lần chạy đã xong cũng là chuyện cũ → theo danh sách máy
+            assigned = {str(d["name"]): d.get("udid") for d in devs}
+            rows = {n: v for n, v in rows.items() if v.get("busy")}
+            for n, udid in assigned.items():
+                v = rows.setdefault(n, {})
+                v["udid"] = v.get("udid") or udid
+        rows.setdefault(device, {})["live"] = True
+        machines = {}
+        for n in {**old["machines"], **rows}:
+            was, now = old["machines"].get(n), rows.get(n) or {}
+            stuck = was is not None and not was.get("live")          # còn chưa rõ từ lần trước → vẫn chưa rõ, dù đang chạy / là máy gặp sổ hỏng lần này
+            olds = self.aside_files(old, n) if was is not None or (old["all"] and n not in old["clear"]) else []      # còn chưa rõ từ trước → các tệp trước vẫn là của nó
+            was = was or {}
+            machines[n] = {"live": bool(now.get("live")) and not stuck, "udid": now.get("udid") or was.get("udid"), "port": now.get("port") or was.get("port"), "files": olds + [file]}
+        mark = {"files": [str(x) for x in old["files"]] + [file], "at": time.time(), "all": old["all"] or not known,
+                "clear": [], "machines": machines}               # (máy từng được xác nhận «đã rõ» cũng có thể vừa mất bản ghi mới)
+        self._put_unsure(mark)
+        stuck = sorted(n for n, v in machines.items() if not v["live"])
+        return ("mọi máy (không đọc được danh sách máy)" if mark["all"] else ", ".join(stuck)), machines[device]["files"]
+
+    def clear_unsure(self, name, known=()):
+        """Máy `name` đã rõ → gỡ khỏi dấu, BỀN trên đĩa rồi mới trả về; không đọc / ghi được → ném store.DataError (vẫn chưa rõ). `known`: tên mọi máy đang có —
+        dấu «mọi máy» hết khi tên nào cũng đã rõ (rỗng = không biết → còn dấu)."""
+        with self.lock:
+            m = self.read_unsure(patient=True)
+            if m is None:
+                return
+            m["machines"].pop(name, None)
+            done = {name}
+            try:                                         # dọn luôn các mục `live` đã rõ (sổ mới có mục của chính máy đó)
+                book = self._read(patient=True)
+                done |= {n for n in m["machines"] if not self.unsure_in(m, book, n)}
+            except store.DataError:
+                pass
+            m["machines"] = {n: t for n, t in m["machines"].items() if n not in done}
+            if m["all"]:
+                m["clear"] = sorted({str(x) for x in m["clear"]} | done)
+                m["all"] = not (known and set(known) <= set(m["clear"]))
+            self._put_unsure(m)
+
+    def keep_unsure(self, name):
+        """Máy đang chạy lúc cất sổ (`live`) mà không tự biết trạng thái của mình → chưa rõ như máy khác: mục mới của nó trong sổ không còn tự gỡ dấu."""
+        with self.lock:
+            m = self.read_unsure(patient=True)
+            t = m and m["machines"].get(name)
+            if t and t.get("live"):
+                t["live"] = False
+                self._put_unsure(m)
+
+    def rename_unsure(self, old, new):
+        """Máy đổi tên → dấu đi theo sang tên mới (gọi lại được)."""
+        with self.lock:
+            m = self.read_unsure(patient=True)
+            if m is None:
+                return
+            t = m["machines"].pop(old, None)
+            if t is not None:
+                if not t.get("live") or old not in self._read(patient=True):       # (mục `live` mà sổ mới đã có mục của máy = đã rõ → chỉ bỏ đi)
+                    m["machines"][new] = dict(t, live=False)
+            elif m["all"] and old in m["clear"] and new not in m["clear"]:
+                m["clear"] = [x for x in m["clear"] if x != old] + [new]
+            else:
+                return
+            self._put_unsure(m)
 
     def _write(self, d: dict):
         store.write_json(self.state_file, d)      # (fsync: phải nằm trên đĩa TRƯỚC khi bấm mua; bị giữ thì thử lại ~1 giây rồi ném)
@@ -4233,6 +4372,20 @@ class Journal:
             return sorted(os.path.join(self.dir, n) for n in os.listdir(self.dir) if n.startswith(base))
         except FileNotFoundError:
             return []
+
+    def aside_note(self, job) -> str:
+        """Câu chỉ (các) tệp sổ hỏng đã cất cần mở để đối soát `job`: tệp có nhắc mã đơn; không tệp nào nhắc (đuôi tệp có thể đã mất) thì nêu hết. "" = không có tệp nào."""
+        with self.lock:
+            olds = self._quarantined()
+        hits = []
+        for path in olds:
+            try:
+                if self._mentions(store.read_bytes(path).decode("utf-8", "replace"), str(job)):
+                    hits.append(path)
+            except OSError:
+                pass
+        names = "«%s»" % "», «".join(os.path.basename(p) for p in hits or olds)
+        return "sổ đơn hỏng đã cất %s có nhắc tới mã đơn này" % names if hits else "ghi chép có thể đã mất cùng sổ đơn hỏng đã cất %s" % names if olds else ""
 
     @staticmethod
     def _mentions(text: str, jid: str) -> bool:

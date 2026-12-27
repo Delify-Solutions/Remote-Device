@@ -88,12 +88,15 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    **Lùi từ bản `53ddd40` trở lên về bản CŨ hơn:** sau khi đóng app, kiểm `app\data` trước khi chép ngược — (a) KHÔNG còn
    `rename_pending.json` (đổi tên máy đang dở; bản cũ không hiểu dấu này → máy tên mới nhận đơn mà web không kiểm tiền): còn thì mở lại bản
    mới cho nó làm nốt việc đổi tên đã; (b) `wallet-ledger.jsonl` không có BOM, không dòng hỏng, không dòng cuối ghi dở (bản cũ đọc sai số
-   dư / mất dòng ghi kế tiếp): còn thì sửa tay trước. Bản mới chạy trên dữ liệu của bản cũ thì không cần làm gì.
+   dư / mất dòng ghi kế tiếp): còn thì sửa tay trước; (c) `ipf_census.py` không in «KHONG DUOC LUI» — còn máy nào trong dấu
+   «máy chưa rõ» `api_unsure.json` (có từ bản sau `53ddd40`) thì bản cũ không hiểu, cho chạy kịch bản trên máy có thể còn nợ đơn khách: mở
+   lại bản mới, đối chiếu từng máy rồi bấm «Đã kiểm tra xong» đã. Tệp còn đó mà census báo 0 máy chưa rõ thì lùi được. Bản mới chạy trên dữ liệu của bản cũ thì không cần làm gì.
 8. Từ bản `53ddd40` bộ đọc dữ liệu CHẶT (từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`) — hai bước kiểm
    kèm theo mỗi lần cài, script ở `ops/may-phu/` (tải về `$env:TEMP` như `ipf_update.py`; chỉ đọc, chỉ in số đếm + số dư ví):
    - **Đếm, lúc app ĐÃ ĐÓNG, TRƯỚC khi chép mã:** `python -I -X utf8 $env:TEMP\ipf_census.py "$env:LOCALAPPDATA\iPhoneFarm"` → dòng cuối phải
      là `KET LUAN: DAT` (không tệp hỏng / sai dạng, không đơn dở trong sổ đơn, không còn `rename_pending.json`; dòng sổ ví hỏng ở giữa chỉ
-     là LƯU Ý). Cũng chạy bước này trước khi LÙI bản.
+     là LƯU Ý). Cũng chạy bước này trước khi LÙI bản — khi lùi phải đọc HẾT dòng kết luận: dòng mở đầu `KET LUAN: DAT` mà có
+     «KHONG DUOC LUI» nghĩa là cài mới được nhưng CẤM lùi; `CHAN CAI` thì cấm cả hai.
    - **Cổng đọc, SAU khi chép mã, TRƯỚC khi mở app:** chép các tệp của `app\data` sang một thư mục tạm, chạy
      `& "<thư mục cài>\.venv\Scripts\python.exe" -X utf8 $env:TEMP\ipf_gate.py "<thư mục cài>\app" <thư mục tạm>` → `CONG DOC: DAT`, so số dư
      ví in ra với bảng `farm_wallets` trên web, rồi XOÁ thư mục tạm (có khoá). Đừng gọi các hàm đọc thẳng trên dữ liệu thật — vài hàm có

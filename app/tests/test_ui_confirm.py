@@ -444,6 +444,15 @@ const saved = () => { const g = JSON.parse(js("JSON.stringify(GROUP)")); return 
   const btn = { dataset: { mrerun: M1 } }; const draw = () => { el("#script-machines").querySelectorAll = (s) => s === "[data-mrerun]" ? [btn] : []; js("renderScriptMachines()"); };
   const RR = () => { draw(); return btn.onclick(); };
   await pair("«Chạy lại» máy đang giữ", () => fresh("g1", "don", HELD), RR, [S1, ["machine_run", "g1", M1, "don"]], ["ĐƠN THẬT", M1, "T-1"]);
+  // máy «chưa rõ có giữ đơn khách không» (sổ đơn hỏng đã cất; app vừa mở lại nên không biết nhóm / kịch bản nào): vẫn chạy được kịch bản nhận đơn, câu hỏi nói rõ hỏi web trước
+  const UNSURE = { [M1]: { running: false, hold: "CHƯA RÕ máy có đang giữ đơn (đã cất thành sổ-1)", unsure: true } };
+  await pair("«Chạy lại» máy chưa rõ", () => fresh("g1", "don", UNSURE), RR, [S1, ["machine_run", "g1", M1, "don"]], ["HỎI WEB NẠP trước khi chạm iPhone", "ĐƠN THẬT", M1, "sổ-1"]);
+  js("GROUP_SUB = 'script'; renderScriptMachines()"); const unsureRow = String(el("#script-machines").innerHTML);
+  check("máy chưa rõ ở khung «Chạy trên máy»: có nút «Chạy lại» lẫn «Đã kiểm tra xong»", unsureRow.includes("data-mrerun") && unsureRow.includes("data-mack"), unsureRow);
+  // trang Theo dõi: máy chưa rõ nói ĐỦ lời ngay trên dòng (không chỉ ở chú thích), chữ được thoát ký tự HTML; máy giữ vì việc khác thì không có dòng này
+  const monRow = (st) => { setStatus({ [M1]: st }); el("#mon-live").contains = () => false; js("renderMonLive()"); const h = String(el("#mon-live").innerHTML), at = h.indexOf('mon-live-step bad">'); return at < 0 ? "" : h.slice(at, h.indexOf("</div>", at)); };
+  const shown = monRow({ running: false, hold: "CHƯA RÕ <img src=x onerror=1> sổ-1", unsure: true }), other = monRow({ running: false, hold: "đơn T-1 cần đối soát" });
+  check("trang Theo dõi: dòng của máy chưa rõ nêu đủ lời, đã thoát HTML; máy giữ vì đối soát thì không thêm dòng", shown.includes("CHƯA RÕ &lt;img") && !shown.includes("<img") && shown.includes("sổ-1") && other === "", [shown, other]);
   const rrCases = { "lý do giữ đã đổi": () => { HELD2(); }, "máy hết bị giữ": () => setStatus({ [M1]: { running: false } }), "máy đã chạy lại": () => setStatus({ [M1]: { running: true, group_id: "g1", script_id: "don" } }),
                     "mở nhóm khác": () => js("openGroup('g2')"), "nhóm thành null": () => js("leaveGroup()"), "kịch bản bị sửa": () => js("currentScript().orders.steps.login.push({type:'home'})") };
   const HELD2 = () => setStatus({ [M1]: Object.assign({}, HELD[M1], { hold: "đơn T-2 cần đối soát" }) });
