@@ -174,6 +174,24 @@
       Yên tự nhận đơn tới khi có ảnh bảng mua thật hoặc một đơn có người canh. Trước khi cài: kiểm venv máy phụ có
       `rapidocr\models\PP-OCRv6_rec_small.onnx`.
     - **Cài:** chủ dự án đã duyệt «xong thì cài lên máy phụ luôn» (khi bản GỘP đạt kiểm và không có đơn dở). Máy 04 còn giữ job 32 (web `done`).
+  - **27-12 07:10 — WEB ĐÃ LÊN THẬT: `e293fab` → `16d90cd`** (PR #148 gộp vào main của shop; 7 migration chạy trước rồi mới đổi code, 8 giây,
+    không lỗi). Sao lưu trên VPS: `/root/backups/shopgame-20261227-071029-truoc-chot-don-giu.sql.gz`, ảnh
+    `shopgame-anh-rieng-tu-20261227-071030.tar.gz`. Kiểm trước khi lên: PHP 4304/4304 (Linux), 7 luồng trình duyệt 271/271, phpstan sạch, kiểm
+    độc lập ba lượt (lượt cuối 146 ca ép mất kết nối lúc COMMIT). Sau khi lên: trang chủ, danh sách game, 3 trang game + đánh giá,
+    `push-sw.js`, manifest trả 200; 0 migration còn thiếu. CHƯA bấm thử nút chốt đơn treo bằng đơn thật. Điều kiện lùi: CLAUDE.md §3 bước 5.
+    - Với tool `53ddd40` (bản đang chạy ở máy phụ): đơn đối soát, hoặc đơn mà người đã bấm «Dừng» trên máy, thì web chốt xong vẫn phải bấm
+      «Chạy lại» trên máy — tới khi cài bản «tự gỡ treo».
+    - Lên cùng lúc (việc của phiên khác): bán gói Identity V theo danh mục, bảng sửa nhanh gói, giảm giá riêng / mã giảm theo game, phân trang +
+      rà soát bảo mật, đánh giá mặc định 5★ sau 3 ngày (chỉ đơn hoàn thành từ 27-12 07:10; tắt ở `/admin/settings`).
+    - CI của shop đọc được cấu hình rồi nhưng GitHub KHÔNG chạy vì tài khoản lỗi thanh toán / hết hạn mức → chủ dự án xử lý; tới lúc đó chạy
+      test tay trên stack dev.
+    - Để đợt sau: nút riêng «Huỷ đơn chờ khách» / «Chuyển nhân viên» hiện trang lỗi khi CSDL lỗi; ẩn cấu hình khỏi `var_dump(Database)`; đơn
+      nhân viên sửa email rồi nạp tay thì gói «1 lần» còn tính theo email cũ.
+    - Stack dev của shop: PHẢI đặt biến môi trường (`COMPOSE_PROJECT_NAME=napgamefarm`, cổng 8101, `APP_KEY`…, docs/DEV-WORKFLOW.md §1) trước
+      `docker compose`, thiếu thì nó dựng một stack rỗng khác tên.
+  - **Phần «tự gỡ treo» — kiểm độc lập: gộp được, CHƯA cài được** (0 lỗi nặng, 7 cảnh báo đang vá: dấu giữ máy phải bền qua lần mở lại app,
+    hộp Apple nhận sót, một lỗi thoáng qua làm máy dừng hẳn…). Mặc định an toàn tôi đặt, CHỜ chủ dự án quyết: sổ của máy ghi «Apple ĐÃ báo mua
+    thành công» mà web chốt «chưa nạp» thì máy dừng chờ người thay vì tự nhận khách kế.
   - **Kế hoạch (thứ tự):** (a) WEB — nút chung thành bộ phân việc tới các hàm chốt sẵn có (treo / đối soát / chờ khách / chờ máy nhận
     lại), chỉ quản trị; ô trừ ví khi nạp tay; làm NGAY ở repo shop (không đụng tệp của agent đợt 2); web lên trước nên phải chạy đúng
     với tool `53ddd40` chưa đổi. (b) TOOL «gỡ treo» — máy đang giữ đơn của khách mà không còn luồng chạy vẫn hỏi web; web đã chốt thì tự

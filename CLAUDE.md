@@ -42,14 +42,20 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
 2. Ghi lại commit đang chạy (`ssh ipf-vps 'cd /www/wwwroot/shopgame && git rev-parse HEAD'`) vào HANDOFF, rồi sao lưu DB (mật khẩu đọc từ `.env` ngay trong lệnh):
    `ssh ipf-vps 'umask 077; mkdir -p /root/backups; cd /www/wwwroot/shopgame; set -a; . ./.env; set +a; F=/root/backups/shopgame-$(date +%Y%m%d-%H%M%S)-<lý-do>.sql.gz; MYSQL_PWD="$DB_PASSWORD" mysqldump -h"$DB_HOST" -P"${DB_PORT:-3306}" -u"$DB_USERNAME" --single-transaction --routines "$DB_DATABASE" | gzip > $F; chmod 600 $F; zcat $F | tail -1'`
    (dòng cuối phải là `-- Dump completed`).
-3. Cập nhật code: `cd /www/wwwroot/shopgame && git fetch -q origin && git merge --ff-only origin/main`, rồi chown cho www, rồi migration nếu có
-   (`sudo -u www …/php -d opcache.enable_cli=0 bin/migrate.php`), rồi `/etc/init.d/php-fpm-84 reload`.
+3. **Migration TRƯỚC, đổi code SAU** (code mới trên lược đồ cũ làm hỏng đặt đơn — đã tái hiện 2026-12-27; code cũ trên lược đồ mới vẫn chạy):
+   `cd /www/wwwroot/shopgame && git fetch -q origin` (so `origin/main` đúng commit đã kiểm) → `git checkout origin/main -- database/migrations`
+   → chown www → `sudo -u www …/php -d opcache.enable_cli=0 bin/migrate.php` → `git merge --ff-only origin/main` → chown www (cả `.git`)
+   → `/etc/init.d/php-fpm-84 reload`. Dừng giữa chừng sau bước migration thì làm nốt từ `git merge` bằng tay. Migration nào XOÁ / đổi nghĩa cột
+   mà code cũ còn dùng thì thứ tự này không an toàn — phải xét riêng.
 4. Kiểm: trang chủ / `push-sw.js` / `manifest.webmanifest` trả 200; `sh ops/vps/jobs.sh` thấy máy nạp vẫn hỏi đơn.
 5. Lỗi → LÙI CODE TRƯỚC: `git reset --hard <commit đã ghi ở bước 2>` (hoặc `ORIG_HEAD` ngay sau merge), chown, reload PHP. Chỉ khôi phục DB từ
    bản sao lưu khi migration làm hỏng dữ liệu, và phải hỏi chủ dự án: khôi phục DB làm MẤT mọi đơn / nạp tiền thật phát sinh từ lúc sao lưu.
    **Trước khi lùi code về bản CHƯA có «hoàn một phần»** (cột `orders.refunded_amount`): chạy `sh ops/vps/q.sh "SELECT id, code, refunded_amount
    FROM orders WHERE refunded_amount > 0"`. Có dòng nào → KHÔNG lùi (bản cũ «Huỷ & hoàn tiền» hoàn nguyên `total` → hoàn ĐÔI phần đã hoàn);
    sửa tiến bằng commit mới, hoặc hỏi chủ dự án.
+   **Trước khi lùi về `e293fab` hoặc cũ hơn** (chưa có mã giảm giá theo game): `SELECT id, code FROM coupons WHERE scope='games' AND is_active=1`
+   — có dòng nào thì tắt mã đó trước (bản cũ áp nó cho MỌI game); xem thêm `user_game_discounts`, `order_items.discount > 0` (bản cũ bỏ qua khi
+   hoàn một phần) và `game_packages.tool_product` không phải số nguyên.
 6. Ảnh máy nạp nằm ở `storage/private/tool-farm` (ngoài `public/`, KHÔNG có trong bản sao lưu DB): sao lưu kèm khi deploy —
    `ssh ipf-vps 'umask 077; tar -C /www/wwwroot/shopgame -czf /root/backups/shopgame-anh-rieng-tu-$(date +%Y%m%d-%H%M%S).tar.gz storage/private'`.
    Lệnh `bin/farm-images-private.php` (chuyển ảnh cũ) chạy bằng `sudo -u www …/php -d opcache.enable_cli=0` — chạy bằng root làm hỏng quyền kho.
