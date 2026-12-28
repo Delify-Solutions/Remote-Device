@@ -206,6 +206,22 @@
     tách khỏi việc gỡ máy. Đổi hành vi: không ghi được sổ sau gói 1 thì DỪNG, không mua gói 2; sổ «đang mua» của app đã chết thì phải «Đã kiểm
     tra xong» mới đổi tên / nạp board / đổi loại tiền ví / xoá kết nối. Khe còn lại: app chết sau khi tiền trừ mà chưa đọc thấy chữ của Apple /
     game, web chốt «chưa nạp», màn sạch → máy nhận khách kế; nên xem lịch sử App Store trước khi chốt «chưa nạp».
+  - **29-12 — HAI MÁY cùng nhận đơn (04 ví Yên, 05 ví USD); bản sửa «hộp lỗi mua + so coin» (việc ĐANG LÀM ở mục 28-12 ~18:45) đã xong và gộp. Tình trạng cài: xem dòng «Cài» cuối mục.**
+    - Máy 05 Setup xong 28-12 21:42 (một lần bấm, ~9,5 phút), nhận đơn từ ~23:20. Điều kiện phải tự kiểm TRƯỚC khi cho một máy nhận đơn: iPhone đặt mật khẩu mua
+      hàng «Always Require» — thiếu thì gói thứ hai Apple không hỏi mật khẩu, tool dừng đối soát (đơn 40, 41). Setup CHƯA kiểm điều này (việc nên làm).
+    - Trang nhập OTP của KONAMI có lần bị lệch xuống ~119 px (nghi Safari phóng trang), cú bấm cố định vào ô mã trượt. Chủ dự án chỉnh tay, KHÔNG làm tự dò.
+    - Đơn máy 05 phải đối soát: 40, 41 (thiếu «Always Require»); 42 gói 800: Apple báo xong, game hiện hộp **«Unable to Purchase — An unexpected error has occurred. Error
+      code: 20-1-0-0»**, coin dừng ở 1.600 (đủ là 2.400), web chốt «đã nạp» sau 36 giây — CHƯA AI XÁC NHẬN khách đủ coin; 43: game ghi 35 → 1.035 mà tool không thấy hộp
+      Apple; 44 (2.000 coin): không thấy cả hai hộp, coin dừng ở 2.035 — cùng tài khoản game với đơn 43 (1.035) nên chưa rõ khách đã tiêu 1.000 hay thiếu 1.000. Nghi có
+      người bấm OK trên iPhone lúc máy đang chạy (đã hỏi, chưa trả lời); máy 04 chưa lần nào hụt hộp Apple.
+    - Bản sửa: (1) có hộp «You're all set» của chính lần mua này rồi game hiện «An Error Occurred» / «Unable to Purchase» → tự OK → Back → vào lại shop chờ coin, tối đa 5 vòng, KHÔNG
+      mua lại; coin không về → đối soát. (2) Chủ dự án chốt «A» 29-12 (thay một phần quyết định 23-12): không thấy hộp Apple nhưng game ghi A → B, A = coin cũ đọc chắc, B − A =
+      đúng gói, góc màn hình không còn số cũ, mật khẩu đã xác nhận → tính ĐÃ NẠP, nhật ký ghi «không thấy hộp Apple, tính theo coin A → B». (3) Đã xác nhận mật khẩu Apple thì chữ
+      lỗi của game không bao giờ ra «thất bại», luôn đối soát. (4) Lời kết quả có số coin trước → sau của từng gói / lượt.
+    - Rủi ro đã biết: Apple từ chối im lặng đúng lúc coin nợ cùng cỡ của đơn trước về thì (2) tính nhầm cho khách này; đơn trước mới là đơn thiếu. Cảnh KHÔNG thấy cả hai hộp
+      (đơn 44) vẫn đối soát.
+    - Để sau: báo Telegram khi coin lệch / khi tính theo (2); chữ không dấu «TREN: truoc khi mua» trên ảnh khách xem; lời đối soát khi gói 1 không đọc được coin chưa nêu lý do.
+    - Cài: CHƯA (cập nhật khi cài xong).
   - **28-12 ~18:45 — WEB ĐÃ MỞ LẠI nhận đơn; ba đơn đầu chạy bằng `7c8891e` (thay các câu «web tạm dừng», «chưa chạy với đơn thật nào» ở hai mục dưới).**
     - Mua bằng tiền Yên: CHẠY ĐƯỢC (đọc đúng giá trên bảng App Store, ví trừ khớp). Tự gỡ treo: CHẠY ĐƯỢC (web chốt đơn 90 → khoảng 40 giây sau máy
       tự nhận đơn 91).
@@ -215,7 +231,7 @@
     - Đơn 91: máy đứng sau đăng nhập, lúc báo lỗi iPhone ở màn hình chính; chủ dự án đang đăng nhập ở máy khác để nạp tay → chốt «đã nạp tay»,
       ví máy 04 không trừ. Màn game «Currently Not Logged In» = tài khoản vừa được đăng nhập ở máy khác.
     - Đơn 92: nạp đủ, coin 2 → 5.002.
-    - ĐANG LÀM: tự gỡ hộp lỗi trên (chỉ khi Apple đã báo xong, tối đa 5 vòng, không bao giờ mua lại) + chụp và so số coin trước / sau mỗi lần mua. Chưa gộp, chưa cài.
+    - Tự gỡ hộp lỗi trên + so số coin trước / sau mỗi lần mua: xong, xem mục 29-12 ở trên.
   - **28-12 ~17:15 — ĐÃ CÀI `7c8891e` lên máy phụ (chép 17:05). WEB VẪN TẠM DỪNG tool iPhone Farm; máy 04 đang chạy kịch bản, hiện «Pool đang tạm dừng trên web nạp».**
     - Bluetooth nối lại → «Chạy lại» lúc 17:03: bước kết thúc đơn 89 xong, sổ đơn `finished` + đã báo web, web coi máy 04 rảnh, không giữ đơn nào.
     - Census trước khi chép: DAT. Chép 44 tệp, sao lưu `backup-v2026.12.19.1-95-g53ddd40-20261228-170509`. Cổng đọc: DAT, bộ đọc dấu yên dùng được, số dư

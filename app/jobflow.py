@@ -14,7 +14,8 @@ NGUYÊN TẮC TIỀN (khớp với web nạp — đừng nới):
   * Một lần mua chỉ được tính khi chữ «nạp thành công» XUẤT HIỆN MỚI sau khi bấm mua: trước mỗi lần
     mua màn hình phải sạch chữ đó (hộp thoại lần trước chưa đóng thì dừng, không đếm nhầm).
   * Kịch bản có trường hợp `shot: store` (hộp Apple «You're all set»): lần mua chỉ được tính khi ĐÃ THẤY hộp đó
-    của CHÍNH lần mua; game báo thành công mà không thấy hộp → `review` (chủ dự án chốt 2026-12-23).
+    của CHÍNH lần mua; game báo thành công mà không thấy hộp → `review` (chủ dự án chốt 2026-12-23) — trừ đúng một
+    trường hợp (chốt 2026-12-29): số coin A → B game ghi chứng minh chắc là của lần mua này (JobFlow._coin_instead).
   * Chỉ gõ tài khoản của khách khi THẤY màn hình chưa đăng nhập (luật `logged_out`) — không bao giờ
     nạp vào tài khoản của khách trước còn đăng nhập sót.
   * Mật khẩu / OTP không bao giờ xuất hiện trong nhật ký (chỉ ghi tên biến {{password}}).
@@ -48,6 +49,7 @@ import functools, json, os, re, threading, time
 from collections import Counter
 
 import cv2
+import numpy as np
 
 import stepexec
 import store
@@ -1443,10 +1445,12 @@ class JobFlow:
                   "" if ok else "warn")
 
     def _capture(self, kind):
-        """Chụp màn hình (JPEG) cho ảnh `kind`; «bill»: chờ hộp thoại «nạp thành công» hiện hẳn rồi mới chụp."""
+        """Chụp màn hình (JPEG) cho ảnh `kind`; «bill»: chờ hộp thoại «nạp thành công» hiện hẳn rồi mới chụp. Ảnh hoá đơn (và ảnh lỗi khi game báo lỗi mua) có thêm dải số coin
+        TRƯỚC khi mua ghép ở trên — người đối soát so được cũ / mới ngay trên một ảnh (_with_before)."""
         if kind == "bill":
             stepexec._sleep(0.6, self.abort)
-        return shot_jpeg(self.nav)
+        data = shot_jpeg(self.nav)
+        return self._with_before(data) if kind == "bill" or (kind == "error" and self._rc and self._rc["seen"]) else data
 
     def _upload(self, kind, tries: int = 3, timeout: float = 45, data=None):
         """Chụp màn hình (hoặc dùng ảnh `data` đã chụp) rồi gửi web nạp làm ảnh của đơn; True khi gửi được. Ảnh «bill» gửi được thì đếm vào
@@ -1562,7 +1566,9 @@ class JobFlow:
                 reason = self.STORE_SAID % "" + reason
             elif self._game_said and APPLE_SAID not in reason and GAME_SAID not in reason:
                 reason = self.NO_STORE + " " + reason
-            return Outcome("review", reason, items)
+            elif self._neg_said and not self._game_said and self._neg_why() not in reason:
+                reason = self._neg_why() + " " + reason
+            return Outcome("review", self._coin_tail(reason), items)
         if skipped and total == 0 and not self.bought:
             # mọi gói của đơn đều là gói «1 lần» tài khoản đã mua (chưa chạm luồng mua): thất bại kèm lý do — web huỷ + hoàn (như login_refused)
             out = Outcome("failed", reason or "Mọi gói của đơn là gói «1 lần» tài khoản đã mua trước đó — chưa mua gì", items)
@@ -1572,12 +1578,12 @@ class JobFlow:
             if self.pool.get("require_image") and not self.bills:
                 # Pool BẮT BUỘC ảnh bill mà không ảnh bill nào gửi được. Web nạp chỉ kiểm «đơn có ảnh» — ảnh màn hình trang OTP cũng là ảnh —
                 # nên tool tự chuyển đối soát, không để một đơn không có bill thành «hoàn tất».
-                return Outcome("review", "Nạp đủ %d gói nhưng không gửi được ảnh bill nào — cần đối soát" % total, items)
-            return Outcome("done", "Nạp đủ %d gói%s" % (total, ("; bỏ %d gói «1 lần» tài khoản đã mua trước đó (web hoàn)" % len(skipped))
-                                                         if skipped else ""), items)
+                return Outcome("review", self._coin_tail("Nạp đủ %d gói nhưng không gửi được ảnh bill nào — cần đối soát" % total), items)
+            return Outcome("done", self._coin_tail("Nạp đủ %d gói%s" % (total, ("; bỏ %d gói «1 lần» tài khoản đã mua trước đó (web hoàn)" % len(skipped))
+                                                                        if skipped else "")), items)
         if done == 0:
             return Outcome("failed", reason or "Chưa nạp được gói nào", items, fault)
-        return Outcome("review", "Nạp được %d/%d gói — %s" % (done, total, reason or "phần còn lại chưa nạp"), items)
+        return Outcome("review", self._coin_tail("Nạp được %d/%d gói — %s" % (done, total, reason or "phần còn lại chưa nạp")), items)
 
     # ---------- luồng chính ----------
     def run(self) -> Outcome:
@@ -2424,12 +2430,13 @@ class JobFlow:
                     mark()
                 self._shot_scope = "%s#%d" % (item.get("code"), n + 1)       # ảnh «store» mỗi lần mua một ảnh
                 self._card_tapped, self._buying = False, str(name)
+                self._buy_turn = turn = self._turn_label(name, n, qty)
                 with stepexec.careful_ocr(self.nav):        # giai đoạn MUA: chỉ đọc chữ bằng bộ đọc chính (không dùng đường nhanh)
                     verdict, why = self._buy_one(item, pv, mark if lazy else None)
                 if verdict == "ok":
                     res["qty_done"] += 1
                     self.bought += 1
-                    self._halt_why = self._buying = ""
+                    self._halt_why = self._buying = self._buy_turn = ""
                     lost = None
                     try:
                         self._prove()                        # «đã mua gói này» nằm trên đĩa trước mọi việc khác
@@ -2443,14 +2450,32 @@ class JobFlow:
                     self._upload("bill", data=bill)
                     if lost is not None:
                         raise lost
+                    won = (self._rc or {}).get("won")
+                    if won:                                  # kết luận sau khi gỡ hộp lỗi mua: số coin đã đối chiếu chắc ở đó
+                        self._coin_prev = self._coin_due = self._rc["old"] + self._rc["coins"]
+                        self._coin_note(turn, self._rc["old"], self._coin_prev)
+                    elif self._no_apple:                     # không có hộp Apple, tính theo coin A → B: số cũ + cỡ gói đã đối chiếu chắc ở đó (_coin_instead)
+                        self._coin_prev = self._coin_due = self._coin_seen + self._coin_pack
+                        self._coin_note(turn, self._coin_seen, self._coin_prev)
+                    else:
+                        self._coin_after(turn, self._look_img)
                     last = item is buy_items[-1] and n == qty - 1
                     # «Sau khi mua» (đóng hộp «nạp thành công», quay lại danh sách gói — giữa hai lần mua khi qty > 1) vẫn nằm trong luồng TIỀN:
                     # như giai đoạn MUA — chỉ bộ đọc chính, không xét «nút chỉ đổi màu dưới con trỏ» (nav hover_park), không đưa lại con trỏ khi
                     # mất dấu, chờ / vuốt theo cách cũ (stepexec.money).
                     with stepexec.careful_ocr(self.nav):
-                        ok, why2, _, _ = self._phase("after", pv)
+                        if won == "corner" and not self._rc_late_box():
+                            self._say("Không có hộp nào của game để đóng → bỏ qua bước «Sau khi mua»")
+                            ok, why2 = True, ""
+                        else:
+                            ok, why2, _, _ = self._phase("after", pv)
+                        # gói vừa rồi phải gỡ lỗi (dù tính nhờ hộp hay nhờ số ở góc): chỉ mua gói sau khi đã THẤY lại danh sách gói không gì che — hộp có thể đã hiện ở trang
+                        # Shop / màn chính, hoặc màn hình đã đổi trong lúc chờ hộp trễ
+                        if ok and won and not last and not self._rc_return():
+                            ok, why2 = False, "màn hình sau khi gỡ lỗi mua không phải danh sách gói"
                     if not ok and not last:
                         return self._finalize("Mua xong nhưng không quay lại được danh sách gói: " + why2, fault=True)
+                    self._forget_buy()                       # xong hẳn lượt này: lượt / gói sau dừng ở đâu cũng không dính số coin, ảnh của lượt này
                     continue
                 res["status"] = "unavailable" if verdict == "unavailable" else "failed"
                 res["message"] = why
@@ -2821,6 +2846,7 @@ class JobFlow:
         #         nó thành «bằng chứng» của lần mua này.
         # (0) hộp «trước khi mua» (luật `before_buy`) còn đè lên danh sách gói → KHÔNG mua (giai đoạn mua không tự bấm hộp nào; tìm ô gói lúc
         #     hộp che có thể chọn ô mờ phía sau). Chưa chạm gì → «lỗi tool», không mất tiền.
+        self._forget_buy()               # (số coin + ảnh của lần mua TRƯỚC không được dính sang lần này)
         hit = self._blocker_on_screen()
         if hit:
             return "failed_tool", "hộp «%s» đang che danh sách gói lúc bắt đầu mua — không tự bấm trong giai đoạn mua, chưa chạm gì" % hit
@@ -2874,6 +2900,7 @@ class JobFlow:
                 state["marked"] = True
             self.risky = True
         sheet_st = next((st for st in plist if stepexec.is_sheet(st)), None)
+        self._coin_on, corners = sheet_st is not None, []
         if sheet_st is not None:
             # bảng mua của lần trước còn MỞ (vd lần trước hỏng trước mốc tiền): bấm ô gói lúc này có thể rơi vào bảng cũ (gói khác cùng giá) →
             # KHÔNG mua, chưa chạm gì. Phải HAI lần nhìn liền nhau đều không thấy bảng (chữ «App Store» / nút nguyên dòng, tấm sáng nửa phải màn);
@@ -2883,7 +2910,10 @@ class JobFlow:
                     stepexec._sleep(stepexec.LOOK_SETTLE, self.abort)
                 try:
                     img = self.nav.e.screenshot()
-                    stale = stepexec.sheet_open(self.nav.e.text_lines(img) or [], sheet_st, pv) or stepexec.sheet_panel(img)
+                    lines = self.nav.e.text_lines(img) or []
+                    stale = stepexec.sheet_open(lines, sheet_st, pv) or stepexec.sheet_panel(img)
+                    corners.append(self._coin_corner(img, lines))        # số coin TRƯỚC khi mua: đọc nhờ ngay hai lần nhìn này (không chụp / đọc thêm)
+                    self._before = img
                 except stepexec.Aborted:
                     raise
                 except Exception as e:
@@ -2891,6 +2921,7 @@ class JobFlow:
                 if stale:
                     return "failed_tool", ("có thể đang có bảng mua «%s» mở sẵn trước khi bấm ô gói (bảng của lần trước?) — không mua, chưa chạm gì"
                                            % stepexec.alternatives(str(sheet_st.get("sheet")))[0])
+            self._coin_seen = corners[0] if len(corners) >= 2 and len(set(corners)) == 1 else None       # (không đọc được: mua vẫn như thường — chỉ không so được số coin)
         stepexec.watch_phase(self.nav, PHASE_LABEL["purchase"], len(plist))
         fail_why = ""
         failed = False
@@ -2905,9 +2936,15 @@ class JobFlow:
         #   • kịch bản có trường hợp `shot: store` (_store_alts — kịch bản máy thật): ĐÃ THẤY hộp xác nhận của Apple của CHÍNH lần mua này (_store_mine,
         #     xét LÚC KẾT LUẬN, sau khi đọc kết quả xong). Riêng hộp mật khẩu + các bước chạy đủ KHÔNG còn đủ (chủ dự án chốt 2026-12-23: 5/5 lần mua
         #     thật đều có hộp này). Đây là bộ lọc THÊM sau hai điều trên: chỉ hạ «đã mua» xuống «không chắc», không bao giờ nâng kết luận nào.
+        #     NGOẠI LỆ DUY NHẤT (chủ dự án chốt 2026-12-29 — đơn thật: hộp Apple mất trước khi tool kịp nhìn): không có hộp Apple nhưng `signed` (hộp mật khẩu của
+        #     lần này đã hiện, cú «Sign In» đã chạy, lần nhìn ngay trước nó đọc được và SẠCH) + số coin A → B trên hộp của game đúng số vừa đọc trước khi mua + đúng
+        #     gói (_coin_instead) → «đã mua». Thiếu bất kỳ điều nào → vẫn đối soát như trên.
         # Hộp «của chính lần mua này» = thấy sau khi đã có lệnh bấm / phím ra board từ bước trả tiền trở đi (`_pay_sent`, xem _saw_store), và không phải
         # hộp đã có sẵn ngay trước cú xác nhận mật khẩu («Sign In» — lúc đó Apple chưa thể báo xong). `_store_ok` (thấy hộp, bất kể lúc nào) vẫn
         # riêng: nó chặn các luật âm như trước giờ. Lời đối soát chỉ nói «Apple ĐÃ báo…» khi hộp là của chính lần mua này.
+        # Mật khẩu Apple của lần mua này ĐÃ được xác nhận (_confirmed) thì chữ lỗi của GAME (GAME_NEG: `purchase_fail` / `package_unavailable`) không còn nói được là «chưa trừ
+        # tiền» — đơn thật 2026-12-29: Apple báo mua xong rồi game mới hiện «Unable to Purchase», và hộp Apple hay bị hụt → luôn «không chắc» (_read_result chờ tiếp chữ thành
+        # công tới hết giờ, lời đối soát NEG_PAID). Chữ của APPLE (`payment_problem`) vẫn kết luận được. Kịch bản không có `shot: store` hoặc không có bước gõ mật khẩu: như trước giờ.
         # Đã qua mốc mà thiếu bằng chứng → «không chắc» (đối soát); chữ «nạp thành công» đã / đang thấy thì vẫn CHẶN mọi kết luận âm («thất bại» /
         # «không mua được» — có thể đã trừ tiền), chỉ là không đổi thành «đã mua». Máy KHÔNG «Always Require» (không có hộp mật khẩu) mà Apple
         # cũng không hiện «You're all set» → đối soát dù đã mua thật (sai về phía an toàn). CÒN HỞ: (a) kịch bản không có phương tiện nào (không bảng mua có `confirm`, không
@@ -2918,18 +2955,26 @@ class JobFlow:
         # luận vẫn đúng là «không chắc»): hộp Apple thật hiện SAU khi tool đã kết luận xong thì lời vẫn là «chưa thấy hộp» — đúng tại lúc kết luận.
         # Tool hạ ngay ở lần đầu thấy chữ của game (+ một lần nhìn cuối), không chờ thêm hộp Apple — lúc đó đơn cũng không có ảnh `store`; (d) hộp Apple cũ
         # có ngay trước «Sign In» mà giữa bước gõ và «Sign In» kịch bản còn một bước CÓ bấm thật → chưa kết luận được hộp là cũ, vẫn nhận làm bằng chứng.
-        paid = asked = early = False
+        paid = asked = early = clean = signed = False   # clean: lần nhìn ngay trước «Sign In» đọc được, không có hộp nào; signed: cú «Sign In» đã chạy sau lần nhìn đó
         last = ""                                       # loại bước GẦN NHẤT của lần mua này đã thật sự gửi lệnh ra board (hoặc bước gõ)
         means = self._proof_means(self.steps["purchase"])
         submit = max((k for k, s in enumerate(plist) if s.get("type") in stepexec.INPUT_TYPES and not s.get("optional")), default=-1)
         self._store_ok = self._store_mine = self._store_old = self._game_said = False
-        self._pay_sent = None
+        self._pay_sent = self._typed_at = self._neg_said = None
         # bước sớm nhất có thể trả tiền: mốc tiền; kịch bản không khai mốc thì bước bảng mua (ô gói chỉ mở bảng), không có bảng thì bước đầu như `paid`
         pay_at = mi if mi is not None else next((k for k, s in enumerate(plist) if stepexec.is_sheet(s)), 0)
         self.nav.sheet_early = False
-        # chữ kết quả MỚI của luật pool: bước bảng mua thấy thì dừng chờ / không bấm lại (stepexec.sheet_tap)
+
+        def game_err(img, txt):
+            # bước «nếu thấy» còn đang chờ hộp Apple / chữ thành công: Apple ĐÃ báo xong lần mua này mà game đang hiện hộp lỗi mua → chờ thêm vô ích (hộp che màn)
+            hit = bool(self._store_mine and not self._store_old and any(text_has(txt, h) for h in self.ERR_HINT)
+                       and self._rc_look(img, {"tail": None, "sheet": sheet_st, "pv": pv, "store": store})["kind"] == "error")
+            err_seen[0] = err_seen[0] or hit
+            return hit
+        err_seen = [False]                               # game đã báo lỗi cho lần mua này ngay trong lúc bước «nếu thấy» còn chờ (một lần nhìn cũng tính — xem chốt coin còn nợ ở dưới)
+        # chữ kết quả MỚI của luật pool: bước bảng mua thấy thì dừng chờ / không bấm lại (stepexec.sheet_tap); «err»: bước «nếu thấy» thôi chờ (stepexec._buy_error)
         self.nav.purchase_stops = {"ok": self._rule_alts("purchase_success") if "purchase_success" in fresh else [],
-                                   "fail": [a for k in fresh if k != "purchase_success" for a in self._rule_alts(k)]}
+                                   "fail": [a for k in fresh if k != "purchase_success" for a in self._rule_alts(k)], "err": game_err}
         self.nav.sheet_info = None
         self.nav.sheet_ready = sheet_st is not None       # (đã kiểm hai lần: không có bảng mua ngay trước bước đầu — bấm ô gói)
         try:
@@ -2975,7 +3020,9 @@ class JobFlow:
                     self.nav.money_mark = at_mark       # bước bảng mua gọi mốc ngay trước cú bấm nút của bảng (stepexec.sheet_tap)
                 # ngay trước bước xác nhận cuối (gõ xong mật khẩu → «Sign In»): một lần nhìn. Đã `early` mà kịch bản không có hộp Apple để tìm thì khỏi nhìn
                 if asked and i == submit and "purchase_success" in fresh and (store or not early):
+                    self._looked = False
                     won, boxed = self._success_look(store)
+                    clean = self._looked and not (won or boxed or early or self._store_ok)
                     early = early or won
                     # vừa gõ xong mật khẩu, CHƯA xác nhận: hộp Apple đang có chắc chắn là của lần mua trước → lần mua này không nhận hộp Apple nào làm
                     # bằng chứng nữa (không phân biệt được cũ / mới — đối soát). «Vừa gõ xong» = từ bước gõ tới đây KHÔNG bước nào gửi lệnh ra board (bước
@@ -3003,6 +3050,9 @@ class JobFlow:
                 if getattr(self.nav, "_hid_sent", 0) != sent1:     # bước này có lệnh bấm / phím ra board (lệnh gửi lúc kiểm màn hình trước bước không tính)
                     last = st.get("type")
                 early = early or bool(self.nav.sheet_early)
+                signed = signed or bool(i == submit and clean and ok and acted)
+                if self._typed_at is None and store and state["marked"] and st.get("type") == "type" and (asked or "apple.password" in str(st.get("text") or "")):
+                    self._typed_at = getattr(self.nav, "_hid_sent", 0)       # từ đây lệnh kế tiếp ra board là cú xác nhận mật khẩu (_confirmed)
                 asked = asked or bool(ok and state["marked"] and self._asks_password(st))
                 if i == mi and state["marked"]:
                     touched = True                      # đã qua mốc tiền ở bước này (kể cả khi cú bấm sau mốc không thành)
@@ -3056,9 +3106,43 @@ class JobFlow:
         stepexec.park(self.nav)
         # Từ mốc tiền trở đi, chữ «nạp thành công» THIẾU bằng chứng (đã thấy, hoặc thấy ở bất cứ lần nhìn nào lúc đọc kết quả — `fresh` vẫn giữ nó để
         # nó thắng các luật âm) → LUÔN là «không chắc»: không «đã mua», cũng không «thất bại» / «không mua được»; `risky` giữ nguyên bật.
+        try:
+            self._coin_pack = self._coin_package(info.get("name") or "", item)
+            if store and touched and paid and state["marked"] and "purchase_success" in fresh and not (unproven or early or stale_ok or self._game_said):
+                # được xét «game báo lỗi mua dù Apple đã báo xong» (_read_result nhận hộp, _rc_run gỡ). `skip`: thiếu điều kiện để chứng minh → không chạm gì, chỉ ghi vào lời đối soát
+                old, tail, debt = self._coin_old(), self._rc_tail(), self._coin_debt()
+                skip = ("kịch bản không có đoạn cuối «Shop → You can purchase → Terms of Use»" if tail is None else debt if debt else
+                        "không đọc chắc số coin trước khi mua" if old is None else "không rõ số coin của gói" if self._coin_pack is None else "")
+                self._rc = {"old": self._coin_seen if old is None else old, "coins": self._coin_pack, "tail": tail, "go": not skip, "skip": skip, "debt": debt,
+                            "sheet": sheet_st, "pv": pv, "store": store,
+                            "seen": False, "kicked": False, "touched": False, "entered": False, "ab": None, "now": None, "won": ""}
+        except Exception as e:                               # tiền có thể đã trừ: phần chuẩn bị này hỏng thì đọc kết quả y như trước giờ (không so coin, không gỡ)
+            self._rc = self._coin_pack = None
+            self._say("Không chuẩn bị được việc so coin / gỡ lỗi mua (%s) — đọc kết quả như thường" % e.__class__.__name__)
         w, rule = self._read_result(fresh) if not (touched and stale_ok) else (None, None)
+        rc, res = self._rc, None
+        if w is None and rc and rc["seen"] and rc["go"] and self._store_mine and not self._store_old:
+            res = self._rc_run()
+            if res["kind"] == "clean":                       # chữ thành công hiện ra trước khi chạm gì: xét như mọi lần mua thường
+                w, res, self._look_img = "purchase_success", None, res.get("img")
+            elif res["kind"] == "ok":
+                rc["won"] = "box" if res["box"] else "corner"
+                if not res["box"]:
+                    self._coin_owed = (rc["old"], rc["old"] + rc["coins"])
+                self._say("Gỡ lỗi mua xong (%s): game đã cộng coin cho «%s» — %s" % (res["step"], item.get("name") or item.get("code"), (
+                    "hộp «nạp thành công» ghi %s → %s" % tuple(self._coin_fmt(v) for v in rc["ab"])) if rc["ab"] else "số coin ở góc là %s" % self._coin_fmt(rc["now"])), "ok")
+                self.risky = False
+                return "ok", ""
+        # hộp «nạp thành công» của gói TRƯỚC (đã tính nhờ số coin ở góc) còn nợ → chữ thành công này phải đúng số của gói này mới tính
+        if w == "purchase_success" and self._coin_owed is not None and not self._coin_own_box(store):
+            w, stale_ok = None, True
+        # game vừa báo LỖI cho lần mua này mà coin của gói TRƯỚC còn chưa về đủ → chữ thành công hiện sau đó có thể là của gói trước: không tính cho gói này
+        if w == "purchase_success" and rc and (rc["seen"] or err_seen[0]) and rc["debt"]:
+            w, stale_ok = None, True
         # BỘ LỌC CUỐI (kịch bản có `shot: store`): xét hộp Apple của chính lần mua này SAU khi đọc kết quả xong (_read_result còn có thể thấy hộp)
         no_box = bool(store) and (self._store_old or not self._store_mine)
+        if w == "purchase_success" and no_box and signed and not (unproven or failed or early or stale_ok) and self._coin_instead():
+            no_box = self._game_said = False             # số coin thay cho hộp Apple: đi tiếp như một lần mua đủ bằng chứng (không để câu «thiếu hộp Apple» sót lại)
         if w == "purchase_success" and (unproven or no_box):
             w, stale_ok = None, True
         if store and stale_ok and paid and touched:
@@ -3081,8 +3165,10 @@ class JobFlow:
             return "failed_tool", "không bắt đầu mua được (%s); game hiện chữ của luật nhưng không kết luận được — chưa tới nút mua" % fail_why
         self.risky = True
         old_game = " — màn hình có chữ «nạp thành công» nhưng không có bằng chứng là của lần mua này (có thể của lần mua trước), không tính" if stale_ok else ""
-        why = "Không xác nhận được kết quả mua «%s»%s%s%s" % (
-            item.get("name") or item.get("code"), "" if stale_ok else " sau %d giây" % self.purchase_wait, (" (" + fail_why + ")") if failed else "", old_game)
+        nth = re.search(r" lượt \d+/\d+$", self._buy_turn)       # (đơn mua nhiều lượt: lời phải nói rõ lượt nào)
+        me = "«%s»%s" % (item.get("name") or item.get("code"), nth.group(0) if nth else "")
+        why = "Không xác nhận được kết quả mua %s%s%s%s" % (
+            me, "" if stale_ok else " sau %d giây" % self.purchase_wait, (" (" + fail_why + ")") if failed else "", old_game)
         # Lần nhìn CUỐI: hộp Apple đang còn trên màn → ghi nhận + ảnh `store` của đơn. Chỉ quyết LỜI báo — kết luận ở dưới luôn là «không chắc», không
         # bao giờ nâng thành «đã mua». Người đối soát (và cảnh báo của web) dựa vào câu «Apple ĐÃ báo mua thành công» → chỉ nói khi đúng là của lần này.
         still = self._store_on_screen(plist)
@@ -3091,14 +3177,21 @@ class JobFlow:
             self._prove()
         apple = self._store_mine and not self._store_old
         # (câu chính đứng ĐẦU ở mọi nhánh — WHY_MAX chỉ cắt đuôi)
-        pkg = " Gói «%s»%s" % (item.get("name") or item.get("code"), (" (" + fail_why + ")") if failed else "")
-        if apple and stale_ok:                           # có hộp Apple; chữ của game cũng có mà không gán được cho lần mua này
+        pkg = " Gói %s%s" % (me, (" (" + fail_why + ")") if failed else "")
+        if apple and stale_ok and rc and rc["seen"] and rc["debt"]:
+            why = self._rc_why(None, pkg, game=True)
+        elif apple and stale_ok:                         # có hộp Apple; chữ của game cũng có mà không gán được cho lần mua này
             why = self.STORE_GAME % (" — hộp đang còn trên màn, chưa đóng" if still else "") + pkg
+        elif apple and rc and rc["seen"]:                # game báo lỗi mua dù Apple đã báo xong, vào lại cửa hàng mà chưa đủ bằng chứng (hoặc không gỡ được)
+            why = self._rc_why(res, pkg)
         elif apple:
             # Apple đã báo mua XONG mà game chưa xác nhận: vẫn đối soát (không tự coi là đã mua), nhưng người đối soát phải biết điều đó
-            why = self.STORE_SAID % ("hộp không đóng nên " if still else "") + why
+            why = self.STORE_SAID % ("hộp không đóng nên " if still else "") + (
+                "%s %s%s. " % (self.RC_TODO, self.RC_KICKED[0].upper(), self.RC_KICKED[1:]) if rc and rc["kicked"] else "") + why
         elif store and stale_ok and paid:                # game báo thành công mà không có hộp Apple của lần mua này: nói thẳng
             why = self.NO_STORE + (" " + self.OLD_BOX if self._store_ok or self._store_old else "") + pkg
+        elif self._neg_said:                             # game báo lỗi / không mua được mà mật khẩu Apple đã xác nhận: có thể đã trừ tiền
+            why = self._neg_why() + (" " + self.OLD_BOX if self._store_ok or self._store_old else "") + pkg
         elif self._store_ok and paid:                    # chỉ thấy hộp Apple CŨ, game không báo gì
             why = self.OLD_BOX + " " + why
         elif self._store_ok:                             # chưa bấm trả tiền: chữ của game / hộp Apple trên màn đều là của lần mua trước (lý do bước hỏng đứng cuối)
@@ -3120,6 +3213,21 @@ class JobFlow:
     _store_mine = False     # … và thấy SAU một lệnh bấm / phím từ bước trả tiền trở đi → bằng chứng của CHÍNH lần mua này
     _store_old = False      # hộp Apple đã có sẵn ngay trước cú «Sign In» → không hộp nào của lần mua này còn làm bằng chứng được
     _pay_sent = None        # nav._hid_sent ngay trước bước trả tiền của lần mua này (None = chưa tới bước đó)
+    GAME_NEG = ("purchase_fail", "package_unavailable")      # luật âm đọc chữ của GAME (khác `payment_problem` — chữ của Apple, chặn trước khi trừ tiền)
+    NEG_PAID = ("Game báo %s nhưng mật khẩu Apple của lần mua này ĐÃ được xác nhận («Sign In») nên Apple CÓ THỂ ĐÃ TRỪ TIỀN — kiểm coin trong game và lịch sử mua "
+                "của Apple ID trước khi nạp tay / hoàn tiền.")
+    _typed_at = None        # nav._hid_sent ngay sau khi gõ mật khẩu Apple của lần mua này (None = chưa gõ, hoặc kịch bản không có `shot: store`)
+    _neg_said = None        # (luật GAME_NEG, chi tiết luật) đã hiện ổn định SAU khi mật khẩu được xác nhận → chỉ dùng cho lời đối soát
+
+    def _confirmed(self) -> bool:
+        """Đã có lệnh bấm / phím ra board SAU khi gõ mật khẩu Apple = cú xác nhận («Sign In») của lần mua này có thể đã chạy → Apple có thể đã trừ tiền. Đếm lệnh chứ không xét bước
+        có xong không: board im lặng / bước báo hỏng sau khi gửi thì lệnh vẫn có thể đã tới máy. Cất con trỏ không tính là lệnh."""
+        return self._typed_at is not None and getattr(self.nav, "_hid_sent", 0) > self._typed_at
+
+    def _neg_why(self) -> str:
+        key, rule = self._neg_said
+        text = str((rule or {}).get("value") or "").strip()[:60]
+        return self.NEG_PAID % (("không mua được" if key == "package_unavailable" else "nạp thất bại") + (" (chữ «%s»)" % text if text else ""))
 
     def _saw_store(self):
         """Vừa thấy hộp xác nhận mua của Apple. Tính là của chính lần mua này chỉ khi đã có lệnh bấm / phím RA BOARD kể từ bước trả tiền — so số đếm
@@ -3189,6 +3297,7 @@ class JobFlow:
             raise
         except Exception:
             return None, False
+        self._look_img = look.img                        # (ảnh có chữ «nạp thành công» → đọc số coin sau khi mua trên chính ảnh này — _coin_after)
         if not any(text_has(txt, a) for a in store):
             return txt, False
         if look.img is None:                             # (không có ảnh để gắn — đừng để _on_shot chụp thêm lần nữa)
@@ -3225,6 +3334,7 @@ class JobFlow:
             raise
         except Exception:
             return False, False
+        self._looked = True                              # (đọc được thật — phân biệt với «không thấy vì chụp / đọc lỗi»)
         return bool(match_rule(txt, self.rules, "purchase_success")), any(text_has(txt, a) for a in store)
 
     PRE_LOOKS = 3           # số lần nhìn LIỀN NHAU phải sạch chữ «nạp thành công» + hộp Apple cũ trước khi được mua
@@ -3246,6 +3356,8 @@ class JobFlow:
         một lần OCR đọc nhầm, không được phép quyết định thay cho kết quả thật đang hiện ra chậm.
         Đã thấy hộp «You're all set» của lần mua này (`_store_ok` — bước mua đã bấm nó, hoặc thấy ở bất cứ lần nhìn nào tại đây) = Apple ĐÃ trừ tiền →
         không luật âm nào được kết luận nữa: chỉ còn chờ chữ thành công của game, hết giờ thì (None, None) → đối soát.
+        Mật khẩu Apple đã được xác nhận (_confirmed) mà chưa thấy hộp đó: Apple CÓ THỂ đã trừ tiền → chữ lỗi của GAME (GAME_NEG) cũng không được kết luận, chỉ ghi lại cho lời
+        đối soát (_neg_said) rồi chờ tiếp như trên; chữ của Apple (`payment_problem`) vẫn kết luận như thường, và được xét trước khi cùng màn.
         Mỗi lần nhìn ghi nhận hộp Apple + xếp ảnh `store` của chính lần nhìn đó (_store_look) TRƯỚC khi xét chữ thành công (cùng một màn có cả hai thì
         hộp vẫn được tính; hộp thoáng hiện rồi đóng trước lần nhìn cuối thì đơn vẫn có ảnh). Trả «purchase_success» CHƯA phải là
         «đã mua»: bên gọi (_buy_one) còn xét bằng chứng, trong đó có hộp Apple khi kịch bản có `shot: store`."""
@@ -3253,6 +3365,9 @@ class JobFlow:
         end = time.time() + self.purchase_wait
         grace = self.NEG_GRACE
         neg, neg_rule, neg_count, neg_at = None, None, 0, 0.0
+        rc, errs = self._rc, 0                          # (đặt khi lần mua này được xét «hộp lỗi mua» — xem _rc_run)
+        mute = self.GAME_NEG if self._confirmed() else ()                 # (không lệnh nào ra board trong lúc đọc kết quả → xét một lần là đủ)
+        negs = sorted((k for k in fresh if k != "purchase_success"), key=lambda k: k in mute)
         while True:
             if self.abort and self.abort():
                 raise stepexec.Aborted()
@@ -3262,8 +3377,14 @@ class JobFlow:
                     r = match_rule(txt, self.rules, "purchase_success")
                     if r:
                         return "purchase_success", r
-                hit = None if self._store_ok else next(((k, match_rule(txt, self.rules, k)) for k in fresh
-                                                        if k != "purchase_success" and match_rule(txt, self.rules, k)), None)
+                if rc and not rc["seen"] and not _boxed and self._store_mine and not self._store_old:
+                    rc["kicked"] = rc["kicked"] or text_has(txt, self.NOT_LOGGED)
+                    errs = errs + 1 if any(text_has(txt, h) for h in self.ERR_HINT) and self._rc_look(self._look_img)["kind"] == "error" else 0
+                    if errs >= 2:                       # Apple đã báo xong mà game báo lỗi mua, hai lần nhìn liền nhau: đứng chờ thêm vô ích (hộp che màn) → bên gọi gỡ
+                        rc["seen"] = True
+                        if rc["go"]:
+                            return None, None           # (không gỡ được — thiếu điều kiện — thì chờ hết giờ như trước giờ)
+                hit = None if self._store_ok else next(((k, match_rule(txt, self.rules, k)) for k in negs if match_rule(txt, self.rules, k)), None)
                 if hit is None:
                     neg, neg_count = None, 0
                 else:
@@ -3271,13 +3392,605 @@ class JobFlow:
                         neg, neg_count, neg_at = hit[0], 0, time.time()
                     neg_rule, neg_count = hit[1], neg_count + 1
                     if neg_count >= self.NEG_LOOKS and time.time() - neg_at >= grace:
-                        return neg, neg_rule
+                        if neg not in mute:
+                            return neg, neg_rule
+                        self._neg_said = (neg, neg_rule)
             if time.time() >= end:
                 # hết giờ: chữ báo lỗi phải đã hiện ỔN ĐỊNH đủ NEG_LOOKS lần nhìn VÀ đủ `grace` giây (như trên) mới nhận;
                 # chưa đủ chắc thì «không xác nhận được» (đơn chuyển đối soát — an toàn hơn là báo sai)
-                stable = bool(neg) and neg_count >= self.NEG_LOOKS and time.time() - neg_at >= grace
+                stable = bool(neg) and neg not in mute and neg_count >= self.NEG_LOOKS and time.time() - neg_at >= grace
                 return (neg, neg_rule) if stable else (None, None)
             stepexec._sleep(1.0, self.abort)
+
+    # ---------- số coin trước / sau mỗi lần mua ----------
+    RC_HEADER = "Terms of Use"                       # chữ ở đầu trang danh sách coin (cũng là bước cuối chặng «vào gói»); số coin của khách nằm cùng hàng, sát mép trái
+    COIN_NUM = r"(?!0\d)(\d{1,3}(?:[.,]\d{3})+|\d{1,9})"
+    # số ở góc: CẢ dòng chỉ là một con số viết như game viết (từ 1.000 trở lên có dấu ngăn). Có ký hiệu lẻ dính vào («|530», «'530») = có thể chữ số ĐẦU bị đọc hỏng — bỏ ký hiệu
+    # rồi nhận «530» thì số cũ sai đúng 1.000, coin chưa cộng cũng ra «khớp gói»; thiếu dấu ngăn («90530») = có vật che dính vào. Cả hai → không đọc chắc
+    COIN_LINE = re.compile(r"(?!0\d)(\d{1,3}(?:[.,]\d{3})*)")
+    # «30 → 1,530» của hộp «Purchase Successful»: bộ đọc cho mũi tên ra «→», «->», «>» hoặc chỉ còn cái cán «-» (đo ảnh thật 2026-12-28; số coin không bao giờ âm nên «-»
+    # không thể là gì khác). Mất hẳn mũi tên thì hai số DÍNH vào nhau («25,002») → KHÔNG tự tách, coi như không đọc được
+    COIN_ARROW = re.compile(COIN_NUM + r"\s*(?:-+\s*>|→|>|-)\s*" + COIN_NUM)
+    COIN_LEFT = 0.061           # mép trái của số coin ≤ chừng này bề ngang ảnh (đo thật: ngang 0,054–0,058, dọc 0,048–0,051) — con trỏ che mất chữ số ĐẦU («1,530» → «530») thì lệch quá mức này
+    COIN_ZOOM = (2, 4)          # dòng «A → B» đọc không ra: cắt riêng dòng đó, phóng to từng này lần rồi đọc lại; MỌI lần phải ra cùng một kết quả (màn DỌC chữ nhỏ: ảnh gốc đọc
+                                # «25,002», phóng to đọc đúng «2->5,002»)
+
+    _coin_seen = None           # số coin đọc ở góc danh sách ngay TRƯỚC lần mua này (hai lần nhìn giống nhau), None = không đọc chắc
+    _coin_prev = None           # số coin sau gói vừa mua trước đó của CHÍNH đơn này (None = không biết)
+    _coin_due = None            # số coin tài khoản PHẢI có khi mọi gói đã tính «đã mua» của đơn đều được cộng đủ (số ban đầu + tổng các gói), None = không biết — xem _coin_debt
+    _coin_pack = None           # số coin của gói đang mua (theo tên trên bảng App Store), None = không biết chắc
+    _coin_on = False            # lần mua này có chỗ để đọc số coin (kịch bản có bước bảng mua)
+    _coin_owed = None           # (cũ, mới) của gói đã tính «đã mua» nhờ số coin ở góc mà hộp «Purchase Successful» của nó CHƯA hiện (có thể trượt sang gói sau)
+    _coin_lines = ()            # các dòng «coin trước → sau» của đơn (mỗi dòng ghi rõ gói + lượt), nối vào lời kết quả (_coin_tail)
+    _buy_turn = ""              # gói + lượt ĐANG mua («1,000 Coins» lượt 2/2), "" = không đang mua / lượt vừa rồi đã kết luận «đã mua»
+    _no_apple = False           # lần mua này được tính «đã mua» nhờ coin A → B, không thấy hộp Apple (_coin_instead)
+    _looked = False             # _success_look gần nhất có đọc được màn hình thật không
+    _before = None              # ảnh danh sách coin ngay trước khi bấm ô gói
+    _look_img = None            # ảnh của lần nhìn gần nhất lúc đọc kết quả (_store_look)
+    _rc = None                  # bối cảnh «gỡ hộp lỗi mua» của lần mua này (_buy_one đặt), None = không xét
+
+    @staticmethod
+    def _coin_int(s) -> int:
+        return int(re.sub(r"\D", "", s))
+
+    @staticmethod
+    def _coin_fmt(n) -> str:
+        return "?" if n is None else "{:,}".format(n).replace(",", ".")
+
+    def _coin_corner(self, img, lines):
+        """Số coin ở góc trên-trái của danh sách coin; None = không chắc. Chỗ của nó suy từ dòng «Terms of Use» (cùng hàng, bên trái) + bề ngang ảnh, nên màn ngang hay dọc đều được."""
+        try:
+            W, H = self._size(img, lines)
+            hd = [ln for ln in lines if text_has(norm_text(ln.get("text")), self.RC_HEADER) and float(ln["y"]) <= 0.12 * H]
+            if len(hd) != 1:
+                return None
+            hd = hd[0]
+            row = [ln for ln in lines if ln is not hd and abs(float(ln["y"]) - float(hd["y"])) <= 0.6 * float(hd.get("h") or 0)
+                   and float(ln["x"]) < float(hd["x"]) - float(hd.get("w") or 0) / 2]
+            if len(row) != 1 or float(row[0]["x"]) - float(row[0].get("w") or 0) / 2 > self.COIN_LEFT * W:
+                return None
+            m = self.COIN_LINE.fullmatch(str(row[0].get("text") or "").strip())
+            return self._coin_int(m.group(1)) if m else None
+        except Exception:
+            return None
+
+    def _coin_arrow(self, img, lines, zoom=True):
+        """(A, B) của dòng «A → B» trong hộp «Purchase Successful»; None = không đọc được. `zoom`: đọc không ra thì cắt riêng dòng đó phóng to đọc lại (tốn thêm hai lần đọc nhỏ)."""
+        try:
+            W, _H = self._size(img, lines)
+            title = next((ln for ln in lines if match_rule(norm_text(ln.get("text")), self.rules, "purchase_success")), None)
+            if title is None:
+                return None
+            mid = [ln for ln in lines if float(ln["y"]) > float(title["y"]) and abs(float(ln["x"]) - float(title["x"])) <= 0.08 * W]
+
+            def read(ls):
+                got = [m for m in (self.COIN_ARROW.fullmatch(str(ln.get("text") or "").strip().replace("＞", ">")) for ln in ls) if m]
+                return [(self._coin_int(m.group(1)), self._coin_int(m.group(2))) for m in got]
+            got = read(mid)
+            if got:
+                return got[0] if len(got) == 1 else None
+            glued = [ln for ln in mid if re.fullmatch(r"[\d.,\s]+", str(ln.get("text") or "")) and float(ln.get("w") or 0) > 0]
+            if not zoom or len(glued) != 1 or not hasattr(img, "shape"):
+                return None
+            x, y, w, h = (float(glued[0][k]) for k in ("x", "y", "w", "h"))
+            cut = img[max(0, int(y - 0.8 * h)):int(y + 0.8 * h), max(0, int(x - w / 2 - 2 * h)):int(x + w / 2 + 2 * h)]
+            reads = []
+            for k in self.COIN_ZOOM:
+                big = cv2.copyMakeBorder(cv2.resize(cut, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), 40, 40, 40, 40, cv2.BORDER_REPLICATE)
+                reads.append(read(self.nav.e.text_lines(big) or []))
+                if len(reads[-1]) != 1 or reads[-1] != reads[0]:
+                    return None
+            return reads[0][0]
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return None
+
+    def _coin_old(self):
+        """Số coin TRƯỚC lần mua này: số ở góc và số sau gói trước của đơn (có cả hai thì phải bằng nhau — trừ khi số ở góc đúng bằng số cả đơn phải có: coin về trễ đã về nốt sau khi
+        đọc số sau gói trước); None = không biết chắc."""
+        if self._coin_seen is not None and self._coin_prev is not None and self._coin_seen not in (self._coin_prev, self._coin_due):
+            return None
+        return self._coin_seen if self._coin_seen is not None else self._coin_prev
+
+    def _coin_debt(self) -> str:
+        """Lý do coin của các gói mua TRƯỚC trong đơn chưa chắc đã được cộng đủ lúc bắt đầu lần mua này ("" = chắc đã đủ / đây là gói đầu). Gọi trong _buy_one, trước khi `bought` tăng.
+        Còn nợ thì coin về trễ của gói trước nhìn y như coin của gói này → không được dùng số coin để kết luận gói này. Không so với cỡ gói: số ban đầu + TỔNG các gói đã mua mà bằng đúng
+        số đang có nghĩa là không gói nào còn thiếu (thiếu gói nào thì tổng nhỏ hơn) → từ đó coin tăng thêm chỉ có thể là của gói đang mua, dù các gói cùng hay khác cỡ."""
+        if not self.bought:
+            return ""
+        if self._coin_due is None:
+            return "không đối chiếu được coin của gói mua trước trong đơn"
+        if self._coin_due == (self._coin_prev if self._coin_seen is None else self._coin_seen):
+            return ""
+        return "coin của gói mua trước trong đơn chưa thấy cộng đủ: phải có %s, %s" % (
+            self._coin_fmt(self._coin_due), "không đọc được số đang có" if self._coin_seen is None else "danh sách ghi %s" % self._coin_fmt(self._coin_seen))
+
+    @staticmethod
+    def _coin_package(name, item):
+        """Số coin của gói theo TÊN trên bảng App Store («1000Coins(Paid937+Free63)»); None = không chắc. Tên phải được xác nhận ít nhất một cách — tổng Paid + Free, hoặc chữ gói
+        của đơn khi chữ đó chỉ là con số («1,000») — và không cách nào nói khác."""
+        t = norm_text(name)
+        m = re.match(r"\W*(?:efootball\S{0,3}\s*)?" + JobFlow.COIN_NUM + r"\s*c[o0]ins?", t)
+        if not m:
+            return None
+        n, said = JobFlow._coin_int(m.group(1)), []
+        parts = re.search(r"paid\D{0,8}(\d[\d.,]*)\D+free\D{0,8}(\d[\d.,]*)", t)
+        if parts:
+            said.append(sum(JobFlow._coin_int(p) for p in parts.groups()) == n)
+        nums = {JobFlow._coin_int(a) for a in stepexec.alternatives(str((item or {}).get("ocr_text") or "")) if re.fullmatch(JobFlow.COIN_NUM, a.strip())}
+        if nums:
+            said.append(nums == {n})
+        return n if n > 0 and said and all(said) else None
+
+    NO_APPLE = " — không thấy hộp Apple, tính theo coin A → B"       # đuôi dòng coin của lần mua đó trong lời kết quả
+
+    def _forget_buy(self):
+        """Xoá số coin + ảnh của MỘT lần mua (những thứ của cả đơn — _coin_prev / _coin_due / _coin_owed / _coin_lines — giữ nguyên)."""
+        self._rc = self._before = self._look_img = self._coin_seen = self._coin_pack = None
+        self._no_apple, self._neg_said = False, None
+
+    @staticmethod
+    def _turn_label(name, n, qty) -> str:
+        """Gói + lượt trong lời gửi web: «1,000 Coins» lượt 1/2 (gói chỉ mua một lần thì không ghi lượt). Tên dài thì cắt — lời kết quả có hạn chữ."""
+        name = str(name)
+        return "«%s»%s" % (name if len(name) <= 28 else name[:27] + "…", " lượt %d/%d" % (n + 1, qty) if qty > 1 else "")
+
+    def _coin_note(self, name, old, new):
+        """Ghi «coin trước … → sau …» của một lần mua ĐÃ kết luận «đã mua» (`name`: gói + lượt) vào nhật ký + để dành cho lời kết quả đơn. Chỉ là lời ghi: không đổi kết luận nào."""
+        if old is None or new is None:
+            self._say("Coin của %s: không đọc được số %s (không ảnh hưởng kết luận mua)" % (
+                name, "trước và sau" if old is None and new is None else "trước" if old is None else "sau"))
+            return
+        diff, pack, due = new - old, self._coin_pack, self._coin_due
+        off = diff != pack if pack is not None else diff <= 0
+        word = "không rõ số coin của gói" if pack is None else "LỆCH gói %s coin" % self._coin_fmt(pack) if off else "khớp gói"
+        if due is not None and pack is not None and off == (new == due):          # số của riêng gói này và số cộng dồn của cả đơn nói khác nhau: coin gói trước về trễ
+            off, word = not off, "đủ cả đơn, gồm coin về trễ của gói trước" if off else "nhưng cả đơn phải có %s" % self._coin_fmt(due)
+        line = "%s: coin trước %s → sau %s (%s%s, %s)" % (name, self._coin_fmt(old), self._coin_fmt(new), "+" if diff >= 0 else "−", self._coin_fmt(abs(diff)), word)
+        line += self.NO_APPLE if self._no_apple else ""
+        self._say("%s%s%s" % ("CẢNH BÁO: " if off else "", line, " — kiểm lại coin của khách" if off else ""), "warn" if off else "ok")
+        self._coin_lines = tuple(self._coin_lines) + (("CẢNH BÁO: " if off else "") + line,)
+
+    def _coin_after(self, name, img):
+        """Sau một lần mua thường đã xong (hoá đơn đã chụp): đọc số coin mới trên CHÍNH ảnh đã thấy «Purchase Successful» (bộ đọc nhớ kết quả của ảnh đó → không chụp, không đọc lại;
+        chỉ khi góc màn không cho số khớp mới phóng to dòng «A → B»). Không bao giờ ném lỗi, không đổi kết luận.
+        Cũng tính số coin cả đơn PHẢI có (_coin_due): số ban đầu + tổng các gói, KHÔNG theo số vừa đọc — số vừa đọc có thể thiếu coin chưa về. Mất mốc ở gói nào (không đọc được số cũ của gói
+        đầu, không rõ cỡ gói, hộp ghi số cũ khác) thì mất luôn cho phần còn lại của đơn."""
+        try:
+            if not self._coin_on:
+                return
+            old, new, clash = self._coin_old(), None, False
+            due, self._coin_due = self._coin_due, None               # (sau _coin_old — nó cần mốc của các gói trước)
+            if img is not None:
+                lines = self.nav.e.text_lines(img) or []
+                new = self._coin_corner(img, lines)
+                if None in (old, new, self._coin_pack) or new - old != self._coin_pack:
+                    ab, corner = self._coin_arrow(img, lines), new
+                    clash = bool(ab) and old is not None and old != ab[0]
+                    if clash and corner in (None,) + ab and self._coin_pack in (None, ab[1] - ab[0]):
+                        # hộp tự nó cộng đúng gói mà số đọc ở góc lúc trước khác số cũ trên hộp, số ở góc bây giờ không cãi lại hộp: có thể chỉ là đọc nhầm góc (hai lần nhầm như
+                        # nhau), cũng có thể hộp của lần mua khác → không biết bên nào đúng: không nói «LỆCH», cũng không nói «khớp»; mốc coin của đơn coi như mất
+                        line = "%s: hộp của game ghi coin %s → %s, số ở góc trước khi mua đọc ra %s — hai số trước không khớp nhau, chưa đối chiếu được" % (
+                            (name,) + tuple(self._coin_fmt(v) for v in ab + (old,)))
+                        self._say(line)
+                        self._coin_lines = tuple(self._coin_lines) + (line,)
+                        self._coin_prev = None
+                        return
+                    if ab:
+                        new = ab[1]
+                        if clash or corner not in (None,) + ab:
+                            self._say("CẢNH BÁO: %s — hộp của game ghi %s → %s nhưng số ở góc: trước %s, sau %s" % (
+                                (name,) + tuple(self._coin_fmt(v) for v in ab + (old, corner))), "warn")
+                        old = ab[0] if old is None else old
+            # (`bought` đã tính cả gói vừa mua) gói đầu: chỉ lấy số ĐỌC Ở GÓC trước khi mua, không lấy số cũ trên hộp — hộp có thể là của một lần mua trước đơn này
+            base = self._coin_seen if self.bought == 1 else due
+            self._coin_due = base + self._coin_pack if None not in (base, self._coin_pack) and not clash else None
+            self._coin_note(name, old, new)
+            # số cũ của gói KẾ TIẾP: chỉ nhận khi số vừa đọc (một lần nhìn) khớp đúng phép cộng của gói này — không thì coi như không biết
+            self._coin_prev = new if None not in (old, new, self._coin_pack) and new - old == self._coin_pack else None
+        except Exception as e:
+            self._coin_prev = self._coin_due = None
+            self._say("Không so được số coin trước / sau của %s (%s) — không ảnh hưởng kết luận mua" % (name, e.__class__.__name__))
+
+    def _coin_open(self) -> str:
+        """Đơn đã mua được ít nhất một lượt mà lượt ĐANG hỏi chưa rõ kết quả: câu nói thẳng là chưa thấy coin của lượt này (các dòng «khớp gói» đi kèm là của lượt TRƯỚC). "" = không cần
+        (đơn một lượt; lời đối soát đã tự ghi số coin sau)."""
+        rc = self._rc or {}
+        if not (self.risky and self.bought and self._buy_turn and self._coin_on) or rc.get("ab") or rc.get("now") is not None:
+            return ""
+        return "%s: CHƯA %s" % (self._buy_turn, "đối chiếu được coin của lượt này" if self._game_said else "thấy coin của lượt này")
+
+    def _coin_tail(self, msg: str, limit: int = 480) -> str:
+        """Nối các dòng «coin trước → sau» của đơn vào CUỐI lời kết quả, còn chỗ tới đâu nối tới đó (câu gốc giữ nguyên; web nhận ≤ 500 ký tự). Dòng cảnh báo được nối trước.
+        Câu của lượt chưa rõ kết quả (_coin_open) đứng trước hết và luôn phải có: hết chỗ thì cắt đuôi câu gốc. Chỉ thêm chữ: hỏng gì thì kết quả đơn vẫn ra với câu gốc."""
+        try:
+            still = self._coin_open()
+        except Exception:
+            still = ""
+        if still:
+            msg = msg[:limit - len(still) - 3] + " · " + still
+        for ln in sorted(self._coin_lines, key=lambda s: not (s.startswith("CẢNH BÁO") or s.endswith(self.NO_APPLE))):
+            if len(msg) + len(ln) + 3 <= limit:
+                msg += " · " + ln
+        return msg
+
+    def _with_before(self, data):
+        """Ảnh JPEG `data` (màn hình bây giờ) + dải trên cùng của ảnh TRƯỚC khi mua (số coin cũ) ghép lên trên, ảnh bây giờ giữ nguyên vẹn. Không ghép được → trả đúng `data`."""
+        try:
+            top = self._before
+            if not data or top is None:
+                return data
+            after = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+            strip = top[:max(24, int(min(top.shape[:2]) * 0.08))]
+            if strip.shape[1] != after.shape[1]:         # màn đã xoay chiều giữa hai ảnh
+                strip = cv2.resize(strip, (after.shape[1], max(1, int(strip.shape[0] * after.shape[1] / float(strip.shape[1])))))
+            bar = np.full((26, after.shape[1], 3), 255, np.uint8)
+            cv2.putText(bar, "TREN: truoc khi mua   -   DUOI: sau khi mua", (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+            ok, buf = cv2.imencode(".jpg", np.vstack([strip, bar, after]), [cv2.IMWRITE_JPEG_QUALITY, 90])
+            return buf.tobytes() if ok else data
+        except Exception:
+            return data
+
+    # ---------- game báo LỖI MUA dù Apple đã báo xong: vào lại cửa hàng cho game cộng coin ----------
+    # Đơn thật 2026-12-28, gói thứ hai: Apple báo «You're all set» rồi game hiện «An Error Occurred — An error occurred when purchasing eFootball Coins. Check the status of your
+    # purchase by going to [Shop] > [eFootball Coins] > [Details].». Chủ dự án: Apple chậm; bấm OK rồi Back → vào lại Shop vài lần là game cộng coin.
+    # Gỡ = CHỈ bấm: OK của đúng hộp đó, Back, «Shop», «You can purchase», «Show» (của «Show Ad Rewards?»). KHÔNG có đường nào bấm ô gói / giá / «Purchase» / «Sign In» / «Log in» /
+    # «Details», không gõ gì. Không dùng stepexec.exec_step / run_steps (chúng kéo theo luật luôn bật, đóng banner, AI, tìm chữ con): nhìn → nhận MỘT trong vài màn đã biết →
+    # bấm dòng NGUYÊN chữ → nhìn lại; lúc con trỏ tới nơi còn nhận màn lần nữa trên ảnh mới. Suốt lúc gỡ `risky` + bằng chứng của Apple (_prove) giữ nguyên: đơn đứt giữa
+    # chừng vẫn là đối soát với lời «Apple ĐÃ báo mua thành công».
+    # Đủ bằng chứng «đã mua» sau khi gỡ (chủ dự án chốt 2026-12-28) = hộp Apple của chính lần mua này + số coin cũ đọc chắc trước khi mua + một trong hai: (i) hộp «Purchase
+    # Successful» ghi A → B với A = số cũ, B − A = coin của gói; (ii) số coin ở góc danh sách, sau khi vào lại, hai lần nhìn đều = số cũ + coin của gói. Khác đi → đối soát.
+    # Hộp lỗi mua của GAME, mỗi loại phải thấy CẢ HAI câu trong cùng một lần nhìn. Loại hai (đơn thật 2026-12-29: Apple báo xong rồi game hiện «Unable to Purchase — An unexpected error has
+    # occurred. Error code: …») cũng hiện khi khách / tool đóng bảng mua mà CHƯA trả tiền, và khi danh sách coin không mở được → riêng hộp không nói gì về tiền: chỉ có hộp Apple của
+    # chính lần mua này mới cho gỡ; không có thì luật pool `purchase_fail` xét như trước giờ khi mật khẩu CHƯA được xác nhận, đã xác nhận thì đối soát (_confirmed)
+    ERR_BOXES = (("An error occurred when purchasing", "Check the status of your purchase"), ("Unable to Purchase", "An unexpected error has occurred"))
+    ERR_HINT = ("error occurred", "when purchasing", "status of your purchase", "Unable to Purchase", "unexpected error")       # thấy một mẩu này trong chữ cả màn thì mới đáng nhìn kỹ
+    NOT_LOGGED = "Currently Not Logged In"
+    RC_AD = "Show Ad Rewards"
+    RC_BUTTONS = "OK|0K|Cancel|Yes|No|Retry|Try Again|Continue|Tap to Close|Consent|Download|Update"       # nút của hộp thoại: còn dòng nào như vậy = một hộp đang che
+    RC_NEVER = "Log in|Login|Sign In|Password|Buy|Purchase|App Store|Always Require|Forgot Password?"      # một dòng NGUYÊN chữ này → dừng chạm ngay
+    RC_ROUNDS = 5               # Back → vào lại danh sách coin tối đa chừng này vòng
+    RC_TAPS = 3                 # mỗi chỗ bấm: tối đa chừng này cú khi cú trước rớt (màn hình vẫn y nguyên) — _rc_go
+    RC_MAX = 480.0              # hạn chót (giây) chung cho cả lần gỡ
+    RC_MOVE = 30.0              # chờ màn kế hiện sau mỗi cú bấm
+    RC_WAIT = 20.0              # mỗi vòng: ở danh sách coin chờ hộp «Purchase Successful» / số coin đổi
+    RC_LOOKS = 3                # mỗi lần chờ nhìn ít nhất chừng này lần (máy đọc chữ chậm)
+    RC_SAME = 20                # px: đích ở hai lần nhìn lệch không quá chừng này = đứng yên
+    RC_BRIGHT = 0.5             # phần điểm sáng ở giữa màn danh sách coin từ chừng này = có hộp đang che (đo thật: có hộp 0,89–0,93, không hộp ≤ 0,02)
+    RC_LATE = 8.0               # đã đủ bằng chứng nhờ số coin mà chưa thấy hộp: chờ thêm chừng này giây cho hộp hiện nốt rồi đóng ở bước «Sau khi mua»
+    RC_TODO = "Vào lại Shop → eFootball Coins xem số coin TRƯỚC khi chốt trên web."
+    RC_KICKED = "game văng ra màn «Currently Not Logged In» — có thể tài khoản vừa đăng nhập ở máy khác; không bấm «Log in»"
+
+    def _rc_tail(self):
+        """Đoạn vào danh sách coin ở CUỐI chặng «vào gói» của kịch bản: bấm «Shop» → bấm «You can purchase» → (nếu có hộp «Show Ad Rewards» bấm «Show») → chờ «Terms of Use».
+        Trả {shop, enter, ad} hoặc None khi kịch bản không có đúng đoạn đó (thì không gỡ gì cả)."""
+        st = list((self.steps or {}).get("nav") or [])
+        if len(st) < 3 or not all(isinstance(s, dict) for s in st[-4:]):
+            return None
+        alts = lambda s: [norm_text(a) for a in stepexec.alternatives(str(s.get("text") or ""))]
+        plain = lambda s: s.get("type") == "tap_text" and not any(s.get(k) for k in ("sheet", "near", "scroll", "money", "image", "else_key", "confirm"))
+        last = st.pop()
+        if last.get("type") != "wait_text" or alts(last) != [norm_text(self.RC_HEADER)]:
+            return None
+        ad = st[-1].get("type") == "tap_if"
+        if ad:
+            try:
+                cases = stepexec.if_cases(st.pop(), {})
+            except stepexec.ConfigError:
+                return None
+            c = cases[0] if len(cases) == 1 else None
+            if c is None or [norm_text(a) for a in c["alts"]] != [norm_text(self.RC_AD)] or [norm_text(a) for a in c["tap_alts"]] != ["show"] or not c["exact"]:
+                return None
+        if len(st) < 2 or not (plain(st[-1]) and plain(st[-2])) or alts(st[-2]) != ["shop"] or alts(st[-1]) != ["you can purchase"]:
+            return None
+        return {"shop": str(st[-2]["text"]).strip(), "enter": str(st[-1]["text"]).strip(), "ad": ad}
+
+    def _rc_look(self, img=None, rc=None) -> dict:
+        """MỘT lần nhìn → {kind, pos, bal, ab, why}. kind: «stop» (màn không được chạm) · «success» · «error» (hộp lỗi mua) · «ad» · «list» (danh sách coin, không gì che) · «menu» (trang Shop
+        có «You can purchase») · «home» (màn chính có «Shop») · «box» (hộp lạ) · "" (không nhận ra / không đọc được). pos = chỗ được bấm ở màn đó (None = không chắc chỗ nào).
+        `rc`: bối cảnh (tail / sheet / pv / store) khi chưa có self._rc."""
+        import ocr
+        out = {"kind": "", "pos": None, "bal": None, "ab": None, "why": "màn hình không nhận ra được"}
+        try:
+            img = self.nav.e.screenshot() if img is None else img
+            lines = self.nav.e.text_lines(img) or []
+        except stepexec.Aborted:
+            raise
+        except Exception as e:
+            return dict(out, why="không đọc được màn hình (%s)" % e.__class__.__name__)
+        rc = rc or self._rc
+        tail = rc["tail"] or {}
+        W, H = self._size(img, lines)
+        txt = norm_text(" ".join(str(ln.get("text") or "") for ln in lines))
+        bare = lambda s: re.sub("['’‘`´]", "", str(s or ""))
+        whole = lambda text: [ln for ln in lines if any(ocr.whole_line(stepexec._flat(ln.get("text")), stepexec._flat(a)) for a in stepexec.alternatives(text))]
+        at = lambda ls: (int(ls[0]["x"]), int(ls[0]["y"])) if len(ls) == 1 else None
+        # (1) màn không được chạm
+        if text_has(txt, self.NOT_LOGGED):
+            return dict(out, kind="stop", why=self.RC_KICKED)
+        sheet = rc["sheet"]
+        asks = stepexec.alternatives(MANUAL_GUARD["confirm"]) + (stepexec.alternatives(str(sheet.get("confirm") or "")) if sheet else [])
+        # («Unable to Purchase» có trong APPLE_BOX nhưng cũng là tiêu đề hộp lỗi của game → xét ở (3): đủ câu mới là hộp lỗi, thiếu câu thì vẫn không chạm)
+        apple = [a for a in stepexec.alternatives(APPLE_BOX) if a not in [p for box in self.ERR_BOXES for p in box]]
+        if any(text_has(txt, a) for a in asks) or any(text_has(bare(txt), bare(a)) for a in apple + rc["store"]):
+            return dict(out, kind="stop", why="có hộp của Apple / App Store trên màn")
+        if (sheet and stepexec.sheet_open(lines, sheet, rc["pv"])) or whole(self.RC_NEVER) or whole(APPLE_ASK):
+            return dict(out, kind="stop", why="có bảng mua / hộp mật khẩu / nút đăng nhập trên màn")
+        out["bal"] = self._coin_corner(img, lines)
+        # (2) chữ thành công của game thắng mọi màn còn lại — không bao giờ bấm gì ở màn này
+        if match_rule(txt, self.rules, "purchase_success"):
+            return dict(out, kind="success", ab=self._coin_arrow(img, lines), why="có hộp «nạp thành công»", img=img)
+        # (3) hộp lỗi mua: chữ có thể xuống dòng giữa câu và xen chữ mờ phía sau → ghép riêng các dòng nằm giữa màn
+        mid = norm_text(" ".join(str(ln.get("text") or "") for ln in sorted(lines, key=lambda ln: float(ln["y"])) if abs(float(ln["x"]) - W / 2) <= 0.06 * W))
+        has = [[text_has(txt, p) or text_has(mid, p) for p in box] for box in self.ERR_BOXES]
+        buttons = whole(self.RC_BUTTONS)
+        if any(all(h) for h in has):
+            ok = [ln for ln in whole("OK|0K") if abs(float(ln["x"]) - W / 2) <= 0.15 * W]
+            under = [float(ln["y"]) for ln in lines if any(text_has(norm_text(ln.get("text")), h) for h in self.ERR_HINT)]
+            good = len(buttons) == 1 and len(ok) == 1 and under and float(ok[0]["y"]) > max(under)
+            return dict(out, kind="error", pos=at(ok) if good else None, why="hộp lỗi mua của game còn trên màn")
+        if any(any(h) for h in has):
+            return dict(out, why="hộp lỗi mua đọc không đủ chữ")
+        if text_has(txt, self.RC_AD):
+            return dict(out, kind="ad", pos=at(whole("Show")), why="có hộp «Show Ad Rewards»")
+        if buttons:
+            return dict(out, kind="box", why="có hộp lạ trên màn")
+        if stepexec.sheet_panel(img):
+            return dict(out, why="có tấm sáng lớn trên màn (bảng mua?)")
+        # (4) các màn của game được đi qua
+        if text_has(txt, self.RC_HEADER):
+            if hasattr(img, "shape"):
+                part = img[int(0.44 * H):int(0.56 * H), int(0.35 * W):int(0.65 * W)]
+                if part.size and float((cv2.cvtColor(part, cv2.COLOR_BGR2GRAY) > 190).mean()) >= self.RC_BRIGHT:
+                    return dict(out, kind="box", why="có hộp che danh sách coin mà không đọc được chữ")
+            back = [ln for ln in whole("Back") if float(ln["x"]) <= 0.3 * W and float(ln["y"]) >= 0.85 * H]
+            return dict(out, kind="list", pos=at(back), why="đang ở danh sách coin")
+        enter = [ln for ln in lines if tail and text_has(norm_text(ln.get("text")), tail["enter"])]
+        if enter:
+            # (chỗ bấm = tâm đúng phần chữ khớp, như bước của kịch bản đã chạy thật; phải nằm trong dòng duy nhất có chữ đó)
+            pos = self.nav.e.find_text(tail["enter"], img) if len(enter) == 1 else None
+            inside = pos and all(abs(pos[k] - float(enter[0][a])) <= float(enter[0].get(b) or 0) / 2 + 5 for k, a, b in ((0, "x", "w"), (1, "y", "h")))
+            return dict(out, kind="menu", pos=(int(pos[0]), int(pos[1])) if inside else None, why="đang ở trang Shop")
+        shop = whole(tail["shop"]) if tail else []
+        return dict(out, kind="home", pos=at(shop), why="đang ở màn chính") if shop else out
+
+    def _rc_same(self, a, b) -> bool:
+        return bool(a and b and a["kind"] == b["kind"] and a["pos"] and b["pos"] and all(abs(p - q) <= self.RC_SAME for p, q in zip(a["pos"], b["pos"])))
+
+    def _rc_until(self, want, end, wait=None) -> dict:
+        """Chỉ NHÌN tới khi một màn trong `want` đứng yên ở HAI lần nhìn liền nhau → trả lần nhìn đó. Gặp «stop» / «success» → trả ngay; hộp lạ hai lần liền → «stop»; hết giờ → «late»."""
+        stop_at, prev, n = time.time() + (self.RC_MOVE if wait is None else wait), None, 0
+        while True:
+            cur, n = self._rc_look(), n + 1
+            if cur["kind"] in ("stop", "success") or (cur["kind"] in want and self._rc_same(prev, cur)):
+                return cur
+            if cur["kind"] == "box" and prev and prev["kind"] == "box":
+                return dict(cur, kind="stop")
+            if time.time() >= end or (time.time() >= stop_at and n >= self.RC_LOOKS):
+                return dict(cur, kind="late", seen=cur["kind"], still=self._rc_same(prev, cur))
+            prev = cur
+            stepexec._sleep(1.0, self.abort)
+
+    def _rc_go(self, look, what, want, end) -> dict:
+        """Bấm nút của màn vừa nhận (`look`) rồi chờ một màn trong `want`. Cú bấm có thể rớt (Bluetooth / game bận): chờ hết RC_MOVE mà hai lần nhìn cuối liền nhau vẫn là ĐÚNG màn đó, đúng nút đó →
+        bấm lại nút đó, tối đa RC_TAPS cú, trong hạn chung `end`. Mỗi cú đều qua _rc_tap (nhận lại màn lúc con trỏ tới nơi), nên không có đường nào thành cú bấm khác. Màn khác đi dù chỉ một
+        chút, màn cấm chạm, hộp lạ → không bấm lại."""
+        for n in range(1, self.RC_TAPS + 1):
+            bad = self._rc_tap(look, what + (" lần %d" % n if n > 1 else ""), end)
+            if bad:
+                return bad
+            cur = self._rc_until(want, end)
+            back = dict(cur, kind=cur.get("seen"))
+            if cur["kind"] != "late" or not cur["still"] or not self._rc_same(look, back) or time.time() >= end:
+                return cur
+            if n < self.RC_TAPS:
+                self._say("Gỡ lỗi mua: bấm %s mà màn hình vẫn y nguyên → bấm lại" % what, "warn")
+                look = back
+        return dict(cur, why="đã bấm %s %d lần mà màn hình không đổi" % (what, self.RC_TAPS))
+
+    def _rc_tap(self, look, what, end):
+        """Bấm ĐÚNG MỘT cú vào chỗ của màn vừa nhận (`look`). Lúc con trỏ tới nơi, nhận lại màn trên ảnh mới: khác đi → không bấm. Trả None = lệnh bấm đã ra máy (hoặc không rõ — cũng coi
+        như đã bấm, không bấm bù ngay ở đây — _rc_go nhìn lại màn hình rồi mới quyết); lần nhìn khác = chắc chắn chưa bấm và không bấm nữa."""
+        for _ in range(2):                               # (lần hai chỉ khi CHẮC CHẮN lần đầu chưa có cú bấm nào ra máy)
+            if self.abort and self.abort():
+                raise stepexec.Aborted()
+            if time.time() >= end:
+                return dict(look, kind="late", why="hết giờ gỡ, chưa bấm %s" % what)
+            here = look
+            ok, why, acted = stepexec._tap(self.nav, here["pos"][0], here["pos"][1], verify=lambda im: self._rc_same(here, self._rc_look(im)), abort=self.abort)
+            stepexec.park(self.nav)                      # con trỏ không che chữ ở lần nhìn sau
+            if ok or acted:
+                self._rc["touched"] = True
+                self._say("Gỡ lỗi mua: đã bấm %s%s" % (what, "" if ok else " (không rõ máy đã nhận chưa)"))
+                return None
+            look = self._rc_until((here["kind"],), end, 8.0)
+            if look["kind"] != here["kind"]:
+                return look
+        return dict(look, kind="late", why="không đưa được con trỏ tới %s" % what)
+
+    def _rc_verdict(self, a, b):
+        """Hai lần nhìn LIỀN NHAU ở danh sách coin / hộp thành công nói gì về lần mua này: "ok" · "bad" (số lệch) · None (chưa đủ để nói)."""
+        rc = self._rc
+        old, new = rc["old"], rc["old"] + rc["coins"]
+        pairs = [x["ab"] for x in (a, b) if x["ab"]]
+        if len(pairs) == 2 and pairs[0] == pairs[1]:     # (i) hộp «A → B»
+            rc["ab"] = pairs[0]
+            return "ok" if pairs[0] == (old, new) and all(x["bal"] in (None, old, new) for x in (a, b)) else "bad"
+        if a["bal"] is None or a["bal"] != b["bal"]:
+            return None
+        rc["now"] = a["bal"]
+        if a["bal"] not in (old, new):
+            return "bad"
+        # (ii) số coin ở góc — chỉ tính sau khi đã vào lại danh sách; dòng «A → B» đọc được ở một trong hai lần nhìn mà nói khác thì không tính
+        return "ok" if a["bal"] == new and rc["entered"] and all(p == (old, new) for p in pairs) else None
+
+    def _rc_proof(self, first, end) -> dict:
+        """Đứng ở danh sách coin (hoặc đang có hộp thành công): chỉ NHÌN tới khi đủ bằng chứng. kind: «ok» · «bad» · «error» (hộp lỗi hiện lại) · «ad» · «list» (hết giờ, chưa đổi) · «stop» · «late»."""
+        stop_at, prev, cur, n = time.time() + self.RC_WAIT, None, first, 0
+        while True:
+            cur, n = cur or self._rc_look(), n + 1
+            if cur["kind"] == "stop":
+                return cur
+            v = self._rc_verdict(prev, cur) if prev and all(x["kind"] in ("list", "success") for x in (prev, cur)) else None
+            if v:
+                return dict(cur, kind=v, box=cur["kind"] == "success", why="đủ bằng chứng" if v == "ok" else "số coin không khớp gói này")
+            if cur["kind"] == "box" and prev and prev["kind"] == "box":
+                return dict(cur, kind="stop")
+            if cur["kind"] in ("error", "ad") and self._rc_same(prev, cur):
+                return cur
+            if time.time() >= end or (time.time() >= stop_at and n >= self.RC_LOOKS):
+                if cur["kind"] == "list" and self._rc_same(prev, cur) and time.time() < end:
+                    return cur
+                return dict(cur, kind="late", seen=cur["kind"], why="hộp «nạp thành công» không đọc chắc được số coin" if cur["kind"] == "success" else cur["why"])
+            prev, cur = cur, None
+            stepexec._sleep(1.0, self.abort)
+
+    def _rc_close(self, cur, end) -> dict:
+        """Bấm OK của hộp lỗi mua (`cur`) → màn sau đó: list / menu / home / success, hoặc stop / late."""
+        cur = self._rc_go(cur, "OK của hộp lỗi mua", ("list", "menu", "home"), end)
+        return dict(cur, why="đã bấm OK mà hộp lỗi mua không đóng") if cur["kind"] == "late" and cur.get("seen") == "error" else cur
+
+    def _rc_run(self) -> dict:
+        """Cả lần gỡ. Trả {kind: «clean» (chữ thành công hiện trước khi chạm gì — xét như thường) · «ok» · khác = chưa đủ bằng chứng, why, step}."""
+        rc, end = self._rc, time.time() + self.RC_MAX
+        self._status("Game báo lỗi mua — đang vào lại cửa hàng kiểm tra coin")
+        self._say("Apple ĐÃ báo mua xong nhưng game hiện hộp lỗi mua → bấm OK rồi vào lại cửa hàng cho game cộng coin (tối đa %d vòng, KHÔNG mua lại). Coin trước khi mua %s, gói %s"
+                  % (self.RC_ROUNDS, self._coin_fmt(rc["old"]), self._coin_fmt(rc["coins"])), "warn")
+        cur = self._rc_until(("error",), end)
+        if cur["kind"] == "error":
+            cur = self._rc_close(cur, end)
+        if cur["kind"] == "success" and not rc["touched"]:
+            return dict(cur, kind="clean")
+        if cur["kind"] in ("stop", "late"):
+            return dict(cur, step="bước bấm OK của hộp lỗi")
+        for n in range(1, self.RC_ROUNDS + 1):
+            where = "vòng %d/%d" % (n, self.RC_ROUNDS)
+            # Back → (Shop) → You can purchase → danh sách coin; chỗ đang đứng đi tới đâu rồi thì làm tiếp từ đó
+            for kind, what, want in (("list", "Back", ("menu", "home", "error")), ("home", "«Shop»", ("menu", "list", "error")), ("menu", "«You can purchase»", ("list", "ad", "error"))):
+                if cur["kind"] != kind:
+                    continue
+                cur = self._rc_go(cur, "%s (%s)" % (what, where), want, end)
+                if cur["kind"] in ("stop", "late"):
+                    return dict(cur, step="%s, sau khi bấm %s" % (where, what))
+                rc["entered"] = rc["entered"] or kind == "menu"       # (đã bấm «You can purchase» và màn đã đổi — kể cả khi hộp thành công hiện ra ngay)
+                if cur["kind"] in ("list", "ad"):
+                    break
+            got = self._rc_proof(cur, end)
+            if got["kind"] == "ad" and rc["tail"]["ad"]:
+                cur = self._rc_go(got, "«Show» (%s)" % where, ("list", "error"), end)
+                if cur["kind"] in ("stop", "late"):
+                    return dict(cur, step="%s, sau khi bấm «Show»" % where)
+                got = self._rc_proof(cur, end)
+            if got["kind"] == "error":
+                self._say("Gỡ lỗi mua, %s: hộp lỗi mua hiện lại → bấm OK lần nữa" % where, "warn")
+                cur = self._rc_close(got, end)
+                if cur["kind"] in ("stop", "late"):
+                    return dict(cur, step="%s, bấm OK của hộp lỗi hiện lại" % where)
+                continue
+            if got["kind"] != "list":                    # ok / bad / stop / late / hộp «Show Ad Rewards» không xử lý được
+                return dict(got, step=where)
+            self._say("Gỡ lỗi mua, %s: số coin ở góc %s — chưa thấy cộng" % (where, self._coin_fmt(got["bal"])))
+            cur = got
+        if cur["kind"] == "success":                     # (hộp thành công hiện ngay sau cú OK của vòng cuối)
+            return dict(self._rc_proof(cur, end), step="hết %d vòng" % self.RC_ROUNDS)
+        return dict(cur, kind="late", why="coin vẫn chưa cộng", step="hết %d vòng" % self.RC_ROUNDS)
+
+    def _rc_why(self, res, pkg, game=False) -> str:
+        """Lời đối soát khi đã thấy hộp lỗi mua mà không đủ bằng chứng (đầu câu giữ APPLE_SAID; việc phải làm đứng ngay sau — WHY_MAX chỉ cắt đuôi). `game`: không gỡ mà game có hiện
+        chữ «nạp thành công»."""
+        rc = self._rc
+        shown = game or rc["ab"] or (res or {}).get("seen") == "success" or (res or {}).get("box")
+        head = "Apple ĐÃ báo mua thành công («You're all set»); hộp «nạp thành công» của game không khớp chắc với gói này. " if shown else self.STORE_SAID % ""
+        what = ("Game hiện hộp lỗi mua; tool không tự vào lại cửa hàng (%s)." % rc["skip"] if not res else "Game hiện hộp lỗi mua; dừng ở %s: %s." % (
+            res.get("step") or "?", str(res.get("why") or "")[:125]))
+        coin = " Coin trước %s, gói %s" % (self._coin_fmt(rc["old"]), self._coin_fmt(rc["coins"]))
+        coin += (", hộp ghi %s → %s" % tuple(self._coin_fmt(v) for v in rc["ab"])) if rc["ab"] else ""
+        coin += (", số ở góc giờ %s" % self._coin_fmt(rc["now"])) if rc["now"] is not None else ""
+        return head + self.RC_TODO + " " + what + coin + "." + pkg
+
+    def _rc_late_box(self) -> bool:
+        """Đã tính «đã mua» nhờ số coin ở góc mà chưa thấy hộp của game: chờ thêm một chút; thấy hộp → True: bước «Sau khi mua» đóng nó như thường. Không thấy → False: KHÔNG chạy bước đóng
+        hộp (không có gì để đóng — tìm chữ «OK» trên danh sách gói có thể bấm nhầm ô gói)."""
+        end, n = time.time() + self.RC_LATE, 0
+        while True:
+            cur, n = self._rc_look(), n + 1
+            if cur["kind"] == "success":
+                if cur["ab"] == self._coin_owed:          # (đúng hộp còn nợ; đọc không ra số thì vẫn coi là còn nợ — gói sau bị xét chặt hơn, không lỏng hơn)
+                    self._coin_owed = None
+                return True
+            if cur["kind"] == "stop" or (time.time() >= end and n >= 2):
+                return False
+            stepexec._sleep(1.0, self.abort)
+
+    def _rc_return(self) -> bool:
+        """Đã tính «đã mua» sau khi gỡ, còn gói phải mua: đưa màn hình về danh sách coin (hộp thành công có thể đã hiện ở trang Shop / màn chính). Cùng cách nhìn + cùng các cú bấm được phép
+        như lúc gỡ (không Back); đang ở sẵn danh sách thì chỉ nhìn. False = không về được → đơn dừng ở số gói đã mua, không mua tiếp."""
+        end = time.time() + 3 * self.RC_MOVE
+        cur = self._rc_until(("list", "menu", "home"), end)
+        for kind, what, want in (("home", "«Shop»", ("menu", "list")), ("menu", "«You can purchase»", ("list", "ad")), ("ad", "«Show»", ("list",))):
+            if cur["kind"] == kind and (kind != "ad" or self._rc["tail"]["ad"]):
+                cur = self._rc_go(cur, "%s (về danh sách gói)" % what, want, end)
+        return cur["kind"] == "list"
+
+    def _coin_instead(self) -> bool:
+        """Game báo «nạp thành công» mà KHÔNG thấy hộp Apple nào của lần mua này: số coin có chứng minh được là của chính nó không (chủ dự án chốt 2026-12-29). Bên gọi đã xét: qua mốc
+        tiền, hộp mật khẩu của lần này đã hiện, «Sign In» đã chạy, ngay trước đó màn hình đọc được và chưa có hộp nào. Ở đây đòi ĐỦ: số coin cũ đọc chắc ở góc ngay TRƯỚC lần mua này (hai
+        lần nhìn như nhau — không dùng số suy ra), rõ cỡ gói, không gói trước nào trong đơn còn thiếu coin / còn hộp chưa hiện, và hộp của game ghi A → B = số cũ → số cũ + gói ở HAI lần nhìn
+        liền nhau, không có chữ nào của Apple trên màn, số ở góc là số MỚI hoặc không đọc được. Góc còn ghi số CŨ = coin chưa thấy vào tài khoản: nhìn tiếp (góc có thể cập nhật chậm) và
+        từ đó phải THẤY số mới, đọc hụt không đủ nữa. Đọc hụt thì nhìn lại có hạn (chỉ NHÌN); một lần đọc ra số KHÁC là thôi ngay.
+        Không chứng minh được → False: đối soát như trước giờ."""
+        rc, old, pack = self._rc, self._coin_seen, self._coin_pack
+        if not rc or self._store_ok or old is None or pack is None or self._coin_debt() or self._coin_owed is not None:
+            return False
+        self._game_said = True                           # đứt từ đây tới lúc kết luận → lời đối soát có câu của game, như khi không chứng minh được
+        self._prove()
+        want, img = (old, old + pack), self._look_img
+        end, n, same, lag = time.time() + self.OWN_WAIT, 0, 0, False
+        while True:
+            cur, n = self._rc_look(img), n + 1
+            if cur["kind"] == "stop" or cur["ab"] not in (None, want) or cur["bal"] not in (None,) + want:
+                return False
+            lag = lag or cur["bal"] == old
+            credited = cur["bal"] == want[1] or cur["bal"] is None and not lag
+            same = same + 1 if cur["kind"] == "success" and cur["ab"] == want and credited else 0
+            if same >= 2:
+                break
+            if n >= self.OWN_LOOKS and time.time() >= end:
+                return False
+            stepexec._sleep(1.0, self.abort)
+            img = None
+        self._look_img, self._no_apple = cur["img"], True
+        self._say("KHÔNG thấy hộp Apple của lần mua này — tính theo coin A → B: hộp của game ghi %s → %s hai lần nhìn liền nhau, đúng số trước khi mua + đúng gói %s coin → đã nạp" % (
+            self._coin_fmt(want[0]), self._coin_fmt(want[1]), self._coin_fmt(pack)), "warn")
+        return True
+
+    OWN_LOOKS = 5               # _coin_own_box / _coin_instead: nhìn ít nhất chừng này lần…
+    OWN_WAIT = 12.0             # …và ít nhất chừng này giây trước khi hạ xuống đối soát
+
+    def _coin_own_box(self, store) -> bool:
+        """Gói trước của đơn được tính nhờ số coin ở góc, hộp của NÓ chưa hiện (_coin_owed) → chữ «nạp thành công» bây giờ có thể là hộp đó. Chỉ tính là của gói này khi số trên hộp
+        (hoặc số ở góc, khi hộp không ghi A → B) đúng là số cũ + coin của gói này. Tiêu đề hộp có thể hiện trước dòng số vài khung hình, dòng số có thể đọc hụt → nhìn lại có hạn (chỉ
+        NHÌN, không bấm gì) rồi mới nói không; thấy đúng số ở lần nhìn nào là xong ngay."""
+        if self._coin_old() is None or self._coin_pack is None or self._coin_debt():
+            return False
+        want = (self._coin_old(), self._coin_old() + self._coin_pack)
+        end, n = time.time() + self.OWN_WAIT, 0
+        while True:
+            img, n = self._look_img, n + 1
+            try:
+                lines = (self.nav.e.text_lines(img) or []) if img is not None else []
+            except stepexec.Aborted:
+                raise
+            except Exception:
+                lines = []
+            ab = self._coin_arrow(img, lines)
+            if ab == want or (ab is None and self._coin_corner(img, lines) == want[1]):
+                return True
+            if n >= self.OWN_LOOKS and time.time() >= end:
+                return False
+            stepexec._sleep(1.0, self.abort)
+            self._store_look(store)
 
     def _login(self, vars: dict, stage: str = "login", message: str = "Đang đăng nhập", again: bool = False):
         """Chạy các bước «Đăng nhập» với ĐỦ mọi chốt (điểm chặn trước khi gõ tài khoản, bước chốt «form KONAMI», phiên khách trước còn sót) rồi chờ

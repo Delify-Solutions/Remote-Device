@@ -1698,6 +1698,17 @@ def _stops(nav) -> tuple:
     return list(s.get("ok") or []), list(s.get("fail") or [])
 
 
+def _buy_error(nav, img, txt) -> bool:
+    """Lần nhìn này (ảnh `img`, chữ `txt`) là hộp lỗi mua của game SAU khi Apple đã báo xong lần mua này? jobflow trả lời (nav.purchase_stops["err"]); không có / hỏng → không."""
+    fn = (getattr(nav, "purchase_stops", None) or {}).get("err")
+    try:
+        return bool(fn and fn(img, txt))
+    except Aborted:
+        raise
+    except Exception:
+        return False
+
+
 def _money_mark(nav):
     """MỐC TIỀN (jobflow đặt nav.money_mark quanh bước có `money: true`): từ đây cú chạm có thể làm Apple trừ tiền — jobflow báo «purchasing»,
     ghi sổ «bắt đầu mua», lỗi sau đó = đối soát. Ném lỗi (web đóng đơn…) = không được bấm."""
@@ -2012,6 +2023,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         moving = 0                                    # số lần thấy nút mà nó chưa đứng yên (xem IF_MOVING_MAX)
         last_at = None                                # chỗ của cú bấm gần nhất (để lưu bằng chứng khi bấm rồi mà hộp thoại không đóng)
         flips = 0                                     # số lần «thấy lại rồi lại không thấy» (chữ nhấp nháy / đọc lúc được lúc không)
+        errs = 0                                      # giai đoạn mua: số lần nhìn liền nhau thấy hộp lỗi mua của game (_buy_error)
         cleared_pointer = False                       # đã cất con trỏ ra góc vì thấy hộp thoại mà chưa đọc ra chữ nút (xem dưới)
         scrolled = [False] * len(cases)               # trường hợp có `scroll` đã lướt trong hộp tìm nút chưa (mỗi trường hợp một lần)
         # `image` (+ `min`, `x,y,w,h` — như bước «bấm vào vùng ảnh»): cách nhận THỨ HAI cho cùng một thứ khi bộ đọc chữ không đọc được chữ của nó (dòng
@@ -2103,6 +2115,11 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                         regrace[i] = True
                         end = max(end, time.time() + IF_REAPPEAR_WAIT)
                 blocked = blocked or c                # thấy chữ mà không có nút để bấm: màn hình đang bị chắn
+            # Đơn thật 2026-12-29: hộp Apple báo mua xong tự đóng, game hiện hộp LỖI MUA thay chỗ → không trường hợp nào, không `until`: đứng chờ hết giờ cũng vậy. Thấy hai lần
+            # nhìn liền nhau thì thôi chờ, jobflow đọc kết quả ngay (chỉ giai đoạn mua, chỉ khi Apple đã báo xong lần mua này — jobflow đặt «err» trong nav.purchase_stops)
+            errs = errs + 1 if k is None and not scroll_hit and _buy_error(nav, img, txt) else 0
+            if errs >= 2:
+                return True, (("đã " + ", ".join(done) + "; ") if done else "") + "game hiện hộp lỗi mua sau khi Apple đã báo xong — thôi chờ", acted_any
             if scroll_hit:                            # đã lướt + bấm nút của hộp (scroll_tap): cho hộp kịp đóng rồi nhìn lại
                 if watch is not None:
                     watch.restart()
