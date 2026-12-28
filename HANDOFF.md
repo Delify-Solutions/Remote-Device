@@ -206,6 +206,16 @@
     tách khỏi việc gỡ máy. Đổi hành vi: không ghi được sổ sau gói 1 thì DỪNG, không mua gói 2; sổ «đang mua» của app đã chết thì phải «Đã kiểm
     tra xong» mới đổi tên / nạp board / đổi loại tiền ví / xoá kết nối. Khe còn lại: app chết sau khi tiền trừ mà chưa đọc thấy chữ của Apple /
     game, web chốt «chưa nạp», màn sạch → máy nhận khách kế; nên xem lịch sử App Store trước khi chốt «chưa nạp».
+  - **28-12 ~18:45 — WEB ĐÃ MỞ LẠI nhận đơn; ba đơn đầu chạy bằng `7c8891e` (thay các câu «web tạm dừng», «chưa chạy với đơn thật nào» ở hai mục dưới).**
+    - Mua bằng tiền Yên: CHẠY ĐƯỢC (đọc đúng giá trên bảng App Store, ví trừ khớp). Tự gỡ treo: CHẠY ĐƯỢC (web chốt đơn 90 → khoảng 40 giây sau máy
+      tự nhận đơn 91).
+    - Đơn 90 (hai gói): gói 1 xong; gói 2 Apple báo «You're all set» rồi game hiện hộp **«An Error Occurred — An error occurred when purchasing eFootball Coins.
+      Check the status of your purchase…»**. Tool không biết hộp này → chờ 60 giây → đối soát. Người vận hành: Apple bị chậm; bấm OK → Back → vào lại
+      shop coin, VÀI LẦN thì game hiện đã cộng. Chủ dự án chốt đơn «đã nạp»; số coin cuối 2.530 chưa ai xác nhận lại.
+    - Đơn 91: máy đứng sau đăng nhập, lúc báo lỗi iPhone ở màn hình chính; chủ dự án đang đăng nhập ở máy khác để nạp tay → chốt «đã nạp tay»,
+      ví máy 04 không trừ. Màn game «Currently Not Logged In» = tài khoản vừa được đăng nhập ở máy khác.
+    - Đơn 92: nạp đủ, coin 2 → 5.002.
+    - ĐANG LÀM: tự gỡ hộp lỗi trên (chỉ khi Apple đã báo xong, tối đa 5 vòng, không bao giờ mua lại) + chụp và so số coin trước / sau mỗi lần mua. Chưa gộp, chưa cài.
   - **28-12 ~17:15 — ĐÃ CÀI `7c8891e` lên máy phụ (chép 17:05). WEB VẪN TẠM DỪNG tool iPhone Farm; máy 04 đang chạy kịch bản, hiện «Pool đang tạm dừng trên web nạp».**
     - Bluetooth nối lại → «Chạy lại» lúc 17:03: bước kết thúc đơn 89 xong, sổ đơn `finished` + đã báo web, web coi máy 04 rảnh, không giữ đơn nào.
     - Census trước khi chép: DAT. Chép 44 tệp, sao lưu `backup-v2026.12.19.1-95-g53ddd40-20261228-170509`. Cổng đọc: DAT, bộ đọc dấu yên dùng được, số dư
