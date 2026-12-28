@@ -221,7 +221,10 @@
     - Rủi ro đã biết: Apple từ chối im lặng đúng lúc coin nợ cùng cỡ của đơn trước về thì (2) tính nhầm cho khách này; đơn trước mới là đơn thiếu. Cảnh KHÔNG thấy cả hai hộp
       (đơn 44) vẫn đối soát.
     - Để sau: báo Telegram khi coin lệch / khi tính theo (2); chữ không dấu «TREN: truoc khi mua» trên ảnh khách xem; lời đối soát khi gói 1 không đọc được coin chưa nêu lý do.
-    - Cài: CHƯA (cập nhật khi cài xong).
+    - Cài: XONG 29-12 05:38 = `f0141f3` (`v2026.12.19.1-113-gf0141f3`, 3 tệp, chỉ code; sao lưu `backup-v2026.12.19.1-108-g7c8891e-20261229-053859`). Census và cổng đọc: DAT, số dư
+      hai ví trùng web. App mở lại 05:39, hai máy «Chờ đơn» từ 05:41. CHƯA có đơn thật nào chạy bản này → đọc nhật ký đơn đầu (dòng coin trước → sau; «không thấy hộp Apple…»).
+    - Ví máy 04 còn 1.080 JPY nên nó bỏ qua phần lớn đơn (00:23 bỏ đơn cần 1.870 JPY); đơn dồn sang máy 05 tới khi chủ dự án nạp thêm / chỉnh số dư.
+    - Còn hở, có từ trước: chữ «Insufficient…» cũ còn trên màn + hụt hộp Apple → có thể ra «thất bại» dù đã trừ tiền (chưa thấy xảy ra). Web chưa có cảnh báo đỏ cho lời «CÓ THỂ ĐÃ TRỪ TIỀN».
   - **28-12 ~18:45 — WEB ĐÃ MỞ LẠI nhận đơn; ba đơn đầu chạy bằng `7c8891e` (thay các câu «web tạm dừng», «chưa chạy với đơn thật nào» ở hai mục dưới).**
     - Mua bằng tiền Yên: CHẠY ĐƯỢC (đọc đúng giá trên bảng App Store, ví trừ khớp). Tự gỡ treo: CHẠY ĐƯỢC (web chốt đơn 90 → khoảng 40 giây sau máy
       tự nhận đơn 91).
