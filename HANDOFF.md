@@ -206,7 +206,17 @@
     tách khỏi việc gỡ máy. Đổi hành vi: không ghi được sổ sau gói 1 thì DỪNG, không mua gói 2; sổ «đang mua» của app đã chết thì phải «Đã kiểm
     tra xong» mới đổi tên / nạp board / đổi loại tiền ví / xoá kết nối. Khe còn lại: app chết sau khi tiền trừ mà chưa đọc thấy chữ của Apple /
     game, web chốt «chưa nạp», màn sạch → máy nhận khách kế; nên xem lịch sử App Store trước khi chốt «chưa nạp».
-  - **28-12 ~12:35 — ĐANG CÀI DỞ `7c8891e` lên máy phụ: CHƯA chép tệp nào, máy phụ vẫn `53ddd40`. WEB ĐANG TẠM DỪNG tool iPhone Farm (từ 12:29).**
+  - **28-12 ~17:15 — ĐÃ CÀI `7c8891e` lên máy phụ (chép 17:05). WEB VẪN TẠM DỪNG tool iPhone Farm; máy 04 đang chạy kịch bản, hiện «Pool đang tạm dừng trên web nạp».**
+    - Bluetooth nối lại → «Chạy lại» lúc 17:03: bước kết thúc đơn 89 xong, sổ đơn `finished` + đã báo web, web coi máy 04 rảnh, không giữ đơn nào.
+    - Census trước khi chép: DAT. Chép 44 tệp, sao lưu `backup-v2026.12.19.1-95-g53ddd40-20261228-170509`. Cổng đọc: DAT, bộ đọc dấu yên dùng được, số dư
+      ví trùng web.
+    - **Lần mở app ĐẦU sau khi chép bị kẹt (17:05–17:10):** trang đứng ở «Đang kết nối…» không báo lỗi, `style.css` và mã trang không chạy nên không ai ra
+      lệnh quét board (`farm devices`: mọi board «KHÔNG thấy»); lõi vẫn trả lời, máy chủ tệp nội bộ trả đủ tệp, cửa sổ dòng lệnh không in lỗi. Đóng / mở lại
+      app một lần thì bình thường (đủ 5 board trong ~20 giây). NGUYÊN NHÂN CHƯA RÕ; chưa loại trừ bản mới. Gặp lại: chụp màn, đóng / mở lại app, đếm số lần.
+    - Còn lại, cần người: (1) bấm thử Alt trong cửa sổ app ở máy phụ; (2) ảnh thật bảng mua App Store tiền Yên (không mua, che email) hoặc ngồi xem đơn Yên
+      đầu tiên → rồi mới mở nhận đơn trên web (cách mở: mục 12:35 ngay dưới); (3) chọn A / B khi máy có dấu hiệu đã mua mà web chốt «chưa nạp» (đang là A: dừng
+      chờ người). Tự gỡ treo, tiền Yên CHƯA chạy với đơn thật nào.
+  - **28-12 ~12:35 — (đã xong, xem mục trên) cài dở `7c8891e` lên máy phụ; web tạm dừng tool iPhone Farm từ 12:29.**
     - Mở lại nhận đơn CHỈ bằng trang quản trị web hoặc `ToolConnector::setPaused(false, null, 'farm')` (nó dời mốc giao đơn trước), KHÔNG sửa bảng `settings`
       bằng SQL: đơn CTV đã nạp tay trong lúc dừng sẽ bị giao lại cho máy (nạp hai lần). Mốc trước khi dừng: `paused = 0`.
     - Chủ dự án nhắn «bấm giúp» → đã bấm «Chạy lại» máy 04 lúc 12:30. Tool thấy đơn 89 đã chốt nhưng bước kết thúc («Về màn hình chính») hỏng vì
