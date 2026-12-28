@@ -78,7 +78,8 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
 5. `python $env:TEMP\ipf_update.py <sha> <VERSION mới> --dry` xem tệp sẽ đổi → bỏ `--dry` để chép (tự sao lưu vào `<thư mục cài>\backup-<bản cũ>-<giờ>`).
    Script chỉ đồng bộ `app/` (trừ `app/data`); `run.bat` / `farm.bat` / `requirements*.txt` khác thì nó IN CẢNH BÁO — làm tay (đổi requirements
    thì `pip install -r` trong venv của bản cài). Tệp đã xoá khỏi repo vẫn nằm lại ở bản cài (vô hại).
-6. Mở lại app (`run.bat` trong thư mục cài), chờ ~75 giây cho app quét board, rồi `farm start "<nhóm>" <máy> --script "<kịch bản>"`
+6. Mở lại app (`run.bat` trong thư mục cài), chờ ~75 giây cho app quét board; phải thấy «Đã kết nối» trên trang và `farm devices` thấy board (28-12: lần mở
+   đầu ngay sau khi chép đứng mãi ở «Đang kết nối…», không board nào — đóng êm rồi mở lại app một lần là được), rồi `farm start "<nhóm>" <máy> --script "<kịch bản>"`
    (vd nhóm «Efootball ip8», kịch bản «nạp Efootball»), `farm status` thấy «Chờ đơn».
 7. Lỗi → đóng app, chép ngược thư mục backup vừa tạo đè lên bản cài, xoá các tệp liệt kê trong `<backup>\_tep_moi.txt`, mở lại app.
    **Đợt cài có chạy `ops/may-phu/ipf_patch_data.py` (vá `app\data\groups.json`) thì LÙI CẢ DỮ LIỆU cùng lúc:** chép

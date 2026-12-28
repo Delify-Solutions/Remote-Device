@@ -212,7 +212,10 @@
       ví trùng web.
     - **Lần mở app ĐẦU sau khi chép bị kẹt (17:05–17:10):** trang đứng ở «Đang kết nối…» không báo lỗi, `style.css` và mã trang không chạy nên không ai ra
       lệnh quét board (`farm devices`: mọi board «KHÔNG thấy»); lõi vẫn trả lời, máy chủ tệp nội bộ trả đủ tệp, cửa sổ dòng lệnh không in lỗi. Đóng / mở lại
-      app một lần thì bình thường (đủ 5 board trong ~20 giây). NGUYÊN NHÂN CHƯA RÕ; chưa loại trừ bản mới. Gặp lại: chụp màn, đóng / mở lại app, đếm số lần.
+      app một lần thì bình thường (đủ 5 board trong ~20 giây). NGUYÊN NHÂN CHƯA RÕ; chưa loại trừ bản mới. Dấu vết:
+      sáu tệp trang vừa chép gồm đúng `style.css`, `core.js`, `main.js`, còn phần `vuexy/` không đổi thì nạp được → có thể do lần mở đầu ngay sau khi chép (giả thuyết, chưa thử).
+    - Bộ chặn Alt: không có dòng «chưa chặn được phím Alt…» trong `farm status` / nhật ký lần mở 17:10. Kênh bộ nhớ tạm với máy phụ CÒN MỞ để đọc
+      nhật ký sau khi thử Alt; xong thì đóng.
     - Còn lại, cần người: (1) bấm thử Alt trong cửa sổ app ở máy phụ; (2) ảnh thật bảng mua App Store tiền Yên (không mua, che email) hoặc ngồi xem đơn Yên
       đầu tiên → rồi mới mở nhận đơn trên web (cách mở: mục 12:35 ngay dưới); (3) chọn A / B khi máy có dấu hiệu đã mua mà web chốt «chưa nạp» (đang là A: dừng
       chờ người). Tự gỡ treo, tiền Yên CHƯA chạy với đơn thật nào.
