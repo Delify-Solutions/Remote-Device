@@ -206,6 +206,14 @@
     tách khỏi việc gỡ máy. Đổi hành vi: không ghi được sổ sau gói 1 thì DỪNG, không mua gói 2; sổ «đang mua» của app đã chết thì phải «Đã kiểm
     tra xong» mới đổi tên / nạp board / đổi loại tiền ví / xoá kết nối. Khe còn lại: app chết sau khi tiền trừ mà chưa đọc thấy chữ của Apple /
     game, web chốt «chưa nạp», màn sạch → máy nhận khách kế; nên xem lịch sử App Store trước khi chốt «chưa nạp».
+  - **28-12 ~12:35 — ĐANG CÀI DỞ `7c8891e` lên máy phụ: CHƯA chép tệp nào, máy phụ vẫn `53ddd40`. WEB ĐANG TẠM DỪNG tool iPhone Farm (từ 12:29).**
+    - Mở lại nhận đơn CHỈ bằng trang quản trị web hoặc `ToolConnector::setPaused(false, null, 'farm')` (nó dời mốc giao đơn trước), KHÔNG sửa bảng `settings`
+      bằng SQL: đơn CTV đã nạp tay trong lúc dừng sẽ bị giao lại cho máy (nạp hai lần). Mốc trước khi dừng: `paused = 0`.
+    - Chủ dự án nhắn «bấm giúp» → đã bấm «Chạy lại» máy 04 lúc 12:30. Tool thấy đơn 89 đã chốt nhưng bước kết thúc («Về màn hình chính») hỏng vì
+      BLUETOOTH board 04 ↔ iPhone chưa nối → máy dừng giữ lại, sổ đơn vẫn `holding` job #32. Tool từ chối điều khiển / xem màn máy đang giữ (đúng luật).
+    - Đã thử xong, không đụng bản cài: ba script `ops/may-phu` khớp mã băm; chạy thử cập nhật 44 tệp, không cảnh báo tệp gốc; Python 3.12.16 của máy phụ đọc
+      đúng «¥120», «¥590», `yenmark.problem()` rỗng.
+    - Còn lại: người nối lại Bluetooth iPhone 04 → bấm «Chạy lại» → sổ hết `holding` → `farm stop` → đóng app → census → cập nhật → cổng đọc → mở app.
   - **27-12 ~22:30 — BẢN GỘP (tự gỡ treo + chặn phím Alt + tiền Yên) đạt kiểm độc lập, 0 lỗi nặng; commit cùng mục này. CHƯA cài máy phụ (vẫn `53ddd40`).**
     - Test bản chốt: `test_api_mode` 2475/2475 trên 3.10 và 3.12, `--old-shop` 1902/1902 cả hai; mọi bộ còn lại đạt trên 3.10. Python 3.12 của
       phòng thử thiếu RapidOCR → đọc giá Yên trên 3.12 phải thử ngay trên máy phụ (sau khi chép mã, trước khi mở app).
