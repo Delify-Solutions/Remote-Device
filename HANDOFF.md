@@ -32,7 +32,22 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-30 04:03 — WEB ĐÃ LÊN `21d8ba1` (trước đó `16d90cd`): sửa lỗi NGÂM ĐƠN; tool đang sửa 3 nhánh, CHƯA cài:**
+- **2026-12-30 06:39 — MÁY PHỤ ĐÃ CÀI `f3f3ed7` (`v2026.12.19.1-116-gf3f3ed7`, trước đó `f0141f3`). Máy 02 + 04 nhận đơn, 05 nghỉ (chủ dự án xử lý tay, ĐỪNG tự bật):**
+  - **Nội dung:** đăng nhập KONAMI khi trang nhớ tài khoản trước bằng ngôn ngữ lạ; gửi form mật khẩu bằng Enter; 5 bước chờ game mở 60 → 180 giây; đóng
+    banner nối nhau tới khi thấy chữ của bước (dừng sau 180 giây hoặc 3 lần bấm màn không đổi, không chạy ở giai đoạn mua); `farm run --press` để đo.
+    38/38 bộ test đạt trên đúng bản này, kiểm độc lập đạt.
+  - **Cài:** sổ đơn sạch → đóng app → census ĐẠT → chép 12 tệp (sao lưu `backup-v2026.12.19.1-113-gf0141f3-20261230-063844`) → cổng đọc ĐẠT →
+    vá `groups.json` 7 chỗ (5 chỗ chờ, 2 chỗ bỏ «Limited Draw»; sao lưu `groups.json.bak-data-20261230-063902`; chạy lại: 0 chỗ) → cổng đọc ĐẠT.
+  - **Thử trên máy 02, trang KONAMI thật tiếng Indonesia, tài khoản GIẢ (không đặt đơn):** nhận đúng «ngôn ngữ khác» + ô còn tài khoản cũ + liên kết
+    «Login dengan KONAMI ID Lain»; bấm vào thì form trống; gửi email → trang mật khẩu (nhãn vẫn là «Password»); Enter gửi được mật khẩu; trang báo sai mật
+    khẩu được `error_box` nhận ra. Từng bước chạy tay bằng `farm run` + gọi hàm nhận diện của bản đã cài, CHƯA chạy qua trọn `jobflow`. CHƯA thử: trang
+    nhập mã OTP tiếng Indonesia, đơn thật đầu tiên → đọc nhật ký đơn đầu tiên của 02.
+  - **Đo kiểu bấm trên hộp «konami.net to Sign In» của máy 02 — KHÔNG kết luận được, giữ mặc định `--press 0`:** 6 lượt dùng được, cú đầu ăn 1/2 (thường),
+    1/2 (giữ 0,1 giây), 0/2 (giữ 0,2 giây; một lượt hụt cả 9 cú liền). 3 lượt cuối bỏ (hộp còn mở từ lượt trước). Giữ nút lâu hơn không cứu được
+    lượt hụt; gốc vẫn chưa rõ. Rủi ro còn lại: bước «Continue» bấm tối đa 8 lần, hụt hết thì đơn lỗi ở chặng đăng nhập (trước tiền).
+  - **Con trỏ chậm / lag: CHƯA có trong bản này**, đang làm ở nhánh riêng, cài riêng sau khi kiểm độc lập.
+
+- **2026-12-30 04:03 — WEB ĐÃ LÊN `21d8ba1` (trước đó `16d90cd`): sửa lỗi NGÂM ĐƠN; (phần tool: xem mục 06:39 ở trên):**
   - **Gốc lỗi ngâm đơn (đơn thật tối 29-12):** `FarmJobRepository::heldFor` để dành đơn 10 phút cho «máy cũ» của tài khoản chỉ vì máy đó còn hỏi
     việc; máy cũ còn 490 JPY không nhận nổi đơn 1.160 JPY nên máy USD rảnh, đủ tiền bị trả «không có việc» 11 phút. Nay chỉ để dành khi máy cũ
     nhận được CHÍNH đơn đó (dùng chung khối tính giá với `dispatch`). Shop PR #160; test đủ bộ 4449 + kiểm độc lập đạt.
@@ -42,7 +57,7 @@
   - **VPS KHÔNG CÒN `git fetch` ĐƯỢC:** GitHub từ chối khoá của root, repo shop hiện không có deploy key nào (28-12 còn chạy) — chưa rõ ai gỡ, không
     tự cấp lại, chờ chủ dự án. Lần này chuyển bằng `git bundle` qua SSH: laptop `git bundle create x.bundle <bản đang chạy>..origin/main` → chép
     sang `/root` → `git fetch <tệp> refs/remotes/origin/main:refs/remotes/origin/main` → so mã commit → làm tiếp CLAUDE.md §3 bước 3 như thường.
-  - **Máy phụ:** vẫn chạy tool `f0141f3`. Máy 02 DỪNG có chủ đích (trang KONAMI trên máy đang nhớ tài khoản khách trước, tiếng Indonesia — giữ nguyên
+  - **Máy phụ (lúc 04:03, đã cũ — xem mục 06:39):** chạy tool `f0141f3`. Máy 02 DỪNG có chủ đích (trang KONAMI trên máy đang nhớ tài khoản khách trước, tiếng Indonesia — giữ nguyên
     để thử bản sửa đăng nhập); 05 tạm dừng do người vận hành; chỉ 04 nhận đơn.
   - **Đo máy 02:** 6 lượt mở hộp «konami.net to Sign In» rồi bấm Cancel: cú đầu hụt 6/6, tính cả bấm lại ăn 6/25 (máy 04 trước đây ~80%). Con trỏ đúng
     đích, nút trong game ăn bình thường. Chưa rõ gốc; sẽ đo lại với kiểu bấm giữ ~0,1 giây.
@@ -2215,7 +2230,7 @@
     quanh X một màu đều — lọc chặt, thà bỏ sót còn hơn bấm nhầm); `stepexec.close_banner` — chỉ khi bộ chạy bật (`banners_on`, JobFlow bật
     quanh `_phase("nav")` DUY NHẤT; tắt ở đăng nhập / OTP / bấm gói / MUA / sau mua / kết thúc) và không `money(nav)`: bước hỏng mà chưa
     đụng máy (hoặc màn hình khác ảnh mẫu) → thấy X ở CÙNG chỗ trên hai ảnh cách 0,6 s → bấm (kiểm lại X lúc con trỏ tới) → làm lại bước;
-    không có X thì nút chữ trọn dòng «Continue» (cũng phải thấy đúng chỗ ở hai lần nhìn); tối đa 2 lần mỗi bước; nhật ký máy ghi «đóng banner: đã bấm …». Luật luôn bật vẫn thử trước.
+    không có X thì nút chữ trọn dòng «Continue» (cũng phải thấy đúng chỗ ở hai lần nhìn); tối đa 2 lần mỗi bước (từ `f3f3ed7`: đóng tới khi thấy chữ của bước, bỏ bước riêng «Limited Draw»); nhật ký máy ghi «đóng banner: đã bấm …». Luật luôn bật vẫn thử trước.
     Đo: ảnh thật — banner «Limited Draw» chụp lại trên iPhone 04 (máy phụ, chạy bộ nhận tại chỗ: (1278,55)), hộp khảo sát trong tài liệu
     luồng nạp → thấy đúng; 26 màn không có X (tài liệu + trang KONAMI + màn chính / Shop / tiêu đề / hộp lỗi trên iPhone 04) → không thấy gì.
     Nút X giả lập (nhiều cỡ / màu): ~93–97% nhận được. Tests: `test_api_mode` banner_tests + phần 1 (chỉ bật ở chặng vào danh sách gói).
