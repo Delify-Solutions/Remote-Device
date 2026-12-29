@@ -32,6 +32,21 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-30 04:03 — WEB ĐÃ LÊN `21d8ba1` (trước đó `16d90cd`): sửa lỗi NGÂM ĐƠN; tool đang sửa 3 nhánh, CHƯA cài:**
+  - **Gốc lỗi ngâm đơn (đơn thật tối 29-12):** `FarmJobRepository::heldFor` để dành đơn 10 phút cho «máy cũ» của tài khoản chỉ vì máy đó còn hỏi
+    việc; máy cũ còn 490 JPY không nhận nổi đơn 1.160 JPY nên máy USD rảnh, đủ tiền bị trả «không có việc» 11 phút. Nay chỉ để dành khi máy cũ
+    nhận được CHÍNH đơn đó (dùng chung khối tính giá với `dispatch`). Shop PR #160; test đủ bộ 4449 + kiểm độc lập đạt.
+  - **Lên cùng cả `main` của shop (chủ dự án chọn):** 11 commit #149–#159 của phiên khác, 4 migration. Sao lưu trước khi lên:
+    `/root/backups/shopgame-20261230-040244-truoc-affinity.sql.gz` + ảnh riêng tư cùng giờ. Migration `review_auto_old_orders` làm đơn cũ chưa đánh
+    giá dần thành 5★.
+  - **VPS KHÔNG CÒN `git fetch` ĐƯỢC:** GitHub từ chối khoá của root, repo shop hiện không có deploy key nào (28-12 còn chạy) — chưa rõ ai gỡ, không
+    tự cấp lại, chờ chủ dự án. Lần này chuyển bằng `git bundle` qua SSH: laptop `git bundle create x.bundle <bản đang chạy>..origin/main` → chép
+    sang `/root` → `git fetch <tệp> refs/remotes/origin/main:refs/remotes/origin/main` → so mã commit → làm tiếp CLAUDE.md §3 bước 3 như thường.
+  - **Máy phụ:** vẫn chạy tool `f0141f3`. Máy 02 DỪNG có chủ đích (trang KONAMI trên máy đang nhớ tài khoản khách trước, tiếng Indonesia — giữ nguyên
+    để thử bản sửa đăng nhập); 05 tạm dừng do người vận hành; chỉ 04 nhận đơn.
+  - **Đo máy 02:** 6 lượt mở hộp «konami.net to Sign In» rồi bấm Cancel: cú đầu hụt 6/6, tính cả bấm lại ăn 6/25 (máy 04 trước đây ~80%). Con trỏ đúng
+    đích, nút trong game ăn bình thường. Chưa rõ gốc; sẽ đo lại với kiểu bấm giữ ~0,1 giây.
+
 - **2026-12-26 ~22:10 (đính chính 23:30) — ĐƠN THẬT ĐẦU TIÊN TRÊN `53ddd40` XONG (đơn 88, mua đủ 2/2 gói). GIAO DIỆN APP ĐỨNG HÀNG GIỜ +
   ~1.000 LUỒNG KẸT HẲN: **KHÔNG PHẢI LỖI CỦA `53ddd40`** — phòng thử cho thấy bản cũ y hệt; mồi nhiều khả năng là PHÍM ALT GIẢ trong công cụ
   đổi cửa sổ của tôi (đã bỏ); app còn lỗi tiềm ẩn «một phím Alt lẻ làm giao diện đứng» (chưa sửa). MÁY 04 ĐANG DỪNG CHỜ NGƯỜI KIỂM TRA sau
