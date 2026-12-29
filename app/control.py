@@ -550,18 +550,17 @@ class Control:
 
     @staticmethod
     @contextlib.contextmanager
-    def _click_dwell(nav, sec: float):
-        """Trong khối này con trỏ đứng yên `sec` giây trước mỗi cú bấm (thay Hands.CLICK_DWELL). Đặt trên CHÍNH đối tượng nav.h rồi luôn trả lại
-        nguyên trạng: phiên này được dùng lại cho kịch bản / đơn chạy sau. Không đặt được → ToolError, không chạy với độ trễ mặc định (người đo sẽ
-        tưởng đã đo với giá trị mình truyền)."""
-        name = "CLICK_DWELL"
-        cannot = "Không đặt được độ trễ trước cú bấm (dwell) trên phiên điều khiển của máy này — chưa chạy bước nào."
+    def _click_knob(nav, name: str, sec: float, label: str, needs: str = "burst"):
+        """Trong khối này `name` (CLICK_DWELL / CLICK_HOLD của Hands) = `sec` giây. Đặt trên CHÍNH đối tượng nav.h rồi luôn trả lại
+        nguyên trạng: phiên này được dùng lại cho kịch bản / đơn chạy sau. Không đặt được → ToolError, không chạy với giá trị mặc định (người đo sẽ
+        tưởng đã đo với giá trị mình truyền). `needs` = hàm của board mà thiếu nó thì giá trị đặt không có tác dụng."""
+        cannot = "Không đặt được %s trên phiên điều khiển của máy này — chưa chạy bước nào." % label
         h = getattr(nav, "h", None)
         own = getattr(h, "__dict__", None)               # thuộc tính RIÊNG của đối tượng (không kể thuộc tính của lớp)
         if own is None:
             raise ToolError(cannot)
-        if not hasattr(h, "burst"):                      # stepexec.click() chỉ đọc CLICK_DWELL ở nhánh gửi liền mạch: đặt được mà không có tác dụng
-            raise ToolError("%s (board không có lệnh gửi liền mạch nên độ trễ không có tác dụng)" % cannot)
+        if not hasattr(h, "burst") or not hasattr(h, needs):       # stepexec.click() chỉ đọc hai giá trị này ở nhánh gửi liền mạch: đặt được mà không có tác dụng
+            raise ToolError("%s (board không có lệnh gửi liền mạch nên giá trị này không có tác dụng)" % cannot)
         had, old = name in own, own.get(name)
         try:
             try:
@@ -577,11 +576,26 @@ class Control:
             elif name in own:
                 delattr(h, name)
 
-    def run_steps(self, steps, device=None, vars=None, dwell=None):
-        """`dwell`: số giây con trỏ đứng yên trước mỗi cú bấm, CHỈ cho lần chạy này (để đo cú bấm trên hộp thoại hệ thống của iOS); None = như
-        thường. Kịch bản / đơn không bao giờ đi qua đây."""
+    PRESS_MIN, PRESS_MAX = 0.0, 0.5      # khoảng cho phép của `press` (giây giữ nút chuột trong một cú bấm; ≥ ~0,5 s thì iOS coi là bấm giữ)
+
+    @classmethod
+    def _press_value(cls, press) -> float:
+        """`press` của run_steps → số thực trong khoảng cho phép; sai → ToolError (như _dwell_value)."""
+        try:
+            sec = None if isinstance(press, bool) else float(press)
+        except (TypeError, ValueError, OverflowError):
+            sec = None
+        if sec is None or not (cls.PRESS_MIN <= sec <= cls.PRESS_MAX):
+            raise ToolError("press (thời gian giữ nút khi bấm) phải là số giây từ %s đến %s." % (cls.PRESS_MIN, cls.PRESS_MAX))
+        return sec
+
+    def run_steps(self, steps, device=None, vars=None, dwell=None, press=None):
+        """`dwell`: số giây con trỏ đứng yên trước mỗi cú bấm; `press`: số giây giữ nút giữa «nhấn» và «nhả» (0 = lệnh bấm thường) — cả hai CHỈ cho
+        lần chạy này (để đo cú bấm trên hộp thoại hệ thống của iOS); None = như thường. Kịch bản / đơn không bao giờ đi qua đây."""
         if dwell is not None:
             dwell = self._dwell_value(dwell)
+        if press is not None:
+            press = self._press_value(press)
         if not isinstance(steps, list) or not steps:
             raise ToolError("steps phải là một danh sách bước, vd [{\"type\":\"tap_text\",\"text\":\"Cài đặt\"}].")
         plan = []
@@ -601,9 +615,11 @@ class Control:
             return stepexec.describe(st, values)
 
         def run(nav):
-            if dwell is None:
-                return run_watched(nav)
-            with self._click_dwell(nav, dwell):           # trả lại trước khi _act nhả máy → bên dùng máy sau luôn thấy độ trễ mặc định
+            with contextlib.ExitStack() as knobs:         # trả lại trước khi _act nhả máy → bên dùng máy sau luôn thấy giá trị mặc định
+                if dwell is not None:
+                    knobs.enter_context(self._click_knob(nav, "CLICK_DWELL", dwell, "độ trễ trước cú bấm (dwell)"))
+                if press is not None:
+                    knobs.enter_context(self._click_knob(nav, "CLICK_HOLD", press, "thời gian giữ nút (press)", "press"))
                 return run_watched(nav)
 
         def run_watched(nav):
@@ -641,6 +657,8 @@ class Control:
         done = all(r["ok"] or plan[r["step"] - 1].get("optional") for r in results) and len(results) == len(plan)
         lines = ["%s %d. %s%s%s" % ("✓" if r["ok"] else "✗", r["step"], r["what"], (" — " + r["why"]) if r["why"] else "",
                                     " (%.1fs)" % r["sec"] if "sec" in r else "") for r in results]
+        if press is not None:
+            lines.insert(0, "Giữ nút khi bấm: %s giây (chỉ lần chạy này)" % press)
         if dwell is not None:
             lines.insert(0, "Độ trễ trước cú bấm: %s giây (chỉ lần chạy này)" % dwell)
         res = Result("Máy %s: %s\n%s" % (name, "chạy xong cả %d bước" % len(plan) if done else "DỪNG ở bước lỗi", "\n".join(lines)),
@@ -895,9 +913,14 @@ def build_tools(c: Control) -> list:
               "dwell": {"type": "number", "minimum": Control.DWELL_MIN, "maximum": Control.DWELL_MAX,
                         "description": "Seconds the pointer rests before each tap, for this run only (default 0.5). For measuring taps on iOS "
                                        "system dialogs; hold and swipe steps are not affected. Total time at rest before the click = dwell + about "
-                                       "0.25 s of settling + one screenshot (+ the text / picture re-check for tap_text, tap_image, tap_if)."}}, ("steps",),
+                                       "0.25 s of settling + one screenshot (+ the text / picture re-check for tap_text, tap_image, tap_if)."},
+              "press": {"type": "number", "minimum": Control.PRESS_MIN, "maximum": Control.PRESS_MAX,
+                        "description": "Seconds the mouse button stays down in each tap, for this run only (default 0 = the board's normal click: "
+                                       "down and up a few milliseconds apart). For measuring taps on iOS system dialogs; the pointer is not nudged "
+                                       "before the press; hold and swipe steps are not affected."}}, ("steps",),
              fn=c.run_steps, destructive=True, cli="run", positional=("device", "steps"),
-             help="Chạy một chuỗi bước (JSON hoặc @tệp.json); --dwell giây = con trỏ đứng yên bao lâu trước cú bấm, chỉ lần chạy này"),
+             help="Chạy một chuỗi bước (JSON hoặc @tệp.json); --dwell giây = con trỏ đứng yên bao lâu trước cú bấm, "
+                  "--press giây = giữ nút bao lâu khi bấm (0–0.5), cả hai chỉ lần chạy này"),
         Tool("farm_status", "Run status and log", "Show what each machine is doing right now (status, counters) and the recent run log.",
              {"log_lines": {"type": "integer", "minimum": 0, "maximum": 200, "description": "How many recent log lines (default 30)."}},
              fn=c.farm_status, read_only=True, idempotent=True, cli="status", help="Trạng thái các máy + nhật ký chạy gần đây"),

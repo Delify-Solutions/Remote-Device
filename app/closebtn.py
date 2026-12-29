@@ -149,9 +149,13 @@ def still_at(img, pos, tol: int = SAME_SPOT) -> bool:
 
 AROUND_DIFF = 40        # một điểm ảnh «đã đổi» khi mức xám lệch quá chừng này
 AROUND_SAME = 0.02      # màn hình còn «y như cũ» khi tỉ lệ điểm đã đổi (ngoài chỗ con trỏ) dưới mức này — banner đóng / màn đổi thì ≫ 20%
+# «Vẫn CHÍNH banner đó» sau một cú bấm X (stepexec.close_banner): so chặt hơn nhiều — hai banner cùng khuôn, chỉ khác tên / tông màu, là HAI banner.
+# Nhận nhầm hai banner là một thì đơn treo oan; nhận nhầm một thành hai chỉ là bấm X thêm (đã có giới hạn thời gian).
+STUCK_DIFF = 12
+STUCK_SAME = 0.005
 
 
-def same_except(a, b, pos, r_excl: float) -> bool:
+def same_except(a, b, pos, r_excl: float, level: int = AROUND_DIFF, limit: float = AROUND_SAME) -> bool:
     """Ảnh `b` còn y như ảnh `a` trên CẢ màn hình, trừ hình tròn bán kính r_excl quanh `pos` (chỗ con trỏ đang đè) — dùng khi con trỏ ĐÈ
     lên chính nút X (ảnh lúc con trỏ tới nơi không vá được chỗ con trỏ) nên không nhận lại được nút: màn hình không đổi gì ngoài chỗ con
     trỏ = banner vẫn nằm yên đó. Banner đã đóng / màn hình đổi → khác nhiều → False. Ảnh khác cỡ / lỗi → False (không chắc thì không bấm)."""
@@ -161,9 +165,9 @@ def same_except(a, b, pos, r_excl: float) -> bool:
         H, W = a.shape[:2]
         ga = cv2.cvtColor(np.ascontiguousarray(a[:, :, :3]), cv2.COLOR_BGR2GRAY)
         gb = cv2.cvtColor(np.ascontiguousarray(b[:, :, :3]), cv2.COLOR_BGR2GRAY)
-        diff = cv2.absdiff(ga, gb) > AROUND_DIFF
+        diff = cv2.absdiff(ga, gb) > level
         cv2.circle(diff.view(np.uint8), (int(pos[0]), int(pos[1])), int(math.ceil(r_excl)), 0, -1)
-        return float(diff.mean()) < AROUND_SAME
+        return float(diff.mean()) < limit
     except Exception:
         return False
 

@@ -240,6 +240,63 @@ class Hands:
         r = self.burst(["click", *self.WAKE], wait=self.CLICK_ACK)
         return next((x for x in r if "click" in x), r[-1] if r else "")
 
+    # Giữ nút chuột chừng này giây giữa «nhấn» và «nhả» của một cú bấm. 0 = dùng lệnh `click` của board như trước giờ (nhấn rồi nhả liền nhau, cách
+    # vài mili giây). ĐỂ ĐO, chưa đổi mặc định: đêm 29-12 trên một máy ~20/28 cú bấm vào hộp hệ thống iOS không ăn dù con trỏ đúng đích — nghi cú
+    # bấm quá ngắn. Phép đo cũ «nhấn-giữ-nhả 1/4 ăn» (xem WAKE) dùng hold(), vốn NHÍCH con trỏ ngay trước khi nhấn, nên không nói gì về việc giữ.
+    # Đặt cho riêng một lần chạy tay: `farm run … --press 0.1`.
+    CLICK_HOLD = 0.0
+
+    def press(self, seconds: float) -> tuple:
+        """MỘT cú bấm có giữ: `down` → giữ `seconds` giây → `up` kèm WAKE. KHÔNG nhích con trỏ trước khi nhấn (khác hold()). Lệnh nhấn gửi đúng MỘT
+        lần; lệnh nhả LUÔN được gửi, kể cả khi lệnh nhấn lỗi / mất phản hồi giữa chừng. Không chờ «OK down» lâu hơn quãng giữ: board trả lời
+        muộn thì vẫn nhả đúng giờ (chờ thêm là thành bấm giữ). Trả (câu trả lời của lệnh nhấn | "" nếu không thấy, board đã báo nhả xong?).
+
+        Quãng giữ tính từ lúc lệnh nhấn ĐÃ RA KHỎI cổng, không phải từ lúc gọi hàm: _begin() có thể đứng chờ (nhịp MIN_GAP, câu trả lời lệnh trước
+        còn nợ) rồi mới ghi — tính từ trước đó thì hết giờ giữ ngay khi vừa nhấn. Không đọc bằng burst(): hạn chờ của nó tính lại sau mỗi dòng log của
+        board (quãng giữ bị kéo dài). Đo bằng perf_counter: time.time() trên Windows nhảy ~16 ms một lần, sleep() có thể dậy sớm một nhịp."""
+        keep = max(0.0, float(seconds))
+        r, u = [], []
+        try:
+            self._begin("down\n")
+            t0 = time.perf_counter()                                        # đã write + flush xong
+            try:
+                while not r:
+                    left = t0 + max(0.02, keep) - time.perf_counter()
+                    if left <= 0:
+                        break
+                    line = next(self._lines(time.time() + left), None)
+                    if line is not None and self._is_reply(line):
+                        r.append(line)
+            finally:
+                self.ser.timeout = 2.0
+                self._sent_at = time.time()
+                self._owed = not r
+            while True:
+                left = t0 + keep - time.perf_counter()
+                if left <= 0:
+                    break
+                time.sleep(left)
+        finally:
+            refused = bool(r) and "not-connected" in r[0]                    # lệnh nhấn bị từ chối: chưa nhấn gì → khỏi chờ nối lại để nhả
+            for last in (False, True):
+                try:
+                    u = u + self.burst(["up", *self.WAKE], wait=self.CLICK_ACK, urgent=True)
+                except Exception:                                            # cổng lỗi đúng lúc nhả: gửi lại một lần rồi mới để lỗi nổi lên
+                    if last:
+                        raise
+                    continue
+                if refused or last or any(x.startswith("OK up") for x in u):
+                    break
+                if any("not-connected" in x for x in u):                     # Bluetooth rớt đúng lúc đang giữ: chờ nối lại rồi mới nhả được
+                    try:
+                        self.wait_connected(8)
+                    except Exception:
+                        pass
+            self._released_at = time.time()                                  # như lệnh `click`: vừa nhả thì khoan di xa (AFTER_RELEASE)
+            self._owed = self._owed or not r                                 # chưa thấy trả lời của lệnh nhấn → câu muộn có thể còn tới
+        down = next((x for x in r + u if x.startswith("OK down")), r[0] if r else "")      # («OK down» tới muộn có thể lẫn vào lượt đọc sau)
+        return down, any(x.startswith("OK up") for x in u)
+
     # Chờ board báo «OK click» tối đa chừng này giây kể từ dòng trả lời cuối. Đo thật 2026-12-16 (vòng 60 phút, eFootball): 1/18 lượt cú bấm
     # «Shop» ĐÃ tới máy (ảnh lỗi: thẻ Shop đã mở) mà chưa thấy «OK click» sau 1,0 s → bước bị coi là «không rõ đã bấm chưa», đơn dừng oan.
     # Chỉ CHỜ lâu hơn — không gửi lại lệnh bấm (bấm đôi còn tệ hơn); lúc bình thường board trả lời ngay nên không chậm thêm. Nguyên nhân

@@ -2196,6 +2196,98 @@ def main():
     h.send("move 5 0"); naps.clear(); h.send("move 5 0")
     handsmod.time.sleep = lambda s: None
     ok(all(s <= Hands.MIN_GAP for s in naps), "di chuột liên tiếp (không có cú bấm xen giữa) → không chậm đi", naps)
+    # --- cú bấm CÓ GIỮ (Hands.press / CLICK_HOLD, chỉ để đo: farm run … --press) ---
+    UP = "up\nmove 1 0\nmove -1 0\n"
+    class PNav: pass
+    def pnav(h, keep):
+        n_ = PNav(); n_.h = h; h.CLICK_HOLD = keep; h.wait_connected = lambda t: True
+        return n_
+    h = board(); r = stepexec.click(pnav(h, 0.0))
+    ok(Hands.CLICK_HOLD == 0 and r == (True, "", True) and h.ser.writes == ["click\nmove 1 0\nmove -1 0\n"],
+       "mặc định CLICK_HOLD = 0 → vẫn đúng lệnh `click` như trước giờ", (Hands.CLICK_HOLD, h.ser.writes))
+    h = board(); naps = []
+    def nap(s):                                      # (nghỉ bao lâu, lúc đó đã ghi mấy lượt) — stepexec dùng chung `time`; quãng GIỮ thì nghỉ thật
+        naps.append((round(s, 2), len(h.ser.writes)))
+        if len(h.ser.writes) == 1: REAL_SLEEP(s)
+    handsmod.time.sleep = nap
+    n_ = pnav(h, 0.1); r = stepexec.click(n_)
+    handsmod.time.sleep = lambda s: None
+    held = [s for s, k in naps if k == 1]            # quãng đầu ~0,1 s; sau đó chỉ có thể là các mẩu nghỉ bù khi sleep() dậy sớm
+    ok(r == (True, "", True) and h.ser.writes == ["down\n", UP] and h.presses == 1 and n_._hid_sent == 1
+       and naps[0] == (Hands.CLICK_DWELL, 0) and held and 0.05 <= held[0] <= 0.1 and all(s <= 0.02 for s in held[1:]),
+       "CLICK_HOLD 0,1: đứng yên CLICK_DWELL → nhấn (KHÔNG nhích trước) → giữ ~0,1 s → nhả + nhích-về, đúng MỘT cú nhấn", (r, h.ser.writes, naps))
+    naps = []
+    handsmod.time.sleep = lambda s: naps.append(s)
+    h.send("home")
+    handsmod.time.sleep = lambda s: None
+    ok(naps and naps[0] >= Hands.AFTER_RELEASE - 0.1, "vừa nhả cú bấm có giữ mà ghim góc → cũng chờ AFTER_RELEASE (không thành cú kéo văng)", naps)
+    h = board(drop={"down"}); r = stepexec.click(pnav(h, 0.1))
+    ok(r[0] is False and r[2] is True and h.ser.writes == ["down\n", UP], "mất phản hồi của lệnh nhấn → vẫn nhả, KHÔNG nhấn lại, báo «không chắc» (acted)", (r, h.ser.writes))
+    h = board(drop={"up"}); r = stepexec.click(pnav(h, 0.1))
+    ok(r[0] is False and r[2] is True and h.ser.writes == ["down\n", UP, UP] and h.presses == 1, "không thấy xác nhận nhả → nhả thêm lần nữa, báo «không chắc», không nhấn lại", (r, h.ser.writes))
+    h = board(); h.ser = DropBle(); h.ser.back = False; n_ = pnav(h, 0.1); waited = []
+    def reconnect2(t): waited.append(t); h.ser.back = True; return True
+    h.wait_connected = reconnect2; r = stepexec.click(n_)
+    ok(r == (True, "", True) and waited == [8] and h.ser.writes == ["down\n", UP, UP], "Bluetooth rớt đúng lúc đang giữ → chờ nối lại rồi nhả lần nữa", (r, waited, h.ser.writes))
+    class Off(FakeSerial):                           # chưa nối Bluetooth: board từ chối cả lệnh nhấn; nối lại sau `ups` lần chờ
+        def write(self, data):
+            self.writes.append(data.decode())
+            for line in data.decode().split("\n"):
+                if line: self.queue += (("OK " + line.split(" ")[0] if self.on else "ERR not-connected") + "\n").encode()
+    h = board(); h.ser = Off(); h.ser.on = False; n_ = pnav(h, 0.1); r = stepexec.click(n_)
+    ok(r[0] is False and r[2] is False and sum(w_ == "down\n" for w_ in h.ser.writes) == 3, "board từ chối CHÍNH lệnh nhấn (chưa nối) → thử lại như lệnh `click`, báo chắc chắn chưa bấm", (r, h.ser.writes))
+    h = board(); h.ser = Off(); h.ser.on = False; n_ = pnav(h, 0.1)
+    def turn_on(t): h.ser.on = True; return True
+    h.wait_connected = turn_on; r = stepexec.click(n_)
+    ok(r == (True, "", True) and h.ser.writes == ["down\n", UP, "down\n", UP], "…nối lại được thì bấm đúng một cú", (r, h.ser.writes))
+    for what, exc in (("cổng lỗi", OSError), ("bị ngắt (Ctrl+C)", KeyboardInterrupt)):
+        h = board(); n_ = pnav(h, 0.1)
+        if exc is OSError:
+            Flaky.boom = True; h.ser = Flaky()
+        else:
+            def cut(s, h=h):                             # ngắt ĐÚNG lúc đang giữ nút (đã ghi lệnh nhấn), không phải lúc đứng yên trước đó
+                if len(h.ser.writes) == 1: raise KeyboardInterrupt()
+            handsmod.time.sleep = cut
+        try:
+            stepexec.click(n_); raised = None
+        except BaseException as e:
+            raised = type(e)
+        handsmod.time.sleep = lambda s: None
+        ok(raised is exc and h.ser.writes[0] == "down\n" and h.ser.writes[1:] == [UP] and n_._hid_sent == 1,
+           "%s ngay sau lệnh nhấn → VẪN gửi lệnh nhả, lỗi nổi lên như cũ, đã đếm là có thể đã chạm" % what, (raised, h.ser.writes))
+    # quãng giữ THẬT, đo ở cổng: từ lúc lệnh nhấn ra khỏi cổng (flush xong) tới lúc ghi lệnh nhả. Trước đây mốc nhả tính từ TRƯỚC khi gửi → lệnh nhấn
+    # phải chờ câu trả lời còn nợ của lệnh trước (~0,25 s) là hết giờ giữ ngay khi vừa nhấn, dù báo cáo vẫn ghi «giữ 0,1 s».
+    class Timed(FakeSerial):
+        chatty, slow = False, 0.0                    # chatty: board in log liên tục thay vì trả lời lệnh nhấn; slow: ghi xong mà cổng xả chậm
+        t_down = t_up = None
+        def write(self, data):
+            if data.startswith(b"up") and self.t_up is None: self.t_up = time.perf_counter()
+            super().write(data)
+        def flush(self):
+            if self.writes == ["down\n"]:
+                REAL_SLEEP(self.slow); self.t_down = time.perf_counter()
+        def read(self, n=1):
+            if self.chatty and self.writes == ["down\n"] and time.perf_counter() - self.t_down < 0.5:      # (có hạn: code sai thì ca này hỏng, không treo)
+                REAL_SLEEP(0.01); return b"[D][BLE] log\n"
+            return super().read(n)
+    for what, owed, gap, drop, chatty, slow, seen in (
+            ("bình thường", False, False, (), False, 0.0, True),
+            ("lệnh trước còn nợ câu trả lời (phải chờ board im rồi mới ghi lệnh nhấn)", True, False, (), False, 0.0, True),
+            ("vừa gửi lệnh khác xong (chờ nhịp MIN_GAP)", False, True, (), False, 0.0, True),
+            ("cổng xả chậm sau khi ghi", False, False, (), False, 0.06, True),
+            ("nợ câu trả lời + board không trả lời lệnh nhấn", True, False, ("down",), False, 0.0, False),
+            ("board in log liên tục, không trả lời lệnh nhấn", False, False, ("down",), True, 0.0, False)):
+        h = board(); h.ser = Timed(drop=drop); h.ser.chatty, h.ser.slow, h._owed = chatty, slow, owed
+        if gap: h._sent_at = time.time()
+        handsmod.time.sleep = REAL_SLEEP
+        try:
+            t0 = time.perf_counter(); r = h.press(0.1); waited = h.ser.t_down - t0
+        finally:
+            handsmod.time.sleep = lambda s: None
+        held = h.ser.t_up - h.ser.t_down
+        ok(0.1 <= held < 0.16 and r == ("OK down" if seen else "", True) and h.ser.writes == ["down\n", UP] and h.presses == 1 and (waited > 0.2 or not owed)
+           and h._owed is (not seen),
+           "giữ 0,1 s — %s → nút được giữ đủ 0,1 s, không dài hơn đáng kể, nhấn đúng một lần" % what, (round(held, 4), round(waited, 3), r, h.ser.writes))
     # --- không cho thứ lạ lọt xuống board (verify vòng 5, W-4) ---
     h = board()
     bad = 0

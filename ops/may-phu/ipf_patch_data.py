@@ -10,6 +10,8 @@ trang còn nhớ tài khoản khách trước (con trỏ không che thì bước
 email của khách vào ô (hoặc vào trang còn nhớ tài khoản trước) rồi hỏng ở bước bấm «Login» — KHÔNG gửi gì đi, không gõ mật khẩu; lỗi máy, máy dừng sau 2 đơn
 lỗi thay vì ngay đơn đầu → lùi về ≤ 4edbe36 cũng phải khôi phục groups.json.bak-data cùng lúc. (Hai chốt «form trống» / «đúng email vừa gõ» nằm trong
 code mới — jobflow.form_problem, same_account — bản cũ không có.)
+Dữ liệu mục 11 (drop_draw — bỏ các chỗ khai riêng banner «Limited Draw») trên code TRƯỚC stepexec.CASE_X_NEAR: banner đó che màn từ đầu thì bước chờ «Shop» đứng
+tới hết giờ rồi bước «Shop» mới đóng, tối đa 2 cái mỗi bước → chậm, 3 cái nối nhau thì đơn treo (không bấm nhầm gì, chưa tới chặng mua) → lùi cả dữ liệu.
 
 Vá DỮ LIỆU kịch bản đang dùng trên máy đã cài (app\\data\\groups.json — ipf_update.py không đụng app\\data) cho khớp
 app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
@@ -44,6 +46,11 @@ app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
      («E-mail address» + konami.net); hai lần bấm «Login» GIỮ NGUYÊN chữ, thêm HÌNH mẫu
      của nút tiếng Nhật (lần sau mật khẩu: không thấy nút thì Enter — Enter KHÔNG gửi được form email, đo thật); chờ «Password» khớp trọn từ. Chặng «Nhập OTP» KHÔNG đổi (tool tự thay
      bước chờ tiêu đề / toạ độ ô khi trang không phải tiếng Anh).
+ 10. (2026-12-30, đơn thật 2026-12-29: game đứng ở logo hơn 2 phút, tool bỏ sau ~120 giây — chủ dự án chốt «x3 thời gian đợi») Năm bước chờ game mở: chặng
+     «Đăng nhập» và chặng «Vào danh sách gói», mỗi chặng bước «nếu thấy…» + bước chờ chữ của màn tiêu đề («Konami Digital Entertainment»), và bước «nếu thấy…»
+     chờ «Shop» → `timeout: 180`. Chỉ NÂNG khi đang ghi số nhỏ hơn; không đụng chặng mua / sau mua / nhập mã. Không tìm đủ 5 bước (vd `until` đã ghi khác) → in
+     CANH BAO nêu bước còn thiếu, không đoán. Bản tool cũ hơn stepexec.IF_TIMEOUT_MAX cắt bước
+     «nếu thấy…» ở 120 giây — vô hại, lùi code không cần lùi mục này.
 
     python ipf_patch_data.py <đường dẫn groups.json> [--dry]
 
@@ -68,6 +75,7 @@ ABANDON = "Previous Match Abandoned"
 NOTE_ABANDON_TITLE = ("khách đang đá dở trận trên máy của họ: «Unable to return to match. You have been handed a loss.» che màn tiêu đề "
                       "(đơn thật 74, 2026-12-22)")
 NOTE_ABANDON_SHOP = "hộp «trận trước bị bỏ» có thể hiện cả sau khi bấm vào game (đơn thật 74, 2026-12-22)"
+DRAW = "Limited Draw"   # mục 11
 RULES_MAX = 12          # (khớp store.RULES_MAX)
 OK = "OK|0K"            # OCR hay đọc «OK» thành «0K»
 OLD_BUY = "Purchase Successful"
@@ -125,7 +133,37 @@ SEND_PASS = {"type": "tap_text", "text": "Login", "timeout": 5, "image": BTN_JP,
                      "Enter thay: đo thật 2026-12-23, Enter gửi được form MẬT KHẨU"}
 PASS_DO = {"type": "wait_text", "text": "Password", "word": True, "timeout": 25,
            "note": "trang mật khẩu đã hiện (nhãn «Password» để tiếng Anh ở mọi ngôn ngữ). Khớp trọn từ: «Passwords» là nút của thanh phụ bàn phím iOS"}
+TITLE, OPEN_WAIT = "Konami Digital Entertainment", 180          # mục 10
 n = 0
+
+
+def longer_wait(steps, name, where, untils):
+    """Mục 10: nâng `timeout` của các bước chờ game mở trong một chặng. Trả số bước đã sửa. Thiếu bước nào trong số phải có (kể cả vì `until` / chữ chờ đã ghi khác
+    dạng) → CANH BAO nêu đúng bước đó: máy vẫn bỏ sau 60 giây ở bước ấy mà không ai biết."""
+    done, want = 0, [("tap_if", u) for u in untils] + [("wait_text", TITLE)]
+    steps = [st if isinstance(st, dict) else {} for st in steps]
+    for t, text in want:
+        field = "until" if t == "tap_if" else "text"
+        if not any(st.get("type") == t and st.get(field) == text for st in steps):
+            others = ["buoc %d ghi «%s»" % (k + 1, str(st[field])[:60]) for k, st in enumerate(steps) if st.get("type") == t and st.get(field)]
+            print("CANH BAO:", name, "|", where, "THIEU buoc", "«nếu thấy…» xong khi thấy" if t == "tap_if" else "chờ chữ", "«%s»" % text,
+                  "-> CHUA nang len %d giay, xem tay" % OPEN_WAIT, "(cac buoc cung loai: %s)" % "; ".join(others) if others else "")
+    for k, st in enumerate(steps):
+        t = st.get("type") if isinstance(st, dict) else None
+        if not (t == "tap_if" and st.get("until") in untils or t == "wait_text" and st.get("text") == TITLE):
+            continue
+        now = st.get("timeout")
+        if isinstance(now, bool) or not isinstance(now, (int, float)):
+            print("CANH BAO:", name, "|", where, "buoc", k + 1, "cho game mo: khong ghi so giay — KHONG sua, xem tay")
+        elif now >= OPEN_WAIT:
+            print("da co roi:", name, "|", where, "buoc", k + 1, "cho game mo %g giay" % now)
+        else:
+            st["timeout"] = OPEN_WAIT
+            if isinstance(st.get("note"), str):
+                st["note"] = st["note"].replace("tối đa %g giây" % now, "tối đa %d giây" % OPEN_WAIT)
+            done += 1
+            print("sua:", name, "|", where, "buoc", k + 1, "-> cho game mo %g -> %d giay" % (now, OPEN_WAIT))
+    return done
 
 
 def two_langs(login, name):
@@ -171,6 +209,37 @@ def two_langs(login, name):
     return done
 
 
+def drop_draw(nav, name):
+    """Mục 11 (2026-12-30, chủ dự án chốt «banner đóng tới khi thấy chữ Shop» — CẦN bản tool có stepexec.CASE_X_NEAR): tool tự đóng mọi banner có nút X nối
+    nhau, khai riêng «Limited Draw» → (1278, 55) thành thừa → trong chặng «Vào danh sách gói»: bỏ trường hợp đó khỏi bước «nếu thấy…» chờ «Shop», và bỏ
+    hẳn bước 12 giây chỉ canh nó ngay trước bước bấm «Shop» (bước «Shop» tự đóng banner trượt vào muộn). Chỉ bỏ khi còn ĐÚNG dạng cũ (không kể ghi chú);
+    khác đi thì cảnh báo, không đụng — để nguyên vẫn chạy đúng. Trả số chỗ sửa."""
+    done = 0
+    bare = lambda x: {k: v for k, v in x.items() if k != "note"} if isinstance(x, dict) else x
+    old = {"text": DRAW, "at": [1278, 55]}
+    alone = {"type": "tap_if", "timeout": 12}                   # bước canh riêng: trình sửa của app ghi gọn một trường hợp vào thẳng bước (không `cases`)
+    for k in range(len(nav) - 1, -1, -1):                       # (từ cuối lên: bỏ một bước không làm lệch số thứ tự các bước chưa xét)
+        st = nav[k]
+        if not isinstance(st, dict) or DRAW not in json.dumps(st, ensure_ascii=False):
+            continue
+        cases = st.get("cases") if isinstance(st.get("cases"), list) else []
+        after = nav[k + 1] if k + 1 < len(nav) and isinstance(nav[k + 1], dict) else {}
+        if (bare(st) == dict(alone, **old) or bare(st) == dict(alone, cases=cases) and [bare(c) for c in cases] == [old]) \
+                and after.get("type") == "tap_text" and after.get("text") == "Shop":
+            del nav[k]
+            done += 1
+            print("sua:", name, "| nav buoc", k + 1, "-> bo buoc canh rieng «%s» (tool tu dong banner)" % DRAW)
+        elif st.get("type") == "tap_if" and st.get("until") == "Shop" and len(cases) > 1 and [bare(c) for c in cases].count(old) == 1:
+            st["cases"] = [c for c in cases if bare(c) != old]
+            done += 1
+            print("sua:", name, "| nav buoc", k + 1, "-> bo truong hop «%s» (tool tu dong banner)" % DRAW)
+        elif st.get("type") == "tap_if":
+            print("CANH BAO:", name, "| nav buoc", k + 1, "«%s» khong con dung dang cu — KHONG sua, xem tay" % DRAW)
+    if not done and not any(DRAW in json.dumps(st, ensure_ascii=False) for st in nav if isinstance(st, dict) and st.get("type") == "tap_if"):
+        print("da co roi:", name, "| nav: khong con khai rieng «%s»" % DRAW)
+    return done
+
+
 def shot(st, kind, note, name, where):
     """Thêm `shot` (+ ghi chú nếu bước chưa có) cho bước / trường hợp `st`; đã có `shot` thì thôi. Trả 1 nếu đã sửa."""
     if st.get("shot"):
@@ -189,6 +258,9 @@ for g in groups:
         steps = (s.get("orders") or {}).get("steps") or {}
         name = "%s / %s" % (g.get("name"), s.get("name"))
         n += two_langs([st for st in steps.get("login") or [] if isinstance(st, dict)], name)
+        if "konami" in json.dumps(steps, ensure_ascii=False).lower():             # (kịch bản game khác: không có các bước này là đúng)
+            n += longer_wait(steps.get("login") or [], name, "dang nhap", (TITLE,))
+            n += longer_wait(steps.get("nav") or [], name, "nav", (TITLE, "Shop"))
         for k, st in enumerate(steps.get("nav") or []):
             for c in ([st] if st.get("type") == "tap_if" and not st.get("cases") else
                       [c for c in st.get("cases") or [] if isinstance(c, dict)] if st.get("type") == "tap_if" else []):
@@ -274,6 +346,7 @@ for g in groups:
                     rules.append(dict({"text": text}, **rule))
                     n += 1
                     print("sua:", name, "| them luat «%s» => OK (%s)" % (text, label))
+        n += drop_draw(steps.get("nav") or [], name)
         buy = steps.get("purchase") or []
         for k, st in enumerate(buy):
             if isinstance(st, dict) and st.get("type") == "tap_text" and st.get("text") == "Purchase":

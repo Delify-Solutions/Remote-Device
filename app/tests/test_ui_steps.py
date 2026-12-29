@@ -333,6 +333,57 @@ console.log(JSON.stringify(out));
 """
 
 
+IF_HARNESS = r"""
+const STEPS = __STEPS__;
+let TYPED = null;                                        // null = mở hộp rồi bấm Lưu, không sửa gì
+const askForm = async (t, m, fields) => Object.assign(Object.fromEntries(fields.map(f => [f.key, f.value])), TYPED);
+(async () => {
+  const out = { changed: [], seen: 0 };
+  CFG = { pool: "", steps: STEPS };
+  for (const [phase, list] of Object.entries(STEPS)) for (const s of list) {
+    if (s.type !== "tap_if") continue;
+    out.seen++;
+    const n = await stepPrompt("tap_if", s, list);
+    if (Number(n.timeout) !== Number(s.timeout || 0)) out.changed.push([phase, s.timeout, n.timeout]);
+  }
+  const go = async (phase, had, typed) => {
+    TYPED = typed == null ? null : { timeout: String(typed) };
+    const list = phase ? STEPS[phase] : [];
+    return (await stepPrompt("tap_if", { type: "tap_if", text: "A", tap: "B", timeout: had }, list)).timeout;
+  };
+  out.phases = {};
+  for (const p of Object.keys(STEPS)) out.phases[p] = [await go(p, 180), await go(p, 8, 999), await go(p, 8, 45)];
+  CFG = null;                                            // kịch bản thường, không phải nhận đơn
+  out.plain = [await go("", 180), await go("", 8, 999), await go("", 8, "-5"), await go("", 8, "x")];
+  console.log(JSON.stringify(out));
+})().catch(e => { console.error(e.stack); process.exit(1); });
+"""
+
+
+def if_timeout_tests(node, src, esc_line):
+    """Trần «chờ tối đa» của bước «nếu thấy chữ … thì bấm»: trình sửa kịch bản và bộ chạy (stepexec) phải cùng một số, kẻo mở bước ra rồi lưu là mất số đang ghi."""
+    print("== 0. Sửa bước «nếu thấy chữ … thì bấm»: mở rồi lưu không làm mất thời gian chờ ==")
+    app = os.path.dirname(HERE)
+    py = open(os.path.join(app, "stepexec.py"), encoding="utf-8").read()
+    pick = lambda text, pat: [float(x) for x in re.findall(pat, text, re.M)]
+    both = [(pick(src, r"^const %s = ([\d.]+);" % n), pick(py, r"^%s = ([\d.]+)" % n)) for n in ("IF_TIMEOUT_MAX", "IF_TIMEOUT_BUY")]
+    ok(all(len(a) == 1 and a == b for a, b in both), "trần của trình sửa = trần của bộ chạy (thường / giai đoạn mua)", both)
+    steps = json.load(open(os.path.join(app, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]
+    names = [n for n in ("IF_TIMEOUT_MAX", "IF_TIMEOUT_BUY", "API_PHASES", "IF_KEYS", "IF_SCROLL")]
+    funcs = ("ordersCfg", "orderVars", "ifTimeoutMax", "ifCases", "parseIfCases", "ifKey", "ifThenKey", "ifAt", "ifCaseLine", "keepCaseShots", "setIfCases", "aiAfterField", "setAiAfter", "isOn")
+    code = "\n".join(["let CFG = null, GW_POOL = null; const toast = (m) => { throw new Error(m); }; const scriptOrders = () => CFG && { orders: CFG };", esc_line]
+                     + [const_source(src, n) for n in names] + [function_source(src, n) for n in funcs] + ["async " + function_source(src, "stepPrompt")])
+    r = nodejs.run([node, "-e", code + IF_HARNESS.replace("__STEPS__", json.dumps(steps, ensure_ascii=False))],
+                   capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return ok(False, "hộp sửa bước chạy được bằng node", r.stderr[-600:])
+    o = json.loads(r.stdout)
+    ok(o["seen"] >= 5 and o["changed"] == [], "kịch bản mặc định: mở từng bước «nếu thấy…» rồi lưu → thời gian chờ giữ nguyên (cả 180 giây chờ game mở)", o)
+    buy = ("purchase", "after")
+    ok(set(buy) <= set(o["phases"]) and all(v == ([120, 120, 45] if p in buy else [180, 300, 45]) for p, v in o["phases"].items()) and o["plain"] == [180, 300, 0, 0],
+       "gõ quá trần → 300 giây; chặng «Mua một gói» / «Sau mỗi lần mua» → 120 (đúng trần bộ chạy áp ở đó); kịch bản thường → 300", o)
+
+
 def main():
     node = shutil.which("node")
     if not node:
@@ -356,6 +407,8 @@ def main():
         print("\n❌ %d lỗi / %d kiểm tra." % (FAIL, PASS + FAIL))
         return 1
     o = json.loads(r.stdout)
+
+    if_timeout_tests(node, src, esc_line)
 
     print("== 1. Mỗi bước một câu; chữ lạ luôn được thoát ==")
     s = o["sentences"]

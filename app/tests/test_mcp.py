@@ -1223,6 +1223,59 @@ def dwell_checks(tmp):
        "farm run <máy> @tệp.json --dwell 1.5 → tới cú bấm thành 1.5", (args, out, h.seen))
     ok("dwell" not in cli.collect(run, ap.parse_args(["run", DEV, "@" + sf]), [DEV]), "farm run không có --dwell → không gửi tham số này")
 
+    print("\n== 4b. run_steps có `press`: giữ nút khi bấm, chỉ cho một lần chạy tay ==")
+    class PressHands(DwellHands):
+        CLICK_HOLD = hands.Hands.CLICK_HOLD
+        def press(self, seconds):
+            self.held_for.append((seconds, self.CLICK_DWELL))
+            if self.on_click: self.on_click()
+            return "OK down" if self.send("click").startswith("OK") else "", True
+    def pfresh(own=None):
+        host, c, server, g, _ = fresh()
+        h = PressHands(g); h.held_for = []
+        if own is not None: h.CLICK_HOLD = own
+        host.navs[DEV].h = h
+        return host, c, server, g, h
+    host, c, server, g, h = pfresh()
+    r = go(server, h, [TAP], press=0.1, dwell=1.5)
+    ok(r["result"]["isError"] is False and h.held_for == [(0.1, 1.5)] and h.seen == [] and g.clicks == 1 and "CLICK_HOLD" not in vars(h) and "CLICK_DWELL" not in vars(h)
+       and "Giữ nút khi bấm: 0.1 giây (chỉ lần chạy này)" in body(r).splitlines() and "Độ trễ trước cú bấm: 1.5 giây (chỉ lần chạy này)" in body(r).splitlines(),
+       "press 0.1 + dwell 1.5: cú bấm dùng đúng hai giá trị, chạy xong trả lại nguyên trạng", (h.held_for, h.seen, body(r)))
+    h.held_for.clear(); go(server, h, [TAP])
+    ok(h.held_for == [] and h.seen == [(DEFAULT, DEFAULT)], "lần chạy kế không nêu press → lệnh bấm thường", (h.held_for, h.seen))
+    h.seen.clear(); r = go(server, h, [TAP], press=0)
+    ok(r["result"]["isError"] is False and h.held_for == [] and len(h.seen) == 1, "press 0 → lệnh bấm thường", (h.held_for, h.seen))
+    got = []
+    for own in (None, 0.3):
+        for steps, hook in (([TAP, {"type": "assert_text", "text": "Không có chữ này"}], None), ([TAP, TAP], "huỷ"), ([TAP], KeyboardInterrupt)):
+            host, c, server, g, h = pfresh(own)
+            if hook == "huỷ": h.on_click = c.cancel_all
+            elif hook:
+                def boom2(): raise hook("thử")
+                h.on_click = boom2
+            try:
+                c.run_steps(steps, DEV, press=0.2)
+            except BaseException:
+                pass
+            got.append(h.held_for[0][0] == 0.2 and vars(h).get("CLICK_HOLD") == own and h.CLICK_HOLD == (own or 0) and host.held == [])
+    ok(got == [True] * 6, "bước hỏng / bị huỷ / KeyboardInterrupt: CLICK_HOLD luôn được trả lại nguyên trạng, máy được nhả", got)
+    host, c, server, g, h = pfresh(); wrong = []
+    for v in (-0.01, 0.51, "abc", True, float("nan"), float("inf")):
+        try:
+            c.run_steps([TAP], DEV, press=v); wrong.append(v)
+        except ToolError as e:
+            if "0.0" not in str(e) or "0.5" not in str(e): wrong.append((v, str(e)))
+    ok(wrong == [] and host.asked == [] and g.clicks == 0, "press sai → ToolError nói rõ khoảng, chưa hề xin máy", wrong)
+    host, c, server, g, h = fresh()                          # board có burst mà KHÔNG có press → đặt cũng không có tác dụng
+    r = go(server, h, [TAP], press=0.1, dwell=1.0)
+    ok(r["result"]["isError"] is True and "thời gian giữ nút" in body(r) and g.clicks == 0 and "CLICK_DWELL" not in vars(h) and "CLICK_HOLD" not in vars(h) and host.held == [],
+       "phiên không bấm giữ được → báo lỗi rõ, không bấm gì, dwell vừa đặt cũng được trả lại", (body(r), vars(h).get("CLICK_DWELL")))
+    p = run.properties.get("press") or {}
+    args = cli.collect(run, ap.parse_args(["run", DEV, "@" + sf, "--press", "0.1"]), [DEV])
+    ok((p.get("type"), p.get("minimum"), p.get("maximum")) == ("number", 0.0, 0.5) and "press" not in run.required and "--press" in run.help
+       and args == {"device": DEV, "steps": [TAP], "press": 0.1} and "press" not in cli.collect(run, ap.parse_args(["run", DEV, "@" + sf]), [DEV]),
+       "khai báo + dòng lệnh: farm run <máy> @tệp.json --press 0.1", (p, args))
+
 
 def norm(s):
     return "".join(ch for ch in s.lower() if ch.isalnum())

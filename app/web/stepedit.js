@@ -131,6 +131,14 @@ function setIfCases(s, cur, text) {
   else s.cases = cases;
   return true;
 }
+// Trần «chờ tối đa» (giây) của bước «nếu thấy chữ … thì bấm» — PHẢI bằng stepexec.IF_TIMEOUT_MAX / IF_TIMEOUT_BUY (test_ui_steps.py so hai bên): thấp hơn thì
+// chỉ mở bước ra rồi lưu là mất số đang ghi (chờ game mở: 180). Chặng «Mua một gói» và «Sau mỗi lần mua» chạy dưới trần của giai đoạn MUA.
+const IF_TIMEOUT_MAX = 300;
+const IF_TIMEOUT_BUY = 120;
+function ifTimeoutMax(list) {
+  const cfg = ordersCfg();
+  return cfg && [cfg.steps.purchase, cfg.steps.after].includes(list) ? IF_TIMEOUT_BUY : IF_TIMEOUT_MAX;
+}
 // `list` = danh sách bước chứa nó (để biết đang ở giai đoạn nào của đơn → những dữ liệu nào của đơn dùng được).
 async function stepPrompt(type, cur, list) {
   const c = cur || {}, T = cur ? "Sửa bước: " : "Thêm bước: ";
@@ -183,7 +191,7 @@ async function stepPrompt(type, cur, list) {
     if (String(r.until || "").trim()) s.until = String(r.until).trim(); else delete s.until;
     setAiAfter(s, s.until ? r.ai_after : 0);                     // chỉ có nghĩa khi bước có «xong ngay khi thấy chữ»
     if (!setIfCases(s, cur ? c : null, r.cases)) { toast("Ghi ít nhất một dòng: thấy chữ gì => bấm chữ gì", "warn"); return null; }
-    s.timeout = Math.min(120, Math.max(0, parseFloat(r.timeout) || 0));
+    s.timeout = Math.min(ifTimeoutMax(list), Math.max(0, parseFloat(r.timeout) || 0));
   } else if (type === "tap") {
     const t = await askOne(T + "Bấm theo toạ độ", "Toạ độ x,y (pixel ảnh chụp)", cur ? `${c.x},${c.y}` : "", "375,820");
     if (!t) return null;

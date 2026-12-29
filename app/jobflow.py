@@ -44,7 +44,7 @@ Chỉ dùng các thao tác cơ bản của máy (để test được bằng máy
   nav.tap_at(x, y, click=False, verify=hàm_kiểm_ảnh)
 """
 from __future__ import annotations
-import contextlib
+import base64, contextlib
 import functools, json, os, re, threading, time
 from collections import Counter
 
@@ -590,13 +590,18 @@ def login_guard(rules: list):
 # phải Safari — xoá dữ liệu web không đổi được). Bộ đọc chữ (mô hình Latin) không đọc được chữ Nhật: «ログイン» ra «gyt>» / không ra gì, «二段階認証»
 # không ra gì → ở trang đó mọi luật bằng chữ tiếng Anh (`need_otp`, `otp_wrong`, `login_fail`…) đều im. Tool nhận trang theo CẤU TRÚC: nhãn ô «E-mail
 # address» / «Password» (KONAMI để tiếng Anh ở mọi ngôn ngữ), hàng ô mã, viền đỏ của ô khi mã sai. Không cố đoán câu tiếng Nhật.
+# Đơn thật 2026-12-29 (5 đơn hỏng liền): trang tiếng INDONESIA — chữ Latin đọc được, nút vẫn ghi «Login», nhưng câu chữ khác hẳn tiếng Anh. Vì thế «Login»
+# KHÔNG phải bằng chứng trang tiếng Anh, và không có danh sách ngôn ngữ nào ở đây: chưa CHỨNG MINH được là tiếng Anh thì đi theo cấu trúc (luật bằng chữ của
+# pool vẫn luôn được xét trước, nên trang tiếng Anh bị tưởng nhầm cũng không mất luật nào).
 WEB_HOST = "konami.net"          # địa chỉ trên thanh của tấm web — có ở mọi trang web KONAMI, không có ở màn của game
 _PASS_LABEL = re.compile(r"password(?!s\b)")       # nhãn ô mật khẩu («Passwords» = nút của thanh phụ bàn phím iOS, không phải ô)
 _PASS_LINE = re.compile(r"^\W*password(?!s\b)\W*\w{0,2}\W*$")
 # mẩu GIỐNG EMAIL: chữ / số dính liền ít nhất một phía của «@» («abc@», «@gmail.com» — bộ đọc hay tách email). «@» đứng lẻ thì không: bộ đọc đọc BIỂU TƯỢNG
 # TRÒN (vòng xoay tải, nút AssistiveTouch…) ra «@» (đo thật 2026-12-24); «@2022» cũng không: dấu © của dòng bản quyền đọc ra «@» (đo thật 2026-12-23)
 _EMAIL_BIT = re.compile(r"[^\W_]@|@(?!(?:19|20)\d\d\b)[^\W_]")
-_LOGIN_EN = re.compile(r"\b(log|sign)\s?in\b")     # chữ nút tiếng Anh: «Login», «Log In with Another KONAMI ID»
+# bằng chứng CHẮC của trang TIẾNG ANH: cả cụm của dòng liên kết «Log In with Another KONAMI ID» (trang nhớ tài khoản / trang mật khẩu). «Login» một mình có ở nhiều
+# ngôn ngữ (tiếng Indonesia cũng ghi «Login»). Form trống không có dòng đó — xem english_or.
+_LINK_EN = re.compile(r"\blog\s?in\s?with\s?another\b")
 _HTTP_ERR = re.compile(r"(?<![\w.])(400|401|403|404|408|429|500|502|503|504)(?![\w.])")      # mã lỗi đứng riêng trên trang lỗi của web
 
 
@@ -611,11 +616,19 @@ def konami_web(txt) -> bool:
 
 def konami_form(txt) -> str:
     """Màn hình (chữ đã chuẩn hoá) có phải FORM đăng nhập KONAMI (ô tài khoản / ô mật khẩu trên tấm web KONAMI) không, và của ngôn ngữ nào — MỘT chỗ quyết
-    định cho cả tool: "en" (có chữ nút tiếng Anh «Login» / «Log In…») | "other" (form hiện mà không có chữ đó) | "" (không phải form)."""
+    định cho cả tool: "en" (có bằng chứng CHẮC — _LINK_EN) | "other" (form hiện mà không có bằng chứng đó) | "" (không phải form)."""
     t = _no_account(txt)
     if not konami_web(t) or not ("e-mailaddress" in t.replace(" ", "") or _PASS_LABEL.search(t)):
         return ""
-    return "en" if _LOGIN_EN.search(t) else "other"
+    return "en" if _LINK_EN.search(t) else "other"
+
+
+def english_or(lines: list) -> bool:
+    """Form TRỐNG có dòng phân cách «OR» của trang tiếng Anh không: NGUYÊN một dòng chỉ có «OR» (bộ đọc có khi ra «0R»), thẳng cột và ngay dưới nút «Login» (đo trên
+    ảnh thật: cùng x, thấp hơn đúng 113 px). Bằng chứng YẾU (hai chữ cái, một lần đọc) → chỉ dùng tạm tới trang mật khẩu, xem _note_language."""
+    word = lambda ln: "".join(ch for ch in _flat_line(ln) if ch.isalnum())
+    btns = [ln for ln in lines or [] if word(ln) == "login"]
+    return any(word(o) in ("or", "0r") and 90 <= float(o["y"]) - float(b["y"]) <= 140 and abs(float(o["x"]) - float(b["x"])) <= 40 for o in lines or [] for b in btns)
 
 
 def _flat_line(ln) -> str:
@@ -640,13 +653,29 @@ def account_field(lines: list) -> tuple:
     return label, "".join(str(ln["text"]) for ln in sorted(row, key=_left))
 
 
+def other_id_line(lines: list):
+    """Dòng liên kết «đăng nhập bằng KONAMI ID khác» của form còn nhớ tài khoản, nhận theo CẤU TRÚC — tiếng nào cũng có chữ «KONAMI ID» và nằm ngay dưới ô tài
+    khoản (đo trên ảnh thật tiếng Anh / Nhật / Indonesia, cả dạng có ô mật khẩu: tâm thấp hơn nhãn ô 117–120 px). Chặt hơn điều kiện CHẶN của form_problem vì
+    dòng này sẽ bị BẤM: không lấy chữ trong ô (email có chữ «konami»), tiêu đề phía trên, dòng bản quyền, dòng ở xa; hai dòng cùng khớp → None."""
+    label = account_field(lines)[0]
+    if label is None:
+        return None
+    y = float(label["y"])
+    hits = [ln for ln in lines if "konamlld" in _flat_line(ln).translate(_LOOKALIKE) and "@" not in str(ln.get("text"))
+            and "entertainment" not in _flat_line(ln) and 75 <= float(ln["y"]) - y <= 200]
+    return hits[0] if len(hits) == 1 else None
+
+
+NOT_FORM = "không phải form đăng nhập KONAMI"
+
+
 def form_problem(txt, lines: list, img=None, find=None, pics=()) -> str:
     """Trang KONAMI có phải form TRỐNG của «KONAMI ID khác» không — điều kiện để được gõ tài khoản của khách. "" nếu đúng, không thì lý do. Trang còn nhớ tài
     khoản trước (nhất là dạng có sẵn ô mật khẩu, ô email bị khoá) mà gõ tiếp là gửi mật khẩu khách mới vào TÀI KHOẢN KHÁCH CŨ.
     `find` / `pics`: hàm tìm ảnh + các hình mẫu của dòng «KONAMI ID khác» khai trong kịch bản."""
     label, value = account_field(lines)
     if not konami_web(_no_account(txt)) or label is None:
-        return "không phải form đăng nhập KONAMI (không thấy ô «E-mail address» trên trang konami.net)"
+        return NOT_FORM + " (không thấy ô «E-mail address» trên trang konami.net)"
     if any(_PASS_LINE.match(norm_text(ln.get("text"))) for ln in lines):
         return "trang còn giữ tài khoản khác (đang có sẵn ô mật khẩu)"
     if value or any(_EMAIL_BIT.search(str(ln.get("text"))) for ln in lines):
@@ -691,6 +720,44 @@ def typed_marks(img, lines: list) -> int | None:
     ink = ((box.max(axis=2) < 140) & (box.max(axis=2) - box.min(axis=2) < 60)).astype(np.uint8)
     _, _, stats, _ = cv2.connectedComponentsWithStats(ink)
     return sum(1 for x, y, w, h, area in stats[1:] if area >= 12 * s and 3 * s <= w <= 34 * s and 3 * s <= h <= 34 * s)
+
+
+def same_pass_form(img, base, lines: list, marks: int, bottom=None) -> bool:
+    """Trang có còn Y NGUYÊN form mật khẩu như lúc chưa gửi (`base` = ảnh ngay trước khi nhấn Enter, `lines` / `marks` = dòng chữ + số ký tự trong ô của ảnh
+    đó) không: ô mật khẩu còn đủ ký tự, thân form không đổi, thanh địa chỉ của Safari không đổi (đang tải: nút ↻ thành ✕ + vạch tiến trình ở mép dưới thanh).
+    Chỉ True mới được coi là «form CHƯA đi»; mọi thay đổi → False. `bottom`: chỉ so thân form tới hàng này (nút đổi màu khi con trỏ tới). Không đọc chữ."""
+    if getattr(img, "ndim", 0) != 3 or getattr(base, "shape", None) != img.shape:
+        return False
+    n = typed_marks(img, lines)
+    if not n or abs(n - marks) > 1:                      # (±1: ký tự cuối iOS hiện rõ một lúc rồi mới thành dấu chấm)
+        return False
+    H, W = img.shape[:2]
+    diff = cv2.absdiff(img, base).max(axis=2) > 25
+    part = lambda y0, y1, x0, x1: float(diff[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)].mean())
+    end = min(0.86, max(0.2, float(bottom) / H)) if bottom is not None else 0.86      # (dưới nữa là thanh phụ bàn phím; mép phải là nút trò chuyện)
+    return part(0.125, end, 0.16, 0.845) <= 0.02 and part(0.015, 0.1, 0.775, 0.84) <= 0.02 and part(0.098, 0.124, 0.0, 0.5) <= 0.02
+
+
+def send_button(img, below: float):
+    """NÚT GỬI của form KONAMI nhận theo cấu trúc: khối ĐỎ chạy gần hết bề ngang form, gần nhất phía dưới hàng `below` (nhãn ô nhập) → (cx, cy, h) | None. Đo trên
+    ảnh thật 1334×750: nút cao 90–92 px, màu (166, 33, 34); nút bị mép màn hình / thanh bàn phím cắt mất một phần → không nhận."""
+    if getattr(img, "ndim", 0) != 3:
+        return None
+    H, W = img.shape[:2]
+    a = img[:, int(0.16 * W):int(0.84 * W)].astype(int)
+    b, g, r = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    rows = ((r >= 140) & (r <= 200) & (g <= 75) & (b <= 80)).mean(axis=1) > 0.6
+    y = max(0, int(below))
+    while y < H:
+        if not rows[y]:
+            y += 1
+            continue
+        top = y
+        while y < H and rows[y]:
+            y += 1
+        if y - top > 0.03 * H:                           # khối đỏ ĐẦU TIÊN (viền / vạch mỏng không tính): không đúng cỡ nút → không nhận, KHÔNG lấy khối dưới (nút khác)
+            return (W // 2, (top + y) // 2, y - top) if 0.09 * H <= y - top <= 0.16 * H else None
+    return None
 
 
 def otp_boxes(img) -> list:
@@ -1178,7 +1245,11 @@ class JobFlow:
         self._foreign = False             # trang web KONAMI của lần đăng nhập này KHÔNG phải tiếng Anh → nhận trang theo cấu trúc (xem _page_language)
         self._on_konami = False           # điểm chặn của lần đăng nhập này đã qua trên form KONAMI (→ kiểm tiếp trước khi gõ mật khẩu)
         self._account_ok = False          # trang mật khẩu đã được thấy hiện ĐÚNG tài khoản vừa gõ (same_account)
-        self._pw_full = False             # (chỉ khi _foreign) ô mật khẩu có đủ ký tự ngay trước khi gửi → hộp báo lỗi mới được coi là khách sai mật khẩu
+        self._pw_full = False             # ô mật khẩu có đủ ký tự ngay trước khi gửi → (trang không phải tiếng Anh) hộp báo lỗi mới được coi là khách sai mật khẩu
+        self._lang_sure = False           # đã thấy bằng chứng CHẮC trang KONAMI là tiếng Anh; _lang_miss: số lần nhìn trang mật khẩu mà không thấy (_note_language)
+        self._lang_miss = 0
+        self._pw_page = None              # (ảnh, dòng chữ, số ký tự trong ô) ngay trước khi gửi mật khẩu — None = không chắc ô đủ ký tự (xem _after_enter)
+        self._enter_for = None            # bước bấm nút gửi mật khẩu đã được thay bằng phím Enter, chưa kiểm Enter có ăn không (xem _after_enter)
         self._otp_struct = False          # trang nhập mã hiện tại được nhận bằng HÀNG Ô (không bằng chữ của luật «need_otp»)
         self._otp_red = False             # các ô đã viền đỏ TRƯỚC khi gửi mã (mã trước sai) → viền đỏ sau đó không nói gì về mã này
         self._otp_mark = None             # MỐC lời trên trang nhập mã ngay sau khi gõ mã (trước Enter) — xem _otp_here, _otp_phase
@@ -3999,7 +4070,7 @@ class JobFlow:
         `again`: tài khoản của khách ĐÃ được gõ ở lần đăng nhập đầu → bước chốt hỏng không còn là «chưa gõ gì của khách, dừng máy ngay» mà là
         lỗi bước đăng nhập thường."""
         self._progress(stage, message)
-        login = self.steps.get("login") or []
+        login = [dict(st) for st in self.steps.get("login") or []]      # (bản sao: before_step có thể đổi bước gửi form của RIÊNG lần đăng nhập này)
         # Điểm chặn: ngay trước bước gõ {{tài khoản}} đầu tiên (không gõ tài khoản thì ngay sau đoạn mở game).
         # Kịch bản KIỂU ĐỔI TÀI KHOẢN bằng «Data Transfer» (eFootball — game không có nút đăng xuất): bước Data Transfer + form KONAMI
         # đưa về đăng nhập tài khoản khách; điểm chặn lùi về ngay trước bước gõ tài khoản. Lúc ĐÓ thấy màn «đăng nhập thành công»
@@ -4008,6 +4079,8 @@ class JobFlow:
 
         reuse_at = len(open_prefix(login)) if (not again and self._reuse_on()) else None
         self._foreign = self._otp_struct = self._on_konami = self._account_ok = self._pw_full = False
+        self._pw_page = self._enter_for = None
+        self._lang_sure, self._lang_miss = False, 0
         pw = next((i for i, st in enumerate(login) if i > gate and st.get("type") == "type" and stepexec.uses_var(st.get("text"), "password")), -9)
         who = stepexec.subst(str(login[gate].get("text") or ""), vars) if gate < len(login) and _is_credential(login[gate]) else ""
 
@@ -4022,8 +4095,22 @@ class JobFlow:
                     self._account_ok = self._shows_account(who)
                     if i == pw and not self._account_ok:
                         raise WrongForm("trang mật khẩu không hiện đúng tài khoản vừa gõ của đơn này — chưa gõ mật khẩu")
-                if i == pw + 1 and self._foreign:
+                sends = st.get("type") == "tap_text" and not any(st.get(k) for k in ("near", "scroll", "sheet", "money"))     # bước bấm nút gửi form
+                if i == gate + 1 and sends and self._foreign:
+                    self._teach_button(st)
+                if i == pw + 1:
                     self._pw_full = self._password_typed(str(vars.get("password") or ""))
+                    if sends and self._pw_page:
+                        # Gửi mật khẩu bằng phím ENTER (chủ dự án chốt 2026-12-30; đo thật 2026-12-23: Enter gửi được form mật khẩu, KHÔNG gửi được form
+                        # email): nhanh hơn đưa con trỏ tới nút, không phụ thuộc chữ trên nút. Chỉ khi vừa đếm thấy ô đủ ký tự (= ô đang có con trỏ).
+                        self._enter_for = dict(st)
+                        keep = {k: st[k] for k in ("screen", "screen_check", "optional", "shot") if k in st}
+                        st.clear()
+                        st.update(keep, type="key", name="enter")
+                    elif sends:
+                        self._press_send(st)
+                elif self._enter_for:
+                    self._after_enter(vars)
             # CHỈ được gõ tài khoản của khách khi THẤY màn hình chưa đăng nhập. Thấy «đăng nhập thành công»
             # = phiên của khách TRƯỚC còn sót (đăng xuất hỏng) → làm tiếp là nạp nhầm tài khoản người khác.
             if i != gate:
@@ -4035,8 +4122,8 @@ class JobFlow:
                 raise StaleSession()
             if w != "logged_out":
                 raise NotAtLogin()
-            self._blank_form(seen, login)
-            self._page_language(seen[0] if seen else "")
+            self._blank_form(seen, login, vars)
+            self._page_language(seen[0] if seen else "", seen[2] if len(seen) > 2 else ())
             # Từ ĐÂY tool bắt đầu gõ tài khoản của khách. Nếu bị dừng ngang giữa các bước đăng nhập (Dừng ngay, lỗi…) thì không còn chắc
             # «chưa ai đăng nhập» nữa — game có thể đã vào tài khoản của khách. Đánh dấu ngay bây giờ, không đợi các bước đăng nhập chạy xong.
             self.session = "unknown"
@@ -4056,6 +4143,8 @@ class JobFlow:
             # đoạn mở game: «luật luôn bật» được làm — trừ khi màn hình đang ở tài khoản đã đăng nhập; tắt ở before_step, trước khi gõ tài khoản
             with stepexec.rules_on(self.nav, guard=login_guard(self.rules)):
                 ok, why, idx, _ = stepexec.run_steps(self.nav, login, vars, self.abort, on_step=before_step)
+            if ok and self._enter_for:                   # (bước gửi mật khẩu là bước cuối của kịch bản)
+                self._after_enter(vars)
         except StaleSession:
             self.session = "in"
             raise
@@ -4145,10 +4234,70 @@ class JobFlow:
         except Exception:
             return None, [], None
 
-    def _blank_form(self, seen: list, login: list) -> None:
+    OTHER_ID_TAPS = 3           # số lần bấm tối đa vào dòng «KONAMI ID khác» (cú bấm có lúc bị iOS bỏ qua)
+    OTHER_ID_WAIT = 6.0         # sau mỗi cú bấm: chờ form trống hiện ra chừng này giây rồi mới bấm lại…
+    OTHER_ID_LOAD = 15.0        # …cộng thêm chừng này khi form cũ đã đi mà trang mới chưa hiện (đang tải)
+
+    def _other_id_at(self, lines, img, pics):
+        """Chỗ của dòng «KONAMI ID khác»: theo cấu trúc (other_id_line), không ra thì theo hình mẫu khai trong kịch bản; không thấy → None."""
+        ln = other_id_line(lines)
+        if ln is not None:
+            return int(float(ln["x"])), int(float(ln["y"]))
+        find = getattr(self.nav.e, "find_image", None)
+        if img is None or find is None or account_field(lines)[0] is None:
+            return None
+        return next((at for at in (find(p[0], img, p[1], p[2])[0] for p in pics) if at), None)
+
+    def _leave_account(self, look, pics) -> bool:
+        """Form KONAMI còn nhớ tài khoản khách TRƯỚC → bấm dòng «KONAMI ID khác» (tiếng nào cũng vậy) tới khi form TRỐNG hiện ra: chỉ form_problem rỗng ở hai
+        lần nhìn liền nhau mới là xong — «không còn thấy dòng đó» không phải bằng chứng. Không gõ gì. Trả False khi không thấy dòng đó / bấm hết lượt."""
+        for n in range(self.OTHER_ID_TAPS):
+            why, lines, img = look()
+            if not why:
+                return True
+            at = self._other_id_at(lines, img, pics)
+            if at is None:
+                return False
+            self._say("Trang KONAMI còn nhớ một tài khoản khác → bấm dòng «KONAMI ID khác» ở (%d, %d)%s" % (at + ((" — lần %d" % (n + 1)) if n else "",)))
+
+            def still(im, at=at):
+                p = self._other_id_at(self.nav.e.text_lines(im) or [], im, pics)
+                return bool(p) and abs(p[0] - at[0]) <= 45 and abs(p[1] - at[1]) <= 25
+            ok, miss, acted = stepexec._tap(self.nav, at[0], at[1], verify=still, abort=self.abort)
+            if not ok:
+                self._say("Dòng «KONAMI ID khác»: %s" % miss, "warn")
+                if not acted:
+                    continue
+            t0, clean = time.time(), 0
+            while True:
+                stepexec._sleep(1.0, self.abort)
+                why, lines, img = look()
+                clean = 0 if why else clean + 1
+                if clean >= 2:
+                    return True
+                wait = self.OTHER_ID_WAIT + (self.OTHER_ID_LOAD if why.startswith(NOT_FORM) else 0)
+                if not clean and time.time() - t0 >= wait:
+                    break
+        return False
+
+    def _focus_again(self, login: list, vars: dict) -> None:
+        """Form vừa đổi sang form trống thì ô nhập mất con trỏ → chạy lại bước đặt con trỏ của kịch bản: từ bước BẤM gần nhất trước điểm chặn (eFootball: bấm
+        vào «E-mail address»). Không làm được → WrongForm (gõ lúc này là gõ vào chỗ không biết)."""
+        gate = credential_gate(login)
+        k = next((i for i in range(gate - 1, -1, -1) if login[i].get("type") not in ("wait", "wait_text", "assert_text")), None)
+        if k is None or login[k].get("type") not in ("tap_text", "tap", "tap_image"):
+            return
+        for st in login[k:gate]:
+            ok, why, _ = stepexec.exec_step(self.nav, st, vars, self.abort)
+            if not ok and not st.get("optional"):
+                raise WrongForm("đã sang form «KONAMI ID khác» nhưng không đặt được con trỏ vào ô tài khoản (%s) — chưa gõ gì của khách" % why)
+
+    def _blank_form(self, seen: list, login: list, vars: dict) -> None:
         """Ngay trước khi gõ tài khoản, trên trang KONAMI: phải là form TRỐNG (form_problem) — không thì WrongForm. Trang không phải KONAMI (game khác) → không
         xét — TRỪ khi kịch bản tự khai là trang KONAMI (một bước chờ / kiểm chữ trước điểm chặn có `with` chứa konami.net): lúc đó không đọc ra trang KONAMI
-        nghĩa là không biết đang ở đâu → nhìn lại, vẫn không ra thì WrongForm, không lặng lẽ bỏ qua hai chốt. `seen`: [chữ, ảnh] của lần nhìn ở điểm chặn (nhìn lại chỉ khi lần đó chưa đạt)."""
+        nghĩa là không biết đang ở đâu → nhìn lại, vẫn không ra thì WrongForm, không lặng lẽ bỏ qua hai chốt. `seen`: [chữ, ảnh] của lần nhìn ở điểm chặn (nhìn lại chỉ khi lần đó chưa đạt).
+        Form còn nhớ tài khoản khác (bước «nếu thấy» của kịch bản chỉ biết dòng tiếng Anh + hình tiếng Nhật — đơn thật 2026-12-29: trang tiếng Indonesia) → MỘT
+        lần tự sang form trống (_leave_account), đặt lại con trỏ, rồi xét lại từ đầu bằng đúng điều kiện này; `seen` được cập nhật theo trang mới."""
         txt, img = (list(seen) + ["", None])[:2]
         flat = str(txt or "").replace(" ", "")
         declared = any(st.get("type") in ("wait_text", "assert_text") and konami_web(norm_text(st.get("with"))) for st in login[:credential_gate(login)])
@@ -4161,14 +4310,24 @@ class JobFlow:
             raise
         except Exception:
             lines = []
-        for n in range(self.FORM_LOOKS):
-            if n:
-                stepexec._sleep(1.0, self.abort)
-                txt, lines, img = self._look_lines()
-            why = form_problem(txt, lines, img, getattr(self.nav.e, "find_image", None), pics)
-            if not why:
-                self._on_konami = True
-                return
+        judge = lambda txt, lines, img: form_problem(txt, lines, img, getattr(self.nav.e, "find_image", None), pics)
+
+        def look():
+            txt, lines, img = self._look_lines()
+            return judge(txt, lines, img), lines, img
+        for again in (False, True):
+            for n in range(self.FORM_LOOKS):
+                if n or again:
+                    stepexec._sleep(1.0, self.abort)
+                    txt, lines, img = self._look_lines()
+                why = judge(txt, lines, img)
+                if not why:
+                    self._on_konami = True
+                    seen[:] = [txt, img, lines]
+                    return
+            if again or why.startswith(NOT_FORM) or not self._leave_account(look, pics):
+                break
+            self._focus_again(login, vars)
         raise WrongForm(why + " — chưa gõ gì của khách")
 
     def _shows_account(self, who: str) -> bool:
@@ -4176,22 +4335,143 @@ class JobFlow:
         for n in range(self.FORM_LOOKS):
             if n:
                 stepexec._sleep(1.0, self.abort)
-            if same_account(account_field(self._look_lines()[1])[1], who):
+            txt, lines, _ = self._look_lines()
+            self._note_language(txt, lines)
+            if same_account(account_field(lines)[1], who):
                 return True
         return False
 
     def _password_typed(self, password: str) -> bool:
-        """Vừa gõ xong mật khẩu, CHƯA gửi (trang không phải tiếng Anh): đếm ký tự trong ô. Ô trống → WrongForm (gõ không vào ô — không gửi đi để rồi đổ cho
-        khách). Đủ số ký tự (±1: ký tự cuối iOS còn hiện rõ, có khi hai nét) → True; không đếm được / lệch → False."""
-        _, lines, img = self._look_lines()
+        """Vừa gõ xong mật khẩu, CHƯA gửi: đếm ký tự trong ô. Đủ số ký tự (±1: ký tự cuối iOS còn hiện rõ, có khi hai nét) → True + nhớ trang làm mốc (_pw_page
+        — được gửi bằng Enter); không đếm được / lệch → False (gửi bằng cách bấm nút như cũ). Trang không phải tiếng Anh: ô trống → WrongForm (gõ không
+        vào ô — không gửi đi để rồi đổ cho khách); trang tiếng Anh thì lời báo của trang đọc được, giữ như cũ."""
+        txt, lines, img = self._look_lines()
+        self._note_language(txt, lines)
         n = typed_marks(img, lines)
-        if n == 0:
+        if n == 0 and self._foreign:
             raise WrongForm("gõ xong mà ô mật khẩu vẫn trống — chưa gửi đi")
-        ok = n is not None and abs(n - len(password)) <= 1
-        if not ok:
+        ok = bool(n) and abs(n - len(password)) <= 1
+        self._pw_page = (img, lines, n) if ok else None
+        if not ok and self._foreign:
             self._say("Không chắc ô mật khẩu có đủ ký tự (%s) — KONAMI báo lỗi thì sẽ không coi là khách sai mật khẩu" % (
                 "không đếm được" if n is None else "thấy %d, gõ %d" % (n, len(password))), "warn")
         return ok
+
+    ENTER_STILL = 15.0          # nhấn Enter xong mà trang Y NGUYÊN suốt chừng này giây (≥ ENTER_LOOKS lần nhìn) mới coi là phím không gửi được form
+    ENTER_LOOKS = 4
+
+    def _send_spot(self, st: dict, img, lines: list):
+        """Chỗ của NÚT GỬI trên form KONAMI → ((x, y), cách nhận) | None: hình mẫu của bước `st`, hoặc CẢ DÒNG đúng bằng chữ của bước, hoặc khối đỏ (send_button) —
+        luôn phải nằm dưới nhãn ô nhập cuối cùng. So trọn dòng vì chữ «Login» có cả trong dòng liên kết «Log In with Another KONAMI ID» và trong email của khách:
+        nút khuất mà tìm kiểu «có chứa» là bấm nhầm sang đổi tài khoản."""
+        label = next((ln for ln in lines if _PASS_LINE.match(norm_text(ln.get("text")))), None) or account_field(lines)[0]
+        if img is None or label is None:
+            return None
+        y = float(label["y"])
+        if st.get("image"):
+            pic, need, near = stepexec.step_image(st)
+            at = self.nav.e.find_image(pic, img, need, near)[0]
+            if at and at[1] > y:
+                return (int(at[0]), int(at[1])), "image"
+        at = stepexec._button_at([ln for ln in lines if float(ln["y"]) > y and "konami" not in _flat_line(ln)], stepexec.alternatives(str(st.get("text") or "")))
+        if at:
+            return at, "text"
+        at = send_button(img, y)
+        return (at[:2], "block") if at else None
+
+    @staticmethod
+    def _cut_button(img, at) -> dict:
+        """Các trường hình mẫu của một bước, cắt từ chính nút đang hiện ở `at` ({} nếu cắt không được: sát mép, mảng một màu…)."""
+        cut = dict(x=int(at[0]) - 152, y=int(at[1]) - 22, w=304, h=44)
+        if cut["x"] < 0 or cut["y"] < 0:
+            return {}
+        ok, buf = cv2.imencode(".png", img[cut["y"]:cut["y"] + cut["h"], cut["x"]:cut["x"] + cut["w"]])
+        new = dict(cut, image=base64.b64encode(buf.tobytes()).decode(), min=0.8)
+        try:
+            stepexec.step_image(new)
+        except stepexec.ConfigError:
+            return {}
+        return new
+
+    def _teach_button(self, st: dict) -> None:
+        """Form email, trang KONAMI không phải tiếng Anh: bước bấm nút gửi `st` không có chữ / hình mẫu nào của nó trên màn (nút ghi tiếng khác) → nhận nút theo khối
+        đỏ, đưa CHÍNH hình nút đang hiện vào bước làm hình mẫu: bước vẫn tự tìm, chờ đứng yên, kiểm trước khi bấm như thường. Không nhận được → để nguyên."""
+        try:
+            img = self.nav.e.screenshot()
+            spot = self._send_spot(st, img, self.nav.e.text_lines(img) or [])
+            new = self._cut_button(img, spot[0]) if spot and spot[1] == "block" else {}
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return
+        if new:
+            st.update(new)
+            self._say("Nút gửi của trang KONAMI ghi tiếng khác — nhận theo khối nút đỏ")
+
+    def _press_send(self, st: dict) -> None:
+        """Trang mật khẩu, không đếm chắc được ký tự trong ô (nên không gửi bằng Enter rồi kiểm như _after_enter): đổi bước `st` thành bấm ĐÚNG nút gửi vừa nhận được
+        (_send_spot) bằng hình của chính nó — không để bước tìm kiểu «có chứa chữ» rồi bấm nhầm dòng «… KONAMI ID …». Không thấy nút → phím thay (`else_key`) của
+        bước, như trước; bước không khai phím → WrongForm."""
+        spot = img = None
+        for n in range(self.FORM_LOOKS):
+            if n:
+                stepexec._sleep(1.0, self.abort)
+            _, lines, img = self._look_lines()
+            spot = self._send_spot(st, img, lines)
+            if spot:
+                break
+        new = self._cut_button(img, spot[0]) if spot else {}
+        key = str(st.get("else_key") or "").strip().lower()
+        if not new and not key:
+            raise WrongForm("không thấy nút gửi trên trang mật khẩu — chưa gửi đi")
+        keep = {k: st[k] for k in ("screen", "screen_check", "optional", "shot", "timeout") if k in st}
+        st.clear()
+        st.update(keep, **(dict(new, type="tap_image") if new else {"type": "key", "name": key}))
+        if not new:
+            self._say("Không thấy nút gửi trên trang mật khẩu → nhấn phím %s" % key)
+
+    def _after_enter(self, vars: dict) -> None:
+        """Vừa nhấn Enter MỘT lần để gửi mật khẩu: trang đổi bất kỳ kiểu gì (đã sang trang khác, hộp báo lỗi, đang tải, hộp của iOS…) → coi là ĐÃ GỬI, đi tiếp —
+        không bao giờ gửi lần nữa. Chỉ khi trang y nguyên form mật khẩu còn đủ ký tự suốt ENTER_STILL giây (same_pass_form) → coi như phím không ăn: bấm nút gửi
+        (_send_spot), đúng một lần, và lúc con trỏ tới nơi trang vẫn phải y nguyên. Không nhìn được đủ lần → không chắc → không gửi lại."""
+        st, self._enter_for = self._enter_for, None
+        base, lines, marks = self._pw_page
+        moved = []
+
+        def same(im, bottom=None):
+            ok = same_pass_form(im, base, lines, marks, bottom)
+            if not ok:
+                moved.append(1)
+            return ok
+        stepexec.park(self.nav)
+        end, looks = time.time() + self.ENTER_STILL, 0
+        while True:
+            try:
+                img = self.nav.e.screenshot()
+            except stepexec.Aborted:
+                raise
+            except Exception:
+                img = None                               # chụp hỏng tạm thời: không nói gì về trang
+            if img is not None:
+                if not same(img):
+                    return
+                looks += 1
+            if time.time() >= end:
+                break
+            stepexec._sleep(0.5, self.abort)
+        if looks < self.ENTER_LOOKS:
+            return
+        still = "trang không đổi trong %d giây sau khi nhấn Enter" % self.ENTER_STILL      # (chỉ nói điều đã thấy: có thể đã gửi mà trang chưa kịp đổi)
+        self._say(still[0].upper() + still[1:] + " → bấm nút gửi", "warn")
+        spot = self._send_spot(st, base, lines)          # (trang y nguyên ảnh mốc → chỗ nút lấy từ chính ảnh mốc, khỏi đọc lại)
+        if not spot:
+            if not same(self.nav.e.screenshot()):
+                return
+            raise WrongForm(still + ", và không thấy nút gửi để bấm")
+        at = spot[0]
+        ok, why, acted = stepexec._tap(self.nav, at[0], at[1], verify=lambda im: same(im, at[1] - 60), abort=self.abort)
+        if not ok and not acted and not moved:
+            raise WrongForm("%s, bấm nút gửi cũng không được (%s)" % (still, why))
 
     def _close_cookies(self, txt) -> bool:
         """Bảng «Our use of Cookies» của KONAMI (đo thật 2026-12-23) đè lên nửa dưới trang — che hàng ô mã. Đóng bằng «Reject All Cookies»: nút đóng bảng mà
@@ -4203,18 +4483,34 @@ class JobFlow:
         stepexec.park(self.nav)
         return True
 
-    def _page_language(self, txt: str) -> None:
+    def _set_foreign(self) -> None:
+        self._foreign = True
+        self._say("Trang KONAMI không phải tiếng Anh — chạy theo cấu trúc")
+
+    def _note_language(self, txt, lines: list) -> None:
+        """Xét lại ngôn ngữ trên TRANG MẬT KHẨU (dùng chính các lần nhìn sẵn có trước khi gửi): dòng «Log In with Another KONAMI ID» luôn hiện ở đó nếu là tiếng Anh →
+        thấy = chắc chắn tiếng Anh; NEG_LOOKS lần nhìn đều không thấy = không phải, dù form trống trước đó có vẻ là tiếng Anh (english_or chỉ là bằng chứng yếu)."""
+        if self._lang_sure or not any(_PASS_LINE.match(norm_text(ln.get("text"))) for ln in lines or []):
+            return
+        form = konami_form(txt)
+        if form == "en":
+            self._lang_sure, self._foreign = True, False
+        elif form == "other" and not self._foreign:
+            self._lang_miss += 1
+            if self._lang_miss >= self.NEG_LOOKS:
+                self._set_foreign()
+
+    def _page_language(self, txt: str, lines=()) -> None:
         """Ngay trước khi gõ tài khoản: trang đăng nhập KONAMI có phải tiếng Anh không (konami_form). Chỉ kết luận «không phải» sau HAI lần nhìn liền nhau
-        cùng thấy form mà không thấy chữ nút tiếng Anh (một lần đọc hụt «Login» không được bật các suy đoán theo cấu trúc); trang tiếng Anh: không thêm
-        lần nhìn nào."""
+        cùng thấy form mà không thấy bằng chứng tiếng Anh (một lần đọc hụt không được bật các suy đoán theo cấu trúc); trang tiếng Anh: không thêm lần
+        nhìn nào. Kết luận nào ở đây cũng chỉ là TẠM: trang mật khẩu xét lại bằng bằng chứng chắc (_note_language); luật bằng chữ thì luôn chạy trước."""
         for n in range(self.NEG_LOOKS):
             if n:
                 stepexec.settle(self.nav, self.abort, cap=2.0)
-                txt = self._screen(park=True)
-            if konami_form(txt) != "other":
+                txt, lines, _ = self._look_lines()
+            if konami_form(txt) != "other" or english_or(lines):
                 return
-        self._foreign = True
-        self._say("Trang KONAMI không phải tiếng Anh — chạy theo cấu trúc")
+        self._set_foreign()
 
     def _web_look(self):
         """Một lần nhìn khi trang KONAMI không phải tiếng Anh → (chữ | None, ảnh | None, loại): «form» (còn ô mật khẩu), «otp» (thấy hàng ô mã), «404», «»
@@ -4231,7 +4527,7 @@ class JobFlow:
             return txt, img, None
         if otp_boxes(img):                               # (xét trước mã lỗi / form: một số rác trong chữ Nhật không được che trang mã)
             return txt, img, "" if any(match_rule(txt, self.rules, w) for w in self.OTP_OTHER) else "otp"
-        if konami_form(txt) == "en":                     # hoá ra trang tiếng Anh (hai lần nhìn trước đều đọc hụt chữ nút) → thôi suy đoán
+        if konami_form(txt) == "en":                     # hoá ra trang tiếng Anh (hai lần nhìn trước đều đọc hụt bằng chứng) → thôi suy đoán
             self._foreign = False
         try:
             # ô mật khẩu = một DÒNG chỉ có nhãn «Password» (+ biểu tượng con mắt đọc thành ký tự lẻ) — không phải hộp iOS «…save this password…?»
