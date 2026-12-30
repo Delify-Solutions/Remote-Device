@@ -32,6 +32,11 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-30 14:41 — MÁY PHỤ ĐÃ CÀI `c014906` (`v2026.12.19.1-123-gc014906`) + vá dữ liệu mục 12.** 02 + 04 nhận đơn (web xác nhận 14:42), 05 nghỉ.
+  Hộp «konami.net to Sign In» bấm lại tối đa 20 lần (trước 8) — GIẢM RỦI RO, chưa chữa gốc; giai đoạn mua giữ trần cũ. 38/38 bộ test, kiểm độc lập đạt.
+  Sao lưu: `backup-v2026.12.19.1-121-g7227563-20261230-144039`, `groups.json.bak-data-20261230-144045` (lùi code không bắt buộc lùi tệp này: bản cũ kẹp về 10).
+  - **Đang làm:** con trỏ không tới đích MỘT lần (đo: 1/84) là hỏng cả bước dù còn lượt — scratchpad `fix30\rep2`, `f7955d6`, chưa chạy đủ bộ test, chưa kiểm.
+  - Một lần hỏng hẳn ở hộp này lưu 20 bộ ảnh, đẩy hết ảnh lỗi bấm cũ (`nav.MISS_KEEP`) → chép thư mục ra trước khi điều tra.
 - **2026-12-30 11:37 — MÁY PHỤ ĐÃ CÀI `792de84` (`v2026.12.19.1-119-g792de84`, trước đó `f3f3ed7`): con trỏ nhanh hơn. 12:55 cài tiếp `7227563` (thêm `farm run --wake`,
   chỉ để đo; mặc định không đổi). 02 + 04 nhận đơn, 05 nghỉ. (Game bảo trì thứ Tư, 11:39 → khoảng 12:30.):**
   - **Đổi gì:** `Eyes.ring_points` thấy thẳng viền màu của con trỏ (chỉ ngoài giai đoạn mua, chỉ máy đã bật viền; 02 / 04 / 05 đều đã bật), một nhịp xa rồi
@@ -45,10 +50,10 @@
   - **Lỗi bấm hụt hộp «konami.net to Sign In» trên máy 02 — CHƯA RÕ GỐC, đã loại trừ (đo xen kẽ ngẫu nhiên 12:57–13:29, mỗi cú một kết quả):** nhích ngay
     sau bấm (đang dùng) 5/23, không nhích 6/23, nhích trễ 0,4 giây 0/7, không nhích + đứng yên 3 giây 3/16. Trên một hộp hụt ≥ 14 cú liền: 4 vị trí khác nhau trong
     nút và giữ 0,3 giây đều không ăn. Hướng tiếp: hộp hiện DỌC trong khi game nằm ngang → hỏi hướng đặt máy / khoá xoay (`pointerfix.py` dặn đặt máy nằm ngang).
-    Giảm rủi ro đang làm: `repeat` của bước đó 8 → 20 (scratchpad `fix30\rep`).
+    Giảm rủi ro: `repeat` của bước đó 8 → 20 (đã cài 14:41).
   - **Sau khi đo phải ĐÓNG hộp rồi mới `farm start`:** hộp còn mở thì máy dừng ở bước kiểm bàn phím (đã dính 13:34); kiểm `claim_seen_at` trên web.
   - **Lỗi có sẵn, chưa sửa (đường đơn thật):** trả lời «not-connected» MUỘN của lệnh trước + mất «OK click» → `stepexec.click` bấm hai lần (mô phỏng nhồi lỗi nặng
-    3/3.000). Hướng sửa: chỉ bấm lại khi chắc ERR là của chính lệnh bấm (`Hands._pending` trong scratchpad `fix30\wake3`, `86277b4`, 38/38 bộ test đạt, chưa gộp).
+    3/3.000). Hướng sửa: chỉ bấm lại khi chắc ERR là của chính lệnh bấm (`Hands._pending`, đã có trong `c014906` nhưng mới dùng cho `--wake late|none`). Bước mua cũng đi qua đường này → sửa thành đợt riêng, kiểm kỹ phần tiền.
 
 - **2026-12-30 06:39 — MÁY PHỤ ĐÃ CÀI `f3f3ed7` (`v2026.12.19.1-116-gf3f3ed7`, trước đó `f0141f3`). Máy 02 + 04 nhận đơn, 05 nghỉ (chủ dự án xử lý tay, ĐỪNG tự bật):**
   - **Nội dung:** đăng nhập KONAMI khi trang nhớ tài khoản trước bằng ngôn ngữ lạ; gửi form mật khẩu bằng Enter; 5 bước chờ game mở 60 → 180 giây; đóng

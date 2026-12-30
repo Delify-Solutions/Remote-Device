@@ -86,6 +86,7 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    `groups.json.bak-data-<giờ>` (bộ vá tự tạo cạnh tệp) đè lại `groups.json` TRƯỚC khi mở app. Dữ liệu mới chạy với code cũ là nguy hiểm
    (đã thử 2026-12-23: luật «OK» của chặng vào gói thành luật luôn bật thường; đơn nhiều gói dừng sau gói 1; đơn treo rồi «Tiếp tục» thì
    bản cũ tự đóng hộp «mua thành công» rồi mua tiếp — người vận hành đã nạp tay là MUA ĐÔI). Thứ tự cài luôn là: code trước, vá dữ liệu sau.
+   Mục 12 (hộp «konami.net» bấm lại 20 lần, cài 30-12 chiều): lùi code không cần lùi dữ liệu, bản cũ tự kẹp về 10.
    Đợt cài 30-12 vá mục 10 (chờ mở game 180 giây — lùi code không cần lùi mục này) + mục 11 (bỏ bước riêng của banner «Limited Draw» — lùi code về
    `f0141f3` trở về trước thì lùi cả `groups.json`: code cũ chỉ đóng 2 banner mỗi bước, 3 cái nối nhau là đơn treo).
    **Lùi từ bản `53ddd40` trở lên về bản CŨ hơn:** sau khi đóng app, kiểm `app\data` trước khi chép ngược — (a) KHÔNG còn
