@@ -372,6 +372,10 @@ class StaleSession(Exception):
     (đơn trước đăng xuất hỏng) → dừng ngay, nếu làm tiếp sẽ nạp nhầm vào tài khoản khách trước."""
 
 
+class OtpStuck(Exception):
+    """Không thao tác tiếp được trên hàng ô mã: board không trả lời lại (JobFlow._otp_key) hoặc hết giờ dành cho mã đó (JobFlow._otp_time)."""
+
+
 class _Reuse(Exception):
     """(nội bộ _login) Game ĐANG ở đúng tài khoản game của đơn này (User ID khớp ghi nhớ) → bỏ phần đăng nhập còn lại (xem _try_reuse)."""
 
@@ -798,6 +802,28 @@ def boxes_red(img, boxes) -> bool:
         side, top = red[cy - dy:cy + dy, max(0, l - 5):l + 6], red[max(0, t - 5):t + 6, cx - dx:cx + dx]
         n += bool(side.size and top.size and min(np.median(side.max(1)), np.median(top.max(0))) > 50)
     return bool(boxes) and n >= len(boxes) - 1
+
+
+def boxes_ink(img, boxes) -> list:
+    """Từng ô mã có CHỮ SỐ bên trong không → [bool]. Đếm điểm TỐI ở vùng giữa ô (±0,32 bề ngang / cao) — không cần đọc ra số nào. Tối = CẢ BA kênh màu < 90:
+    vạch con trỏ nhập (xanh dương) nằm giữa ô trống không bị tính. Đo trên ảnh thật 1334×750: ô có số 0,050–0,053, ô trống (kể cả ô đang có con trỏ) 0,0 («7»); chữ
+    Arial / Segoe UI cùng cỡ, dán vào chính ảnh đó: mảnh nhất là số «1», 0,02–0,05."""
+    out = []
+    for cx, cy, w, h in boxes:
+        dx, dy = int(0.32 * w), int(0.32 * h)
+        c = img[max(0, cy - dy):cy + dy + 1, max(0, cx - dx):cx + dx + 1]
+        out.append(bool(c.size) and float((c.max(axis=2) < 90).mean()) > 0.006)
+    return out
+
+
+def boxes_covered(img, boxes) -> bool:
+    """Có ô mã nào đang bị CHE (con trỏ chuột của AssistiveTouch: đĩa xám + vòng xanh lá phủ ~40% vùng giữa ô)? Ô có số + vạch con trỏ nhập chỉ ≤ ~18% điểm không trắng."""
+    for cx, cy, w, h in boxes:
+        dx, dy = int(0.32 * w), int(0.32 * h)
+        c = img[max(0, cy - dy):cy + dy + 1, max(0, cx - dx):cx + dx + 1]
+        if c.size and float((c.min(axis=2) < 200).mean()) > 0.25:
+            return True
+    return False
 
 
 def error_box(img) -> bool:
@@ -1252,6 +1278,13 @@ class JobFlow:
         self._enter_for = None            # bước bấm nút gửi mật khẩu đã được thay bằng phím Enter, chưa kiểm Enter có ăn không (xem _after_enter)
         self._otp_struct = False          # trang nhập mã hiện tại được nhận bằng HÀNG Ô (không bằng chữ của luật «need_otp»)
         self._otp_red = False             # các ô đã viền đỏ TRƯỚC khi gửi mã (mã trước sai) → viền đỏ sau đó không nói gì về mã này
+        self._otp_row = False             # trang nhập mã hiện tại từng thấy HÀNG Ô → từ đó chỉ nhấn Enter khi NHÌN thấy đủ ô (_otp_fill)
+        self._otp_stale = False           # lời «mã sai» đã hiện sẵn TRƯỚC khi gửi mã này (của mã trước) → xem _otp_result
+        self._otp_sent = None             # mã đang nhập: True = đã gửi (đủ ô + board nhận Enter), False = chắc chắn CHƯA gửi (thiếu ô, không Enter), None = không rõ
+        self._otp_held = False            # gõ mã xong không còn nhìn thấy hàng ô → tool KHÔNG nhấn Enter (chỉ trang tự gửi mã mới có câu trả lời)
+        self._otp_enter = ""              # phím gửi mã của bước vừa chạy (thường «enter»); "" = kịch bản gửi bằng cách khác → không gửi lại (_otp_resend)
+        self._otp_by = float("inf")       # hạn chót của việc dọn + gõ + điền mã đang nhập (OTP_FILL_MAX, đặt ở _enter_otp)
+        self._otp_quiet = 0               # số phím của lần nhập này mà board im lặng / từ chối (ghi nhật ký)
         self._otp_mark = None             # MỐC lời trên trang nhập mã ngay sau khi gõ mã (trước Enter) — xem _otp_here, _otp_phase
         self._otp_len = 0                 # mã DÀI nhất đã gõ vào trang nhập mã hiện tại (các ô có thể còn số tới chừng ấy ô) — xem _clear_otp
         self._otp_blank = None            # {cách đọc: chữ số} đọc được trên trang nhập mã hiện tại lúc các ô còn TRỐNG (in sẵn: «180 days»…) — xem _otp_clean
@@ -4747,8 +4780,7 @@ class JobFlow:
                     # động tới (`typed` giữ nguyên). Không ghi chính mã vào nhật ký.
                     self._say("Mã khách đưa có %d ký tự, không phải %d chữ số như pool khai → không gõ vào trang, xin khách mã mới"
                               % (len(code), self.otp_digits), "warn")
-                    reason = "wrong"
-                    note = "Mã vừa nhập không đúng %d chữ số — vui lòng nhập lại mã xác minh gồm %d chữ số." % (self.otp_digits, self.otp_digits)
+                    reason, note = "wrong", self.OTP_LEN_NOTE % (self.otp_digits, self.otp_digits)
                     continue
                 otp = code
             vars["otp"] = otp
@@ -4757,6 +4789,10 @@ class JobFlow:
             typed = True
             if bad is not None:
                 return bad
+            if w == "otp_len":              # pool chưa khai số chữ số mà trang có đúng OTP_BOXES ô: như nhánh trên, mã đó không gõ vào trang
+                self._say("Mã khách đưa không phải %d chữ số như hàng ô của trang → không gõ vào trang, xin khách mã mới" % OTP_BOXES, "warn")
+                reason, note = "wrong", self.OTP_LEN_NOTE % (OTP_BOXES, OTP_BOXES)
+                continue
             if w == "retry":
                 unaccepted += 1
                 if unaccepted > self.OTP_UNACCEPTED:
@@ -4764,7 +4800,7 @@ class JobFlow:
                     # bàn phím rớt phím…) — không xin khách thêm mã nào nữa, báo lỗi MÁY (đủ số đơn lỗi liên tiếp thì máy tự dừng).
                     return self._finalize("Không nhập được mã OTP: %d mã liền trang nhập mã đều không nhận (không phải do khách nhập sai) — "
                                           "kiểm tra các bước «Nhập OTP» và bàn phím của máy" % unaccepted, fault=True)
-                reason = "wrong"
+                reason, note = "wrong", "Trang xác minh chưa nhận mã vừa rồi (không hẳn do bạn nhập sai) — vui lòng nhập lại mã mới nhất."
                 self._say("Mã chưa được trang nhập mã nhận → xin khách mã mới", "warn")
                 continue
             if w == "otp_expired":
@@ -4820,6 +4856,14 @@ class JobFlow:
             return None, out
         return (None, out) if out is not None else (state, None)
 
+    OTP_LEN_NOTE = "Mã vừa nhập không đúng %d chữ số — vui lòng nhập lại mã xác minh gồm %d chữ số."
+    OTP_FILLS = 3           # _otp_fill: số vòng «dọn nếu cần → điền các ô còn trống»
+    OTP_PUTS = 3            # …mỗi ô bấm vào + gõ số của nó tối đa chừng này lần mỗi vòng
+    OTP_WIPES = 5           # _otp_wipe: số vòng bấm vào ô còn số, chọn hết, xoá
+    OTP_FILL_MAX = 240.0    # giây cho CẢ việc dọn + gõ + điền MỘT mã (mọi lượt cộng lại, không tính lúc chờ kết quả). Đo thật ~12 giây mỗi cú bấm: thường 49, trang không tự nhảy ô 157
+    OTP_RESEND = 22.0       # đã Enter mà lời / viền đỏ CŨ còn y nguyên chừng này giây → Enter lại đúng MỘT lần (_otp_resend; trang thật trả lời sau 6–11 giây)…
+    OTP_RESEND_LEFT = 10.0  # …nếu còn ít nhất chừng này giây để chờ trả lời
+    OTP_HELD_WAIT = 20.0    # giây chờ khi tool không nhấn Enter vì không còn thấy hàng ô (xem _enter_otp)
     OTP_RETYPE = 1          # mã gõ HỤT (thiếu số / trang không nhận) được gõ lại CHÍNH mã đó chừng này lần rồi mới xin khách mã mới
     OTP_UNACCEPTED = 1      # số mã được phép «trang không nhận, game không báo sai» trước khi coi là lỗi MÁY (không xin khách mã nữa)
     OTP_CLEAR_KEYS = 8      # số lần nhấn xoá lùi để dọn ô mã trước khi gõ lại (ô «mỗi số một ô» của KONAMI: 6 ô)
@@ -4912,21 +4956,37 @@ class JobFlow:
             txt = self._screen(park=True)
         return False
 
-    def _otp_words(self):
-        """Tập các TỪ đang hiện trên màn hình (bỏ chữ số — số trong các ô mã đổi là chuyện thường); không đọc được → None."""
-        try:
-            return set(re.sub(r"\d+", " ", stepexec._screen_text(self.nav)).split())
-        except stepexec.Aborted:
-            raise
-        except Exception:
-            return None
+    def _otp_resend(self, code: str) -> bool:
+        """Mã đã Enter (board nhận) mà trang y nguyên lời báo CŨ: phím Enter có thể đã rơi trên Bluetooth → NHÌN lại, chắc vẫn là trang mã đang báo sai và đủ ô mang
+        đúng mã thì Enter lại. Gửi trùng một mã sai vô hại: nhập sai mã không khoá, không tốn lượt của tài khoản KONAMI (chủ dự án xác nhận 2026-12-30)."""
+        look = self._box_look()
+        if not look or len(code) != len(look[1]) or not all(look[2]) or any(got not in (None, ch) for got, ch in zip(look[3], code)):
+            return False
+        # lời báo cũ còn không: xét trên lần nhìn MỚI NHẤT, ngay trước phím Enter (trang tiếng Anh: chữ; trang khác: viền đỏ — chữ của nó không đọc được)
+        if self._otp_struct:
+            _, img, kind = self._web_look()
+            still = kind == "otp" and boxes_red(img, otp_boxes(img))
+        else:
+            txt = self._screen()
+            still = txt is not None and match_rule(txt, self.rules, "otp_wrong") and not any(match_rule(txt, self.rules, w) for w in self.OTP_OTHER)
+        if not still:
+            return False
+        self._say("Đã Enter mà trang vẫn y nguyên lời báo cũ, các ô còn đủ mã → Enter lại một lần (phím trước có thể đã rơi)", "warn")
+        stepexec.hid(self.nav, "key " + self._otp_enter)
+        return True
 
-    def _otp_result(self, before, timeout: float):
+    def _otp_result(self, before, timeout: float, code: str = ""):
         """Chờ kết quả sau khi gõ mã — như wait_rules(«otp_wrong» / «login_fail» / «login_success») — đồng thời nhớ trang có LÚC NÀO hiện
         THÊM LỜI so với trước khi gõ không: từ mới (không tính từ mất đi / số trong ô) thấy ở HAI lần nhìn liền nhau. Lời báo hiện rồi tự tắt
         vẫn bắt được; chữ đọc nhiễu một lần thì không. Có lời mới = game ĐÃ nhận mã và trả lời bằng câu tool không nhận ra. Không đọc được
-        màn hình lúc trước khi gõ (`before` None) → coi là CÓ (không gõ lại mã). Trả (kết_quả, luật, có_lời_mới)."""
+        màn hình lúc trước khi gõ (`before` None) → coi là CÓ (không gõ lại mã). Trả (kết_quả, luật, có_lời_mới).
+        Lời «mã sai» đã hiện sẵn TRƯỚC khi gửi mã này (`_otp_stale` — của mã trước, trang không tự xoá: đơn thật 2026-12-30) không phải câu trả lời: chỉ tính là
+        «mã này sai» khi mã CHẮC đã được gửi (`_otp_sent`) và chờ HẾT giờ mà lời đó vẫn còn, không có kết quả nào khác (cùng cách với viền đỏ `_otp_red`).
+        Trong lúc chờ đó, lời / viền đỏ cũ còn ở MỌI lần nhìn suốt OTP_RESEND giây, không thêm lời nào → Enter lại `code` một lần (_otp_resend), hạn chờ giữ nguyên."""
         end = time.time() + timeout
+        resend_at = end - timeout + self.OTP_RESEND
+        resend = bool(code and self._otp_enter and self._otp_row and self._otp_sent and (self._otp_red if self._otp_struct else self._otp_stale))
+        same = 0                                         # số lần nhìn LIỀN nhau không thấy lời / viền đỏ cũ (1 lần có thể do đọc hụt)
         answered, last_new, red = before is None, set(), 0
         while True:
             if self.abort and self.abort():
@@ -4936,29 +4996,41 @@ class JobFlow:
                 txt, img, kind = self._web_look()
             else:
                 try:
-                    txt = stepexec._screen_text(self.nav)
+                    img = self.nav.e.screenshot()
+                    txt = norm_text(self.nav.e.read_text(img))
                 except stepexec.Aborted:
                     raise
                 except Exception:
                     txt = None                           # chụp / đọc chữ lỗi tạm thời → nhìn lại tới hết giờ
+            last = time.time() >= end
             if txt is not None:
                 # «login_refused» (game từ chối vì lý do khách không tự sửa được — vd hết lượt Data Transfer, có thể hiện SAU khi nhận mã) chỉ
                 # xét khi web nạp có tính năng đó
                 for w in (("login_refused",) if "login_refused" in self.features else ()) + ("otp_expired", "otp_wrong", "login_fail", "login_success"):
                     r = match_rule(txt, self.rules, w)
+                    if r and w == "otp_wrong" and self._otp_stale and not (self._otp_sent and last):
+                        continue
                     if r:
                         return w, r, True
                 # trang không phải tiếng Anh: câu «mã sai» không đọc được, nhưng các ô đổi sang viền ĐỎ (trước khi gửi chưa đỏ) ở hai lần nhìn liền nhau
-                # (ô đã đỏ sẵn từ mã trước → viền đỏ chỉ được tính khi chờ HẾT giờ mà vẫn đỏ: không gõ lại chính mã đó — tốn thêm một lượt thử của khách)
+                # (ô đã đỏ sẵn từ mã trước → viền đỏ chỉ được tính khi chờ HẾT giờ mà vẫn đỏ)
                 red = red + 1 if kind == "otp" and boxes_red(img, otp_boxes(img)) else 0
-                if red >= self.NEG_LOOKS and (not self._otp_red or time.time() >= end):
+                if red >= self.NEG_LOOKS and (not self._otp_red or (self._otp_sent and last)):
                     self._say("Trang KONAMI không phải tiếng Anh: các ô mã viền đỏ → mã sai")
                     return "otp_wrong", {"when": "otp_wrong", "value": "", "note": "các ô mã viền đỏ"}, True
                 if before is not None:
                     new = set(re.sub(r"\d+", " ", txt).split()) - before
                     answered = answered or bool(new & last_new)
                     last_new = new
-            if time.time() >= end:
+            if resend:
+                gone = txt is None or not (match_rule(txt, self.rules, "otp_wrong") or boxes_red(img, otp_boxes(img)))
+                same = same + 1 if gone else 0
+                if same >= 2 or answered or time.time() > end - self.OTP_RESEND_LEFT:
+                    resend = False                       # trang đã đổi (đang trả lời) / quá sát hạn
+                elif not gone and time.time() >= resend_at:
+                    resend = False
+                    self._otp_resend(code)
+            if last:
                 return None, None, answered
             stepexec._sleep(1.0, self.abort)
 
@@ -4970,17 +5042,213 @@ class JobFlow:
         (2) `walk` > 0 (bên gọi chỉ cho khi bước của kịch bản VỪA đặt con trỏ vào ô mã và trang là kiểu «mỗi số một ô» — xem _otp_phase):
             con trỏ có thể đứng ở ô ĐẦU (trang giữ ô được bấm) mà các ô sau còn số cũ — gõ vào ô còn số thì phím rơi mất (đo thật 2026-12-10:
             gõ lại «không vào ô nào») → Tab `walk` lần tới ô cuối CÓ THỂ còn số rồi xoá lùi đủ lần; con trỏ lại về ô đầu cho bước gõ.
-        Chỉ gọi khi CHẮC màn hình là trang nhập mã. Trả False khi một phím không gửi được (dừng ngay, không gõ mã vào ô dọn dở)."""
+        Board im lặng ở một phím → chờ nó trả lời lại rồi đi tiếp (xoá lùi thừa / thiếu một lần không sao: bên gọi NHÌN LẠI các ô — _otp_wiped).
+        Chỉ gọi khi CHẮC màn hình là trang nhập mã. Trả False khi board không trả lời lại / hết hạn của mã (dừng ngay, không gõ mã vào ô dọn dở)."""
         n = max(self.OTP_CLEAR_KEYS, self._otp_len + 2)
         cmds = ["key back"] * n
         if walk > 0:
             cmds += ["key tab"] * walk + ["key back"] * n
-        for cmd in cmds:
-            ok, _, _ = stepexec.hid(self.nav, cmd)
-            if not ok:
-                return False
-            stepexec._sleep(0.15, self.abort)
+        try:
+            for cmd in cmds:
+                self._otp_key(cmd, 0.15)
+        except OtpStuck as e:
+            self._say("Xoá các ô mã: %s" % e, "warn")
+            return False
         return True
+
+    # ---- hàng ô «mỗi số một ô»: NHÌN từng ô (boxes_ink) rồi mới quyết, không tin phím nào chắc đã vào, không tin trang chắc đã tự nhảy ô ----
+    def _otp_time(self):
+        """Hết hạn chung của việc dọn + gõ + điền mã đang nhập → OtpStuck (xét trước mỗi phím, mỗi cú bấm)."""
+        if time.time() >= self._otp_by:
+            raise OtpStuck("hết %d giây dành cho việc nhập mã này" % self.OTP_FILL_MAX)
+
+    def _otp_key(self, cmd: str, rest: float = 0.4):
+        """Gửi một phím trên trang nhập mã. Không chắc nó đã chạy (board im lặng, Bluetooth rớt) → KHÔNG gửi lại: chờ board trả lời lại (mọi phím trước đó đã
+        chạy xong hoặc mất hẳn — stepexec.board_back) rồi để bên gọi NHÌN ô. Board không trở lại / hết hạn của mã → OtpStuck."""
+        self._otp_time()
+        ok, why, _ = stepexec.hid(self.nav, cmd, wait=0.8)
+        if not ok:
+            self._otp_quiet += 1
+            down = stepexec.board_back(self.nav, self.abort)
+            if down:
+                raise OtpStuck("%s — %s" % (why, down))
+        stepexec._sleep(rest, self.abort)
+
+    def _box_look(self, read: bool = True):
+        """MỘT lần nhìn hàng ô mã (con trỏ chuột cất ra góc, màn hình đứng yên) → (ảnh, ô, [ô có số?], [số đọc được | None]); không thấy hàng ô, hoặc con trỏ
+        chuột còn che một ô → cất nó đi, nhìn lại; vẫn không được → None."""
+        for n in range(3):
+            if n and not self._otp_row:                  # trang này chưa từng thấy hàng ô: không phải kiểu «mỗi số một ô»
+                break
+            try:
+                stepexec.park(self.nav)
+                img = stepexec.settle(self.nav, self.abort, cap=2.0)
+                img = self.nav.e.screenshot() if img is None else img
+                boxes = otp_boxes(img)
+                self._otp_row = self._otp_row or bool(boxes)
+                if boxes and not boxes_covered(img, boxes):
+                    ink = boxes_ink(img, boxes)
+                    return img, boxes, ink, self._box_read(img, boxes, ink) if read and any(ink) else [None] * len(boxes)
+            except stepexec.Aborted:
+                raise
+            except Exception:
+                pass                                     # chụp lỗi thoáng qua → nhìn lại
+        return None
+
+    def _box_read(self, img, boxes, ink) -> list:
+        """Số đọc được trong từng ô; ô nào không chắc → None. Bộ đọc hay bỏ sót số, nhất là ở ô đang có vạch con trỏ nhập (đo trên ảnh thật 2026-12-30: 6 ô có số,
+        đọc ra 5) — «không đọc ra» KHÔNG phải bằng chứng ô trống, việc đó do boxes_ink."""
+        got = [None] * len(boxes)
+        try:
+            lines = self.nav.e.text_lines(img) or []
+        except stepexec.Aborted:
+            raise
+        except Exception:
+            return got
+        for ln in lines:
+            chars = re.sub(r"[^0-9A-Za-z]+", "", str(ln.get("text") or ""))
+            x, y, w = (float(ln.get(k) or 0) for k in ("x", "y", "w"))
+            span = [i for i, b in enumerate(boxes) if ink[i] and abs(y - b[1]) <= b[3] / 2 and abs(x - b[0]) <= w / 2 + 0.3 * b[2]]
+            if re.fullmatch(r"[0-9]+", chars) and len(chars) == len(span):        # dòng gộp nhiều ô: đủ số của mọi ô nó phủ mới biết số nào ở ô nào
+                for i, ch in zip(span, chars):
+                    got[i] = ch
+        return got
+
+    def _otp_tap(self, look, i: int) -> bool:
+        """Đưa con trỏ nhập vào ô thứ `i` của lần nhìn `look`. Trả False khi chắc chắn chưa bấm (con trỏ chuột không tới nơi / hàng ô đã xê dịch)."""
+        img, boxes = look[:2]
+        x, y, w, h = boxes[i]
+        self._otp_time()
+        down = stepexec.board_back(self.nav, self.abort)         # Bluetooth đang rớt thì một lượt đưa con trỏ chuột đứng nhiều phút
+        if down:
+            raise OtpStuck(down)
+
+        def there(im):
+            return stepexec._patch_same(img, im, (x, y)) or any(abs(b[0] - x) <= w // 4 and abs(b[1] - y) <= h // 4 for b in otp_boxes(im))
+        ok, _, acted = stepexec._tap(self.nav, x, y, verify=there, abort=self.abort)
+        if ok or acted:
+            stepexec.settle(self.nav, self.abort, cap=1.5)
+        return ok or acted
+
+    def _otp_wipe(self, look):
+        """Các ô còn số (theo lần nhìn `look`) → dọn tới khi NHÌN thấy trống hết, tối đa OTP_WIPES vòng. Mỗi vòng bấm THẲNG vào ô còn số rồi chọn hết + xoá, không phụ
+        thuộc con trỏ nhập đang ở đâu hay xoá lùi có lùi ô không; vòng đầu chỉ bấm ô cuối còn số rồi xoá lùi cả dãy (trang bình thường: một cú bấm là sạch).
+        Trả lần nhìn cuối (bên gọi xét còn ô nào có số không), hoặc None khi không còn thấy hàng ô."""
+        for n in range(self.OTP_WIPES):
+            dirty = [i for i, d in enumerate(look[2]) if d]
+            if not dirty:
+                break
+            for i in dirty[-1:] if n == 0 else dirty[::-1]:
+                if self._otp_tap(look, i):
+                    if n and n % 2 == 0 and i in dirty and not all(look[2][:i]):
+                        # bấm thẳng không ăn thua: có trang bấm ô nào con trỏ nhập cũng về ô TRỐNG đầu tiên → từ đó Tab tới ô còn số
+                        for _ in range(i - look[2].index(False)):
+                            self._otp_key("key tab", 0.15)
+                    self._otp_key("combo cmd a")
+                    self._otp_key("key back")
+            if n == 0 and not self._clear_otp():
+                raise OtpStuck("không xoá được các ô mã")
+            look = self._box_look()
+            if look is None:
+                return None
+        return look
+
+    def _otp_wiped(self) -> bool:
+        """Sau _clear_otp: các ô ĐÃ SẠCH chưa (đơn thật 2026-12-30: ô 1 còn số cũ «7» sau khi xoá lùi, con trỏ nhập đứng ngay đó nên bộ đọc hụt → tưởng sạch → gõ vào ô đã
+        đầy, mọi số rơi) — phải đạt CẢ HAI cách: không ô nào còn nét số (boxes_ink; còn thì dọn thẳng từng ô — _otp_wipe) và bộ đọc chữ không
+        thấy số thừa (_otp_clean). Trang từng thấy hàng ô mà giờ không thấy → chưa chắc → False. Trang không có hàng ô: chỉ còn cách đọc chữ, như cũ."""
+        look = self._box_look(read=False)
+        if look is None:
+            return not self._otp_row and self._otp_clean()
+        if any(look[2]):
+            self._say("Dọn ô mã: còn %d/%d ô có số → bấm vào từng ô để xoá" % (sum(look[2]), len(look[2])), "warn")
+            try:
+                look = self._otp_wipe(look)
+                if look is None or any(look[2]):
+                    return False
+                self._otp_tap(look, 0)                   # con trỏ nhập đang ở ô vừa xoá → về ô đầu cho bước gõ
+            except OtpStuck as e:
+                self._say("Dọn ô mã: %s" % e, "warn")
+                return False
+        return self._otp_clean()
+
+    def _otp_fill(self, code: str, typed_ok: bool, blank: bool):
+        """Vừa gõ `code` xong (trước Enter): NHÌN hàng ô, thiếu số thì điền cho đủ (không cần biết phím rơi vì đâu: ô còn số cũ, trang không tự nhảy ô, Bluetooth).
+        Trước đây thiếu ô vẫn Enter → chỉ ra bong bóng «Fill out this field», lời báo sai cũ bị đọc thành câu trả lời (đơn thật 2026-12-30).
+        `typed_ok`: board đã nhận đủ mọi phím; `blank`: ngay trước khi gõ đã NHÌN thấy cả hàng ô trống.
+        Chỉ coi là đủ khi MỌI ô có số và không ô nào đọc ra số KHÁC mã. Ô có số mà không chắc là số nào (rơi một phím giữa dãy thì các số sau dồn lên) → dọn cả
+        hàng rồi điền lại TỪNG Ô: bấm vào ô trống, gõ số của ô đó, nhìn lại thấy ĐÚNG ô đó vừa có số mới sang ô kế — nên biết chắc từng ô, dù bộ đọc hụt.
+        Trả (True, "") đủ ô, được phép Enter | (False, lý do) chưa vào đủ | (None, lý do) không còn thấy hàng ô."""
+        gone = (None, "gõ mã xong không còn thấy hàng ô mã — không nhấn Enter")
+        n = len(code)
+        sure = [False] * n                               # ô biết chắc mang đúng số của nó nhờ CÁCH gõ (không cần đọc ra)
+        added = 0
+
+        def bad(look):
+            return any(d and (got != code[i] if got is not None else not sure[i]) for i, (d, got) in enumerate(zip(look[2], look[3])))
+        try:
+            if not typed_ok:
+                self._otp_quiet += 1
+                down = stepexec.board_back(self.nav, self.abort)
+                if down:
+                    raise OtpStuck(down)
+            look = self._box_look()
+            if look is None:
+                return gone
+            self._say("Gõ mã: vào được %d/%d ô%s" % (sum(look[2]), n, "" if typed_ok else " (board im lặng / từ chối giữa chừng)"), "" if all(look[2]) else "warn")
+            if typed_ok and blank and all(look[2]):      # n phím từ hàng ô trống mà đủ n ô có số → mỗi phím vào một ô, đúng thứ tự
+                sure = [True] * n
+            for _ in range(self.OTP_FILLS):
+                if bad(look):
+                    self._say("Ô mã có số không chắc đúng → dọn cả hàng, điền lại từng ô", "warn")
+                    look, sure = self._otp_wipe(look), [False] * n
+                    if look is None:
+                        return gone
+                    if any(look[2]):
+                        continue                         # còn ô chưa dọn được: vòng sau dọn tiếp, không điền đè
+                for i in range(n):
+                    if look[2][i]:
+                        continue
+                    base, hit = list(look[2]), None
+                    want = [d or j == i for j, d in enumerate(base)]
+                    for again in range(self.OTP_PUTS):
+                        if not self._otp_tap(look, i):
+                            look = self._box_look()
+                            if look is None:
+                                return gone
+                            if look[2] != base:
+                                break
+                            continue
+                        self._otp_key("type " + code[i])
+                        added += 1
+                        for _ in range(2):               # (số có thể hiện chậm: hai lần nhìn đều trống mới coi là phím không vào)
+                            look = self._box_look()
+                            if look is None:
+                                return gone
+                            if look[2] != base:
+                                break
+                        if look[2] != base:
+                            if again:                    # đã gõ số này hơn một lần: phím trước có thể chỉ tới MUỘN, còn một phím nữa sắp rơi vào ô kế → nhìn thêm lần nữa
+                                look = self._box_look()
+                                if look is None:
+                                    return gone
+                            hit = look[2] == want and look[3][i] in (None, code[i])
+                            break
+                    if not hit:
+                        if look[2] != base:              # số vào ô khác / đọc ra số khác → không còn biết chắc ô nào
+                            sure = [False] * n
+                        break
+                    sure[i] = True
+                if all(look[2]) and not bad(look):
+                    break
+            done = all(look[2]) and not bad(look)
+            if added or not done or self._otp_quiet:
+                self._say("Ô mã: %d/%d ô có số%s · điền thêm %d số · board im lặng %d lần" % (
+                    sum(look[2]), n, "" if done else " nhưng CHƯA đúng mã → không nhấn Enter", added, self._otp_quiet), "" if done else "warn")
+            return (True, "") if done else (False, "không đưa được đủ %d số vào ô mã (%d/%d ô có số sau %d lần điền thêm)" % (n, sum(look[2]), n, added))
+        except OtpStuck as e:
+            self._say("Đang điền ô mã: %s" % e, "warn")
+            return False, "không điền được ô mã (%s)" % e
 
     OTP_STATUS_BAR = 0.08   # thanh trạng thái iOS: dòng GIỜ («10:05») có tâm nằm trong chừng này phần trên cùng của ảnh
     OTP_CLEAN_READS = 4     # _otp_clean: nhìn tối đa chừng này lần, cần HAI lần liền nhau đều sạch
@@ -5105,22 +5373,31 @@ class JobFlow:
         (thiếu một số: trang không nhận), hoặc bước gõ báo lỗi giữa chừng mà game không trả lời gì — thì dọn ô và gõ lại CHÍNH mã đó
         (OTP_RETYPE lần) thay vì bỏ đơn: gõ lại cùng một mã không tốn lượt nào của khách. `dirty`: ô mã có thể còn số của lần trước.
         Trả (kết_quả, luật, None) — kết_quả: «otp_expired» (trang báo phiên nhập mã đã hết hạn → bên gọi đăng nhập lại lấy mã mới) |
-        «login_refused» (chỉ khi web nạp có tính năng đó) | «otp_wrong» | «login_fail» | «login_success» | «retry» (trang không nhận mã, hoặc game trả
+        «otp_len» (mã không đủ / thừa số so với hàng ô của trang — chưa gõ gì) | «login_refused» (chỉ khi web nạp có tính năng đó) | «otp_wrong» | «login_fail» | «login_success» | «retry» (trang không nhận mã, hoặc game trả
         lời bằng câu tool không nhận ra → xin khách mã mới) | None (không còn ở màn nhập mã mà cũng không nhận ra màn hình) — hoặc
         (None, None, Outcome) khi phải dừng đơn."""
-        why = ""
+        why, left = "", self.OTP_FILL_MAX
         for n in range(self.OTP_RETYPE + 1):
+            if n and left <= 0:
+                break
             if n:
                 self._say("Mã OTP chưa được nhận (%s) — dọn ô, gõ lại mã đó" % why, "warn")
+            self._otp_by = time.time() + left
             ok, why, before = self._otp_phase(vars, clear=bool(n) or dirty)
+            left = self._otp_by - time.time()
+            if why == "otp_len":
+                return "otp_len", None, None
+            if self._otp_sent is False:                  # đã NHÌN thấy ô chưa đủ và chưa Enter: không có gì để chờ game trả lời
+                continue
             if not ok and before is None:                # hỏng TRƯỚC khi gõ được mã (không tới được ô mã): chưa có gì được gửi đi
                 gone = self._otp_gone() or (self._otp_struct and self._web_look()[2] in ("", "form", "404"))     # (trang KONAMI không còn ô mã)
                 if gone:                                 # …vì trang nhập mã đã hết phiên từ trước → đăng nhập lại lấy mã mới (không phải lỗi máy)
                     return "otp_expired", (gone if isinstance(gone, dict) else None), None
                 return None, None, self._finalize("Lỗi bước nhập OTP: " + why, fault=True)
             # Bước gõ báo lỗi nhưng mã CÓ THỂ đã được gửi đi (vd board không trả lời đúng lúc nhấn Enter) → vẫn chờ game trả lời như thường
-            # TRƯỚC khi nghĩ tới gõ lại: mã game đã báo sai / đã nhận thì không gõ lại (mỗi lần gửi mã sai là một lần thử của tài khoản khách).
-            w, rule, answered = self._otp_result(before, self.login_wait)
+            # TRƯỚC khi nghĩ tới gõ lại: mã game đã báo sai / đã nhận thì gõ lại là vô ích.
+            # (hàng ô biến mất, tool không nhấn Enter: chỉ chờ một quãng ngắn phòng khi trang đã TỰ gửi mã ở số cuối)
+            w, rule, answered = self._otp_result(before, min(self.OTP_HELD_WAIT, self.login_wait) if self._otp_held else self.login_wait, str(vars.get("otp") or ""))
             if w is not None:
                 return w, rule, None
             # Còn ở trang nhập mã? (_otp_here: nhận ra cả khi trang đang cuộn, tiêu đề khuất — vd mã thiếu số, trình duyệt hiện bong bóng
@@ -5134,11 +5411,18 @@ class JobFlow:
                 if not ok:
                     return None, None, self._finalize("Lỗi bước nhập OTP: " + why, fault=True)
                 return None, None, None
-            if answered:
+            if answered and not self._otp_held:
                 # Trang hiện THÊM LỜI gì đó (không chỉ đổi số trong ô): game ĐÃ nhận mã và trả lời bằng câu tool không nhận ra → KHÔNG gõ lại mã
                 # đó — xin khách mã mới.
                 return "retry", None, None
-            why = ("bước gõ lỗi: " + why) if not ok else "gõ xong %d giây trang vẫn ở màn nhập mã, không báo gì" % self.login_wait
+            why = why if self._otp_held else ("bước gõ lỗi: " + why) if not ok else "gõ xong %d giây trang vẫn ở màn nhập mã, không báo gì" % self.login_wait
+        if self._otp_sent is False or self._otp_held:
+            # mã khách đưa CHƯA HỀ được gửi: xin mã khác cũng gõ không vào, mà khách thì bị báo oan → lỗi MÁY
+            gone = self._otp_gone()
+            if gone:
+                return "otp_expired", gone, None
+            return None, None, self._finalize("Không nhập được mã OTP: %s — mã CHƯA được gửi đi (không phải do khách nhập sai), kiểm tra bàn phím / Bluetooth của máy" % why,
+                                              fault=True)
         return "retry", None, None
 
     def _otp_phase(self, vars: dict, clear: bool):
@@ -5154,7 +5438,7 @@ class JobFlow:
         Dọn xong NHÌN LẠI (_otp_clean): còn cụm chữ số nào ngoài chữ số in sẵn trên trang lúc ô trống → không gõ (không gửi mã lẫn số cũ).
         Mốc «game trả lời» (`before`) cố ý chụp TRƯỚC khi gõ: chữ mới hiện ra lúc gõ (trang cuộn) bị tính nhầm là «game trả lời» thì chỉ dẫn
         tới xin khách mã mới (không gõ lại); chụp SAU khi gõ thì trang tự gửi mã ở số cuối mà trả lời bằng câu lạ sẽ lọt vào mốc → tool gõ
-        lại đúng mã game đã nhận — tốn thêm một lượt thử của tài khoản khách. Giữ phía an toàn.
+        lại đúng mã game đã nhận — thêm một vòng chờ vô ích cho khách.
         Phím xoá lùi / gõ chỉ được gửi khi CHẮC màn hình là trang nhập mã (_otp_here). Trả (ok, lý do, mốc) — mốc None: chưa tới được bước
         gõ mã (chưa gõ gì), hoặc không đọc được màn hình."""
         steps = self.steps.get("otp") or []
@@ -5163,7 +5447,9 @@ class JobFlow:
         def stop(why):
             self._say("%s: %s" % (PHASE_LABEL["otp"], why), "bad")
             return False, why, None
+        self._otp_sent, self._otp_held, self._otp_quiet, blank = None, False, 0, False
         if not clear:
+            self._otp_row = False
             self._otp_len, self._otp_blank = 0, None  # lần gõ đầu trên trang nhập mã này: các ô còn trống (mốc «ô sạch» đọc lại bên dưới)
         elif k:
             if not self._otp_restore():
@@ -5172,8 +5458,8 @@ class JobFlow:
         elif not self._otp_here():
             return stop("màn hình không còn ở trang nhập mã — không xoá / gõ lại mã")
         elif not self._clear_otp():
-            return stop("không dọn được ô mã (board không nhận phím xoá lùi) — không gõ mã mới đè lên số cũ")
-        elif not self._otp_clean():
+            return stop("không dọn được ô mã (board không nhận phím xoá lùi, hoặc hết giờ) — không gõ mã mới đè lên số cũ")
+        elif not self._otp_wiped():
             return stop("dọn xong mà các ô mã vẫn còn số (hoặc không đọc được màn hình để chắc) — không gõ mã mới đè lên số cũ")
         # bước gõ {{otp}} (k) — gõ TỪNG ký tự (`gap` > 0) là dấu hiệu trang «mỗi số một ô» (stepexec._type_once, SETUP.md): chỉ khi đó mới
         # Tab qua các ô lúc dọn (trang một ô nhập thì Tab đưa con trỏ RA khỏi ô)
@@ -5206,8 +5492,8 @@ class JobFlow:
                 return stop("sau các bước bấm vào ô mã, màn hình không còn là trang nhập mã — không xoá / gõ gì")
             boxes = min(self._otp_len, self.otp_digits) if self.otp_digits else self._otp_len
             if not self._clear_otp(max(0, boxes - 1) if per_char else 0):
-                return stop("không dọn được ô mã (board không nhận phím) — không gõ mã mới đè lên số cũ")
-            if not self._otp_clean():
+                return stop("không dọn được ô mã (board không nhận phím, hoặc hết giờ) — không gõ mã mới đè lên số cũ")
+            if not self._otp_wiped():
                 return stop("dọn xong mà các ô mã vẫn còn số (hoặc không đọc được màn hình để chắc) — không gõ mã mới đè lên số cũ")
         if ok:
             # Bấm vào ô mã → bàn phím trượt lên, Safari cuộn trang: chờ màn hình ĐỨNG YÊN rồi mới lấy mốc (mốc chụp giữa lúc trang đang cuộn
@@ -5223,21 +5509,45 @@ class JobFlow:
                 # với lần kiểm (KHÔNG gộp bản đọc cả màn hình `txt` ở trên: nó còn thanh trạng thái / cách lọc khác — vd pin «9» trong `txt`
                 # từng che đúng số «9» còn trong ô → KONAMI nhận «654329»)
                 self._otp_blank = self._otp_blank_read()
-            self._otp_len = max(self._otp_len, len(str(vars.get("otp") or "")))
+            code = str(vars.get("otp") or "")
+            look = self._box_look(read=False) if typing is not None else None
+            if look is not None:
+                if not re.fullmatch(r"[0-9]{%d}" % len(look[1]), code):
+                    return False, "otp_len", before      # mã khách đưa không khớp số ô: gõ vào thì trang không gửi được, hoặc gửi một mã bị cắt
+                if any(look[2]) and not self._otp_wiped():
+                    return stop("các ô mã có số ngay trước khi gõ mà không dọn được — không gõ mã mới đè lên")
+                blank = True
+            self._otp_len = max(self._otp_len, len(code))
+            if typing is not None:
+                self._otp_red = look is None or boxes_red(*look[:2])      # (xét lại ngay trước Enter; hàng ô bị che sau khi gõ thì giá trị này là của ĐÚNG mã đang nhập)
+            # lời «mã sai» của mã trước còn trên trang? Ba bằng chứng độc lập (bộ đọc chữ có thể hụt một lần): chữ trước khi gõ, viền ô đỏ, chữ trước khi Enter
+            self._otp_stale = clear and txt is None or bool(match_rule(txt or "", self.rules, "otp_wrong")) or look is not None and boxes_red(*look[:2])
             n_type = 1 if typing is not None else len(steps) - k
             ok, why, idx, _ = stepexec.run_steps(self.nav, steps[k:k + n_type], vars, self.abort)
             idx = (idx or 0) + k
+            if typing is not None and self._otp_row:
+                full, note = self._otp_fill(code, ok, blank)
+                ok, why = bool(full), note if ok or full else "%s; %s" % (why, note)
+                if full is False:
+                    self._otp_sent = False
+                self._otp_held = full is None
             if ok and typing is not None:
                 # Mốc nhận diện trang (_otp_here) lấy NGAY SAU khi gõ, trước Enter: đúng trạng thái sẽ gặp lại khi trang không gửi mã đi /
                 # báo mã sai (bàn phím còn mở, trang cuộn — đo thật 2026-12-21). `before` (trước khi gõ) vẫn là mốc của «game trả lời».
                 stepexec.settle(self.nav, self.abort, cap=2.0)
-                after = self._otp_words()
+                after = self._screen()
                 if after is not None:
-                    self._otp_mark = after
+                    self._otp_mark = set(re.sub(r"\d+", " ", after).split())
+                    self._otp_stale = self._otp_stale or bool(match_rule(after, self.rules, "otp_wrong"))
                 if self._otp_struct:
                     _, img, kind = self._web_look()
                     self._otp_red = kind != "otp" or boxes_red(img, otp_boxes(img))      # không nhìn được lúc này → không tin viền đỏ về sau
-                ok, why, idx, _ = stepexec.run_steps(self.nav, steps[k + n_type:], vars, self.abort)
+                rest = steps[k + n_type:]
+                ok, why, idx, _ = stepexec.run_steps(self.nav, rest, vars, self.abort)
+                # đã gửi = tới đây mọi ô đã đủ (trang không có hàng ô: không nhìn được, chỉ biết đã gõ) và bước nhấn Enter / bấm nút gửi đã xong
+                submit = next((i for i, st in enumerate(rest) if st.get("type") in ("key", "tap", "tap_text", "tap_image")), len(rest))
+                self._otp_sent = True if ok or (idx or 0) > submit else None
+                self._otp_enter = str(rest[submit].get("name") or "") if submit < len(rest) and rest[submit].get("type") == "key" else ""
                 idx = (idx or 0) + k + n_type
         if not ok:
             self._say("%s: lỗi ở bước %d — %s" % (PHASE_LABEL["otp"], (idx or 0) + 1, why), "bad")

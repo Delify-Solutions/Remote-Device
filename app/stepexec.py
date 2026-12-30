@@ -295,6 +295,31 @@ KEY_SETTLE = 0.4        # nghỉ sau mỗi lệnh bàn phím (gõ / phím / tổ
 UNSURE = ("board không phản hồi", "board trả lời lạ")      # lý do của hid() khi KHÔNG rõ lệnh đã chạy hay chưa
 
 
+TYPE_TRIES = 3          # bước gõ có `clear`, ngoài giai đoạn mua: board im lặng thì chờ nó trả lời lại rồi xoá + gõ lại, tổng tối đa chừng này lượt
+BOARD_BACK = 25.0       # chờ board trả lời lại + Bluetooth nối lại tối đa chừng này giây
+
+
+def board_back(nav, abort=None, limit: float | None = None) -> str:
+    """Board vừa im lặng → chờ tới khi nó trả lời lại VÀ Bluetooth đang nối, tối đa `limit` giây. Trả "" khi được, không thì lý do (nói rõ board có trả lời
+    `status` không). Board làm lệnh theo thứ tự, trả lời đúng thứ tự: có câu trả lời của `status` nghĩa là mọi lệnh thao tác trước đó đã chạy xong hoặc đã mất
+    hẳn — không còn phím nào của lượt trước tới sau lúc này. (Hands._pending còn một lệnh thao tác = câu vừa đọc là của `status` hỏi trước lệnh đó → hỏi tiếp.)"""
+    end, heard = time.time() + (BOARD_BACK if limit is None else limit), False
+    while True:
+        try:
+            r = str(nav.h.send("status", wait=1.0) or "")
+        except Aborted:
+            raise
+        except Exception as e:
+            return "cổng serial lỗi (%s)" % e.__class__.__name__
+        if r.startswith("OK ble="):
+            heard = True
+            if r.startswith("OK ble=connected") and not any(w not in ("status", "ping") for w in getattr(nav.h, "_pending", ())):
+                return ""
+        if time.time() >= end:
+            return "board có trả lời `status` nhưng Bluetooth chưa nối lại với iPhone" if heard else "board không trả lời cả lệnh `status`"
+        _sleep(0.5, abort)
+
+
 def _type_once(nav, text: str, gap: float, clear: bool, abort=None):
     """Một lượt của bước «gõ chữ»: (xoá ô nếu `clear`) rồi gõ `text`. Trả (ok, lý do, acted) như hid()."""
     acted = False
@@ -2505,15 +2530,21 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             raise ConfigError("bước «Gõ chữ»: quãng nghỉ giữa các ký tự phải là số giây")
         clear = _truthy(tmpl.get("clear"))
         acted = False
-        for attempt in range(2 if clear and gap <= 0 and not money(nav) else 1):      # (giai đoạn MUA: không gửi lại phím nào khi không rõ)
+        # (giai đoạn MUA: không gửi lại phím nào khi không rõ. Mã xác minh: mỗi số một ô, Cmd+A có thể chỉ chọn ô đang đứng → không làm lại ở đây, jobflow nhìn từng
+        # ô rồi điền tiếp — JobFlow._otp_fill. Bước khác thì `gap` không đổi gì: mật khẩu eFootball gõ từng ký tự 0,12 giây vào MỘT ô)
+        tries = TYPE_TRIES if clear and not money(nav) and not uses_var(tmpl.get("text"), "otp") else 1
+        for attempt in range(tries):
             ok, why, a = _type_once(nav, text, gap, clear, abort)
             acted = acted or a
-            if ok or not (a and why.startswith(UNSURE)):
+            if ok or not (a and why.startswith(UNSURE)) or tries == 1:
                 return ok, why, acted
             # Board im lặng / trả lời lạ giữa chừng (không rõ đã gõ tới đâu — đo thật: 1/25 vòng): ô CÓ xoá trước nên làm lại cả
-            # «xoá + gõ» là an toàn (không thành gõ đôi). Ô không xoá thì không làm lại được — dừng như trước. Gõ TỪNG ký tự (ô mã mỗi số
-            # một ô) cũng không làm lại: Cmd+A ở đó có thể chỉ chọn ô đang đứng, làm lại sẽ lẫn số cũ với số mới.
-        return ok, why, acted
+            # «xoá + gõ» là an toàn (không thành gõ đôi) — nhưng chỉ SAU KHI board đã trả lời lại: đơn thật 2026-12-30, làm lại ngay lúc board còn
+            # im thì hỏng luôn, ô mật khẩu còn 5 ký tự gõ dở. Ô không xoá thì không làm lại được — dừng như trước.
+            down = board_back(nav, abort)
+            if down:
+                return False, "%s — đã chờ %d giây: %s" % (why, BOARD_BACK, down), acted
+        return False, "%s — đã xoá và gõ lại, đủ %d lượt; board vẫn trả lời `status`" % (why, tries), acted
 
     if t == "key":
         name = str(tmpl.get("name") or "").strip().lower()

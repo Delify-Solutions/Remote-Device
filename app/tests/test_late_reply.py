@@ -60,7 +60,7 @@ class Board:
             w = cmd.split(" ")[0]
             self.n += 1
             how = self.plan(self.n, w) or {}
-            t = max(self.free, self.c.t)
+            t = max(self.free, self.c.t) + how.get("hang", 0.0)         # (hang: board đứng chừng ấy giây rồi mới làm lệnh này — và mọi lệnh sau nó)
             took = 0.002 + (0.001 * max(abs(int(v)) for v in cmd.split(" ")[1:3]) if w == "move" else 0.05 if w in ("home", "combo") else 0.0)
             if w == "status":
                 text = "OK ble=" + ("connected" if self.up(t) else "disconnected")
@@ -387,6 +387,40 @@ def money_tests():
         r = stepexec.exec_step(n, {"type": "type", "text": "abc", "clear": True}, {})
         got.append((r[0], r[2], b.count("type")))
     ok(got == [(True, True, 2), (False, True, 1)], "bước gõ có `clear`, board im: ngoài giai đoạn mua xoá rồi gõ lại; giai đoạn mua không gõ lại", got)
+    # board ĐỨNG / Bluetooth rớt vài giây đúng lúc gõ (đơn thật 2026-12-30): chờ nó trả lời lại rồi mới xoá + gõ lại từ đầu, tối đa 3 lượt
+    step, words = {"type": "type", "text": "abcdefgh", "clear": True}, lambda b: [w for _, w in b.ran]
+    # …bước mật khẩu THẬT của eFootball gõ từng ký tự (`gap` 0,12) vào MỘT ô: board im ở ký tự thứ 6 (ô còn 5 dấu chấm) — cũng phải xoá sạch và gõ lại từ đầu
+    for text, fine in (("abcdefgh", True), ("{{otp}}", False)):
+        seen = [0]
+        c, b, h, _ = rig(lambda k, w: {"hang": 9.0} if w == "type" and not seen.__setitem__(0, seen[0] + 1) and seen[0] == 6 else {})
+        r = stepexec.exec_step(Screen(h, lambda: "Password"), dict(step, text=text, gap=0.12), {"otp": "12345678"})
+        ok((r == (True, "", True) and words(b)[-10:] == ["combo", "key"] + ["type"] * 8 and b.count("type") == 14) if fine else (r[0] is False and b.count("type") == 6),
+           "gõ TỪNG ký tự có xoá ô, board im ở ký tự 6 → xoá sạch, gõ lại đủ từ đầu" if fine else "…riêng {{otp}} (mỗi số một ô) thì bước dừng ở đó, không gõ mù tiếp", (r, b.ran))
+    for hang in (4.0, 9.0, 15.0, 22.0):
+        seen = [0]
+        c, b, h, _ = rig(lambda k, w: {"hang": hang} if w == "type" and not seen.__setitem__(0, seen[0] + 1) and seen[0] == 1 else {})
+        r = stepexec.exec_step(Screen(h, lambda: "Password"), step, {})
+        ok(r == (True, "", True) and words(b) == ["combo", "key", "type"] * 2 and b.ran[3][0] > b.ran[2][0] and b.ran[2][0] > 1000 + hang,
+           "board đứng %g giây lúc gõ → chờ nó làm xong lệnh cũ, rồi xoá sạch và gõ lại từ đầu" % hang, (r, b.ran))
+        # …giai đoạn MUA: không hỏi, không gửi lại gì
+        seen = [0]
+        c, b, h, _ = rig(lambda k, w: {"hang": hang} if w == "type" else {})
+        n = Screen(h, lambda: "Password")
+        n.buying = True
+        r = stepexec.exec_step(n, step, {})
+        ok(r == (False, "board không phản hồi (không rõ lệnh đã chạy hay chưa)", True) and [x[2].split(" ")[0].strip() for x in c.log if x[1] == "gửi"] == ["combo", "key", "type"],
+           "…giai đoạn MUA: đúng ba lệnh như cũ, không `status`, không gõ lại, lời báo như cũ", (r, c.log[-3:]))
+    down = [0.0]
+    c, b, h, _ = rig(lambda k, w: {"lost": True} if w == "type" and down[0] == 0 and not down.__setitem__(0, 1000 + 12.0) else {}, up=lambda t: not (down[0] and t < down[0]))
+    r = stepexec.exec_step(Screen(h, lambda: "Password"), step, {})
+    ok(r[0] is True and words(b)[-3:] == ["combo", "key", "type"] and b.ran[-3][0] > 1012, "Bluetooth rớt 12 giây ngay sau khi gõ → chờ nối lại rồi mới xoá + gõ lại", (r, b.ran))
+    c, b, h, _ = rig(lambda k, w: {"hang": 1e6} if w == "type" else {})
+    r = stepexec.exec_step(Screen(h, lambda: "Password"), step, {})
+    ok(r[0] is False and r[1].startswith("board không phản hồi") and "không trả lời cả lệnh `status`" in r[1] and b.count("type") == 1 and c.t < 1040,
+       "board chết hẳn → hỏng sau ~25 giây chờ, không gõ mù, lời báo nói board không trả lời cả `status`", (r, c.t))
+    c, b, h, _ = rig(lambda k, w: {"lost": w == "type"})
+    r = stepexec.exec_step(Screen(h, lambda: "Password"), step, {})
+    ok(r[0] is False and r[1].startswith("board không phản hồi") and "vẫn trả lời `status`" in r[1] and b.count("type") == 3, "lệnh gõ nào cũng mất trả lời → đúng 3 lượt rồi hỏng, nói rõ board vẫn trả lời", (r, b.ran))
 
 
 def unlock_tests():

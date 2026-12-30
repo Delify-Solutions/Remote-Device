@@ -6772,14 +6772,17 @@ def run_all(shop, rigs):
         ok(h1 == (True, "", True) and c1.sent == ["combo cmd a", "key back", "type a@example.com"] and c2.sent == ["combo cmd a", "key back", "type 1", "type 2"]
            and c3.sent == ["type ab"],
            "«Gõ chữ» có `clear` → chọn hết + xoá chữ cũ trong ô RỒI mới gõ (ô email nhớ tài khoản cũ); không bật → gõ thẳng như trước", (c1.sent, c2.sent, c3.sent))
+        keep_back, stepexec.BOARD_BACK = stepexec.BOARD_BACK, 0.2      # (đồng hồ thật: khỏi chờ đủ 25 giây)
+
         class StopEarly(Popup):                      # board ngừng trả lời ngay ở phím Xoá (lệnh thứ 2)
             def send(self, cmd, wait=0.5):
                 self.sent.append(cmd)
                 return "OK" if len(self.sent) < 2 else ""
         t5 = StopEarly([title])
         h5 = stepexec.exec_step(t5, {"type": "type", "text": "abc", "clear": True}, {})
-        ok(h5[0] is False and h5[2] is True and t5.sent == ["combo cmd a", "key back", "combo cmd a"],
-           "board ngừng trả lời lúc đang xoá ô → KHÔNG gõ chữ vào ô chưa xoá xong; thử lại (xoá lại) một lần, vẫn im → dừng", (h5, t5.sent))
+        stepexec.BOARD_BACK = keep_back
+        ok(h5[0] is False and h5[2] is True and t5.sent[:2] == ["combo cmd a", "key back"] and set(t5.sent[2:]) == {"status"} and "không trả lời cả lệnh `status`" in h5[1],
+           "board ngừng trả lời lúc đang xoá ô → KHÔNG gõ chữ vào ô chưa xoá xong; chỉ hỏi `status` chờ board trở lại, vẫn im → dừng", (h5, t5.sent))
 
         class DropOnce(Popup):                       # board làm xong nhưng MẤT câu trả lời của lệnh gõ đúng một lần (đo thật: 1/25 vòng)
             def __init__(self, shots):
@@ -6790,11 +6793,12 @@ def run_all(shop, rigs):
                 if cmd.startswith("type ") and not self.dropped:
                     self.dropped = True
                     return ""
-                return "OK"
+                return "OK ble=connected" if cmd == "status" else "OK"
         t8, t9 = DropOnce([title]), DropOnce([title])
         h8 = stepexec.exec_step(t8, {"type": "type", "text": "{{username}}", "clear": True}, {"username": "a@example.com"})
         h9 = stepexec.exec_step(t9, {"type": "type", "text": "{{username}}"}, {"username": "a@example.com"})
-        ok(h8 == (True, "", True) and t8.sent == ["combo cmd a", "key back", "type a@example.com"] * 2
+        lap = ["combo cmd a", "key back", "type a@example.com"]
+        ok(h8 == (True, "", True) and t8.sent == lap + ["status"] + lap
            and h9[0] is False and t9.sent == ["type a@example.com"],
            "mất câu trả lời của lệnh gõ: ô có xoá trước → làm lại «xoá + gõ» (an toàn, không gõ đôi) rồi đạt; ô không xoá → không gõ lại, dừng như trước",
            (h8, t8.sent, h9, t9.sent))
