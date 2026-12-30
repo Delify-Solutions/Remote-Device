@@ -3845,7 +3845,7 @@ class JobFlow:
 
     def _rc_go(self, look, what, want, end) -> dict:
         """Bấm nút của màn vừa nhận (`look`) rồi chờ một màn trong `want`. Cú bấm có thể rớt (Bluetooth / game bận): chờ hết RC_MOVE mà hai lần nhìn cuối liền nhau vẫn là ĐÚNG màn đó, đúng nút đó →
-        bấm lại nút đó, tối đa RC_TAPS cú, trong hạn chung `end`. Mỗi cú đều qua _rc_tap (nhận lại màn lúc con trỏ tới nơi), nên không có đường nào thành cú bấm khác. Màn khác đi dù chỉ một
+        bấm lại nút đó, tối đa RC_TAPS cú, trong hạn chung `end` (chỉ khi board đã báo «OK» cho cú trước). Mỗi cú đều qua _rc_tap (nhận lại màn lúc con trỏ tới nơi), nên không có đường nào thành cú bấm khác. Màn khác đi dù chỉ một
         chút, màn cấm chạm, hộp lạ → không bấm lại."""
         for n in range(1, self.RC_TAPS + 1):
             bad = self._rc_tap(look, what + (" lần %d" % n if n > 1 else ""), end)
@@ -3855,14 +3855,18 @@ class JobFlow:
             back = dict(cur, kind=cur.get("seen"))
             if cur["kind"] != "late" or not cur["still"] or not self._rc_same(look, back) or time.time() >= end:
                 return cur
+            if self._rc_unsure:                          # không rõ cú vừa rồi đã chạy chưa: sau mốc tiền thì không bấm lại, để đối soát
+                return dict(cur, why="không rõ máy đã nhận cú bấm %s chưa, màn hình không đổi — không bấm lại" % what)
             if n < self.RC_TAPS:
                 self._say("Gỡ lỗi mua: bấm %s mà màn hình vẫn y nguyên → bấm lại" % what, "warn")
                 look = back
         return dict(cur, why="đã bấm %s %d lần mà màn hình không đổi" % (what, self.RC_TAPS))
 
+    _rc_unsure = False      # cú bấm gần nhất của _rc_tap: không rõ máy đã nhận chưa
+
     def _rc_tap(self, look, what, end):
         """Bấm ĐÚNG MỘT cú vào chỗ của màn vừa nhận (`look`). Lúc con trỏ tới nơi, nhận lại màn trên ảnh mới: khác đi → không bấm. Trả None = lệnh bấm đã ra máy (hoặc không rõ — cũng coi
-        như đã bấm, không bấm bù ngay ở đây — _rc_go nhìn lại màn hình rồi mới quyết); lần nhìn khác = chắc chắn chưa bấm và không bấm nữa."""
+        như đã bấm: không bấm bù ở đây, _rc_go cũng chỉ nhìn chứ không bấm lại — _rc_unsure); lần nhìn khác = chắc chắn chưa bấm và không bấm nữa."""
         for _ in range(2):                               # (lần hai chỉ khi CHẮC CHẮN lần đầu chưa có cú bấm nào ra máy)
             if self.abort and self.abort():
                 raise stepexec.Aborted()
@@ -3872,7 +3876,7 @@ class JobFlow:
             ok, why, acted = stepexec._tap(self.nav, here["pos"][0], here["pos"][1], verify=lambda im: self._rc_same(here, self._rc_look(im)), abort=self.abort)
             stepexec.park(self.nav)                      # con trỏ không che chữ ở lần nhìn sau
             if ok or acted:
-                self._rc["touched"] = True
+                self._rc["touched"], self._rc_unsure = True, not ok
                 self._say("Gỡ lỗi mua: đã bấm %s%s" % (what, "" if ok else " (không rõ máy đã nhận chưa)"))
                 return None
             look = self._rc_until((here["kind"],), end, 8.0)

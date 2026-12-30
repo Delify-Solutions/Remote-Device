@@ -6406,7 +6406,7 @@ def run_all(shop, rigs):
         ok(all(a and b for a, b, *_ in res), "giai đoạn MUA (nav.buying / careful): y như cũ — không thêm lệnh cất con trỏ nào, trước lần nhìn đầu cũng như sau cú bấm", res)
         n3 = Popup([title, title, gc, title])
         r3 = stepexec.exec_step(n3, ti, {})
-        ok(r3[0] is True and n3.taps == [(73, 33)] and n3.n == 4, "hộp thoại hiện CHẬM (lần chụp thứ 3) → vẫn bắt được trong thời gian chờ rồi bấm", (r3, n3.n))
+        ok(r3[0] is True and n3.taps == [(73, 33)] and n3.n == 5, "hộp thoại hiện CHẬM (lần chụp thứ 3) → vẫn bắt được trong thời gian chờ rồi bấm (sau cú bấm nhìn hai lần)", (r3, n3.n))
         n4 = Popup([(["Game Center", "ID Apple"], {"Game Center": (668, 308)})])
         r4 = stepexec.exec_step(n4, dict(ti, timeout=0), {})
         ok(r4[0] is False and r4[2] is False and n4.taps == [] and "không thấy chữ «Hủy» để bấm" in r4[1],
@@ -6414,7 +6414,7 @@ def run_all(shop, rigs):
         slide = (["Game Center"], {})                  # hộp thoại đang trượt vào: tiêu đề đã hiện, nút «Hủy» chưa
         n4b = Popup([slide, slide, gc, title])
         r4b = stepexec.exec_step(n4b, ti, {})
-        ok(r4b[0] is True and n4b.taps == [(73, 33)] and n4b.n == 4, "nút cần bấm hiện CHẬM hơn chữ (hộp thoại đang trượt vào) → nhìn lại rồi bấm, không báo hỏng vội", (r4b, n4b.n))
+        ok(r4b[0] is True and n4b.taps == [(73, 33)] and n4b.n == 5, "nút cần bấm hiện CHẬM hơn chữ (hộp thoại đang trượt vào) → nhìn lại rồi bấm, không báo hỏng vội", (r4b, n4b.n))
         # đo thật trên iPhone 8: trước trang «Chào mừng đến Game Center» (có «Hủy») còn trang «Tính năng mới trong Game Center» (chỉ có «Tiếp tục»)
         news = (["Tính năng mới trong", "Game Center", "Tiếp tục"], {"Tiếp tục": (668, 694), "Game Center": (324, 405)})
         real = {"type": "tap_if", "timeout": 0, "cases": [{"text": "Game Center", "tap": "Hủy"}, {"text": "Tính năng mới", "tap": "Tiếp tục"}]}
@@ -6701,6 +6701,9 @@ def run_all(shop, rigs):
             j1m = stepexec.exec_step(k1m, {"type": "tap_if", "timeout": 1, "cases": [{"text": "Game Center", "tap": "Hủy"}, {"text": "Login Bonus", "tap": "Continue"}]}, {})
             ok(j1m[0] is False and "không thấy chữ «Hủy» để bấm" in j1m[1], "không đo được chỗ chữ: chữ đã MẤT rồi HIỆN LẠI không có nút → «bị chắn»", (j1m, k1m.taps))
             ok(j1l[0] is True, "hộp thoại đã đóng (màn hình sạch) thì bước xong như trước", j1l)
+            k1n = Popup([knet, ([], {}), page, page])               # đóng hộp → trang trắng → trang mới có «konami.net» trên thanh địa chỉ, không đo được chỗ
+            j1n = stepexec.exec_step(k1n, {"type": "tap_if", "text": "konami.net", "tap": "Tiếp tục", "timeout": 10}, {})
+            ok(j1n[0] is True and k1n.taps == [(802, 500)], "đã thấy hộp đóng, lần nhìn thêm chỉ thấy CHỮ (thanh địa chỉ) không có nút → vẫn là đã đóng, không báo «bị chắn»", (j1n, k1n.taps))
         finally:
             stepexec.IF_REAPPEAR_WAIT = real_reappear
         k1d = Popup([sp, sp, title])
@@ -9383,9 +9386,9 @@ class DialogNav:
     cú bấm nào rơi xuống đó vào `stray`. Đưa con trỏ tới nơi mất `travel` giây rồi mới gọi hàm kiểm, như Nav thật. `misses` = các lượt đưa con trỏ KHÔNG tới
     đích (chưa gửi lệnh bấm nào); `mute` = các lệnh bấm mà board im lặng (không rõ đã bấm hay chưa). `off` = (lượt, trạng thái): từ lượt đó con trỏ hụt hết và
     lệnh `status` nhận câu trả lời đó ("" = board im, None = cổng lỗi); `blank` = các lần chụp (đếm từ lượt con trỏ hụt đầu tiên) mà bộ đọc không ra chữ nào;
-    `dim` = như `blank` nhưng chỉ đọc hụt chữ NÚT; `why` = lời ghi vào nav.miss của lượt hụt."""
+    `dim` = như `blank` nhưng chỉ đọc hụt chữ NÚT; `why` = lời ghi vào nav.miss của lượt hụt; `haze` = như `blank` nhưng đếm từ cú bấm đầu tiên."""
 
-    off, blank, dim, shots, asked, why = None, (), (), 0, 0, "con trỏ dừng lệch đích"
+    off, blank, dim, shots, asked, why, haze, since = None, (), (), 0, 0, "con trỏ dừng lệch đích", (), 0
 
     def __init__(self, clock, dialogs, eats=1, lag=0.0, at=0.0, leave=None, travel=15.0, behind="my.konami.net E-mail address Continue Buy OK", misses=(), mute=()):
         self.T, self.dialogs, self.eats, self.lag, self.at, self.leave, self.travel, self.behind = clock, list(dialogs), eats, lag, at, leave, travel, behind
@@ -9405,7 +9408,8 @@ class DialogNav:
         self.T[0] += 0.3
         if any(t <= self.trips for t in self.misses):
             self.shots += 1
-        return {"txt": "" if self.shots in self.blank else self.now(), "dim": self.shots in self.dim}
+        self.since += bool(self.clicks)
+        return {"txt": "" if self.shots in self.blank or self.since in self.haze else self.now(), "dim": self.shots in self.dim}
 
     def read_text(self, img=None, **kw):
         return img["txt"]
@@ -9571,6 +9575,33 @@ def sign_in_tests():
                         if not r[0] or n.clicks != 2 or n.dialogs or "%d lượt con trỏ không tới đích" % (n.trips - n.clicks) not in r[1]:
                             bad.append((part, why[:20], j, r, n.clicks, n.trips))
         ok(not bad, "sau lượt con trỏ hụt, một khung hình đọc hụt chữ → không kết luận «hộp đã đóng», vẫn bấm tiếp tới khi đóng thật", bad[:3])
+        bad, spent = [], []
+        for st in forms + [{k: v for k, v in step.items() if k != "repeat"}]:
+            for j in range(1, 5):                            # cú bấm đầu bị phớt lờ, rồi MỘT khung hình đọc trống ở một trong các lần nhìn kế
+                n = DialogNav(T, BOX, eats=2)
+                n.haze = (j,)
+                r = stepexec.exec_step(n, st, {})
+                if not r[0] or n.clicks != 2 or n.dialogs or n.stray:
+                    bad.append((j, r, n.clicks, n.stray))
+            n = DialogNav(T, BOX, eats=1)
+            r = stepexec.exec_step(n, st, {})
+            spent.append((r[0], n.clicks, round(T[0], 1)))
+        ok(not bad and all(x[:2] == (True, 1) and x[2] < 21 for x in spent), "sau một cú bấm THẬT, một khung hình đọc trống → nhìn lần nữa, còn hộp thì bấm tiếp; bấm ăn ngay thì chỉ thêm ~1,3 giây", (bad[:3], spent))
+        two = {"type": "tap_if", "timeout": 40, "cases": [{"text": "Hop thoai so 01", "tap": "Dong", "repeat": 9}, {"text": "Hop thoai so 02", "tap": "Thoat", "repeat": 9}]}
+        got = []
+        for misses in ((1, 2, 3), (1, 2, 3, 4), (1, 2, 3, 4, 5)):      # hộp 1 tự đóng ở lượt hụt thứ 2, hộp 2 hiện ra; các lượt sau hụt ở hộp 2
+            n = DialogNav(T, [("Hop thoai so 01", "Dong"), ("Hop thoai so 02", "Thoat")], eats=1, leave=2, misses=misses)
+            r = stepexec.exec_step(n, two, {})
+            got.append((r[0], n.trips, n.clicks, "3 lượt con trỏ không tới đích, 3 lượt liền" in r[1]))
+        ok(got == [(True, 4, 1, False), (True, 5, 1, False), (False, 5, 0, True)], "sang hộp KHÁC thì đếm lại số lượt hụt liền: hộp 2 vẫn được đủ 3 lượt, lời báo không mâu thuẫn", got)
+        got = []
+        for careful in (False, True):                        # giai đoạn MUA: vẫn kết luận ở lần nhìn đầu, như cũ
+            n = DialogNav(T, [("You're all set", "OK")], eats=2, travel=1.0)
+            n.haze, n.buying = (1,), not careful
+            with stepexec.careful_ocr(n) if careful else contextlib.nullcontext():
+                r = stepexec.exec_step(n, {"type": "tap_if", "timeout": 5, "text": "You're all set", "tap": "OK", "repeat": 7}, {})
+            got.append((r[0], n.clicks, n.since))
+        ok(got == [(True, 1, 1)] * 2, "…giai đoạn MUA không thêm lần nhìn nào", got)
         late = []
         for x in range(150, 260):                            # hộp tự đóng ở giây x/10, quanh lượt con trỏ hụt
             n = DialogNav(T, BOX, eats=None, misses=(1, 2), behind="Data Transfer")

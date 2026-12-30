@@ -250,8 +250,19 @@ def settle(nav, abort=None, cap=None):
         a = b
 
 
+def _refused(r: str) -> bool:
+    """Board từ chối chính lệnh vừa gửi vì chưa nối Bluetooth (Hands.refused — ở đây cho cả board giả của test)."""
+    return r.startswith("ERR") and "not-connected" in r
+
+
+def _ran_after_all(nav, cmd: str) -> bool:
+    """Hỏi ngay trước khi gửi LẠI `cmd` vì nó bị từ chối: board có vừa báo «OK» cho nó không (Hands.ran_after_all)? Có → lệnh có thể đã chạy, không gửi lại."""
+    fn = getattr(nav.h, "ran_after_all", None)
+    return bool(fn and fn(cmd))
+
+
 def hid(nav, cmd: str, wait: float = 0.5):
-    """Gửi 1 lệnh bàn phím/chuột ĐÚNG MỘT LẦN. Chỉ gửi lại khi board báo rõ «not-connected»
+    """Gửi 1 lệnh bàn phím/chuột ĐÚNG MỘT LẦN. Chỉ gửi lại khi board báo rõ «not-connected» cho CHÍNH lệnh này
     (chắc chắn chưa làm gì). Trả (ok, lý do, acted) — acted=True: lệnh CÓ THỂ đã được thực hiện."""
     r = ""
     for _ in range(3):
@@ -261,11 +272,14 @@ def hid(nav, cmd: str, wait: float = 0.5):
         r = str(nav.h.send(cmd, wait=wait) or "")
         if r.startswith("OK"):
             return True, "", True
-        if "not-connected" not in r:
+        if not _refused(r):
             break
         nav.h.wait_connected(8)
         time.sleep(0.2)
-    if "not-connected" in r:
+        if _ran_after_all(nav, cmd):
+            r = ""
+            break
+    if _refused(r):
         return False, "Bluetooth chưa nối với iPhone", False
     if r == "":
         return False, "board không phản hồi (không rõ lệnh đã chạy hay chưa)", True
@@ -418,27 +432,25 @@ def click(nav):
             if down.startswith("OK down") and up:
                 return True, "", True
             # như lệnh `click`: chỉ nhấn lại khi CHÍNH lệnh nhấn bị từ chối vì chưa nối Bluetooth (chắc chắn chưa nhấn gì)
-            r = [down] if "not-connected" in down else [x for x in (down, "OK up" if up else "chưa báo nhả nút") if x]
-            refused = "not-connected" in down
-            if not refused:
-                break
-            nav.h.wait_connected(8)
-            time.sleep(0.2)
-            continue
-        if getattr(nav.h, "CLICK_WAKE", "now") != "now":
-            done, refused, r = nav.h.click_apart()
+            refused = _refused(down)
+            r = [down] if refused else [x for x in (down, "OK up" if up else "chưa báo nhả nút") if x]
         else:
-            r = [str(x) for x in (nav.h.burst(["click", *wake], wait=float(getattr(nav.h, "CLICK_ACK", 1.0) or 1.0)) or [])]      # xem Hands.CLICK_ACK
-            done, refused = any(x.startswith("OK click") for x in r), bool(r) and "not-connected" in r[0]
-        if done:
-            return True, "", True
-        # Chỉ gửi lại khi CHÍNH lệnh bấm (dòng đầu) bị board từ chối vì chưa nối Bluetooth.
-        # «not-connected» ở dòng khác (lệnh nhích) không nói gì về lệnh bấm: Bluetooth có thể vừa nối lại
-        # đúng lúc đó, cú bấm đã chạy mà mất phản hồi — gửi lại sẽ thành bấm đôi.
+            if hasattr(nav.h, "click_once"):
+                done, refused, r = nav.h.click_once()
+            else:
+                r = [str(x) for x in (nav.h.burst(["click", *wake], wait=float(getattr(nav.h, "CLICK_ACK", 1.0) or 1.0)) or [])]
+                done, refused = any(x.startswith("OK click") for x in r), len(r) > len(wake) and _refused(r[0])
+            if done:
+                return True, "", True
+        # Chỉ gửi lại khi CHẮC CHẮN chính lệnh bấm bị board từ chối vì chưa nối Bluetooth (Hands.click_once). «not-connected» của lệnh khác (nhịp nhích, câu trả
+        # lời muộn của lệnh trước) không nói gì về cú bấm: nó có thể đã chạy mà mất phản hồi — gửi lại sẽ thành bấm đôi.
         if not refused:
             break
         nav.h.wait_connected(8)
         time.sleep(0.2)
+        if _ran_after_all(nav, "down" if keep > 0 else "click"):
+            refused, r = False, [*r, "sau đó lại báo đã chạy"]
+            break
     if refused:
         return False, "Bluetooth chưa nối với iPhone", False
     return False, "board không phản hồi đủ (không rõ lệnh bấm đã chạy hay chưa)" + (" — board trả lời: %s" % " | ".join(x[:40] for x in r[:4]) if r else " — board im lặng"), True
@@ -1819,6 +1831,7 @@ def sheet_tap(nav, tmpl: dict, alts: list, label: str, vars: dict, abort=None):
         acted = acted or a
         taps += 1                                        # lần THỬ bấm (kể cả lần con trỏ tới nơi thấy bảng đã đổi → không bấm)
         clicks += 1 if a else 0                          # cú bấm ĐÃ gửi xuống máy
+        changed = changed or (a and not ok)              # không rõ cú bấm này đã chạy chưa → thôi hẳn bấm lại, chỉ còn chờ hộp mật khẩu
         if not ok and taps == 1:
             return False, "%s: bấm «%s» không được — %s" % (info, label, why), acted
         last_tap = time.time()
@@ -2065,9 +2078,11 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         pic = step_image(tmpl) if tmpl.get("image") else None
         pic_hits = 0
         pic_refound, refound = False, [False] * len(cases)      # đã tìm lại đích MỘT lần sau khi màn hình đổi giữa đường chưa (_moved_on)
-        # Con trỏ không tới đích, chỉ tính ngoài giai đoạn mua: số lượt hụt LIÊN TIẾP (IF_MISS_MAX) / số cú bấm thật + số lượt hụt của từng trường hợp (cho
-        # lời báo) / vừa hụt xong — không thấy hộp ở MỘT lần nhìn thì phải nhìn thêm lần nữa rồi mới kết luận hộp đã đóng
-        misses, sent, lost, look_twice = 0, [0] * len(cases), [0] * len(cases), False
+        # Con trỏ không tới đích, chỉ tính ngoài giai đoạn mua: số lượt hụt LIÊN TIẾP ở cùng một trường hợp (`missed` — IF_MISS_MAX) / số cú bấm thật + số lượt hụt của từng trường hợp (cho
+        # lời báo) / vừa bấm hoặc vừa hụt xong — không thấy hộp ở MỘT lần nhìn thì phải nhìn thêm lần nữa rồi mới kết luận hộp đã đóng
+        misses, missed, sent, lost, look_twice = 0, None, [0] * len(cases), [0] * len(cases), False
+        confirm = False                               # lần nhìn này là lần nhìn THÊM sau cú bấm thật, lần trước đã thấy hộp đóng
+        unsure = [""] * len(cases)                    # giai đoạn MUA: lệnh bấm / phím của trường hợp này KHÔNG RÕ đã chạy chưa (lời của nó) → không gửi lần nào nữa
         lost_word = "lượt con trỏ không tới đích"      # (có lượt hụt vì phím / lệnh bấm bị từ chối thì lời báo nói chung là «không bấm được»)
 
         def case_at(c, img):
@@ -2187,6 +2202,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     done.append("%s (thấy «%s», %s)" % (c["act"], c["label"], swhy))
                     scroll_hit = True
                     break
+                if confirm:                           # chỉ hỏi «hộp còn NGUYÊN (chữ + nút) không»; chỉ có chữ (vd địa chỉ của trang vừa mở) thì vẫn là đã đóng
+                    continue
                 if hits[i]:
                     # Đã xử lý rồi mà chữ còn, nút không còn: chữ ở CHỖ KHÁC (vd «konami.net» trên thanh địa chỉ của trang vừa mở) = hộp
                     # thoại đã đóng; chữ ở ĐÚNG CHỖ cũ (không đo được chỗ thì: chữ đã mất rồi hiện lại) = hộp thoại HIỆN LẠI, nút chưa kịp hiện.
@@ -2197,6 +2214,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                         regrace[i] = True
                         end = max(end, time.time() + IF_REAPPEAR_WAIT)
                 blocked = blocked or c                # thấy chữ mà không có nút để bấm: màn hình đang bị chắn
+            confirm = False
             # Đơn thật 2026-12-29: hộp Apple báo mua xong tự đóng, game hiện hộp LỖI MUA thay chỗ → không trường hợp nào, không `until`: đứng chờ hết giờ cũng vậy. Thấy hai lần
             # nhìn liền nhau thì thôi chờ, jobflow đọc kết quả ngay (chỉ giai đoạn mua, chỉ khi Apple đã báo xong lần mua này — jobflow đặt «err» trong nav.purchase_stops)
             errs = errs + 1 if k is None and not scroll_hit and _buy_error(nav, img, txt) else 0
@@ -2261,7 +2279,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     until_since = None
                 clear = until_since is not None and time.time() - until_since >= UNTIL_STABLE
                 if look_twice and not clear and time.time() >= end:
-                    look_twice = False                # một khung hình đọc chữ hụt không phải bằng chứng hộp đã đóng
+                    confirm, look_twice = look_twice == "tap" and not blocked, False      # một khung hình đọc chữ hụt không phải bằng chứng hộp đã đóng
                     _sleep(1.0, abort)
                     continue
                 if clear or time.time() >= end:
@@ -2356,6 +2374,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 if not nav.banner_stop and moving <= IF_MOVING_MAX:      # nút chưa đứng yên / banner vừa tự đi: nhìn lại từ đầu
                     hits[k] -= 1
                     continue
+            if hits[k] > limits[k] and unsure[k]:
+                return False, "%s; nhìn lại vẫn còn thấy «%s» — giai đoạn mua, không bấm lại" % (unsure[k], c["label"]), acted_any
             if hits[k] > limits[k]:
                 what = ("%s 1 lần rồi nhấn phím %s %d lần" % (c["act"], c["then_key"], limits[k] - 1)) if c["then_key"] and not c["key"] and limits[k] > 1 \
                     else "%s %d lần" % (c["act"], limits[k])
@@ -2393,15 +2413,14 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             acted_any = acted_any or acted
             tapped_at[k] = time.time()
             # Con trỏ hụt được thử tiếp khi có khai `repeat`, ở BƯỚC (dạng gọn `text` / `tap`, hoặc bước có `cases`) hay ở trường hợp đều như nhau (đo thật
-            # 2026-12-30: 1/84 lượt con trỏ không tới đích, hộp «konami.net» đi tới 20 lượt). `acted` False = tool coi lệnh bấm chưa chạy; ngoại lệ đã biết: câu
-            # ERR tới MUỘN của lệnh trước bị nhận nhầm là của lệnh bấm (4/40.000 ca nhồi lỗi). Nhánh này vẫn an toàn vì lượt sau luôn nhìn lại, còn thấy hộp mới bấm,
-            # và không mở ở giai đoạn MUA: ở đó `repeat` của trường hợp theo cách cũ bên dưới, `repeat` của bước không cho thử tiếp.
+            # 2026-12-30: 1/84 lượt con trỏ không tới đích, hộp «konami.net» đi tới 20 lượt). `acted` False = chắc chắn lệnh bấm chưa chạy (Hands.click_once: ERR muộn của
+            # lệnh khác không tính). Lượt sau luôn nhìn lại, còn thấy hộp mới bấm; không mở ở giai đoạn MUA: ở đó `repeat` của trường hợp theo cách cũ bên dưới, `repeat` của bước không cho thử tiếp.
             retry = again and not ok and not acted
             if acted:
                 misses, look_twice = 0, False
                 sent[k] += 1
             elif not ok:
-                misses += 1
+                misses, missed = misses + 1 if missed == k else 1, k      # sang hộp khác thì đếm lại: lượt hụt ở hộp trước không nói gì về hộp này
             if not ok:
                 if not acted:
                     # Cú bấm KHÔNG thực hiện được (màn hình đổi trước khi con trỏ tới nơi): rất có thể hộp thoại vừa tự đóng trong lúc con trỏ
@@ -2446,12 +2465,20 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                             end, look_twice = time.time() + (timeout if len(cases) > 1 else 0), True
                             continue
                         return False, "%s (%s, %d lượt liền)" % (why, tally, misses), acted_any
+                if acted and money(nav) and c["repeat"] and hits[k] < limits[k]:
+                    # giai đoạn MUA, không rõ cú bấm đã chạy chưa: không bao giờ gửi lại. Chỉ nhìn tiếp ở chỗ trước đây được bấm lại: hộp đóng thì cú bấm đã
+                    # ăn, còn đó thì bước hỏng. (Đã hết số lần khai thì hỏng ngay như cũ — bước đi tiếp có thể bấm thêm vào hộp kế.)
+                    unsure[k], limits[k], last_at = why, hits[k], None
+                    end = time.time() + timeout
+                    continue
                 if c["repeat"] and hits[k] < limits[k]:
                     # trường hợp được bấm lại nhiều lần (hộp báo mua XONG): một lần đưa con trỏ hỏng / đọc hụt cũng tính MỘT lần thử rồi nhìn lại, không
                     # bỏ cả bước — lần sau vẫn chỉ bấm khi còn thấy hộp
                     end = time.time() + timeout
                     continue
                 return False, why, acted_any
+            # Cú bấm xong cũng vậy: lần nhìn kế đọc hụt chữ mà coi là «hộp đã đóng» thì bước xong oan khi hộp còn đó. Giai đoạn mua: như cũ
+            look_twice = "" if money(nav) else "tap"
             # chỉ cú bấm ĐÃ chạy của chính trường hợp này — chụp lại nhật ký / ảnh của NÓ (lần bấm sau, kể cả hỏng, ghi đè nav.trace)
             last_at = None
             if acted and not use_key:
@@ -2478,7 +2505,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             raise ConfigError("bước «Gõ chữ»: quãng nghỉ giữa các ký tự phải là số giây")
         clear = _truthy(tmpl.get("clear"))
         acted = False
-        for attempt in range(2 if clear and gap <= 0 else 1):
+        for attempt in range(2 if clear and gap <= 0 and not money(nav) else 1):      # (giai đoạn MUA: không gửi lại phím nào khi không rõ)
             ok, why, a = _type_once(nav, text, gap, clear, abort)
             acted = acted or a
             if ok or not (a and why.startswith(UNSURE)):
