@@ -34,7 +34,9 @@
 
 - **2026-12-30 19:08 — MÁY PHỤ ĐÃ CÀI `ff637d2` (`v2026.12.19.1-127-gff637d2`).** Hết bấm đôi / gõ đôi vì trả lời ERR muộn: chỉ gửi lại khi chắc ERR là của
   chính lệnh đó; giai đoạn mua, cú không rõ thì không bấm lại (→ đối soát). Ngoài giai đoạn mua: một khung đọc trống chưa đủ để coi hộp đã đóng. 39/39 bộ test, kiểm
-  độc lập phần tiền đạt (giả lập: lệnh chạy đôi 1.320 → 0; trả thừa 0; đơn vào đối soát khi cố ý gây lỗi 128 → 148 trên 322). Chưa qua đơn thật nào.
+  độc lập phần tiền đạt (giả lập: lệnh chạy đôi 1.320 → 0; trả thừa 0; đơn vào đối soát khi cố ý gây lỗi 128 → 148 trên 322).
+  Đơn thử `NG261230D8EE6` (19:11, tài khoản web thử, tài khoản game giả) chạy trên máy 04: 20/20 bước đăng nhập đạt, 0 lần «không rõ», 0 ERR, dừng đúng ở
+  `bad_login`, `purchase_touched = 0`; đã huỷ, **40.000đ đã hoàn, không còn gì treo**. Chưa thử trên máy thật: chặng vào Shop + mua của bản này.
   Sao lưu `backup-v2026.12.19.1-125-g83e86bd-20261230-190741`. Lùi về `83e86bd`: an toàn về dữ liệu, nhưng bấm đôi quay lại.
   - **Để đợt sau (không sai tiền):** (a) `stepexec.py` ~2377 / ~2468: giai đoạn mua, cú không rõ mà hộp đóng chậm ≥ 8 giây rồi hiện hộp Apple khác → đối soát oan (comment nói
     «chỉ nhìn tiếp» nhưng code dừng sau vài giây); (b) ~2188–2206: lần nhìn thêm vẫn xử lý `scroll` / `check` / `key` / `at` khi chỉ thấy chữ; (c) ca test «chờ 0.3s» của `tap_image`
