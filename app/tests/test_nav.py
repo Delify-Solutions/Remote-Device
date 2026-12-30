@@ -711,6 +711,339 @@ def hover_tests():
         Nav.rng, Nav.gain, Nav.gain_sure = saved
 
 
+def motion_tests():
+    """Con trỏ trên nền CHUYỂN ĐỘNG (đơn hỏng 29-12: màn Home eFootball, băng quảng cáo đổi 32–41% màn hình ở MỌI ảnh) và đường tắt «chặng ghé»."""
+    print("\n== 3c3. Nền chuyển động liên tục, viền con trỏ trên một ảnh, chặng ghé cạnh đích, giai đoạn MUA giữ nguyên ==")
+    saved = Nav.rng, Nav.gain, Nav.gain_sure, Nav.tune
+    Nav.rng = random.Random(1229)
+    BAND = (300, 830)                                  # băng chuyển động: 40% màn hình; các đích «tĩnh» nằm ngoài nó
+    BOTH = {"far": (1.1, 9), "near": (1.1, 9)}         # tỉ lệ di đã chắc (FakeHands: ~1,1 px/đơn vị)
+
+    def moving(w, band=BAND):
+        """Nền trong `band` khác hẳn nhau ở MỌI ảnh (trôi + đổi sáng), không có hai ảnh liền nhau nào giống nhau."""
+        y0, y1 = band
+        rng = np.random.default_rng(5)
+        tex = np.zeros((y1 - y0, 2 * W, 3), np.uint8)
+        for _ in range(70):
+            x, y = int(rng.integers(0, 2 * W - 60)), int(rng.integers(0, max(1, y1 - y0 - 60)))
+            cv2.rectangle(tex, (x, y), (x + int(rng.integers(60, 260)), y + int(rng.integers(40, 200))), tuple(int(c) for c in rng.integers(20, 255, 3)), -1)
+        still = w.render
+
+        def render():
+            k = w.shots + 1
+            band_now = np.roll(tex, k * 97, axis=1)[:, :W].astype(np.int16) + (60 if k % 2 else -60)
+            w.base[y0:y1] = np.clip(band_now, 0, 255).astype(np.uint8)
+            return still()
+        w.render = render
+
+    def disc(img, x, y, ring):
+        cv2.circle(img, (int(x), int(y)), R, (120, 120, 120), -1)
+        if ring:
+            cv2.circle(img, (int(x), int(y)), R + 8, RING_BGR, 6)
+
+    def start(target, seed=1, ring=True, tuned=True, band=None, buying=False, extra=None, **kw):
+        n, w = rig(clock=False, **kw)
+        n.rng, w.rnd, w.ring = random.Random(seed), random.Random(seed), ring
+        if ring:
+            n.e.use_ring("green")
+        n.gain, n.gain_sure, n.tune = (1.1, 1.1, dict(BOTH)) if tuned else (None, None, None)
+        n.buying = buying
+        if band:
+            moving(w, band)
+        if extra:
+            draw, rr = w.render, random.Random(seed * 31)
+
+            def render():
+                img = draw()
+                extra(img, w.shots, rr)
+                return img
+            w.render = render
+        return n, w
+
+    def off(w, t):
+        return [c for c in w.clicks if abs(c[0] - t[0]) > 14 or abs(c[1] - t[1]) > 14]
+
+    try:
+        # --- Eyes.ring_points: nhận vòng viền trên MỘT ảnh ---
+        n, w = start((0, 0), band=BAND)
+        # Mỗi chỗ xem 24 ảnh (nền băng khác nhau): vòng KHÔNG dính mảng nền nào cùng màu viền thì phải thấy; dính (một miếng xanh lục trôi qua dưới viền)
+        # thì được phép không thấy — nhưng không bao giờ được chỉ ra chỗ khác.
+        spots = [(120, 1200), (400, 560), (200, 700), (640, 330), (92, 382)]
+        yy, xx = np.mgrid[0:H, 0:W]
+        blind, wrong, seen, merged = [], [], 0, 0
+        for w.x, w.y in spots:
+            rim = (np.hypot(xx - w.x, yy - w.y) >= R - 1) & (np.hypot(xx - w.x, yy - w.y) <= R + 14)
+            for _ in range(24):
+                k, w.visible = w.shots, False
+                hsv = cv2.cvtColor(w.render(), cv2.COLOR_BGR2HSV)
+                w.shots, w.visible = k, True
+                same_hue = bool((cv2.inRange(hsv, (44, 80, 80), (68, 255, 255))[rim] > 0).any())
+                f = n.e.ring_points(w.render())
+                seen, merged = seen + bool(f), merged + same_hue
+                if len(f) > 1 or any(_d(q, (w.x, w.y)) > 2 for q in f):
+                    wrong.append(((w.x, w.y), k, f))
+                if not f and not same_hue:
+                    blind.append(((w.x, w.y), k))
+        ok(blind == [] and wrong == [] and seen >= 90, "viền con trỏ thấy được trên MỘT ảnh: nền tĩnh, giữa băng chuyển động, đè lên icon — %d/120 ảnh (lệch ≤ 2 px); %d ảnh"
+           " có miếng nền cùng màu dính vào viền thì có thể không thấy, không bao giờ chỉ sai chỗ" % (seen, merged), (blind, wrong, seen))
+        img = make_screen()
+        cv2.circle(img, (200, 600), R + 9, RING_BGR, -1)                                          # nút tròn đặc màu viền
+        cv2.rectangle(img, (400, 580), (456, 636), RING_BGR, 6)                                   # khung vuông
+        cv2.ellipse(img, (600, 600), (R + 8, R + 8), 0, 0, 300, RING_BGR, 6)                      # vòng hở
+        cv2.circle(img, (200, 800), 2 * (R + 8), RING_BGR, 6)                                     # vòng to gấp đôi
+        cv2.circle(img, (400, 800), 12, RING_BGR, 4)                                              # vòng nhỏ
+        cv2.circle(img, (600, 800), R + 8, (110, 110, 110), 6)                                    # vòng xám
+        ok(n.e.ring_points(img) == [], "nút tròn đặc, khung vuông, vòng hở, vòng to / nhỏ hơn, vòng khác màu → không phải con trỏ", n.e.ring_points(img))
+        plain = rig()[0]
+        ok(plain.e.ring_points(w.render()) == [] and n.e.ring_points(None) == [], "máy chưa bật viền → không dùng cách này")
+
+        # --- băng chuyển động 40% màn hình, đích ở phần TĨNH (đúng cảnh đơn hỏng) ---
+        static = [(520, 1150), (186, 180), (650, 1000), (375, 1240), (110, 950), (600, 200)]
+        for tuned in (True, False):
+            res = []
+            for k, t in enumerate(static):
+                n, w = start(t, seed=k, tuned=tuned, band=BAND)
+                got = n.tap_at(*t)
+                res.append((got, off(w, t), w.shots, w.homes))
+            ok(all(r[0] and not r[1] for r in res) and max(r[2] for r in res) <= 20,
+               "băng chuyển động 40%% màn hình, đích ở phần tĩnh, %s: bấm trúng %d/%d" % ("tỉ lệ di đã chắc" if tuned else "máy chưa học tỉ lệ", sum(bool(r[0]) for r in res), len(res)), res)
+
+        # --- ĐÚNG lỗi 23:41: thêm ảnh chụp chậm hơn lệnh di (ảnh đầu sau mỗi lệnh thấy con trỏ mới đi 77% quãng — đo thật (636, 588) rồi (636, 610)).
+        # Bản 6023d30: bước «đứng yên» trượt → làm mới ảnh nền mù trong băng, «0 cặp vệt» lặp tới hết 34 lần nhìn (3/6 đích).
+        def lagging(w, part=0.77):
+            draw, st = w.render, {"to": (w.x, w.y), "at": (w.x, w.y)}
+
+            def render():
+                to = (w.x, w.y)
+                a = st["at"]
+                st["at"] = to if to == st["to"] else (a[0] + (to[0] - a[0]) * part, a[1] + (to[1] - a[1]) * part)
+                st["to"] = to
+                w.x, w.y = st["at"]
+                try:
+                    return draw()
+                finally:
+                    w.x, w.y = to
+            w.render = render
+        for band in (BAND, None):
+            res = []
+            for k, t in enumerate(static):
+                n, w = start(t, seed=k, band=band)
+                lagging(w)
+                got = n.tap_at(*t)
+                res.append((got, off(w, t), w.shots, n.miss))
+            ok(all(r[0] and not r[1] for r in res) and max(r[2] for r in res) <= 20,
+               "ảnh chậm hơn lệnh di%s: chờ con trỏ lướt nốt rồi mới xét «đứng yên», bấm trúng %d/%d, nhiều nhất %d lần chụp"
+               % (" + băng chuyển động (đơn hỏng 29-12 23:41)" if band else "", sum(bool(r[0]) for r in res), len(res), max(r[2] for r in res)), res)
+        n, w = start(static[0])                             # vật trôi MÃI theo đúng hướng lệnh không được coi là «đang lướt nốt» vô hạn
+        draw_, st_ = w.render, [0]
+
+        def creep():
+            st_[0] += 1
+            x, w.x = w.x, w.x + 9 * st_[0]
+            try:
+                return draw_()
+            finally:
+                w.x = x
+        w.render = creep
+        ok(n.tap_at(*static[0]) is False and w.clicks == [], "con trỏ (hay vật giống nó) trôi mãi không đứng yên → KHÔNG bấm", w.clicks)
+
+        # --- băng chuyển động ở NGAY đích: trúng, hoặc không bấm ---
+        inside = [(400, 560), (200, 700), (600, 450), (330, 380)]
+        res = []
+        for k, t in enumerate(inside):
+            n, w = start(t, seed=k, band=BAND)
+            res.append((n.tap_at(*t), off(w, t)))
+        ok(not any(r[1] for r in res) and all(r[0] for r in res), "nền chuyển động ở cả chỗ đích: con trỏ có viền vẫn tới đúng, không cú bấm nào lệch", res)
+        n, w = start(inside[0], band=BAND)
+        got = n.tap_at(*inside[0], verify=lambda im: False)
+        ok(got is False and w.clicks == [], "…hàm kiểm không thấy thứ cần bấm (đã trôi đi) → KHÔNG bấm", (got, w.clicks))
+        res = []
+        for k, t in enumerate(static + inside):
+            n, w = start(t, seed=k, ring=False, band=BAND)
+            res.append((n.tap_at(*t), off(w, t)))
+        ok(not any(r[1] for r in res), "máy KHÔNG viền màu trên nền đó: có thể không bấm được (%d/%d), nhưng không cú nào lệch" % (sum(bool(r[0]) for r in res), len(res)), res)
+        n, w = start(static[0], band=BAND, visible=False)
+        ok(n.tap_at(*static[0]) is False and w.clicks == [], "nền chuyển động mà con trỏ không hiện → KHÔNG bấm", w.clicks)
+
+        # --- vật lạ giống con trỏ, kể cả mang viền, nhắm vào chặng ghé ---
+        def late(t, k0):  return lambda img, k, rr, ring: disc(img, *t, ring) if k >= k0 else None
+
+        def hop(t, _):                                            # nhảy qua lại đích <-> chỗ cách đích ~99 px (đúng cỡ chặng ghé), có lúc đứng yên
+            at = [t]
+
+            def f(img, k, rr, ring):
+                if rr.random() < 0.6:
+                    a = rr.uniform(0, 6.28)
+                    at[0] = t if at[0] != t else (t[0] + 99 * math.cos(a), t[1] + 99 * math.sin(a))
+                disc(img, *at[0], ring)
+            return f
+
+        def ease(t, k0):                                          # lao từ phía góc về đích rồi đỗ — cùng hướng với con trỏ
+            return lambda img, k, rr, ring: disc(img, 55 + (t[0] - 55) * (1 - 0.4 ** max(0, k - k0)), 55 + (t[1] - 55) * (1 - 0.4 ** max(0, k - k0)), ring)
+
+        def orbit(t, k0):
+            return lambda img, k, rr, ring: disc(img, t[0] + 99 * math.cos(k * 1.3) * (k % 3 > 0), t[1] + 99 * math.sin(k * 1.3) * (k % 3 > 0), ring)
+        bad, hits, runs = [], 0, 0
+        for hidden in (False, True):
+            for ring in (True, False):
+                for name, make in (("hiện muộn", late), ("nhảy quanh đích", hop), ("lao tới rồi đỗ", ease), ("chạy vòng", orbit)):
+                    for k in range(3):
+                        t = ((520, 1000), (240, 820), (600, 380))[k]
+                        f = make(t, 2 + k)
+                        n, w = start(t, seed=k, extra=lambda img, s, rr, f=f, ring=ring: f(img, s, rr, ring), visible=not hidden)
+                        got = n.tap_at(*t)
+                        runs += 1
+                        hits += bool(got)
+                        if off(w, t) or (hidden and w.clicks):
+                            bad.append((name, hidden, ring, t, w.clicks))
+        ok(bad == [], "vật giống con trỏ (có / không viền) hiện muộn, nhảy, lao tới, chạy vòng; con trỏ thật hiện / ẩn: KHÔNG cú bấm nào lệch (%d/%d lượt bấm được)" % (hits, runs), bad)
+
+        # --- vật mang viền TRÔI CÙNG HƯỚNG mọi lệnh di nhưng quãng thất thường, con trỏ thật ẩn: đúng nhịp của máy mới được tính (Nav._paced) ---
+        def follower(t, seed, tuned):
+            n, w = start(t, seed=seed, tuned=tuned, visible=False)
+            rr, at, mv, home, draw_ = random.Random(seed + 77), [0.0, 0.0], n.h.move, n.h.do, w.render
+
+            def move(dx, dy):
+                q = at[2] if len(at) > 2 else 1.0                  # các nhịp giữa hai lần chụp trôi cùng một tỉ lệ
+                at[0], at[1] = min(W - 40.0, max(40.0, at[0] + dx * q)), min(H - 40.0, max(40.0, at[1] + dy * q))
+                return mv(dx, dy)
+
+            def render():
+                img = draw_()
+                disc(img, at[0], at[1], True)
+                at[2:] = [rr.uniform(0.5, 0.8) if w.shots % 2 else rr.uniform(1.42, 1.8)]
+                return img
+            n.h.move, w.render = move, render
+            n.h.do = lambda c, **k: (at.__setitem__(slice(0, 2), [0.0, 0.0]) if c == "home" else None, home(c))[1]
+            return n, w
+        hits = []
+        for k in range(12):
+            n, w = follower(static[k % len(static)], k, True)
+            n.tap_at(*static[k % len(static)])
+            hits += w.clicks
+        ok(hits == [], "vật trôi cùng hướng lệnh di, quãng sai nhịp của máy, con trỏ thật ẩn → KHÔNG bấm (12 lượt)", hits)
+        n, _ = start((0, 0))
+        k3 = (n._paced((1.1, 1.0), (84, 0), 1.2), n._paced((1.1, 1.0), (84, 0), 1.3), n._paced((1.1, 1.0), (30, 0), 1.3), n._paced(None, (84, 0), 1.3))
+        n.tune = {"near": (1.32, 5)}
+        ok(k3 == (True, False, True, True) and n._paced((1.1, 1.0), (84, 0), 1.3) and not n._paced((1.1, 1.0), (300, 0), 1.5),
+           "đúng nhịp = lệch ≤ 25% tỉ lệ đã nhớ; tỉ lệ mới lặp lại 5 lần liền (vừa đổi tốc độ con trỏ) cũng nhận; nhịp quá ngắn / chưa học → không xét", k3)
+
+        # --- phép thử tại đích trượt một lần (lệnh «nhích đi» đầu tiên bị rớt) → phải đạt HAI lần liền mới bấm ---
+        res = []
+        for k, t in enumerate(static[:3]):
+            n, w = start(t, seed=k, tuned=False)
+            cut = [0]
+
+            def move(dx, dy, n=n, cut=cut, mv=n.h.move):
+                if not cut[0] and n.trace and n.trace[-1].endswith("nhịp)") and max(abs(dx), abs(dy)) >= 60 and _d(eval(n.trace[-1].split("vệt=[")[1].split("]")[0]), t) <= 14:
+                    cut[0] = 1
+                    return "OK move"                              # board báo xong nhưng con trỏ không nhúc nhích
+                return mv(dx, dy)
+            n.h.move = move
+            got = n.tap_at(*t)
+            res.append((got, cut[0], off(w, t), len(w.clicks), sum("phép thử đi–về: nhích" in x for x in n.trace), sum("từng trượt" in x for x in n.trace)))
+        ok(all(r[0] and r[1] and not r[2] and r[3] == 1 and r[4] == 3 and r[5] == 1 for r in res),
+           "phép thử tại đích từng trượt một lần → làm đủ hai lần đạt nữa rồi mới bấm, đúng một cú", res)
+
+        # --- con trỏ TẮT HẲN đúng lúc vào đích (lệnh cuối bị rớt), một lần nhìn không thấy gì, rồi vật giống nó hiện ra ngay đích ---
+        res = []
+        for k, t in enumerate(static):
+            for tuned in (True, False):
+                late_at = [None]
+                n, w = start(t, seed=k, tuned=tuned, extra=lambda img, s, rr, t=t, a=late_at: disc(img, *t, True) if a[0] is not None and s >= a[0] else None)
+
+                def move(dx, dy, n=n, w=w, a=late_at, mv=n.h.move):
+                    if a[0] is None and n.trace and ("tới chỗ ghé" in n.trace[-1] or "nhích" in n.trace[-2:][0] and "xác nhận" in n.trace[-1]):
+                        a[0], w.visible = w.shots + 2, False       # đã đi ra + đứng yên xong: đây là lệnh vào đích
+                    return "OK move" if a[0] is not None else mv(dx, dy)
+                n.h.move = move
+                n.tap_at(*t)
+                res.append((late_at[0] is not None, list(w.clicks)))
+        ok(all(r[0] and not r[1] for r in res), "con trỏ tắt hẳn trên đường vào đích, vật có viền hiện ra ngay đích → làm lại phép thử, KHÔNG bấm (%d lượt)" % len(res), res)
+
+        # --- lệnh di bị rớt một phần ---
+        for ring, band in ((True, None), (True, BAND), (False, None)):
+            bad, hits = [], 0
+            for k in range(8):
+                t = static[k % len(static)]
+                n, w = start(t, seed=k, ring=ring, band=band)
+                w.partial = 0.15
+                hits += bool(n.tap_at(*t))
+                bad += off(w, t)
+            ok(bad == [] and hits >= 7, "rớt 15%% lệnh di (%s%s): không cú nào lệch, bấm được %d/8" % ("có viền" if ring else "không viền", ", nền chuyển động" if band else "", hits), bad)
+
+        # --- chặng ghé: ít lần nhìn hơn, vẫn đủ «đi theo – đứng yên – vào đích» ---
+        t = (520, 1000)
+        fast, w1 = start(t); fast.tap_at(*t)
+        slow, w2 = start(t); slow.tune = None; slow.tap_at(*t)
+        ok(w1.clicks and w2.clicks and not off(w1, t) and w1.shots < w2.shots and any("chỗ ghé" in x for x in fast.trace) and any("về" in x for x in fast.trace),
+           "tỉ lệ di đã chắc → ghé chỗ trống cạnh đích rồi vào: %d lần chụp (chưa chắc: %d), vẫn bấm đúng MỘT lần" % (w1.shots, w2.shots), (fast.trace, w1.clicks))
+        n, w = start(t); w.gain = 1.5                              # người dùng vừa đổi «tốc độ con trỏ»: tỉ lệ đã nhớ sai
+        got = n.tap_at(*t)
+        ok(not off(w, t) and got, "tỉ lệ đã nhớ sai (máy đi nhanh gấp rưỡi) → không bấm lệch, tự đo lại rồi tới đích", (got, w.clicks, n.trace[-4:]))
+        n.tune = None
+        for v in (1.0, 1.05): n._learn_tune((300, 200), v)
+        a = n.tune["far"][1]
+        n._learn_tune((300, 200), 1.5)
+        ok(a == 2 and n.tune["far"] == (1.5, 1) and n._tuned() is None, "tỉ lệ xa / gần chỉ được dùng khi đủ số lần LIỀN đo khớp; lệch → đếm lại từ đầu", n.tune)
+
+        # --- con trỏ vừa được cất về góc (Hands.at_corner) ---
+        naps = []
+
+        def homes(corner, buying):
+            n, w = start(t, buying=buying)
+            n.h.at_corner = lambda rest=0.3: corner
+            del naps[:]
+            navmod.time.sleep = lambda s: naps.append(s)
+            try:
+                n.tap_at(*t)
+            finally:
+                navmod.time.sleep = lambda s: None
+            return w.homes, Nav.PRE_SETTLE in naps
+        ok(homes(True, False) == (1, False) and homes(False, False) == (2, True) and homes(True, True) == (2, True),
+           "con trỏ đã nằm yên ở góc → ghim MỘT lần, không chờ thêm; chưa chắc, hoặc giai đoạn MUA → như cũ")
+
+        # --- giai đoạn MUA: trình tự lệnh / nghỉ / chụp y như trước, bất kể mọi thứ mới ---
+        def log(buying, tune=None, corner=False, band=None, spy=None):
+            n, w = start(t, seed=3, buying=buying, band=band)
+            n.tune = tune
+            if corner:
+                n.h.at_corner = lambda rest=0.3: True
+            out, mv, do, shot = [], n.h.move, n.h.do, n.e.screenshot
+            n.h.move = lambda dx, dy: (out.append((dx, dy)), mv(dx, dy))[1]
+            n.h.do = lambda c, **k: (out.append(c), do(c))[1]
+            n.e.screenshot = lambda: (out.append("chụp"), shot())[1]
+            if spy is not None:
+                n.e.ring_points = lambda im: (spy.append(1), [])[1]
+            navmod.time.sleep = lambda s: out.append(s)
+            try:
+                n.tap_at(*t)
+            finally:
+                navmod.time.sleep = lambda s: None
+            return out, n.tune
+        spy = []
+        base, _ = log(True)
+        ok(base == PINNED, "giai đoạn MUA: đúng trình tự lệnh + quãng nghỉ + lần chụp đã ghim (bản 6023d30)", base)
+        same = [log(True, tune=dict(BOTH), corner=True, spy=spy), log(True, tune=None, corner=True)]
+        ok(all(s[0] == base for s in same) and spy == [] and same[0][1] == BOTH and same[1][1] is None,
+           "giai đoạn MUA: tỉ lệ xa / gần, chỗ ghé, góc đã cất, nhận viền trên một ảnh đều KHÔNG được dùng (và không học thêm)", spy)
+        ok(log(True, tune=dict(BOTH), band=BAND)[0] == log(True, band=BAND)[0], "giai đoạn MUA trên nền chuyển động: cũng y như cũ")
+    finally:
+        Nav.rng, Nav.gain, Nav.gain_sure, Nav.tune = saved
+        navmod.time.sleep = lambda s: None
+
+
+def _d(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+# Trình tự của MỘT cú bấm trong giai đoạn mua, ghi từ bản 6023d30 (trước đợt làm nhanh con trỏ 30-12): lệnh, quãng nghỉ (giây), lần chụp.
+PINNED = ["home", 0.1, "home", 0.1, 0.15, 0.25, "chụp", (50, 50), 0.15, "chụp",
+          (110, 110), 0.1, (110, 110), 0.1, (31, 110), 0.1, (3, 110), 0.1, (0, 45), 0.1, 0.15, "chụp",
+          (110, 110), 0.1, (52, 110), 0.1, (5, 110), 0.1, (0, 49), 0.1, 0.15, "chụp",
+          (-60, 60), 0.15, "chụp", 0.15, "chụp", (60, -60), 0.1, 0.15, "chụp"]
+
+
 def main():
     Nav.MISS_DIR = tempfile.mkdtemp(prefix="ipf-tap-miss-")     # lần bấm hỏng trong test không ghi vào app/data/ thật
     Nav.rng = random.Random(20261125)           # hướng nhích thử chọn ngẫu nhiên: cố định hạt giống để test lặp lại được (bài quét tự đổi nhiều ca)
@@ -979,6 +1312,7 @@ def main():
     ok(n.tap_at(186, 831) is True and n.miss is None, "lần bấm sau được → không còn lý do cũ", n.miss)
 
     hover_tests()
+    motion_tests()
     real_keep = Nav.MISS_KEEP
     try:
         Nav.MISS_KEEP = 2
@@ -1687,9 +2021,16 @@ def main():
     # đích ĐỨNG YÊN nằm cạnh (cách ~68 px, ngoài vành kiểm 1,4·D kể cả khi con trỏ đáp lệch ±14 px) một dải tự đổi liên tục — như nút «Shop» trên thanh tab eFootball ngay trên
     # dải chữ chạy (đo thật: vành kiểm rộng ±2·D chạm dải đó → verify nhận ảnh còn con trỏ đè lên chữ → không bấm): phải bấm được, và ảnh
     # đưa cho verify phải thấy rõ đích (không còn con trỏ)
-    hit3, off3, seen3 = 0, [], []
-    for seed in (1, 2, 3):
-        for tx, ty in ((400, 312), (300, 828)):
+    # Mỗi lượt có trạng thái ngẫu nhiên RIÊNG (hạt giống = số thứ tự lượt, dãy liền 1..24, không bỏ lượt nào) và máy chưa học tỉ lệ di: kết quả không
+    # phụ thuộc các ca chạy trước. Trước đây 6 lượt lấy tiếp dãy ngẫu nhiên của các ca trước, mà máy không viền ở cảnh này có lúc hết lượt nhìn nên từ
+    # chối bấm → ca đạt hay hỏng tuỳ may rủi. Mốc BASE3 = số lượt bản 56d1acb (trước đợt sửa con trỏ 30-12) bấm được trên ĐÚNG 24 lượt này.
+    BASE3, N3 = 21, 24          # đo 30-12: bản 56d1acb bấm được 21/24 (từ chối ở hạt giống 1, 3, 13), 0 cú lệch
+    hit3, off3, seen3, missed3 = 0, [], [], []
+    saved3 = Nav.rng, Nav.gain, Nav.gain_sure, Nav.tune
+    try:
+        for seed in range(1, N3 + 1):
+            tx, ty = ((400, 312), (300, 828))[seed % 2]
+            Nav.rng, Nav.gain, Nav.gain_sure, Nav.tune = random.Random(seed), None, None, None
             n, w = rig()
             orig_n = w.render
 
@@ -1703,9 +2044,15 @@ def main():
                 clean = np.abs(np.asarray(raw)[ty - 12:ty + 13, tx - 12:tx + 13].astype(int) - w.base[ty - 12:ty + 13, tx - 12:tx + 13].astype(int)).max() <= 14
                 seen3.append(bool(clean))
                 return bool(clean)
-            hit3 += bool(n.tap_at(tx, ty, verify=check3))
+            got = bool(n.tap_at(tx, ty, verify=check3))
+            hit3 += got
+            missed3 += [] if got else [seed]
             off3 += [c for c in w.clicks if abs(c[0] - tx) > 14 or abs(c[1] - ty) > 14]
-    ok(hit3 == 6 and off3 == [] and all(seen3), "đích đứng yên cạnh dải tự đổi liên tục: verify thấy rõ đích, bấm được %d/6" % hit3, {"seen": seen3, "off": off3})
+    finally:
+        Nav.rng, Nav.gain, Nav.gain_sure, Nav.tune = saved3
+    ok(hit3 >= BASE3 and off3 == [] and len(seen3) >= hit3 and all(seen3),
+       "đích đứng yên cạnh dải tự đổi liên tục: verify luôn thấy rõ đích, không cú nào lệch, bấm được %d/%d (bản 56d1acb: %d)" % (hit3, N3, BASE3),
+       {"seen": seen3, "off": off3, "từ chối": missed3})
     # banner NHỎ (≤ 20% màn hình: mảng đổi chứa đích + con trỏ bị coi là «hiệu ứng rê chuột», không tính ảnh nền cũ) đổi slide đúng chỗ
     # đích: verify vẫn không được đọc slide đã qua
     fed4, calls4, off4, hit4 = [], 0, [], 0
@@ -2196,6 +2543,16 @@ def main():
     h.send("move 5 0"); naps.clear(); h.send("move 5 0")
     handsmod.time.sleep = lambda s: None
     ok(all(s <= Hands.MIN_GAP for s in naps), "di chuột liên tiếp (không có cú bấm xen giữa) → không chậm đi", naps)
+    # --- «con trỏ đã nằm yên ở góc» (Hands.at_corner — nav anchor dựa vào đó để khỏi chờ thêm) ---
+    h = board(); fresh = h.at_corner(0)
+    h.send("home"); now_, later = h.at_corner(3600), h.at_corner(0)
+    h.send("status"); asked = h.at_corner(0)
+    gone = []
+    for act in (lambda: h.move(3, 0), lambda: h.click(), lambda: h.hold(0.01), lambda: h.swipe(50, 0), lambda: h.press(0.02), lambda: h.key("enter")):
+        h = board(); h.send("home"); act(); gone.append(h.at_corner(0))
+    h = board(drop={"home"}); h.send("home"); lost_ = h.at_corner(0)
+    ok((fresh, now_, later, asked, lost_) == (False, False, True, True, False) and gone == [False] * 6,
+       "«đã ở góc» chỉ khi board báo xong lệnh home, đã nghỉ đủ, và từ đó không có lệnh nào khác (di, bấm, giữ, vuốt, gõ phím)", (fresh, now_, later, asked, lost_, gone))
     # --- cú bấm CÓ GIỮ (Hands.press / CLICK_HOLD, chỉ để đo: farm run … --press) ---
     UP = "up\nmove 1 0\nmove -1 0\n"
     class PNav: pass

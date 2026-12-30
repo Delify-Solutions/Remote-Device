@@ -119,6 +119,13 @@ class Hands:
     AFTER_RELEASE = 0.5
     _released_at = 0.0
 
+    _homed_at = None    # lúc board báo xong lệnh «home» gần nhất mà SAU ĐÓ chưa gửi lệnh nào khác (trừ hỏi trạng thái); None = con trỏ có thể ở chỗ khác
+
+    def at_corner(self, rest: float = 0.3) -> bool:
+        """Con trỏ đã nằm yên ở góc từ ít nhất `rest` giây trước (bước trước vừa cất nó đi, từ đó chưa có lệnh nào có thể đụng tới nó) — ghim góc lần
+        nữa thì khỏi phải chờ nó lướt về (xem nav anchor)."""
+        return self._homed_at is not None and time.time() - self._homed_at >= rest
+
     def _begin(self, data: str, urgent: bool = False):
         words = [c.split(" ", 1)[0] for c in data.split("\n") if c.strip()]
         if any(w in ("click", "rclick", "down") for w in words):
@@ -137,6 +144,8 @@ class Hands:
             while time.time() < min(end, quiet):
                 if next(self._lines(time.time() + 0.05), None) is not None:
                     quiet = time.time() + 0.25
+        if any(w not in ("ping", "status") for w in words):
+            self._homed_at = None           # (lệnh «home» này được board báo xong thì send() ghi lại)
         self.ser.reset_input_buffer()
         self._rx = b""
         self.ser.write(data.encode("ascii"))
@@ -162,6 +171,8 @@ class Hands:
             for line in self._lines(time.time() + max(0.5, wait)):
                 if line.startswith(want):
                     self._owed = False
+                    if word == "home":
+                        self._homed_at = time.time()
                     return line
                 if line.startswith("ERR") and not owed:
                     self._owed = False

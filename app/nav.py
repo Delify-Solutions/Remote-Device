@@ -278,6 +278,51 @@ class Frame:
 class Nav:
     _fr = Frame()         # hướng ảnh chụp ↔ hệ trục chuột của lần đưa con trỏ gần nhất (vuốt / lật trang dùng để đổi hướng kéo)
 
+    # Tỉ lệ di RIÊNG cho nhịp xa (≥ hai nhịp ≤CAP liền nhau) và nhịp gần (một nhịp 40…CAP đơn vị): đo thật 29-12 trên một máy, nhịp xa 1,02–1,09
+    # px/đơn vị, nhịp lẻ 84 đơn vị 0,91 — cùng một lệnh thì lần nào cũng đáp đúng một chỗ (5/5 lần lệch 0 px), nên tách ra là đi trúng luôn.
+    # {"far" | "near": (tỉ lệ, số lần LIỀN đo khớp nhau)}. Chỉ học và chỉ dùng NGOÀI giai đoạn mua. Đủ TUNE_MIN lần khớp mới dùng (_tuned).
+    tune = None
+    TUNE_MIN = 2
+    TUNE_TOL = 0.12       # hai lần đo lệch nhau quá chừng này → đếm lại từ đầu (máy vừa đổi tốc độ con trỏ, lệnh bị rớt…)
+    _tunes = {}           # udid -> tune (như _learned)
+
+    def _learn_tune(self, move, seen):
+        """Ghi tỉ lệ `seen` (px / đơn vị) của lệnh `move` vừa được xác nhận."""
+        big, kind = max(abs(move[0]), abs(move[1])), None
+        if big > 1.5 * self.CAP:
+            kind = "far"
+        elif 40 <= big <= self.CAP:
+            kind = "near"
+        if kind is None or not (self.GAIN_RANGE[0] <= seen <= self.GAIN_RANGE[1]):
+            return
+        t = dict(self.tune or {})
+        g, n = t.get(kind, (seen, 0))
+        t[kind] = (0.6 * g + 0.4 * seen, n + 1) if n and abs(seen - g) <= self.TUNE_TOL * g else (seen, 1)
+        self.tune = t
+
+    def _tuned(self):
+        """(tỉ lệ nhịp xa, tỉ lệ nhịp gần) khi cả hai đã chắc, không thì None."""
+        t = self.tune or {}
+        far, near = t.get("far"), t.get("near")
+        if self.gain_sure is None or not far or not near or min(far[1], near[1]) < self.TUNE_MIN:
+            return None
+        return far[0], near[0]
+
+    PACE_TOL = 0.25       # phép thử tại đích: quãng đi được phép lệch tỉ lệ đã nhớ của máy chừng này (đo thật: lặp lại đúng tới 0 px; giữa các hướng ≤ ~12%)
+
+    PACE_NEW = 5
+
+    def _paced(self, known, move, seen) -> bool:
+        """Nhịp `move` đi `seen` px / đơn vị có ĐÚNG NHỊP của con trỏ máy này không. `known` = (xa, gần) đã chắc từ TRƯỚC lần bấm (vật lạ không dạy lại
+        được giữa chừng), None = máy chưa học đủ → không xét. Lệch tỉ lệ cũ vẫn nhận khi tỉ lệ mới đã lặp lại PACE_NEW lần liền (người dùng vừa đổi tốc độ con trỏ)."""
+        if known is None or max(abs(move[0]), abs(move[1])) < 40:
+            return True
+        k = 0 if max(abs(move[0]), abs(move[1])) > 1.5 * self.CAP else 1
+        if abs(seen - known[k]) <= self.PACE_TOL * known[k]:
+            return True
+        g, n = (self.tune or {}).get(("far", "near")[k], (0, 0))
+        return n >= self.PACE_NEW and abs(seen - g) <= self.TUNE_TOL * g
+
     _learned = {}         # udid -> (gain, gain_sure) đã học — phiên mới của CÙNG iPhone (phiên rảnh 25 s bị đóng, lượt chạy sau mở lại) dùng
                           # luôn thay vì học lại từ đầu (đo thật: lần bấm đầu của mỗi lượt chỉ đi được một nhịp 110 đơn vị rồi phải nhìn lại)
 
@@ -286,6 +331,7 @@ class Nav:
         self.e = Eyes(udid)
         if udid in Nav._learned:
             self.gain, self.gain_sure = Nav._learned[udid]
+        self.tune = Nav._tunes.get(udid)
         self.h.wait_connected(15)
 
     # () → CẮT việc đang làm. Chỉ thao tác tay của người vận hành đặt (gui._ManualHold): đưa con trỏ lúc Bluetooth rớt / chụp màn chậm có thể mất cả chục phút (mỗi lệnh chờ
@@ -466,6 +512,9 @@ class Nav:
         return came_from[0], b
 
     FRAME_LOOKS = 3       # máy ngang: số lần nhìn (không di thêm) để thấy con trỏ rời góc trước khi phải ghim góc lại
+    TAIL_LOOKS = 2        # số lần nhìn thêm (không ra lệnh) khi con trỏ còn đang lướt nốt đoạn cuối lúc chờ nó «đứng yên» — xem tail trong _tap_at
+    CLEAR_GAP = 1.8       # hai chỗ con trỏ đứng cách nhau từ chừng này × D thì ảnh này lấy được phần bị con trỏ che ở ảnh kia (xem _unpoint)
+    VIA = 2.6             # chỗ ghé cách đích chừng này × D (~100 px): đủ xa để chỗ con trỏ đứng không chạm chữ quanh đích, đủ gần để vào bằng một nhịp
     FAR_HOPS = 8          # số nhịp di tối đa giữa hai lần nhìn khi con trỏ còn xa đích (mỗi lần nhìn ~0,4 s; đo thật: 4 nhịp → luôn phải nhìn
                           # thêm một lần giữa đường với đích ở nửa kia màn hình ngang)
     RELOOK = 2            # số lần tối đa «chỉ nhìn lại» (không ra lệnh mới) khi con trỏ chưa hiện rõ sau một nhịp di
@@ -522,7 +571,8 @@ class Nav:
                 fr = Frame(rot, W, H)
                 a, b = fr.dev(raw), fr.dev(raw2)
                 D = self.e.pointer_size(a)
-                for x, y, _ in self.e.pointer_blobs(a, b, [(0, 0, int(D * 0.7), int(D * 0.7))]):
+                pts = [c[:2] for c in self.e.pointer_blobs(a, b, [(0, 0, int(D * 0.7), int(D * 0.7))])]
+                for x, y in pts or self._rings(b):          # (nền sau góc đang chuyển động: con trỏ có viền vẫn nhận được trên chính ảnh đó)
                     if 20 <= x <= far and 20 <= y <= far and abs(x - y) <= 30:      # ~50 đơn vị theo đường chéo, tính từ góc «về»
                         hits.append(fr)
                         break
@@ -548,6 +598,13 @@ class Nav:
         if verbose: print("  (máy đang xoay ngang: hệ trục chuột = ảnh quay %s)" % {"ccw": "90° ngược chiều kim đồng hồ", "cw": "90° theo chiều kim đồng hồ", 0: "0°"}[hits[0].rot])
         return hits[0]
 
+    def _rings(self, img) -> list:
+        """Con trỏ có viền màu thấy trực tiếp trên ảnh (Eyes.ring_points) — chỉ NGOÀI giai đoạn mua, chỉ máy đã bật viền; không thì []."""
+        if getattr(self, "buying", False) or getattr(self.e, "careful", False) or getattr(self.e, "RING_HUE", None) is None:
+            return []
+        see = getattr(self.e, "ring_points", None)
+        return see(img) if see is not None else []
+
     def tap_at(self, px: int, py: int, tol: int = 12, iters: int = 34, click=True, verbose=False, verify=None, confirm=True):
         """Xem _tap_at. Trong lúc đưa con trỏ, cách quay ảnh THẲNG của máy được giữ nguyên (Eyes.steady)."""
         # Ảnh NỀN đầu tiên được chụp NGOÀI steady (được xét lại cách quay nếu tới hạn): bước bấm theo toạ độ không có lần nhìn nào trước đó,
@@ -562,6 +619,7 @@ class Nav:
                 udid = getattr(self.e, "udid", None)
                 if isinstance(udid, str) and udid:
                     Nav._learned[udid] = (self.gain, self.gain_sure)
+                    Nav._tunes[udid] = self.tune
         if not ok:
             self.miss = self.miss or "không rõ lý do"
             self._keep_miss(px, py)
@@ -652,14 +710,22 @@ class Nav:
             shots["img"] = img
             return img
 
+        careful = bool(getattr(self, "buying", False) or getattr(self.e, "careful", False))      # giai đoạn MUA: mọi thứ «nhanh» dưới đây tắt hết
+
         first = [None]                     # ảnh _frame vừa chụp (con trỏ đã rời góc) — dùng làm lần nhìn ngay sau đó, khỏi chụp lại
 
         def anchor():
             """Ghim con trỏ về góc trên-trái (của hệ trục chuột), chụp ảnh NỀN (con trỏ không che gì), rồi nhích ra cho con trỏ hiện."""
             nonlocal fr
             first[0] = None
-            self.home()
-            time.sleep(self.PRE_SETTLE)
+            parked = getattr(self.h, "at_corner", None)
+            if not careful and parked is not None and parked():
+                # Bước trước đã cất con trỏ về góc và nó nằm yên ở đó rồi (stepexec.park trước khi đọc màn hình): ghim lại MỘT lần cho chắc, không
+                # chờ nó lướt về / hiệu ứng rê chuột tắt như khi nó vừa ở giữa màn hình (bớt ~0,5 giây mỗi cú bấm).
+                self.home(1)
+            else:
+                self.home()
+                time.sleep(self.PRE_SETTLE)
             try:
                 shot = self.e.screenshot()
             except Exception as e:
@@ -726,8 +792,10 @@ class Nav:
         def reanchor(fresh_screen=False):
             """Ghim lại góc + chụp lại ảnh nền, bỏ mọi hiểu biết cũ về vị trí con trỏ. False = không chụp được ảnh nền.
             `fresh_screen`: chụp lại vì màn hình đã đổi nhiều → quên luôn các vật nhấp nháy đã nhận ra."""
-            nonlocal ref, clear, anchors, sources, before, move, expect, streak, pos, misses, away_ok, away_pending, relooks, lost
+            nonlocal ref, clear, anchors, sources, before, move, expect, streak, pos, misses, away_ok, away_pending, relooks, lost, via, doubt
             anchors += 1
+            via = None
+            doubt = doubt or (away_pending and not careful)
             ref = anchor()
             if ref is None:
                 return miss(self.miss or "không chụp lại được ảnh nền")
@@ -740,6 +808,13 @@ class Nav:
         away_pending = False               # vừa ra lệnh «nhích đi» TẠI ĐÍCH, đang chờ xem con trỏ có đi theo không
         away_ok = False                    # …và con trỏ đã đi theo (bước 1 của phép thử «đi – về»); bước 2 là nhịp quay lại đích
         away_vec = None                    # lệnh «nhích đi» của phép thử đó (nhịp quay lại = lệnh này đảo dấu)
+        # CHẶNG GHÉ (chỉ ngoài giai đoạn mua, khi tỉ lệ di của máy đã chắc — _tuned): thay vì đi tới đích rồi mới «nhích đi – đứng yên – về», đi
+        # một mạch từ góc tới một chỗ trống NGẪU NHIÊN cạnh đích (`via`), nhìn thêm một lần không ra lệnh ở đó, rồi vào đích bằng một nhịp ngắn.
+        # Đủ cả ba phần của phép thử cũ — đi theo một lệnh không đoán trước được, đứng yên tuyệt đối, quay vào đích — chỉ bớt các nhịp dò dẫm quanh
+        # đích trước đó. Bất cứ phần nào không khớp CHẶT (đúng một vệt trên màn hình, quãng lệch ≤ 20%, đáp gần `via`) → bỏ chặng ghé, làm phép
+        # thử đầy đủ tại đích như cũ.
+        via = None
+        known = None if careful else self._tuned()
         gain0 = (self.gain, self.gain_sure)    # tỉ lệ của máy trước lần bấm này (để trả lại nếu lần học trong lần bấm này hoá ra do vật lạ)
 
         def plan(frm, limit, safe=False):
@@ -770,6 +845,44 @@ class Nav:
                 gx += mx; gy += my
             return gx, gy
 
+        def leap(frm, to, tuned):
+            """Đi MỘT MẠCH từ `frm` tới `to` (px) theo tỉ lệ đã chắc của máy (`tuned`, xem _tuned), chia nhịp ≤CAP. Không đáp sát mép: máy đi quá dự
+            kiến 15% thì con trỏ vẫn còn nguyên trên màn hình. Trả tổng lệnh đã ra."""
+            dx, dy = to[0] - frm[0], to[1] - frm[1]
+            for d, a, size in ((dx, frm[0], W), (dy, frm[1], H)):
+                room = (size - D - a) if d > 0 else (a - D)
+                if abs(d) * 1.15 > room > 0:
+                    k = room / (abs(d) * 1.15)
+                    dx, dy = dx * k, dy * k
+            far, near = tuned
+            g = far if max(abs(dx), abs(dy)) / near > 1.5 * self.CAP else near
+            ux, uy = int(round(dx / g)), int(round(dy / g))
+            if max(abs(ux), abs(uy)) < 40:
+                return plan(frm, 1)                    # còn rất gần: nhịp ngắn như thường (có sàn «nhịp nhỏ nhất còn làm bằng chứng»)
+            big, gx, gy = max(abs(ux), abs(uy)), 0, 0
+            for k in range(self.CAP, big + self.CAP, self.CAP):      # các nhịp ĐỦ CAP rồi mới tới phần lẻ — như cách đi lúc học tỉ lệ
+                f = min(1.0, k / big)
+                self.h.move(int(round(ux * f)) - gx, int(round(uy * f)) - gy); time.sleep(0.1)
+                gx, gy = int(round(ux * f)), int(round(uy * f))
+            return ux, uy
+
+        def turned(a, b):
+            """Hai hướng đi lệch nhau ≥ ~37° (một vật cứ bay thẳng về phía đích không khớp được cả hai)."""
+            la, lb = math.hypot(*a), math.hypot(*b)
+            return la > 0 and lb > 0 and (a[0] * b[0] + a[1] * b[1]) / (la * lb) <= 0.8
+
+        def detour(frm):
+            """Chọn chỗ ghé: cách đích VIA·D, trống, đủ xa mép, đi `frm` → chỗ đó → đích là một đường GÃY; ngẫu nhiên trong các chỗ trống nhất."""
+            cands = []
+            for k in range(16):
+                a = 2 * math.pi * (k + self.rng.random()) / 16
+                q = (px + self.VIA * D * math.cos(a), py + self.VIA * D * math.sin(a))
+                score = busy(*q) if turned((q[0] - frm[0], q[1] - frm[1]), (px - q[0], py - q[1])) else None
+                if score is not None:
+                    cands.append((score, q))
+            best = min((c[0] for c in cands), default=0)
+            return self.rng.choice([q for score, q in cands if score <= best * 1.5 + 6]) if cands else None
+
         grad_cache = {}
 
         def busy(cx, cy):
@@ -796,6 +909,10 @@ class Nav:
             chuyển động không đoán trước được hướng nên không thể giả vờ đi theo."""
             g = self.gain or 1.0
             n = int(self.NUDGE * scale)
+            if not careful:
+                # Phải ra đủ xa để ảnh lúc con trỏ đứng ở chỗ trống thấy TRỌN chỗ đích (CLEAR_GAP — bước kiểm cuối trên nền đã đổi dùng ảnh đó): máy đi
+                # chậm (0,9 px/đơn vị) thì 60 đơn vị chéo chỉ được ~65 px → không dựng được ảnh đích, bỏ bấm oan.
+                n = max(n, int(math.ceil((self.CLEAR_GAP * D + 8) / (1.4 * min(g, (self._tuned() or (g, g))[1])))))
             cands = []
             for vx, vy in ((n, n), (n, -n), (-n, n), (-n, -n), (int(n * 1.4), 0), (-int(n * 1.4), 0), (0, int(n * 1.4)), (0, -int(n * 1.4))):
                 score = busy(frm[0] + vx * g, frm[1] + vy * g)
@@ -810,7 +927,6 @@ class Nav:
             return vx, vy
 
         refreshes = 0                      # số lần đã làm mới ảnh nền TẠI CHỖ (xem refresh) trong lần bấm này
-        careful = bool(getattr(self, "buying", False) or getattr(self.e, "careful", False))
 
         def refresh(img1):
             """Ảnh nền đã cũ (màn hình đổi nhiều — banner / hiệu ứng của game chạy liên tục) mà con trỏ đang ở GIỮA ĐƯỜNG: làm mới ảnh nền
@@ -820,8 +936,9 @@ class Nav:
             thường chưa kịp đổi) tìm ĐÚNG MỘT cặp vệt «a ở ảnh 1, b ở ảnh 2, b = a đi theo lệnh vừa nhích» (cùng phép kiểm _went của
             _match). Ảnh nền mới = ảnh 1 với ô quanh a lấy từ ảnh 2 (con trỏ đã rời chỗ đó) → không còn con trỏ ở đâu cả. Con trỏ đi tiếp
             từ b. Không tìm được đúng một cặp → trả False, bên gọi làm như cũ (ghim góc). Mọi phép xác nhận trước cú bấm giữ nguyên."""
-            nonlocal ref, clear, sources, before, move, expect, streak, pos, misses, away_ok, away_pending, relooks, lost, refreshes, last_img, away_vec, keep_base, away_shot
+            nonlocal ref, clear, sources, before, move, expect, streak, pos, misses, away_ok, away_pending, relooks, lost, refreshes, last_img, away_vec, keep_base, away_shot, via
             refreshes += 1
+            via = None
             g = self.gain or 1.0
             step = nudge(expect, 1.6)
             time.sleep(self.TRACK_SETTLE)
@@ -905,6 +1022,9 @@ class Nav:
         # nhìn lại không ra lệnh mới (đang lướt dở) hay cú nhích làm mới hỏng (lệnh cộng dồn vào `move`) thì ảnh gốc của `move` vẫn là ảnh cũ.
         # Ghép hai ảnh (frame_pair) trên ảnh sai = đo quãng đi sai → học sai tỉ lệ / nhận vật lạ làm con trỏ.
         cmd_img, move_tag, keep_base = None, None, False
+        doubt = False                      # phép thử tại đích ĐÃ TRƯỢT ở bước «đi» / «đứng yên» → vật ở đích đáng ngờ: phải qua thêm một phép thử nữa
+        blank, reblank = False, False          # nhịp vào đích có ảnh KHÔNG thấy con trỏ đâu cả?  /  đã làm lại phép thử vì vậy rồi (một lần mỗi cú bấm)
+        leg = None                         # tỉ lệ (px / đơn vị) đo được ở nhịp «nhích đi» của phép thử đi–về đang làm (None: không có)
         away_shot = None                   # (ảnh, chỗ con trỏ, lần nhìn) lúc con trỏ ĐỨNG YÊN ở chỗ trống trong phép thử đi–về
 
         def frame_pair(prev, cur, mv):
@@ -1036,6 +1156,50 @@ class Nav:
                  % (q, how_s, p2, how_b))
             return None
 
+        def tail(pair, now, now2):
+            """Con trỏ vừa được xác nhận (`pair`: a → b) mà ảnh sau, KHÔNG có lệnh nào thêm, lại thấy nó xa hơn một chút: ảnh trước chụp trúng lúc nó
+            còn lướt nốt đoạn cuối (đơn hỏng 29-12: ghép ở (636, 588), chỗ dừng thật (636, 610)). Trả chỗ mới khi đúng là vậy: vệt mới DUY NHẤT, chỗ
+            cũ đã trống, đi tiếp ĐÚNG HƯỚNG lệnh, một đoạn ngắn (≤ 40% quãng), và cả quãng a → chỗ mới vẫn khớp lệnh. Không thì None. Chỉ là lý do để
+            NHÌN LẠI: con trỏ vẫn phải đứng yên tuyệt đối ở lần nhìn sau mới được tính."""
+            a, b = pair
+            if careful or any(_dist(c, b) <= self.STILL for c in now2):
+                return None
+            new = [c for c in now2 if not any(_dist(c, q) <= self.STILL for q in now)]
+            if len(new) != 1:
+                return None
+            c, L = new[0], math.hypot(*move)
+            d = _dist(b, c)
+            along = ((c[0] - b[0]) * move[0] + (c[1] - b[1]) * move[1]) / (d * L) if d * L else 0
+            ok = d <= 0.4 * _dist(a, c) and along >= (0.9 if d >= 12 else 0.7) and self._went(a, c, move, self.gain_sure)
+            return c if ok else None
+
+        def beside(p, pair, now, tuned):
+            """Con trỏ (ở `p`) đáp ĐÚNG chỗ ghé `via` cạnh đích: đi khớp chặt với lệnh (vệt duy nhất, quãng lệch ≤ 20%, hướng lệch ≤ ~14°), đủ xa đích, và
+            đường vào đích là một khúc gãy. Màn hình đang đổi so với ảnh nền thì phải xa thêm cả sai số ±tol: ảnh lúc đứng ở đây là ảnh duy nhất thấy trọn
+            đích cho bước kiểm cuối. Trả (đúng chỗ ghé?, đi khớp chặt?)."""
+            gap = self.CLEAR_GAP * D + (1.42 * tol if changed > self.STALE_REF else 0)
+            L = math.hypot(*move)
+            v = (p[0] - pair[0][0], p[1] - pair[0][1])
+            tight = (tuned is not None and len(now) == 1 and forced is None and abs(math.hypot(*v) - tuned[0] * L) <= 0.2 * tuned[0] * L
+                     and (v[0] * move[0] + v[1] * move[1]) >= 0.97 * math.hypot(*v) * L)
+            return bool(tight and _dist(p, via) <= 1.4 * D and gap <= _dist(p, (px, py)) <= 4 * D
+                        and turned(v, (px - p[0], py - p[1]))), bool(tight)
+
+        fixed = {}
+
+        def spots(im):
+            """(các vệt giống con trỏ trên `im`, thấy trực tiếp?). Máy có viền màu, ngoài giai đoạn mua: nhận thẳng cái VÒNG trên chính ảnh này
+            (Eyes.ring_points — nền chuyển động không ảnh hưởng), trừ vòng đã nằm sẵn ở đúng chỗ đó trên ảnh nền. Không thấy vòng nào / máy không
+            có viền → so với ảnh nền như thường."""
+            got = self._rings(im)
+            if got:
+                if fixed.get("ref") is not ref:
+                    fixed["ref"], fixed["pts"] = ref, self._rings(ref)
+                got = [c for c in got if not any(_dist(c, q) <= self.SAME for q in fixed["pts"])]
+            if got:
+                return got, True
+            return [c[:2] for c in self.e.pointer_blobs(ref, im, corner)], False
+
         for i in range(iters):
             if self.cancel is not None and self.cancel():      # (chưa nhấn gì: cắt ở đây là chắc chắn chưa chạm vào app)
                 return miss(CANCELLED)
@@ -1054,7 +1218,7 @@ class Nav:
             last_img = img
             if img.shape != ref.shape:     # cỡ / chiều ảnh đổi giữa chừng: toạ độ đích không còn đúng → không bấm
                 return miss("cỡ / chiều ảnh chụp đổi giữa chừng (màn hình đã khác)")
-            now = [c[:2] for c in self.e.pointer_blobs(ref, img, corner)]
+            now, direct = spots(img)
             # Vật NHẤP NHÁY tại chỗ: đo thật, mũi tên cam của hộp «Sign Players» cứ một ảnh có, một ảnh không, KHÔNG BAO GIỜ hiện ở hai
             # ảnh liền nhau nên không bao giờ lọt vào `still` bên dưới. Vệt hiện lại ở CÙNG một chỗ (≤ 2·SAME) ở một ảnh khác, mà chỗ đó
             # xa mọi chỗ con trỏ đã được xác nhận, xa chỗ con trỏ đang được chờ tới và xa đích (> 2·D) → nhớ là vật cựa quậy tại chỗ.
@@ -1085,6 +1249,13 @@ class Nav:
             # khác thì nút không thể đang sáng vì nó, một mảng đổi chứa đích lúc đó (hộp thoại bật lên đè lên nút…) vẫn tính như trước
             changed = self.e.changed_fraction(ref, img, hover=[(px, py)], pointer=[q for q in (pos, expect) if q is not None], margin=D)
             stale = changed > self.STALE_REF
+            if (not careful and relooks < 1 and pos is not None and moved and len(now) == 1 and _dist(now[0], pos) <= self.STILL and still):
+                # Vệt DUY NHẤT vẫn ở đúng chỗ con trỏ vừa được xác nhận: nhiều khả năng ảnh chưa kịp thấy lệnh vừa rồi (đo thật 29-12: ảnh chậm hơn
+                # lệnh tới ~0,5 s), không phải «vật mới đứng yên». Nhìn lại MỘT lần, không ra lệnh; vẫn nằm đó (lệnh bị rớt / đúng là vật lạ) → như cũ.
+                relooks += 1
+                note("     (con trỏ còn ở chỗ cũ %s — ảnh chưa kịp thấy lệnh vừa rồi → nhìn lại, KHÔNG ra lệnh mới)" % (pos,))
+                time.sleep(0.3)
+                continue
             if still:
                 statics.extend(still)
                 del statics[:-16]
@@ -1092,18 +1263,32 @@ class Nav:
             # Banner NHỎ (≤ HOVER_MAX) đổi slide ngay chỗ con trỏ / đích: `changed_fraction` coi mảng đó là hiệu ứng rê chuột nên không báo «ảnh
             # nền cũ» — nhưng con trỏ nằm trong mảng đã đổi thì so với ảnh nền không thấy được nữa (giả lập: đích trong banner 16% màn hình
             # bấm được 0/12). Chỉ khi phép ghép thường KHÔNG thấy con trỏ mà màn hình (tính cả mảng đó) đổi nhiều → xử lý như ảnh nền cũ.
-            hidden = (not stale and not careful and refreshes < self.REFRESH_MAX and sources is not None and moved
+            hidden = (not stale and not careful and not direct and refreshes < self.REFRESH_MAX and sources is not None and moved
                       and self._match(sources, now, before, move, jitter, 2 * D) is None
                       and self.e.changed_fraction(ref, img) > self.STALE_REF)
             if hidden:
                 stale = True
                 changed = self.e.changed_fraction(ref, img)       # (để nhật ký ghi đúng mức đổi thật, tính cả mảng quanh đích)
-            if stale and not careful and refreshes < self.REFRESH_MAX:
+            if stale and not direct and relooks < self.RELOOK and not careful and getattr(self.e, "RING_HUE", None) is not None and not (
+                    sources is not None and moved and self._match(sources, now, before, move, jitter, 2 * D)):
+                # Máy có viền màu mà ảnh này không thấy vòng nào: con trỏ chưa hiện / đang mờ (đo thật 29-12: ngay sau khi ghim góc, lúc đang lướt)
+                # → chỉ NHÌN LẠI. Đừng làm mới ảnh nền ngay: cú nhích của nó đẩy con trỏ đi thêm một quãng mò trong lúc chưa biết nó ở đâu.
+                relooks += 1
+                blank = blank or (away_ok and not now)
+                note("     (màn hình đã đổi %d%%, chưa thấy con trỏ → nhìn lại, KHÔNG ra lệnh mới)" % (changed * 100))
+                time.sleep(0.3)
+                continue
+            if stale and not careful and (direct or refreshes < self.REFRESH_MAX):
                 # Ảnh nền cũ chỉ có hại khi nó làm MẤT DẤU con trỏ. Lần nhìn này vẫn ghép được con trỏ (đúng phép ghép chuyển động — vd
                 # banner đổi ở chỗ khác trên màn hình) → đi tiếp, KHÔNG ghim góc / làm mới (mỗi lần làm phá phép thử đi–về đang dở: đo bằng
                 # giả lập, đích ngoài banner từ 12/12 tụt còn 3/9). Ảnh «đích chưa bị che» cũ bỏ đi: bước kiểm cuối dùng ảnh MỚI.
                 tracked = self._match(sources, now, before, move, jitter, 2 * D) if (sources is not None and moved) else None
-                if tracked is None and sources is not None and moved:
+                if tracked is None and direct:
+                    # Thấy con trỏ ngay trên ảnh này: ảnh nền cũ không còn cần để tìm nó → không làm mới, không ghim góc; đi tiếp như một lần nhìn
+                    # thường (chưa phân định thì ra lệnh rồi xem vòng nào đi theo).
+                    note("     màn hình đã đổi %d%% so với ảnh nền, thấy trực tiếp viền con trỏ → không cần ảnh nền" % (changed * 100))
+                    stale = False
+                elif tracked is None and sources is not None and moved:
                     forced = frame_pair(prev_img, img, move)
                     if forced is not None:
                         note("     màn hình đã đổi %d%% so với ảnh nền → ghép con trỏ trên HAI ẢNH LIỀN NHAU: %s → %s" % ((changed * 100,) + forced))
@@ -1128,7 +1313,7 @@ class Nav:
                         src = away_shot[0]
                     clear = _unpoint(img, src, p_t, D, disk=True) if src is not None else None
                     fresh_clear = True
-                else:
+                elif not direct:
                     note("     màn hình đã đổi %d%% so với ảnh nền" % (changed * 100))
                     # Làm mới được hay không cũng NHÌN LẠI: refresh đã nhích con trỏ → ảnh `img` đã cũ (con trỏ thật không còn ở đó). Không
                     # được thì lần nhìn sau ghép theo tổng lệnh đã di (refresh đã cộng dồn `move`) — không bao giờ ghép / bấm theo ảnh trước cú nhích.
@@ -1150,9 +1335,29 @@ class Nav:
                     and (not vis or (sources is not None and self._gliding(sources, now, before, move, jitter)))):
                 # Không thấy vệt nào, hoặc con trỏ mới đi được nửa đường (đang lướt): CHỜ rồi nhìn lại, không ra lệnh mới.
                 relooks += 1
+                blank = blank or (away_ok and not careful and not now)
                 note("     (con trỏ chưa hiện rõ / đang lướt dở → nhìn lại, KHÔNG ra lệnh mới)")
                 time.sleep(0.3)
                 continue
+            if (p is not None and not careful and relooks < 1 and self.gain_sure is not None and math.hypot(*move) >= 40
+                    and _dist(*pair) < 0.75 * self.gain_sure * math.hypot(*move)):
+                # Đi đúng hướng nhưng hụt hẳn so với tỉ lệ đã chắc: thường là ảnh chụp lúc con trỏ còn giữa đường. Ra lệnh tiếp từ chỗ này là đi lố rồi
+                # phải dò lại mấy nhịp → nhìn lại MỘT lần, không ra lệnh; vẫn hụt (lệnh bị rớt một phần, chạm mép) thì đi tiếp từ đó như cũ.
+                relooks += 1
+                note("     (mới đi được %d/%d px → có thể còn đang lướt, nhìn lại, KHÔNG ra lệnh mới)" % (_dist(*pair), self.gain_sure * math.hypot(*move)))
+                time.sleep(0.3)
+                continue
+            if p is not None and away_ok and not careful and relooks < 1:
+                # Nhịp VÀO ĐÍCH. Ảnh có thể chụp lúc con trỏ còn lướt: chỗ dừng thật nằm giữa chỗ đang thấy và chỗ lệnh đưa tới. Cả hai cùng ở đích, hoặc
+                # cùng ở ngoài, thì kết luận được ngay; một trong một ngoài thì nhìn lại MỘT lần (đã dừng thật thì vẫn thấy ở đúng chỗ này) — thay vì
+                # bấm lúc nó còn trôi qua đích, hay ra thêm lệnh từ một chỗ nó không còn đứng.
+                r = leg if leg is not None else (self._tuned() or (None, self.gain_sure or self.gain))[1]
+                land = (pair[0][0] + move[0] * r, pair[0][1] + move[1] * r) if r else p
+                if (max(abs(p[0] - px), abs(p[1] - py)) <= tol) != (max(abs(land[0] - px), abs(land[1] - py)) <= tol + 2):
+                    relooks += 1
+                    note("     (thấy con trỏ ở %s, theo lệnh thì tới (%d, %d) → có thể còn đang lướt, nhìn lại, KHÔNG ra lệnh mới)" % ((p,) + land))
+                    time.sleep(0.15)
+                    continue
             relooks = 0
             lost = lost + 1 if (p is None and not vis) else 0
             if lost >= 2 and anchors < self.REANCHOR_MAX + 1:
@@ -1163,10 +1368,11 @@ class Nav:
                     return False
                 continue
             if p is None:
+                doubt = doubt or (away_pending and not careful)
                 # Lần nhìn đầu / vừa mất dấu / chưa phân định được → ra một lệnh di THỬ rồi nhìn lại: vệt nào dời đi
                 # đúng theo lệnh thì đó là con trỏ. Nếu có vệt ở gần chỗ con trỏ hay đứng thì di thử luôn MỘT nhịp
                 # về phía đích tính từ vệt đó (đoán đúng thì khỏi phí một nhịp); đang sát đích thì nhích ngang.
-                streak, pos, away_ok, away_pending = 0, None, False, False
+                streak, pos, away_ok, away_pending, via = 0, None, False, False, None
                 if sources and now and moved:
                     misses += 1
                     if misses >= self.FORGET and self.gain is not None:
@@ -1174,12 +1380,22 @@ class Nav:
                         # tỉ lệ đã học không còn đúng (người dùng đổi tốc độ con trỏ, hoặc lần học rơi vào nhịp bị rớt lệnh).
                         note("     (tỉ lệ đã học %.2f không còn khớp → quên, đo lại)" % self.gain)
                         self.gain, self.gain_sure, misses = None, None, 0
+                        if not careful: self.tune = None
                 guess = min(vis, key=lambda c: _dist(c, expect)) if vis else None
                 # Lần nhìn đầu ngay sau khi ghim góc mà tỉ lệ của máy ĐÃ CHẮC: đi luôn cả quãng về phía đích (tối đa FAR_HOPS nhịp) thay vì
                 # một nhịp 110 đơn vị — phép ghép chuyển động ở lần nhìn sau vẫn y nguyên (con trỏ phải đi đúng hướng, đúng quãng của lệnh).
                 # Chưa chắc tỉ lệ thì vẫn một nhịp: đi xa theo tỉ lệ sai dễ đâm vào mép màn hình (quãng đi bị cụt → không ghép được).
                 far = sources is None and self.gain_sure is not None
                 sources, before = list(now), list(now)
+                tuned = self._tuned() if far and not careful else None
+                if (tuned is not None and guess is not None and len(now) == 1 and 20 <= min(guess) and max(guess) <= 50 * self.GAIN_RANGE[1] + 20
+                        and abs(guess[0] - guess[1]) <= 14 and _dist(guess, (px, py)) > 6 * D):
+                    # Con trỏ vừa rời góc (vệt DUY NHẤT, đúng chỗ lệnh (50, 50) đưa tới) và tỉ lệ di đã chắc: đi một mạch tới sát đích.
+                    via = detour(guess) if confirm else (px, py)
+                    if via is not None:
+                        move = leap(guess, via, tuned)
+                        expect = (guess[0] + move[0] * tuned[0], guess[1] + move[1] * tuned[0])
+                        continue
                 if guess is not None and max(abs(px - guess[0]), abs(py - guess[1])) > 1.5 * D:
                     move = plan(guess, self.FAR_HOPS, safe=True) if far else plan(guess, 1)
                 else:
@@ -1190,7 +1406,14 @@ class Nav:
 
             streak += 1
             misses = 0
-            if away_pending:
+            tuned = self._tuned() if not careful else None
+            at_via, onward = False, None
+            if via is not None and confirm:
+                at_via, tight = beside(p, pair, now, tuned)
+                onward = detour(p) if tight and not at_via and _dist(p, (px, py)) > 6 * D else None        # (mạch đầu bị chặn ở mép: đi thêm một mạch nữa)
+                if at_via:
+                    note("     (tới chỗ ghé cạnh đích → nhìn thêm một lần không ra lệnh, rồi vào đích)")
+            if away_pending or at_via:
                 # Con trỏ ĐÃ đi theo lệnh «nhích đi» ra khỏi đích. Nhìn thêm MỘT lần KHÔNG ra lệnh gì, ngay tại chỗ trống này:
                 # con trỏ thật đứng yên tuyệt đối (đo thật: lệch 0 px), vật tự chuyển động (hoạt ảnh, vật nhảy) thì đã đi chỗ khác.
                 # Làm ở đây chứ không ở đích: iOS làm con trỏ mờ dần / chuyển sang vùng sáng của icon khi nó đứng yên trên icon
@@ -1200,8 +1423,20 @@ class Nav:
                 if still_img.shape != ref.shape:
                     return miss("cỡ / chiều ảnh chụp đổi giữa chừng (màn hình đã khác)")
                 last_img = still_img
-                now2 = [c[:2] for c in self.e.pointer_blobs(ref, still_img, corner)]
-                if (not any(_dist(c, p) <= self.STILL for c in now2) and not careful
+                now2, direct2 = spots(still_img)
+                for _ in range(self.TAIL_LOOKS):
+                    q = tail(pair, now, now2)
+                    if q is None:
+                        break
+                    note("     (con trỏ còn lướt nốt %s → %s → nhìn thêm một lần, KHÔNG ra lệnh)" % (p, q))
+                    p, pair, now, img = q, (pair[0], q), now2, still_img
+                    time.sleep(self.TRACK_SETTLE)
+                    still_img = grab()
+                    if still_img.shape != ref.shape:
+                        return miss("cỡ / chiều ảnh chụp đổi giữa chừng (màn hình đã khác)")
+                    last_img = still_img
+                    now2, direct2 = spots(still_img)
+                if (not direct2 and not any(_dist(c, p) <= self.STILL for c in now2) and not careful
                         and self.e.changed_fraction(ref, still_img, hover=[(px, py)], pointer=[p], margin=D) > self.STALE_REF):
                     # Không thấy con trỏ đứng yên — nhưng chính ẢNH NỀN đã cũ (banner đổi giữa chừng): so HAI ẢNH LIỀN NHAU — quanh chỗ con
                     # trỏ (vừa được xác nhận ở `p` trên ảnh trước) KHÔNG có gì mất đi / hiện ra = nó vẫn đứng yên ở đó. Con trỏ biến mất / dời đi
@@ -1231,21 +1466,32 @@ class Nav:
                         continue
                 if not any(_dist(c, p) <= self.STILL for c in now2):
                     note("     (vệt đã dời đi dù không có lệnh nào → không phải con trỏ, đo lại)")
-                    streak, pos, away_ok, away_pending = 0, None, False, False
+                    doubt = not careful
+                    streak, pos, away_ok, away_pending, via = 0, None, False, False, None
                     self.gain, self.gain_sure = gain0
                     sources, before = list(now2), list(now2)
                     move = nudge(p)
                     expect = (p[0] + move[0] * (self.gain or 1.0), p[1] + move[1] * (self.gain or 1.0))
                     continue
-                away_ok, away_pending = True, False
+                # (chỗ dừng thật sau khi lướt hết có thể không còn là chỗ ghé hợp lệ → không tính, tới đích rồi làm phép thử đầy đủ)
+                away_ok, away_pending = bool(not at_via or beside(p, pair, now, tuned)[0]), False
                 away_shot = (still_img, p, i)
-                back = away_vec            # nhịp quay về đích = đúng lệnh «nhích đi» đảo ngược (xem dưới)
+                leg = None if at_via else _dist(*pair) / max(1.0, math.hypot(*move))      # tỉ lệ thật của nhịp «nhích đi» — nhịp quay về đi đúng bằng vậy
+                back = None if at_via else away_vec            # nhịp quay về đích = đúng lệnh «nhích đi» đảo ngược (xem dưới)
             else:
                 back = None
+            via = None
+            if away_ok and not self._paced(known, move, _dist(*pair) / max(1.0, math.hypot(*move))):
+                # Đi đúng hướng nhưng quãng không giống con trỏ của máy này (lệnh bị rớt một phần, hoặc một vật lạ đang trôi cùng hướng): nhịp này không
+                # được tính vào phép thử tại đích — vào đích rồi làm lại phép thử từ đầu.
+                note("     (đi %d px cho lệnh %s — không đúng nhịp của máy này → phép thử tại đích phải làm lại)" % (_dist(*pair), move))
+                away_ok, back = False, None
             if math.hypot(move[0], move[1]) >= 40:
                 # Học tỉ lệ pixel/đơn vị của máy này từ nhịp vừa xác nhận: lần đầu lấy thẳng số đo, các lần sau làm mượt.
                 # Biết tỉ lệ thì nhịp sau đi vừa tới đích (không vọt quá ra mép màn hình) và phép kiểm «đi theo lệnh» chặt hơn.
                 seen = _dist(p, pair[0]) / math.hypot(move[0], move[1])
+                if not careful and len(now) == 1:
+                    self._learn_tune(move, seen)
                 if self.GAIN_RANGE[0] <= seen <= self.GAIN_RANGE[1]:       # ngoài khoảng của iPhone thật → không tin, không học
                     if self.gain is None:
                         self.gain = seen
@@ -1258,12 +1504,23 @@ class Nav:
             del trail[:-32]
             ex, ey = px - p[0], py - p[1]
             if abs(ex) <= tol and abs(ey) <= tol:
+                if blank and away_ok and not reblank:
+                    # Trong lúc vào đích có ảnh không thấy con trỏ đâu, rồi một vệt hiện ra ngay đích: con trỏ có thể đã tắt hẳn (lệnh vừa rồi bị rớt) và đây
+                    # là một thứ khác vừa hiện → làm lại phép thử một lần; thứ không phải con trỏ thì không đi ra theo lệnh mới được.
+                    note("     (mất dấu con trỏ trên đường vào đích → làm lại phép thử)")
+                    away_ok, reblank = False, True
+                blank = False
+                if doubt and away_ok:
+                    # Con trỏ thật gần như luôn qua phép thử ngay lần đầu; một vật nhảy lung tung quanh đích thì thử nhiều lần cũng có lúc trúng. Đã trượt một
+                    # lần thì một lần đạt chưa đủ: phải đạt hai lần liền.
+                    note("     (phép thử tại đích từng trượt → phải qua thêm một lần nữa)")
+                    away_ok, doubt = False, False
                 if not away_ok and confirm:
                     # PHÉP THỬ «ĐI – VỀ» TẠI ĐÍCH, bắt buộc trước mỗi cú bấm: nhích ra chỗ trống (hướng ngẫu nhiên), thấy con
                     # trỏ đi theo; rồi quay lại đích bằng một nhịp ngắn, thấy nó quay lại. Một vật chỉ bay tới rồi đỗ ở đích
                     # (verify vòng 8) không làm theo được lệnh «đi ra» — chuyển động ĐỀU là thứ duy nhất nó không bắt chước nổi.
                     sources, before = [p], list(now)
-                    away_ok, away_pending = False, True
+                    away_ok, away_pending, leg = False, True, None
                     move = away_vec = nudge(p)
                     note("     (tới đích → phép thử đi–về: nhích %s)" % (move,))
                     expect = (p[0] + move[0] * self.gain, p[1] + move[1] * self.gain) if self.gain else (p[0] + move[0], p[1] + move[1])
@@ -1316,6 +1573,11 @@ class Nav:
                 # lệ của máy. Tính lại theo tỉ lệ (plan, đi 90%) thì hay hụt vài pixel ra ngoài ±tol → mất thêm một lần nhìn (đo thật: 13 px).
                 move = (-back[0], -back[1])
                 self.h.move(*move); time.sleep(0.1)
+            elif onward is not None:
+                via = onward
+                move = leap(p, via, tuned)
+            elif tuned is not None:
+                move = leap(p, (px, py), tuned)
             else:
                 move = plan(p, self.FAR_HOPS if self.gain_sure is not None else 4)   # lúc còn xa thì di nhiều nhịp liền rồi mới chụp; càng gần càng đo từng nhịp
             g = self.gain or 1.0

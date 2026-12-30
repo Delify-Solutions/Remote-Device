@@ -14,7 +14,7 @@ lệnh cho từng ảnh (~1,3s) và tạm nghỉ dùng đường nhanh FAST_COOL
 vài giây chờ đường nhanh hết giờ).
 """
 from __future__ import annotations
-import contextlib, subprocess, tempfile, os, sys, threading, time, unicodedata
+import contextlib, math, subprocess, tempfile, os, sys, threading, time, unicodedata
 import numpy as np
 import cv2
 import fastshot
@@ -485,6 +485,40 @@ class Eyes:
         d = np.minimum(d, 180 - d)                       # sắc độ vòng tròn (đỏ ở cả 0 lẫn 180)
         hit = (d <= 12) & (hsv[..., 1] >= 80) & (hsv[..., 2] >= 80) & (changed[y0:y + h, x0:x + w] > 0)
         return int(hit.sum()) >= self.RING_MIN * max(1, area)
+
+    def ring_points(self, img) -> list:
+        """Con trỏ CÓ VIỀN MÀU nhìn thấy trực tiếp trên MỘT ảnh, không so với ảnh nền nào — dùng được cả khi nền sau lưng con trỏ chuyển động liên
+        tục (băng quảng cáo của game đổi 32–41% màn hình mỗi ảnh: so với ảnh nền thì con trỏ lẫn vào mảng đổi khổng lồ, mất dấu — đơn hỏng 29-12).
+        Nhận đúng HÌNH của nó: một vòng tròn khép kín mang màu viền, cỡ con trỏ, ruột KHÔNG mang màu viền (đo thật iPhone 8, viền Lục: vòng ngoài
+        56–57 px ở cỡ ảnh 750×1334, dày ~8 px; trên nền game tối, băng quảng cáo và nút hộp thoại sáng đều vậy; nút / thẻ xanh của game không ra
+        hình này). Đây chỉ là NHẬN DẠNG: có phải con trỏ thật không vẫn do bằng chứng chuyển động quyết định (nav._match).
+        Trả [(cx, cy)]; máy chưa bật viền (use_ring), viền dính vào mảng cùng màu, con trỏ bị mép ảnh cắt → không có trong danh sách."""
+        if self.RING_HUE is None or img is None or getattr(img, "ndim", 0) != 3:
+            return []
+        D, hue = self.pointer_size(img), int(self.RING_HUE)
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+        mask = cv2.inRange(hsv, (max(0, hue - 12), 80, 80), (min(180, hue + 12), 255, 255))
+        if hue < 12:                                        # sắc độ là vòng tròn (đỏ ở cả 0 lẫn 180)
+            mask = cv2.bitwise_or(mask, cv2.inRange(hsv, (180 + hue - 12, 80, 80), (180, 255, 255)))
+        elif hue > 168:
+            mask = cv2.bitwise_or(mask, cv2.inRange(hsv, (0, 80, 80), (hue + 12 - 180, 255, 255)))
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        out, lo, hi = [], 1.2 * D, self.RING_MAX * D
+        for i in range(1, n):
+            x, y, w, h, area = (int(v) for v in stats[i])
+            if not (lo <= w <= hi and lo <= h <= hi and abs(w - h) <= 0.15 * D):
+                continue
+            r = (w + h) / 4.0
+            yy, xx = np.mgrid[0:h, 0:w]
+            dx, dy = xx - (w - 1) / 2.0, yy - (h - 1) / 2.0
+            rr, on = np.hypot(dx, dy), lab[y:y + h, x:x + w] == i
+            if on[rr < 0.5 * r].mean() > 0.1 or on[(rr > 0.78 * r) & (rr < 0.94 * r)].mean() < 0.85:
+                continue                                    # ruột đặc (nút tròn, huy hiệu) / vòng đứt quãng (chữ, hoa văn)
+            sector = ((np.arctan2(dy, dx) + math.pi) * 8 / math.pi).astype(int) % 16
+            band = (rr > 0.72 * r) & (rr <= r)
+            if all(on[band & (sector == s)].mean() >= 0.5 for s in range(16)):       # khép kín: đủ cả 16 hướng quanh tâm
+                out.append((int(round(x + w / 2.0)), int(round(y + h / 2.0))))
+        return out
 
     def pointer_blobs(self, ref, img, ignore=()):
         """Định vị con trỏ bằng cách SO `img` với `ref` — một ảnh cùng màn hình chụp lúc con trỏ
