@@ -40,8 +40,12 @@
     vá `groups.json` 7 chỗ (5 chỗ chờ, 2 chỗ bỏ «Limited Draw»; sao lưu `groups.json.bak-data-20261230-063902`; chạy lại: 0 chỗ) → cổng đọc ĐẠT.
   - **Thử trên máy 02, trang KONAMI thật tiếng Indonesia, tài khoản GIẢ (không đặt đơn):** nhận đúng «ngôn ngữ khác» + ô còn tài khoản cũ + liên kết
     «Login dengan KONAMI ID Lain»; bấm vào thì form trống; gửi email → trang mật khẩu (nhãn vẫn là «Password»); Enter gửi được mật khẩu; trang báo sai mật
-    khẩu được `error_box` nhận ra. Từng bước chạy tay bằng `farm run` + gọi hàm nhận diện của bản đã cài, CHƯA chạy qua trọn `jobflow`. CHƯA thử: trang
-    nhập mã OTP tiếng Indonesia, đơn thật đầu tiên → đọc nhật ký đơn đầu tiên của 02.
+    khẩu được `error_box` nhận ra. (Lượt này chạy tay từng bước bằng `farm run`.)
+  - **Đơn thử `NG26123081FA0` (07:04, tài khoản web thử, tài khoản game giả, 40.000đ) chạy trọn `jobflow` trên máy 02:** tự nhận ra trang nhớ tài khoản
+    khác → bấm «KONAMI ID khác» → «không phải tiếng Anh, chạy theo cấu trúc» → gõ email, mật khẩu → kết luận đúng «sai email / mật khẩu» → tạm dừng chờ
+    khách, máy về «Chờ đơn» sau 4 phút 36 giây; `purchase_touched = 0`. Đã huỷ bằng vai khách thử, **40.000đ đã hoàn, không còn gì treo**. CHƯA thử: trang OTP
+    tiếng Indonesia và chặng vào Shop (đóng banner, chờ 180 giây) → đọc nhật ký đơn thật đầu tiên. Đơn cũ `NG261224904BF` nay là `completed` trên web
+    → việc «Huỷ & hoàn tiền» đơn đó không còn.
   - **Đo kiểu bấm trên hộp «konami.net to Sign In» của máy 02 — KHÔNG kết luận được, giữ mặc định `--press 0`:** 6 lượt dùng được, cú đầu ăn 1/2 (thường),
     1/2 (giữ 0,1 giây), 0/2 (giữ 0,2 giây; một lượt hụt cả 9 cú liền). 3 lượt cuối bỏ (hộp còn mở từ lượt trước). Giữ nút lâu hơn không cứu được
     lượt hụt; gốc vẫn chưa rõ. Rủi ro còn lại: bước «Continue» bấm tối đa 8 lần, hụt hết thì đơn lỗi ở chặng đăng nhập (trước tiền).
