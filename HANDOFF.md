@@ -32,10 +32,8 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2026-12-30 11:37 — MÁY PHỤ ĐÃ CÀI `792de84` (`v2026.12.19.1-119-g792de84`, trước đó `f3f3ed7`): con trỏ nhanh hơn. TỪ 11:43 KHÔNG MÁY NÀO NHẬN ĐƠN
-  VÌ GAME BẢO TRÌ (thứ Tư, «Server Maintenance Underway»):**
-  - **Khi game mở lại:** bật 04 (`farm start`) → đo con trỏ trên 02 → bật 02. 05 vẫn nghỉ (chủ dự án). Vòng dò chạy trên máy phụ: `$env:TEMP\ipfm\bt.ps1`,
-    kết quả `bt.txt`, 8 phút một lần, tối đa 30 lần.
+- **2026-12-30 11:37 — MÁY PHỤ ĐÃ CÀI `792de84` (`v2026.12.19.1-119-g792de84`, trước đó `f3f3ed7`): con trỏ nhanh hơn. 12:55 cài tiếp `7227563` (thêm `farm run --wake`,
+  chỉ để đo; mặc định không đổi). 02 + 04 nhận đơn, 05 nghỉ. (Game bảo trì thứ Tư, 11:39 → khoảng 12:30.):**
   - **Đổi gì:** `Eyes.ring_points` thấy thẳng viền màu của con trỏ (chỉ ngoài giai đoạn mua, chỉ máy đã bật viền; 02 / 04 / 05 đều đã bật), một nhịp xa rồi
     chỉnh, mất dấu gần đích thì thử lại, phép thử trượt một lần phải qua hai lần liền mới bấm.
   - **Số đo MÔ PHỎNG (kiểm độc lập):** nền tĩnh 5,13 → 3,84 giây; nền trôi 5,62 → 4,19 giây và trúng 27/30 → 30/30; ảnh chậm 7,02 → 4,90 giây. Giai đoạn mua
@@ -44,8 +42,13 @@
     con trỏ thật bị ẩn dễ lừa hơn (30/30 so với 4/30, chỉ dựng trong mô phỏng); vừa đổi tốc độ con trỏ thì cú đầu chậm hơn.
   - **Test:** 38/38 bộ đạt (ca «đích cạnh dải tự đổi» đổi từ 6/6 may rủi sang ≥ 21/24 hạt giống cố định, 21 = số của bản cũ).
   - **Sao lưu:** `backup-v2026.12.19.1-116-gf3f3ed7-20261230-113735`. Không vá dữ liệu, nên lùi về `f3f3ed7` chỉ cần chép ngược code.
-  - **Đang dò lỗi bấm hụt hộp hệ thống iOS:** mọi kiểu bấm đã đo đều nhích con trỏ ngay sau khi nhả nút (`Hands.WAKE`), chưa thử bỏ. Nhánh đo `farm run --wake
-    now|late|none` (scratchpad `fix30\wake`, `b9e93a0`) chưa kiểm, chưa gộp.
+  - **Lỗi bấm hụt hộp «konami.net to Sign In» trên máy 02 — CHƯA RÕ GỐC, đã loại trừ (đo xen kẽ ngẫu nhiên 12:57–13:29, mỗi cú một kết quả):** nhích ngay
+    sau bấm (đang dùng) 5/23, không nhích 6/23, nhích trễ 0,4 giây 0/7, không nhích + đứng yên 3 giây 3/16. Trên một hộp hụt ≥ 14 cú liền: 4 vị trí khác nhau trong
+    nút và giữ 0,3 giây đều không ăn. Hướng tiếp: hộp hiện DỌC trong khi game nằm ngang → hỏi hướng đặt máy / khoá xoay (`pointerfix.py` dặn đặt máy nằm ngang).
+    Giảm rủi ro đang làm: `repeat` của bước đó 8 → 20 (scratchpad `fix30\rep`).
+  - **Sau khi đo phải ĐÓNG hộp rồi mới `farm start`:** hộp còn mở thì máy dừng ở bước kiểm bàn phím (đã dính 13:34); kiểm `claim_seen_at` trên web.
+  - **Lỗi có sẵn, chưa sửa (đường đơn thật):** trả lời «not-connected» MUỘN của lệnh trước + mất «OK click» → `stepexec.click` bấm hai lần (mô phỏng nhồi lỗi nặng
+    3/3.000). Hướng sửa: chỉ bấm lại khi chắc ERR là của chính lệnh bấm (`Hands._pending` trong scratchpad `fix30\wake3`, `86277b4`, 38/38 bộ test đạt, chưa gộp).
 
 - **2026-12-30 06:39 — MÁY PHỤ ĐÃ CÀI `f3f3ed7` (`v2026.12.19.1-116-gf3f3ed7`, trước đó `f0141f3`). Máy 02 + 04 nhận đơn, 05 nghỉ (chủ dự án xử lý tay, ĐỪNG tự bật):**
   - **Nội dung:** đăng nhập KONAMI khi trang nhớ tài khoản trước bằng ngôn ngữ lạ; gửi form mật khẩu bằng Enter; 5 bước chờ game mở 60 → 180 giây; đóng
