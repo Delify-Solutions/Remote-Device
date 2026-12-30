@@ -128,6 +128,8 @@ class Hands:
 
     def _begin(self, data: str, urgent: bool = False):
         words = [c.split(" ", 1)[0] for c in data.split("\n") if c.strip()]
+        if self._wake_due and not urgent and any(w in ("home", "move", "click", "rclick", "down") for w in words):
+            self.settle()                   # (chỉ có sau cú bấm `--wake none`) báo lại «đã nhả» TRƯỚC thao tác chuột này
         if any(w in ("click", "rclick", "down") for w in words):
             self.presses += 1               # đếm TRƯỚC khi ghi: ghi xong mà cổng lỗi thì lệnh vẫn có thể đã tới iPhone
         gap = self.MIN_GAP - (time.time() - self._sent_at)
@@ -248,7 +250,7 @@ class Hands:
         """Bấm chuột trái tại chỗ con trỏ đang đứng (đứng yên CLICK_DWELL giây rồi bấm, KHÔNG nhích trước — xem WAKE).
         Gửi ĐÚNG MỘT LẦN (không tự bấm lại khi mất phản hồi: bấm đôi còn tệ hơn không bấm)."""
         time.sleep(self.CLICK_DWELL)
-        r = self.burst(["click", *self.WAKE], wait=self.CLICK_ACK)
+        r = self.burst(["click", *self.WAKE], wait=self.CLICK_ACK) if self.CLICK_WAKE == "now" else self.click_apart()
         return next((x for x in r if "click" in x), r[-1] if r else "")
 
     # Giữ nút chuột chừng này giây giữa «nhấn» và «nhả» của một cú bấm. 0 = dùng lệnh `click` của board như trước giờ (nhấn rồi nhả liền nhau, cách
@@ -257,10 +259,70 @@ class Hands:
     # Đặt cho riêng một lần chạy tay: `farm run … --press 0.1`.
     CLICK_HOLD = 0.0
 
+    # Nhịp WAKE sau một cú BẤM (lệnh `click` và press(); vuốt / bấm giữ không đổi). ĐỂ ĐO, chưa đổi mặc định: nghi cú nhích gửi sát sau khi nhả làm
+    # hộp hệ thống iOS bỏ cú bấm (CHƯA chứng minh). "now" = liền một mạch với lệnh nhả như trước giờ; "late" = nhả xong nghỉ WAKE_LATE giây mới gửi;
+    # "none" = không gửi sau cú bấm. Đặt cho riêng một lần chạy tay: `farm run … --wake late`.
+    CLICK_WAKE = "now"
+    WAKE_MODES = ("now", "late", "none")
+    WAKE_LATE = 0.4
+    # Cú bấm `none` vừa rồi chưa được báo lại «đã nhả». Gửi lại lệnh `up` không thay được: board nghĩ nút đã nhả thì `up` không phát gói nào lên iPhone
+    # (thư viện chỉ gửi khi trạng thái nút ĐỔI), chỉ gói di chuột mới mang trạng thái nút. Mà gói đầu của «home» là một cú nhảy 127 đơn vị — nếu gói nhả
+    # đã rớt thì nhả và nhảy đi tới cùng lúc. Nên _begin() nhích 1 đơn vị trước đã, rồi mới cho thao tác chuột kế tiếp đi.
+    _wake_due = False
+
+    def click_apart(self) -> list:
+        """MỘT lệnh `click` không kèm WAKE trong mạch, rồi WAKE theo CLICK_WAKE (late / none). Không gửi lại lệnh bấm. Trả câu trả lời của RIÊNG lệnh
+        bấm: câu trả lời của WAKE không được lẫn vào (một «not-connected» của WAKE mà bị đọc thành lệnh bấm bị từ chối thì bên gọi bấm lần hai)."""
+        r = []
+        try:
+            r = self.burst(["click"], wait=self.CLICK_ACK)
+        finally:                                                             # cổng lỗi lúc chờ trả lời: lệnh bấm có thể đã tới iPhone
+            late = self._wake_after(bool(r) and "not-connected" in r[0])
+        return r or [x for x in late if x.startswith("OK click")]            # («OK click» tới muộn, lẫn vào lượt đọc của WAKE)
+
+    def _wake_after(self, refused: bool) -> list:
+        """Phần WAKE của CLICK_WAKE = late / none, gọi ngay sau khi lệnh nhả đã gửi xong ("now": đã gửi trong mạch → không làm gì). `refused` = board
+        từ chối chính lệnh nhấn: chưa nhấn gì nên không cần. Trả các dòng board trả lời."""
+        if refused or self.CLICK_WAKE == "now":
+            return []
+        self._wake_due = True
+        if self.CLICK_WAKE == "none":
+            return []
+        try:
+            time.sleep(self.WAKE_LATE)
+        finally:                                                             # bị ngắt giữa quãng nghỉ vẫn báo «đã nhả»
+            owed = self._owed
+            r = self.burst(list(self.WAKE), wait=self.CLICK_ACK, urgent=True)      # urgent: không để _begin kéo quãng nghỉ thành AFTER_RELEASE
+            self._wake_due = False                                           # (cổng lỗi thì dấu còn đó: báo lại trước thao tác chuột kế / hết lần chạy)
+            self._owed = self._owed or owed                                  # câu trả lời của lệnh bấm / nhả còn nợ thì vẫn là còn nợ
+        return r
+
+    def settle(self) -> bool:
+        """Cú bấm `none` còn thiếu nhịp WAKE → gửi bây giờ (không sớm hơn AFTER_RELEASE sau khi nhả). Trả: board đã báo xong (hoặc không thiếu gì)?"""
+        if not self._wake_due:
+            return True
+        self._wake_due = False                                               # (gỡ trước: chính WAKE cũng đi qua _begin)
+        try:
+            r = self.burst(list(self.WAKE), wait=self.CLICK_ACK)
+        except BaseException:
+            self._wake_due = True
+            raise
+        return len(r) == len(self.WAKE) and all(x.startswith("OK move") for x in r)
+
+    def wake_end(self) -> bool:
+        """Hết lần chạy có `--wake`: báo «đã nhả» nếu còn thiếu, rồi xoá dấu — lần chạy sau trên cùng phiên không gửi thêm lệnh nào."""
+        try:
+            return self.settle()
+        except Exception:                                                    # cổng lỗi: báo cho người đo, không che lỗi / kết quả của lần chạy
+            return False
+        finally:
+            self._wake_due = False
+
     def press(self, seconds: float) -> tuple:
         """MỘT cú bấm có giữ: `down` → giữ `seconds` giây → `up` kèm WAKE. KHÔNG nhích con trỏ trước khi nhấn (khác hold()). Lệnh nhấn gửi đúng MỘT
         lần; lệnh nhả LUÔN được gửi, kể cả khi lệnh nhấn lỗi / mất phản hồi giữa chừng. Không chờ «OK down» lâu hơn quãng giữ: board trả lời
         muộn thì vẫn nhả đúng giờ (chờ thêm là thành bấm giữ). Trả (câu trả lời của lệnh nhấn | "" nếu không thấy, board đã báo nhả xong?).
+        CLICK_WAKE = late / none: `up` gửi một mình, WAKE theo _wake_after().
 
         Quãng giữ tính từ lúc lệnh nhấn ĐÃ RA KHỎI cổng, không phải từ lúc gọi hàm: _begin() có thể đứng chờ (nhịp MIN_GAP, câu trả lời lệnh trước
         còn nợ) rồi mới ghi — tính từ trước đó thì hết giờ giữ ngay khi vừa nhấn. Không đọc bằng burst(): hạn chờ của nó tính lại sau mỗi dòng log của
@@ -289,22 +351,26 @@ class Hands:
                 time.sleep(left)
         finally:
             refused = bool(r) and "not-connected" in r[0]                    # lệnh nhấn bị từ chối: chưa nhấn gì → khỏi chờ nối lại để nhả
-            for last in (False, True):
-                try:
-                    u = u + self.burst(["up", *self.WAKE], wait=self.CLICK_ACK, urgent=True)
-                except Exception:                                            # cổng lỗi đúng lúc nhả: gửi lại một lần rồi mới để lỗi nổi lên
-                    if last:
-                        raise
-                    continue
-                if refused or last or any(x.startswith("OK up") for x in u):
-                    break
-                if any("not-connected" in x for x in u):                     # Bluetooth rớt đúng lúc đang giữ: chờ nối lại rồi mới nhả được
+            release = ["up", *self.WAKE] if self.CLICK_WAKE == "now" else ["up"]
+            try:
+                for last in (False, True):
                     try:
-                        self.wait_connected(8)
-                    except Exception:
-                        pass
-            self._released_at = time.time()                                  # như lệnh `click`: vừa nhả thì khoan di xa (AFTER_RELEASE)
-            self._owed = self._owed or not r                                 # chưa thấy trả lời của lệnh nhấn → câu muộn có thể còn tới
+                        u = u + self.burst(release, wait=self.CLICK_ACK, urgent=True)
+                    except Exception:                                        # cổng lỗi đúng lúc nhả: gửi lại một lần rồi mới để lỗi nổi lên
+                        if last:
+                            raise
+                        continue
+                    if refused or last or any(x.startswith("OK up") for x in u):
+                        break
+                    if any("not-connected" in x for x in u):                 # Bluetooth rớt đúng lúc đang giữ: chờ nối lại rồi mới nhả được
+                        try:
+                            self.wait_connected(8)
+                        except Exception:
+                            pass
+                self._released_at = time.time()                              # như lệnh `click`: vừa nhả thì khoan di xa (AFTER_RELEASE)
+                self._owed = self._owed or not r                             # chưa thấy trả lời của lệnh nhấn → câu muộn có thể còn tới
+            finally:
+                u = u + self._wake_after(refused)
         down = next((x for x in r + u if x.startswith("OK down")), r[0] if r else "")      # («OK down» tới muộn có thể lẫn vào lượt đọc sau)
         return down, any(x.startswith("OK up") for x in u)
 

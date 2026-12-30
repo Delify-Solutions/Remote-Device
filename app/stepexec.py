@@ -400,7 +400,8 @@ OFFSCREEN_WAIT = 1.5
 def click(nav):
     """Bấm tại chỗ con trỏ đang đứng, ĐÚNG MỘT LẦN (cùng quy ước trả về với hid()).
     Board thật: đứng yên CLICK_DWELL giây rồi gửi [bấm, nhích-về] trong một mạch — KHÔNG nhích trước cú bấm (iOS bỏ qua cú bấm ngay sau
-    khi con trỏ nhúc nhích — xem Hands.WAKE). Hands.CLICK_HOLD > 0 (chỉ khi đo: `farm run … --press`): nhấn – giữ – nhả thay cho lệnh `click`."""
+    khi con trỏ nhúc nhích — xem Hands.WAKE). Hands.CLICK_HOLD > 0 (chỉ khi đo: `farm run … --press`): nhấn – giữ – nhả thay cho lệnh `click`.
+    Hands.CLICK_WAKE khác "now" (chỉ khi đo: `--wake late | none`): nhịp nhích-về gửi muộn / không gửi sau cú bấm."""
     if not hasattr(nav.h, "burst"):
         return hid(nav, "click")
     wake = list(getattr(nav.h, "WAKE", ()))
@@ -420,7 +421,10 @@ def click(nav):
             nav.h.wait_connected(8)
             time.sleep(0.2)
             continue
-        r = [str(x) for x in (nav.h.burst(["click", *wake], wait=float(getattr(nav.h, "CLICK_ACK", 1.0) or 1.0)) or [])]      # xem Hands.CLICK_ACK
+        if getattr(nav.h, "CLICK_WAKE", "now") != "now":
+            r = nav.h.click_apart()
+        else:
+            r = [str(x) for x in (nav.h.burst(["click", *wake], wait=float(getattr(nav.h, "CLICK_ACK", 1.0) or 1.0)) or [])]      # xem Hands.CLICK_ACK
         if any(x.startswith("OK click") for x in r):
             return True, "", True
         # Chỉ gửi lại khi CHÍNH lệnh bấm (dòng đầu) bị board từ chối vì chưa nối Bluetooth.

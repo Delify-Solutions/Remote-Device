@@ -1276,6 +1276,82 @@ def dwell_checks(tmp):
        and args == {"device": DEV, "steps": [TAP], "press": 0.1} and "press" not in cli.collect(run, ap.parse_args(["run", DEV, "@" + sf]), [DEV]),
        "khai báo + dòng lệnh: farm run <máy> @tệp.json --press 0.1", (p, args))
 
+    print("\n== 4c. run_steps có `wake`: nhịp nhích sau cú bấm, chỉ cho một lần chạy tay ==")
+    WK = "move 1 0\nmove -1 0\n"
+    class Port:                                              # cổng giả của Hands THẬT: mỗi dòng một «OK <lệnh>»; on_click chạy đúng lúc lệnh nhấn ra cổng
+        def __init__(self): self.writes, self.q, self.timeout, self.on_click, self.dead = [], b"", 2.0, None, False
+        def reset_input_buffer(self): self.q = b""
+        def flush(self): pass
+        @property
+        def in_waiting(self): return len(self.q)
+        def write(self, data):
+            if self.dead: raise OSError("cổng serial rớt")
+            self.writes.append(data.decode())
+            self.q += b"".join(b"OK " + x.split(b" ")[0] + b"\n" for x in data.split(b"\n") if x)
+            if self.on_click and data.split(b"\n")[0] in (b"click", b"down"): self.on_click()
+        def read(self, n=1):
+            out, self.q = self.q[:n], self.q[n:]
+            return out
+    def wfresh():
+        host, c, server, g, _ = fresh()
+        h = hands.Hands.__new__(hands.Hands); h.ser, h._rx, h._sent_at, h.slept = Port(), b"", 0.0, []
+        host.navs[DEV].h = h
+        return host, c, server, g, h
+    def clean(h): return "CLICK_WAKE" not in vars(h) and h.CLICK_WAKE == "now" and h._wake_due is False
+    PLAIN = ["click\n" + WK]
+    for args, want in (({}, PLAIN), ({"wake": "now"}, PLAIN), ({"wake": "late"}, ["click\n", WK]), ({"wake": "none"}, ["click\n", WK]),
+                       ({"press": 0.05}, ["down\n", "up\n" + WK]), ({"press": 0.05, "wake": "now"}, ["down\n", "up\n" + WK]),
+                       ({"press": 0.05, "wake": "late", "dwell": 0.8}, ["down\n", "up\n", WK]), ({"press": 0.05, "wake": "none", "dwell": 0.8}, ["down\n", "up\n", WK])):
+        host, c, server, g, h = wfresh()
+        r = go(server, h, [TAP], **args)
+        first, late = h.ser.writes[:], h.slept.count(0.4)
+        h.ser.writes.clear(); r2 = go(server, h, [TAP])          # lần chạy sau trên CÙNG phiên, không nêu gì
+        said = "Nhích con trỏ sau cú bấm: %s (chỉ lần chạy này)" % args.get("wake")
+        ok(r["result"]["isError"] is False and first == want and late == (1 if args.get("wake") == "late" else 0) and h.slept[0] == args.get("dwell", DEFAULT)
+           and (said in body(r).splitlines()) == ("wake" in args) and clean(h) and host.held == [] and h.ser.writes == PLAIN and "Nhích" not in body(r2),
+           "run_steps %s → đúng chuỗi lệnh ra cổng; lần chạy sau y như thường" % (args or "không nêu wake"), (first, h.slept, h.ser.writes, body(r)))
+    host, c, server, g, h = wfresh()
+    go(server, h, [TAP, {"type": "wait", "seconds": 1}, TAP], wake="none")
+    ok(h.ser.writes == ["click\n", WK, "click\n", WK], "none: WAKE chỉ tới sau bước chờ — ngay trước thao tác chuột kế và lúc hết lần chạy", h.ser.writes)
+    got = []
+    for mode in ("late", "none"):
+        for steps, hook in (([TAP, {"type": "assert_text", "text": "Không có chữ này"}], None), ([TAP, TAP], "huỷ"), ([TAP], KeyboardInterrupt), ([TAP], OSError)):
+            host, c, server, g, h = wfresh()
+            if hook == "huỷ": h.ser.on_click = c.cancel_all
+            elif hook:
+                def boom3(h=h): h.ser.on_click = None; raise hook("thử")
+                h.ser.on_click = boom3
+            keep_, time.sleep = time.sleep, h.slept.append
+            try:
+                c.run_steps(steps, DEV, wake=mode); raised = None
+            except BaseException as e:
+                raised = type(e)
+            finally:
+                time.sleep = keep_
+            got.append(raised is (hook if isinstance(hook, type) else ToolError) and h.ser.writes == ["click\n", WK] and clean(h) and host.held == [])
+    ok(got == [True] * 8, "bước hỏng / bị huỷ / KeyboardInterrupt / cổng lỗi: vẫn báo «đã nhả» trước khi nhả máy, CLICK_WAKE được trả lại, không sót dấu", got)
+    host, c, server, g, h = wfresh()
+    def die(): h.ser.dead = True
+    h.ser.on_click = die; r = go(server, h, [TAP], wake="none")
+    ok("không báo xong nhịp «đã nhả nút»" in body(r) and clean(h) and host.held == [], "none: cổng chết trước khi kịp báo «đã nhả» → lời kết quả nói rõ", body(r))
+    host, c, server, g, h = wfresh(); wrong = []
+    for v in ("", "NOW", "sớm", "late ", 0, 0.4, True, ["late"]):
+        try:
+            c.run_steps([TAP], DEV, wake=v); wrong.append(v)
+        except ToolError as e:
+            if "now, late, none" not in str(e): wrong.append((v, str(e)))
+    r = go(server, h, [TAP], wake="sớm")
+    ok(wrong == [] and r["result"]["isError"] is True and host.asked == [] and h.ser.writes == [], "wake sai → bị từ chối, nói rõ các giá trị, chưa hề xin máy", (wrong, body(r)))
+    host, c, server, g, h = pfresh()                         # board giả không có click_apart → đặt cũng không có tác dụng
+    r = go(server, h, [TAP], wake="late", press=0.1)
+    ok(r["result"]["isError"] is True and "nhịp nhích sau cú bấm" in body(r) and g.clicks == 0 and "CLICK_WAKE" not in vars(h) and "CLICK_HOLD" not in vars(h) and host.held == [],
+       "phiên không tách được WAKE → báo lỗi rõ, không bấm gì, press vừa đặt cũng được trả lại", body(r))
+    p = run.properties.get("wake") or {}
+    args = cli.collect(run, ap.parse_args(["run", DEV, "@" + sf, "--wake", "late", "--press", "0.1"]), [DEV])
+    ok((p.get("type"), p.get("enum")) == ("string", ["now", "late", "none"]) and "wake" not in run.required and "--wake" in run.help
+       and args == {"device": DEV, "steps": [TAP], "press": 0.1, "wake": "late"} and "wake" not in cli.collect(run, ap.parse_args(["run", DEV, "@" + sf]), [DEV]),
+       "khai báo + dòng lệnh: farm run <máy> @tệp.json --wake late --press 0.1", (p, args))
+
 
 def norm(s):
     return "".join(ch for ch in s.lower() if ch.isalnum())
