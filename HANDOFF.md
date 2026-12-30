@@ -32,10 +32,13 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-30 16:53 — MÁY PHỤ ĐÃ CÀI `83e86bd` (`v2026.12.19.1-125-g83e86bd`).** Con trỏ hụt một lượt không còn làm hỏng bước «konami.net»: hỏi board
+  (`board_problem`) trước khi thử lại, 3 lượt hụt liền (`IF_MISS_MAX`) là thôi, chỉ ngoài giai đoạn mua. 38/38 bộ test, kiểm độc lập đạt (mua: 104.973 ca y hệt).
+  Sao lưu `backup-v2026.12.19.1-123-gc014906-20261230-165246`. Chưa qua đơn thật nào. Đã biết: máy đặt DỌC mà Bluetooth rớt thì bước vẫn mất ~9 phút.
+  - **Đang làm (đợt riêng, đụng tiền):** bấm hai lần vì trả lời ERR muộn; hộp bị coi là đã đóng sau MỘT khung trống; `misses` không về 0 khi sang hộp khác — scratchpad `fix30\dbl`.
 - **2026-12-30 14:41 — MÁY PHỤ ĐÃ CÀI `c014906` (`v2026.12.19.1-123-gc014906`) + vá dữ liệu mục 12.** 02 + 04 nhận đơn (web xác nhận 14:42), 05 nghỉ.
   Hộp «konami.net to Sign In» bấm lại tối đa 20 lần (trước 8) — GIẢM RỦI RO, chưa chữa gốc; giai đoạn mua giữ trần cũ. 38/38 bộ test, kiểm độc lập đạt.
   Sao lưu: `backup-v2026.12.19.1-121-g7227563-20261230-144039`, `groups.json.bak-data-20261230-144045` (lùi code không bắt buộc lùi tệp này: bản cũ kẹp về 10).
-  - **Đang làm:** con trỏ không tới đích MỘT lần (đo: 1/84) là hỏng cả bước dù còn lượt — scratchpad `fix30\rep2`, `f7955d6`, chưa chạy đủ bộ test, chưa kiểm.
   - Một lần hỏng hẳn ở hộp này lưu 20 bộ ảnh, đẩy hết ảnh lỗi bấm cũ (`nav.MISS_KEEP`) → chép thư mục ra trước khi điều tra.
 - **2026-12-30 11:37 — MÁY PHỤ ĐÃ CÀI `792de84` (`v2026.12.19.1-119-g792de84`, trước đó `f3f3ed7`): con trỏ nhanh hơn. 12:55 cài tiếp `7227563` (thêm `farm run --wake`,
   chỉ để đo; mặc định không đổi). 02 + 04 nhận đơn, 05 nghỉ. (Game bảo trì thứ Tư, 11:39 → khoảng 12:30.):**
