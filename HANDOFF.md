@@ -32,10 +32,16 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-30 19:08 — MÁY PHỤ ĐÃ CÀI `ff637d2` (`v2026.12.19.1-127-gff637d2`).** Hết bấm đôi / gõ đôi vì trả lời ERR muộn: chỉ gửi lại khi chắc ERR là của
+  chính lệnh đó; giai đoạn mua, cú không rõ thì không bấm lại (→ đối soát). Ngoài giai đoạn mua: một khung đọc trống chưa đủ để coi hộp đã đóng. 39/39 bộ test, kiểm
+  độc lập phần tiền đạt (giả lập: lệnh chạy đôi 1.320 → 0; trả thừa 0; đơn vào đối soát khi cố ý gây lỗi 128 → 148 trên 322). Chưa qua đơn thật nào.
+  Sao lưu `backup-v2026.12.19.1-125-g83e86bd-20261230-190741`. Lùi về `83e86bd`: an toàn về dữ liệu, nhưng bấm đôi quay lại.
+  - **Để đợt sau (không sai tiền):** (a) `stepexec.py` ~2377 / ~2468: giai đoạn mua, cú không rõ mà hộp đóng chậm ≥ 8 giây rồi hiện hộp Apple khác → đối soát oan (comment nói
+    «chỉ nhìn tiếp» nhưng code dừng sau vài giây); (b) ~2188–2206: lần nhìn thêm vẫn xử lý `scroll` / `check` / `key` / `at` khi chỉ thấy chữ; (c) ca test «chờ 0.3s» của `tap_image`
+    (`test_api_mode.py` ~7010) đỏ khi CPU 100% — nên dùng đồng hồ giả; (d) thêm test cho 3 đột biến còn sống (báo cáo kiểm, scratchpad `fix30\v_dbl`).
 - **2026-12-30 16:53 — MÁY PHỤ ĐÃ CÀI `83e86bd` (`v2026.12.19.1-125-g83e86bd`).** Con trỏ hụt một lượt không còn làm hỏng bước «konami.net»: hỏi board
   (`board_problem`) trước khi thử lại, 3 lượt hụt liền (`IF_MISS_MAX`) là thôi, chỉ ngoài giai đoạn mua. 38/38 bộ test, kiểm độc lập đạt (mua: 104.973 ca y hệt).
   Sao lưu `backup-v2026.12.19.1-123-gc014906-20261230-165246`. Chưa qua đơn thật nào. Đã biết: máy đặt DỌC mà Bluetooth rớt thì bước vẫn mất ~9 phút.
-  - **Đang làm (đợt riêng, đụng tiền):** bấm hai lần vì trả lời ERR muộn; hộp bị coi là đã đóng sau MỘT khung trống; `misses` không về 0 khi sang hộp khác — scratchpad `fix30\dbl`.
 - **2026-12-30 14:41 — MÁY PHỤ ĐÃ CÀI `c014906` (`v2026.12.19.1-123-gc014906`) + vá dữ liệu mục 12.** 02 + 04 nhận đơn (web xác nhận 14:42), 05 nghỉ.
   Hộp «konami.net to Sign In» bấm lại tối đa 20 lần (trước 8) — GIẢM RỦI RO, chưa chữa gốc; giai đoạn mua giữ trần cũ. 38/38 bộ test, kiểm độc lập đạt.
   Sao lưu: `backup-v2026.12.19.1-121-g7227563-20261230-144039`, `groups.json.bak-data-20261230-144045` (lùi code không bắt buộc lùi tệp này: bản cũ kẹp về 10).
@@ -55,9 +61,7 @@
     nút và giữ 0,3 giây đều không ăn. Hướng tiếp: hộp hiện DỌC trong khi game nằm ngang → hỏi hướng đặt máy / khoá xoay (`pointerfix.py` dặn đặt máy nằm ngang).
     Giảm rủi ro: `repeat` của bước đó 8 → 20 (đã cài 14:41).
   - **Sau khi đo phải ĐÓNG hộp rồi mới `farm start`:** hộp còn mở thì máy dừng ở bước kiểm bàn phím (đã dính 13:34); kiểm `claim_seen_at` trên web.
-  - **Lỗi có sẵn, chưa sửa (đường đơn thật):** trả lời «not-connected» MUỘN của lệnh trước + mất «OK click» → `stepexec.click` bấm hai lần (mô phỏng nhồi lỗi nặng
-    3/3.000). Hướng sửa: chỉ bấm lại khi chắc ERR là của chính lệnh bấm (`Hands._pending`, đã có trong `c014906` nhưng mới dùng cho `--wake late|none`). Bước mua cũng đi qua đường này → sửa thành đợt riêng, kiểm kỹ phần tiền.
-
+  - Lỗi bấm hai lần vì trả lời muộn: ĐÃ SỬA ở `ff637d2` (mục trên).
 - **2026-12-30 06:39 — MÁY PHỤ ĐÃ CÀI `f3f3ed7` (`v2026.12.19.1-116-gf3f3ed7`, trước đó `f0141f3`). Máy 02 + 04 nhận đơn, 05 nghỉ (chủ dự án xử lý tay, ĐỪNG tự bật):**
   - **Nội dung:** đăng nhập KONAMI khi trang nhớ tài khoản trước bằng ngôn ngữ lạ; gửi form mật khẩu bằng Enter; 5 bước chờ game mở 60 → 180 giây; đóng
     banner nối nhau tới khi thấy chữ của bước (dừng sau 180 giây hoặc 3 lần bấm màn không đổi, không chạy ở giai đoạn mua); `farm run --press` để đo.
