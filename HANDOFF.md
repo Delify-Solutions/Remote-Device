@@ -44,6 +44,7 @@
   - **Đơn thử trên máy thật `NG261231034AB`** (job 63, 01:59–02:06, máy 04, tài khoản web thử + tài khoản KONAMI thử của chủ dự án, trang tiếng Nhật), cố ý nhập sai 3 mã:
     sau mã 1 nhật ký ghi «Dọn ô mã: còn 1/6 ô có số → bấm vào từng ô để xoá» rồi «Gõ mã: vào được 6/6 ô» — đúng lỗi gốc, đã xử lý được; mã 3 cũng 6/6. Mã 1 và 2 báo sai đúng;
     sau mã 3 trang không còn ô nhập → coi là hết phiên → `otp_limit`, máy nhả đơn. `purchase_touched = 0`; đã huỷ, **40.000đ đã hoàn, không còn gì treo**.
+    Ảnh lưu trên web sau lần gõ lại: 6 ô đúng từng số của mã 2, không sót số cũ. Không có lần «Enter lại» nào (nhật ký không có dòng đó); trang tự bỏ ô nhập sau mã sai thứ 3.
     Chưa thử trên máy thật: nhập lại mã ĐÚNG sau mã sai, trang tiếng Anh, lần gõ lại mật khẩu khi board im.
   - Sao lưu `backup-v2026.12.19.1-127-gff637d2-20261231-014711`; không vá dữ liệu, lùi chỉ cần chép ngược code.
   - **Đơn 30-12 tối:** job 60 (`NG26123035E5B`): nút OK hộp «You're all set» bấm 7 lần không ăn → đối soát, admin đã chốt. Job 62 (`NG261230A3DA4`): board im lúc gõ mật khẩu, đã huỷ, chưa mua gì.
