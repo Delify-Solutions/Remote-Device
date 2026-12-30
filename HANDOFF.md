@@ -60,7 +60,9 @@
   - **Sao lưu:** `backup-v2026.12.19.1-116-gf3f3ed7-20261230-113735`. Không vá dữ liệu, nên lùi về `f3f3ed7` chỉ cần chép ngược code.
   - **Lỗi bấm hụt hộp «konami.net to Sign In» trên máy 02 — CHƯA RÕ GỐC, đã loại trừ (đo xen kẽ ngẫu nhiên 12:57–13:29, mỗi cú một kết quả):** nhích ngay
     sau bấm (đang dùng) 5/23, không nhích 6/23, nhích trễ 0,4 giây 0/7, không nhích + đứng yên 3 giây 3/16. Trên một hộp hụt ≥ 14 cú liền: 4 vị trí khác nhau trong
-    nút và giữ 0,3 giây đều không ăn. Hướng tiếp: hộp hiện DỌC trong khi game nằm ngang → hỏi hướng đặt máy / khoá xoay (`pointerfix.py` dặn đặt máy nằm ngang).
+    nút và giữ 0,3 giây đều không ăn. **CHỈ MÁY 02 BỊ** (nhật ký đơn, cùng phần mềm):
+    02 ăn 8/25 cú qua 8 đơn; 04 ăn ngay cú đầu 13/14 đơn gần nhất; 05 6/7 đơn → gốc nằm ở máy 02 (cách đặt / khoá xoay / cài đặt iPhone), không phải code.
+    Đang nghi: hộp hiện DỌC trong khi game nằm ngang → so cách đặt và cài đặt của 02 với 04 (`pointerfix.py` dặn đặt máy nằm ngang).
     Giảm rủi ro: `repeat` của bước đó 8 → 20 (đã cài 14:41).
   - **Sau khi đo phải ĐÓNG hộp rồi mới `farm start`:** hộp còn mở thì máy dừng ở bước kiểm bàn phím (đã dính 13:34); kiểm `claim_seen_at` trên web.
   - Lỗi bấm hai lần vì trả lời muộn: ĐÃ SỬA ở `ff637d2` (mục trên).
