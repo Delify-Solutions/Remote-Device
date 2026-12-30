@@ -74,8 +74,8 @@
         "timeout": 40,
         "text": "\"konami.net\" để đăng nhập|\"konami.net\" to Sign In",
         "tap": "Tiếp tục|Continue",
-        "note": "hộp «konami.net» hiện sau 13–19 giây → chờ tối đa 40 giây; iOS có lúc bỏ qua cú bấm → bấm lại tới khi đóng (tối đa 8 lần)",
-        "repeat": 8
+        "note": "hộp «konami.net» hiện sau 13–19 giây → chờ tối đa 40 giây; iOS có lúc bỏ qua cú bấm → bấm lại tới khi đóng (tối đa 20 lần)",
+        "repeat": 20
        },
        {
         "type": "wait_text",

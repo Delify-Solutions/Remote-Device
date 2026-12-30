@@ -407,7 +407,7 @@ def click(nav):
     wake = list(getattr(nav.h, "WAKE", ()))
     keep = float(getattr(nav.h, "CLICK_HOLD", 0) or 0)
     time.sleep(float(getattr(nav.h, "CLICK_DWELL", 0) or 0))      # con trỏ đứng yên trên nút một chút rồi mới bấm (xem Hands.CLICK_DWELL)
-    r = []
+    r, refused = [], False          # refused = CHÍNH lệnh bấm bị board từ chối vì chưa nối Bluetooth
     for _ in range(3):
         nav._hid_sent = getattr(nav, "_hid_sent", 0) + 1       # đếm TRƯỚC khi gửi (xem hid)
         if keep > 0:
@@ -416,25 +416,27 @@ def click(nav):
                 return True, "", True
             # như lệnh `click`: chỉ nhấn lại khi CHÍNH lệnh nhấn bị từ chối vì chưa nối Bluetooth (chắc chắn chưa nhấn gì)
             r = [down] if "not-connected" in down else [x for x in (down, "OK up" if up else "chưa báo nhả nút") if x]
-            if "not-connected" not in down:
+            refused = "not-connected" in down
+            if not refused:
                 break
             nav.h.wait_connected(8)
             time.sleep(0.2)
             continue
         if getattr(nav.h, "CLICK_WAKE", "now") != "now":
-            r = nav.h.click_apart()
+            done, refused, r = nav.h.click_apart()
         else:
             r = [str(x) for x in (nav.h.burst(["click", *wake], wait=float(getattr(nav.h, "CLICK_ACK", 1.0) or 1.0)) or [])]      # xem Hands.CLICK_ACK
-        if any(x.startswith("OK click") for x in r):
+            done, refused = any(x.startswith("OK click") for x in r), bool(r) and "not-connected" in r[0]
+        if done:
             return True, "", True
         # Chỉ gửi lại khi CHÍNH lệnh bấm (dòng đầu) bị board từ chối vì chưa nối Bluetooth.
         # «not-connected» ở dòng khác (lệnh nhích) không nói gì về lệnh bấm: Bluetooth có thể vừa nối lại
         # đúng lúc đó, cú bấm đã chạy mà mất phản hồi — gửi lại sẽ thành bấm đôi.
-        if not (r and "not-connected" in r[0]):
+        if not refused:
             break
         nav.h.wait_connected(8)
         time.sleep(0.2)
-    if r and "not-connected" in r[0]:
+    if refused:
         return False, "Bluetooth chưa nối với iPhone", False
     return False, "board không phản hồi đủ (không rõ lệnh bấm đã chạy hay chưa)" + (" — board trả lời: %s" % " | ".join(x[:40] for x in r[:4]) if r else " — board im lặng"), True
 
@@ -2036,8 +2038,10 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         # Chỗ chữ của từng trường hợp lúc được xử lý (where), đã từng mất đi sau đó chưa (gone), đã cho thêm thời gian chờ nút hiện chưa
         # (regrace) — để phân biệt «chữ còn ở CHỖ KHÁC sau khi hộp thoại đóng» với «hộp thoại HIỆN LẠI mà nút chưa kịp hiện».
         where, gone, regrace = [None] * len(cases), [False] * len(cases), [False] * len(cases)
-        try:                                          # `repeat`: bấm lại tối đa bao nhiêu lần khi bấm rồi mà hộp thoại vẫn còn (mặc định IF_REPEAT)
-            repeat = max(1, min(int(tmpl.get("repeat") or IF_REPEAT), IF_REPEAT_MAX))
+        # `repeat`: bấm lại tối đa bao nhiêu lần khi bấm rồi mà hộp thoại vẫn còn (mặc định IF_REPEAT). Bước MỘT trường hợp: `timeout` chỉ là giờ chờ hộp
+        # HIỆN RA, không cắt vòng bấm lại (còn thấy hộp + nút thì bấm tiếp tới đủ số lần; hộp đi là xong ngay)
+        try:
+            repeat = max(1, min(int(tmpl.get("repeat") or IF_REPEAT), IF_REPEAT_MAX if not money(nav) else IF_REPEAT_BUY))
         except (TypeError, ValueError):
             raise ConfigError("bước «Nếu thấy chữ … thì bấm»: số lần bấm lại phải là số")
         # số lần bấm tối đa của TỪNG trường hợp (case_repeat): `repeat` riêng của trường hợp, không thì của bước; giai đoạn mua chỉ hộp báo mua XONG
@@ -2533,7 +2537,12 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
 
 
 IF_MOVING_MAX = 8        # bước «nếu … thì bấm»: thấy nút mà nó chưa đứng yên quá chừng này lần → dừng, báo lỗi (không nhìn mãi)
-IF_REPEAT_MAX = 10       # trường `repeat` của bước «nếu … thì bấm» (bấm liên tục tới khi hộp thoại đóng) không vượt quá chừng này lần
+# Trường `repeat` của bước «nếu … thì bấm» (bấm liên tục tới khi hộp thoại đóng) không vượt quá chừng này lần. 10 → 20 (2026-12-30) là GIẢM RỦI RO trong khi
+# tìm gốc, KHÔNG phải sửa gốc: đo trên máy thật, hộp iOS «"konami.net" to Sign In» của một iPhone chỉ nhận khoảng 1/4 số cú bấm dù con trỏ đúng đích (đã loại
+# trừ vị trí bấm, giữ nút, nhịp nhích sau bấm, thời gian đứng yên) — 8 cú thì khoảng 1/10 đơn hỏng ở bước đăng nhập (chưa đụng tiền). 20 cú
+# chỉ giảm tỉ lệ đó khi các cú bấm hụt độc lập với nhau — từng có lượt hụt 9 cú liền. Tìm ra gốc thì xét hạ lại.
+IF_REPEAT_MAX = 20
+IF_REPEAT_BUY = 10       # … ở giai đoạn MUA: giữ trần cũ
 IF_REPEAT = 2            # cùng một trường hợp của bước «nếu … thì bấm» được bấm tối đa chừng này lần (bấm rồi vẫn thấy mãi = hộp thoại không đóng)
 
 
@@ -2587,9 +2596,9 @@ IF_GAP_MAX = 30.0        # `repeat_gap` của một trường hợp: hai cú b�
 def case_repeat(nav, c: dict, step_repeat: int) -> int:
     """Số lần bấm tối đa của trường hợp `c` (if_cases): `repeat` RIÊNG của nó, không khai thì `repeat` của bước. Giai đoạn MUA (money): chỉ trường hợp mà
     chữ của nó là màn mua THÀNH CÔNG (success_anchor — «You're all set»: Apple đã trừ tiền xong, nút «OK» chỉ đóng hộp) mới được quá IF_REPEAT lần;
-    «Confirmation» → «Buy», «Require password…» luôn ≤ IF_REPEAT dù bước / trường hợp khai bao nhiêu."""
+    và cũng không quá IF_REPEAT_BUY; «Confirmation» → «Buy», «Require password…» luôn ≤ IF_REPEAT dù bước / trường hợp khai bao nhiêu."""
     n = c["repeat"] or step_repeat
-    return n if not money(nav) or success_anchor(c["text"]) else min(n, IF_REPEAT)
+    return n if not money(nav) else min(n, IF_REPEAT_BUY if success_anchor(c["text"]) else IF_REPEAT)
 
 
 def if_cases(tmpl: dict, vars: dict) -> list:

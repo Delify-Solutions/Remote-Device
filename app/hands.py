@@ -88,6 +88,7 @@ class Hands:
                 line, self._rx = self._rx[:nl], self._rx[nl + 1:]
                 text = line.decode("utf-8", "ignore").strip()
                 if text:
+                    self._answered(text)
                     yield text
                 continue
             left = deadline - time.time()
@@ -99,6 +100,21 @@ class Hands:
     presses = 0         # số lần lệnh nhấn nút chuột (click / down) đã được GHI ra cổng — xem stepexec.gesture()
 
     _owed = False       # lệnh trước CHƯA nhận được câu trả lời (hết giờ) → câu trả lời muộn của nó có thể còn tới
+
+    # Tên các lệnh đã gửi mà câu trả lời CÒN CÓ THỂ tới, theo thứ tự gửi. Firmware trả đúng một dòng mỗi lệnh, đúng thứ tự → danh sách này không bao giờ
+    # thiếu, chỉ có thể thừa (câu trả lời bị rơi / bị bỏ lúc xoá bộ đệm; «OK» đúng tên của một lệnh sau đó dọn phần thừa). Chỉ GHI SỔ, không đổi việc
+    # gửi hay chờ của đường thường; _ask() (--wake late / none) dựa vào nó để biết một dòng ERR chắc chắn là của lệnh nào — `_owed` không đủ: nó tắt
+    # ngay khi burst() đếm đủ dòng, kể cả dòng muộn của lệnh trước.
+    _pending = ()
+
+    def _answered(self, line: str):
+        """Board vừa trả `line` → bỏ khỏi _pending những lệnh CHẮC CHẮN đã được trả lời (dòng này là của lệnh đầu tiên khớp, hoặc của lệnh sau nó)."""
+        if line.startswith("ERR"):
+            self._pending = self._pending[1:]
+            return
+        i = next((i for i, w in enumerate(self._pending) if line.startswith(self.REPLY.get(w, ("OK " + w,)))), None)
+        if i is not None:
+            self._pending = self._pending[i + 1:]
 
     @staticmethod
     def _clean(cmd: str) -> str:
@@ -150,6 +166,7 @@ class Hands:
             self._homed_at = None           # (lệnh «home» này được board báo xong thì send() ghi lại)
         self.ser.reset_input_buffer()
         self._rx = b""
+        self._pending = (*self._pending, *words)[-64:]      # (ghi TRƯỚC khi gửi: ghi lỗi giữa chừng thì lệnh vẫn có thể đã tới board)
         self.ser.write(data.encode("ascii"))
         self.ser.flush()
 
@@ -250,7 +267,10 @@ class Hands:
         """Bấm chuột trái tại chỗ con trỏ đang đứng (đứng yên CLICK_DWELL giây rồi bấm, KHÔNG nhích trước — xem WAKE).
         Gửi ĐÚNG MỘT LẦN (không tự bấm lại khi mất phản hồi: bấm đôi còn tệ hơn không bấm)."""
         time.sleep(self.CLICK_DWELL)
-        r = self.burst(["click", *self.WAKE], wait=self.CLICK_ACK) if self.CLICK_WAKE == "now" else self.click_apart()
+        if self.CLICK_WAKE != "now":
+            done, refused, _ = self.click_apart()
+            return "OK click" if done else "ERR not-connected" if refused else ""
+        r = self.burst(["click", *self.WAKE], wait=self.CLICK_ACK)
         return next((x for x in r if "click" in x), r[-1] if r else "")
 
     # Giữ nút chuột chừng này giây giữa «nhấn» và «nhả» của một cú bấm. 0 = dùng lệnh `click` của board như trước giờ (nhấn rồi nhả liền nhau, cách
@@ -265,20 +285,46 @@ class Hands:
     CLICK_WAKE = "now"
     WAKE_MODES = ("now", "late", "none")
     WAKE_LATE = 0.4
-    # Cú bấm `none` vừa rồi chưa được báo lại «đã nhả». Gửi lại lệnh `up` không thay được: board nghĩ nút đã nhả thì `up` không phát gói nào lên iPhone
+    # Cú bấm late / none vừa rồi chưa được báo lại «đã nhả» (và board chưa xác nhận nhịp báo lại đó). Gửi lại lệnh `up` không thay được: board nghĩ nút đã nhả thì `up` không phát gói nào lên iPhone
     # (thư viện chỉ gửi khi trạng thái nút ĐỔI), chỉ gói di chuột mới mang trạng thái nút. Mà gói đầu của «home» là một cú nhảy 127 đơn vị — nếu gói nhả
     # đã rớt thì nhả và nhảy đi tới cùng lúc. Nên _begin() nhích 1 đơn vị trước đã, rồi mới cho thao tác chuột kế tiếp đi.
     _wake_due = False
 
-    def click_apart(self) -> list:
-        """MỘT lệnh `click` không kèm WAKE trong mạch, rồi WAKE theo CLICK_WAKE (late / none). Không gửi lại lệnh bấm. Trả câu trả lời của RIÊNG lệnh
-        bấm: câu trả lời của WAKE không được lẫn vào (một «not-connected» của WAKE mà bị đọc thành lệnh bấm bị từ chối thì bên gọi bấm lần hai)."""
-        r = []
+    _up_due = False         # …và cả lệnh `up` của cú bấm đó (--press) cũng chưa được board xác nhận → lần báo lại phải kèm `up`
+
+    def _ask(self, cmds: list, urgent: bool = False) -> tuple:
+        """Gửi `cmds` liền mạch rồi đọc tới khi CHẮC đã có câu trả lời của từng lệnh. Trả (own, seen): own = đúng len(cmds) câu trả lời của chính các
+        lệnh này, None nếu không chắc; seen = mọi dòng đã thấy. Khác burst(): không đếm số dòng — câu trả lời MUỘN của lệnh trước (ERR không mang tên
+        lệnh, «OK move»…) không bị nhận là của lệnh này, cũng không chiếm chỗ câu trả lời thật tới sau nó (xem _pending)."""
+        self._begin("".join(self._clean(c) + "\n" for c in cmds), urgent)
+        seen = []
         try:
-            r = self.burst(["click"], wait=self.CLICK_ACK)
+            while self._pending:
+                line = next((x for x in self._lines(time.time() + self.CLICK_ACK) if self._is_reply(x)), None)
+                if line is None:
+                    break
+                seen.append(line)
+        finally:
+            self.ser.timeout = 2.0
+            self._sent_at = time.time()
+            self._owed = bool(self._pending)
+        return (None if self._pending or len(seen) < len(cmds) else seen[-len(cmds):]), seen
+
+    def click_apart(self) -> tuple:
+        """MỘT lệnh `click` không kèm WAKE trong mạch, rồi WAKE theo CLICK_WAKE (late / none). Không gửi lại lệnh bấm. Trả (đã bấm xong?, board CHẮC CHẮN
+        từ chối chính lệnh bấm?, các dòng board trả lời). Cả hai đều False = không rõ → bên gọi không được bấm lại."""
+        done = refused = False
+        seen = []
+        try:
+            own, seen = self._ask(["click"])
+            done = own is not None and own[0].startswith("OK click")
+            refused = own is not None and "not-connected" in own[0]
         finally:                                                             # cổng lỗi lúc chờ trả lời: lệnh bấm có thể đã tới iPhone
-            late = self._wake_after(bool(r) and "not-connected" in r[0])
-        return r or [x for x in late if x.startswith("OK click")]            # («OK click» tới muộn, lẫn vào lượt đọc của WAKE)
+            due = self._pending.count("click")
+            late = self._wake_after(refused)
+        if not done and due and sum(x.startswith("OK click") for x in late) >= due:      # «OK click» tới muộn, lẫn vào lượt đọc của WAKE
+            done = True
+        return done, refused, seen + late
 
     def _wake_after(self, refused: bool) -> list:
         """Phần WAKE của CLICK_WAKE = late / none, gọi ngay sau khi lệnh nhả đã gửi xong ("now": đã gửi trong mạch → không làm gì). `refused` = board
@@ -291,23 +337,29 @@ class Hands:
         try:
             time.sleep(self.WAKE_LATE)
         finally:                                                             # bị ngắt giữa quãng nghỉ vẫn báo «đã nhả»
-            owed = self._owed
-            r = self.burst(list(self.WAKE), wait=self.CLICK_ACK, urgent=True)      # urgent: không để _begin kéo quãng nghỉ thành AFTER_RELEASE
-            self._wake_due = False                                           # (cổng lỗi thì dấu còn đó: báo lại trước thao tác chuột kế / hết lần chạy)
-            self._owed = self._owed or owed                                  # câu trả lời của lệnh bấm / nhả còn nợ thì vẫn là còn nợ
-        return r
+            seen = self._nudge(urgent=True)                                  # urgent: không để _begin kéo quãng nghỉ thành AFTER_RELEASE
+        return seen
+
+    def _nudge(self, urgent: bool = False) -> list:
+        """Gửi nhịp «đã nhả» còn thiếu. Dấu _wake_due chỉ được xoá khi board xác nhận TỪNG lệnh của nhịp; bị từ chối, im lặng, cổng lỗi → dấu còn đó
+        (báo lại trước thao tác chuột kế / hết lần chạy). Trả các dòng board trả lời."""
+        # Lệnh trước còn thiếu câu trả lời → kèm `status` (không gửi gì lên iPhone): nó được trả lời nghĩa là mọi câu trả lời trước nó đã tới hết, khỏi báo oan
+        # «không xác nhận» chỉ vì một dòng cũ bị rơi.
+        cmds = (["up"] if self._up_due else []) + list(self.WAKE) + (["status"] if self._pending else [])
+        good, self._wake_due = False, False                                  # (gỡ tạm: chính nhịp này cũng đi qua _begin)
+        try:
+            own, seen = self._ask(cmds, urgent)
+            good = own is not None and all(x.startswith(self.REPLY.get(c, ("OK " + c.split(" ")[0],))) for x, c in zip(own, cmds))
+        finally:
+            self._wake_due = not good
+            self._up_due = self._up_due and not good
+        return seen
 
     def settle(self) -> bool:
-        """Cú bấm `none` còn thiếu nhịp WAKE → gửi bây giờ (không sớm hơn AFTER_RELEASE sau khi nhả). Trả: board đã báo xong (hoặc không thiếu gì)?"""
-        if not self._wake_due:
-            return True
-        self._wake_due = False                                               # (gỡ trước: chính WAKE cũng đi qua _begin)
-        try:
-            r = self.burst(list(self.WAKE), wait=self.CLICK_ACK)
-        except BaseException:
-            self._wake_due = True
-            raise
-        return len(r) == len(self.WAKE) and all(x.startswith("OK move") for x in r)
+        """Cú bấm late / none còn thiếu nhịp «đã nhả» → gửi bây giờ (không sớm hơn AFTER_RELEASE sau khi nhả). Trả: không còn thiếu gì?"""
+        if self._wake_due:
+            self._nudge()
+        return not self._wake_due
 
     def wake_end(self) -> bool:
         """Hết lần chạy có `--wake`: báo «đã nhả» nếu còn thiếu, rồi xoá dấu — lần chạy sau trên cùng phiên không gửi thêm lệnh nào."""
@@ -316,7 +368,7 @@ class Hands:
         except Exception:                                                    # cổng lỗi: báo cho người đo, không che lỗi / kết quả của lần chạy
             return False
         finally:
-            self._wake_due = False
+            self._wake_due = self._up_due = False
 
     def press(self, seconds: float) -> tuple:
         """MỘT cú bấm có giữ: `down` → giữ `seconds` giây → `up` kèm WAKE. KHÔNG nhích con trỏ trước khi nhấn (khác hold()). Lệnh nhấn gửi đúng MỘT
@@ -338,8 +390,8 @@ class Hands:
                     if left <= 0:
                         break
                     line = next(self._lines(time.time() + left), None)
-                    if line is not None and self._is_reply(line):
-                        r.append(line)
+                    if line is not None and self._is_reply(line) and (self.CLICK_WAKE == "now" or not self._pending):
+                        r.append(line)                                       # (late / none: chỉ nhận dòng CHẮC là của lệnh nhấn — xem _pending)
             finally:
                 self.ser.timeout = 2.0
                 self._sent_at = time.time()
@@ -351,11 +403,11 @@ class Hands:
                 time.sleep(left)
         finally:
             refused = bool(r) and "not-connected" in r[0]                    # lệnh nhấn bị từ chối: chưa nhấn gì → khỏi chờ nối lại để nhả
-            release = ["up", *self.WAKE] if self.CLICK_WAKE == "now" else ["up"]
             try:
                 for last in (False, True):
                     try:
-                        u = u + self.burst(release, wait=self.CLICK_ACK, urgent=True)
+                        u = u + (self.burst(["up", *self.WAKE], wait=self.CLICK_ACK, urgent=True) if self.CLICK_WAKE == "now" else
+                                 self._ask(["up"], urgent=True)[1])
                     except Exception:                                        # cổng lỗi đúng lúc nhả: gửi lại một lần rồi mới để lỗi nổi lên
                         if last:
                             raise
@@ -370,6 +422,7 @@ class Hands:
                 self._released_at = time.time()                              # như lệnh `click`: vừa nhả thì khoan di xa (AFTER_RELEASE)
                 self._owed = self._owed or not r                             # chưa thấy trả lời của lệnh nhấn → câu muộn có thể còn tới
             finally:
+                self._up_due = self.CLICK_WAKE != "now" and not refused and not any(x.startswith("OK up") for x in u)
                 u = u + self._wake_after(refused)
         down = next((x for x in r + u if x.startswith("OK down")), r[0] if r else "")      # («OK down» tới muộn có thể lẫn vào lượt đọc sau)
         return down, any(x.startswith("OK up") for x in u)

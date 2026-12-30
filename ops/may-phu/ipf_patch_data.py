@@ -12,6 +12,8 @@ lỗi thay vì ngay đơn đầu → lùi về ≤ 4edbe36 cũng phải khôi ph
 code mới — jobflow.form_problem, same_account — bản cũ không có.)
 Dữ liệu mục 11 (drop_draw — bỏ các chỗ khai riêng banner «Limited Draw») trên code TRƯỚC stepexec.CASE_X_NEAR: banner đó che màn từ đầu thì bước chờ «Shop» đứng
 tới hết giờ rồi bước «Shop» mới đóng, tối đa 2 cái mỗi bước → chậm, 3 cái nối nhau thì đơn treo (không bấm nhầm gì, chưa tới chặng mua) → lùi cả dữ liệu.
+Dữ liệu mục 12 (`repeat: 20` của hộp «konami.net») trên code CŨ (stepexec.IF_REPEAT_MAX = 10): bản cũ tự kẹp về 10 lần — vẫn hơn 8 lần trước khi vá, không bấm
+nhầm gì, chưa tới chặng mua → lùi code KHÔNG cần lùi mục này (mở bước đó trong trình sửa kịch bản bản cũ rồi lưu thì số ghi thành 10; cài lại bản mới thì chạy lại bộ vá).
 
 Vá DỮ LIỆU kịch bản đang dùng trên máy đã cài (app\\data\\groups.json — ipf_update.py không đụng app\\data) cho khớp
 app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
@@ -51,6 +53,9 @@ app/defaults/groups.json (2026-12-21), trong mọi kịch bản NHẬN ĐƠN:
      chờ «Shop» → `timeout: 180`. Chỉ NÂNG khi đang ghi số nhỏ hơn; không đụng chặng mua / sau mua / nhập mã. Không tìm đủ 5 bước (vd `until` đã ghi khác) → in
      CANH BAO nêu bước còn thiếu, không đoán. Bản tool cũ hơn stepexec.IF_TIMEOUT_MAX cắt bước
      «nếu thấy…» ở 120 giây — vô hại, lùi code không cần lùi mục này.
+ 12. (2026-12-30, đo trên máy thật — CẦN bản tool có stepexec.IF_REPEAT_MAX = 20, bản cũ kẹp về 10) Hộp iOS «"konami.net" to Sign In» của một iPhone chỉ nhận
+     khoảng 1/4 số cú bấm → bước «Tiếp tục|Continue» của hộp đó ở chặng «Đăng nhập»: `repeat` 8 → 20. GIẢM RỦI RO trong khi tìm gốc, không phải sửa gốc.
+     Chỉ NÂNG khi đang ghi số nhỏ hơn; không tìm thấy bước, bước đã sửa khác dạng → CANH BAO, không đụng.
 
     python ipf_patch_data.py <đường dẫn groups.json> [--dry]
 
@@ -134,6 +139,7 @@ SEND_PASS = {"type": "tap_text", "text": "Login", "timeout": 5, "image": BTN_JP,
 PASS_DO = {"type": "wait_text", "text": "Password", "word": True, "timeout": 25,
            "note": "trang mật khẩu đã hiện (nhãn «Password» để tiếng Anh ở mọi ngôn ngữ). Khớp trọn từ: «Passwords» là nút của thanh phụ bàn phím iOS"}
 TITLE, OPEN_WAIT = "Konami Digital Entertainment", 180          # mục 10
+SIGN_IN, SIGN_TAPS = '"konami.net" to Sign In', 20               # mục 12 (khớp stepexec.IF_REPEAT_MAX)
 n = 0
 
 
@@ -163,6 +169,41 @@ def longer_wait(steps, name, where, untils):
                 st["note"] = st["note"].replace("tối đa %g giây" % now, "tối đa %d giây" % OPEN_WAIT)
             done += 1
             print("sua:", name, "|", where, "buoc", k + 1, "-> cho game mo %g -> %d giay" % (now, OPEN_WAIT))
+    return done
+
+
+def more_taps(login, name):
+    """Mục 12: nâng `repeat` của hộp «"konami.net" to Sign In» → «Continue» ở chặng đăng nhập. Trả số chỗ sửa. Số ghi ở bước (bước một trường hợp) hoặc ở chính
+    trường hợp đó (trình sửa ghi vậy khi bước có thêm trường hợp khác); không bao giờ nâng số của bước có nhiều trường hợp — nó áp cho cả các hộp kia."""
+    done, found = 0, False
+    for k, st in enumerate(login):
+        if not isinstance(st, dict) or st.get("type") != "tap_if":
+            continue
+        cases = [c for c in st.get("cases") if isinstance(c, dict)] if isinstance(st.get("cases"), list) else []
+        cases = cases or [st]
+        for c in cases:
+            if SIGN_IN not in str(c.get("text")).split("|") or "Continue" not in str(c.get("tap")).split("|"):
+                continue
+            found = True
+            at = c if len(cases) > 1 or c.get("repeat") else st
+            now = c.get("repeat") or st.get("repeat") or 2           # (không ghi = 2 lần: stepexec.IF_REPEAT)
+            if isinstance(now, bool) or not isinstance(now, (int, float)):
+                print("CANH BAO:", name, "| dang nhap buoc", k + 1, "hop «konami.net»: so lan bam lai ghi «%s» — KHONG sua, xem tay" % str(now)[:20])
+            elif now >= SIGN_TAPS:
+                print("da co roi:", name, "| dang nhap buoc", k + 1, "hop «konami.net» bam lai toi da %d lan" % now)
+            else:
+                at["repeat"] = SIGN_TAPS
+                for x in (st, c) if c is not st else (st,):
+                    if isinstance(x.get("note"), str):
+                        x["note"] = x["note"].replace("tối đa %d lần" % now, "tối đa %d lần" % SIGN_TAPS)
+                done += 1
+                print("sua:", name, "| dang nhap buoc", k + 1, "hop «konami.net» -> bam lai toi da %d -> %d lan" % (now, SIGN_TAPS))
+    if not found:
+        others = ["buoc %d ghi «%s» → «%s»" % (k + 1, str(c.get("text"))[:60], str(c.get("tap"))[:40]) for k, st in enumerate(login)
+                  if isinstance(st, dict) and st.get("type") == "tap_if"
+                  for c in [st] + (st.get("cases") if isinstance(st.get("cases"), list) else []) if isinstance(c, dict) and "konami.net" in str(c.get("text"))]
+        print("CANH BAO:", name, "| dang nhap: khong thay buoc hop «%s» → «Continue» -> CHUA nang so lan bam lai len %d, xem tay" % (SIGN_IN, SIGN_TAPS),
+              "(%s)" % "; ".join(others) if others else "")
     return done
 
 
@@ -261,6 +302,7 @@ for g in groups:
         if "konami" in json.dumps(steps, ensure_ascii=False).lower():             # (kịch bản game khác: không có các bước này là đúng)
             n += longer_wait(steps.get("login") or [], name, "dang nhap", (TITLE,))
             n += longer_wait(steps.get("nav") or [], name, "nav", (TITLE, "Shop"))
+            n += more_taps(steps.get("login") or [], name)
         for k, st in enumerate(steps.get("nav") or []):
             for c in ([st] if st.get("type") == "tap_if" and not st.get("cases") else
                       [c for c in st.get("cases") or [] if isinstance(c, dict)] if st.get("type") == "tap_if" else []):

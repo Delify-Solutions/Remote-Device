@@ -1287,7 +1287,7 @@ def dwell_checks(tmp):
         def write(self, data):
             if self.dead: raise OSError("cổng serial rớt")
             self.writes.append(data.decode())
-            self.q += b"".join(b"OK " + x.split(b" ")[0] + b"\n" for x in data.split(b"\n") if x)
+            self.q += b"".join(b"OK " + (b"ble=connected" if x == b"status" else x.split(b" ")[0]) + b"\n" for x in data.split(b"\n") if x)
             if self.on_click and data.split(b"\n")[0] in (b"click", b"down"): self.on_click()
         def read(self, n=1):
             out, self.q = self.q[:n], self.q[n:]
@@ -1296,8 +1296,12 @@ def dwell_checks(tmp):
         host, c, server, g, _ = fresh()
         h = hands.Hands.__new__(hands.Hands); h.ser, h._rx, h._sent_at, h.slept = Port(), b"", 0.0, []
         host.navs[DEV].h = h
+        host.at_done, done = [], host.done                   # trạng thái ĐÚNG LÚC báo «xong» cho nơi giữ cổng: từ đây bên khác có thể dùng phiên này
+        host.done = lambda n: (host.at_done.append((clean(h), len(h.ser.writes))), done(n))
         return host, c, server, g, h
     def clean(h): return "CLICK_WAKE" not in vars(h) and h.CLICK_WAKE == "now" and h._wake_due is False
+    def settled(host, h, n=None):                            # đã trả lại hết, không lệnh nào ra cổng SAU lúc `done` (n = số lượt ghi của lần chạy)
+        return clean(h) and host.held == [] and host.at_done[:1] == [(True, len(h.ser.writes) if n is None else n)]
     PLAIN = ["click\n" + WK]
     for args, want in (({}, PLAIN), ({"wake": "now"}, PLAIN), ({"wake": "late"}, ["click\n", WK]), ({"wake": "none"}, ["click\n", WK]),
                        ({"press": 0.05}, ["down\n", "up\n" + WK]), ({"press": 0.05, "wake": "now"}, ["down\n", "up\n" + WK]),
@@ -1308,8 +1312,8 @@ def dwell_checks(tmp):
         h.ser.writes.clear(); r2 = go(server, h, [TAP])          # lần chạy sau trên CÙNG phiên, không nêu gì
         said = "Nhích con trỏ sau cú bấm: %s (chỉ lần chạy này)" % args.get("wake")
         ok(r["result"]["isError"] is False and first == want and late == (1 if args.get("wake") == "late" else 0) and h.slept[0] == args.get("dwell", DEFAULT)
-           and (said in body(r).splitlines()) == ("wake" in args) and clean(h) and host.held == [] and h.ser.writes == PLAIN and "Nhích" not in body(r2),
-           "run_steps %s → đúng chuỗi lệnh ra cổng; lần chạy sau y như thường" % (args or "không nêu wake"), (first, h.slept, h.ser.writes, body(r)))
+           and (said in body(r).splitlines()) == ("wake" in args) and settled(host, h, len(first)) and h.ser.writes == PLAIN and "Nhích" not in body(r2),
+           "run_steps %s → đúng chuỗi lệnh ra cổng; lần chạy sau y như thường" % (args or "không nêu wake"), (first, h.slept, h.ser.writes, host.at_done, body(r)))
     host, c, server, g, h = wfresh()
     go(server, h, [TAP, {"type": "wait", "seconds": 1}, TAP], wake="none")
     ok(h.ser.writes == ["click\n", WK, "click\n", WK], "none: WAKE chỉ tới sau bước chờ — ngay trước thao tác chuột kế và lúc hết lần chạy", h.ser.writes)
@@ -1328,12 +1332,24 @@ def dwell_checks(tmp):
                 raised = type(e)
             finally:
                 time.sleep = keep_
-            got.append(raised is (hook if isinstance(hook, type) else ToolError) and h.ser.writes == ["click\n", WK] and clean(h) and host.held == [])
+            got.append(raised is (hook if isinstance(hook, type) else ToolError) and settled(host, h)
+                       and h.ser.writes == ["click\n", WK + ("status\n" if isinstance(hook, type) else "")])      # (chưa đọc được câu trả lời của lệnh bấm → kèm `status`)
     ok(got == [True] * 8, "bước hỏng / bị huỷ / KeyboardInterrupt / cổng lỗi: vẫn báo «đã nhả» trước khi nhả máy, CLICK_WAKE được trả lại, không sót dấu", got)
     host, c, server, g, h = wfresh()
     def die(): h.ser.dead = True
     h.ser.on_click = die; r = go(server, h, [TAP], wake="none")
-    ok("không báo xong nhịp «đã nhả nút»" in body(r) and clean(h) and host.held == [], "none: cổng chết trước khi kịp báo «đã nhả» → lời kết quả nói rõ", body(r))
+    ok("không báo xong nhịp «đã nhả nút»" in body(r) and settled(host, h), "none: cổng chết trước khi kịp báo «đã nhả» → lời kết quả nói rõ", body(r))
+    got = []
+    for mode in ("late", "none"):                            # board từ chối nhịp nhích: 1 lần (gửi lại được) / mãi mãi
+        for times, note in ((1, mode == "none"), (99, True)):
+            host, c, server, g, h = wfresh(); real_w = h.ser.write; left = [times]
+            def refuse(data, h=h, real_w=real_w, left=left):
+                if data.startswith(b"move 1 0") and left[0]:
+                    left[0] -= 1; h.ser.writes.append(data.decode()); h.ser.q += b"ERR not-connected\n" * 2
+                else: real_w(data)
+            h.ser.write = refuse; r = go(server, h, [TAP], wake=mode)
+            got.append((("không báo xong nhịp «đã nhả nút»" in body(r)) is note and settled(host, h), mode, times, h.ser.writes, body(r)))
+    ok(all(x[0] for x in got), "nhịp «đã nhả» bị board từ chối → có dòng «Chú ý», trừ khi gửi lại được trước lúc nhả máy", [x for x in got if not x[0]])
     host, c, server, g, h = wfresh(); wrong = []
     for v in ("", "NOW", "sớm", "late ", 0, 0.4, True, ["late"]):
         try:

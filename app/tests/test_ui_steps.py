@@ -345,6 +345,9 @@ const askForm = async (t, m, fields) => Object.assign(Object.fromEntries(fields.
     out.seen++;
     const n = await stepPrompt("tap_if", s, list);
     if (Number(n.timeout) !== Number(s.timeout || 0)) out.changed.push([phase, s.timeout, n.timeout]);
+    const again = (x) => JSON.stringify([x.repeat, (x.cases || []).map(k => k.repeat)]);          // «bấm lại» của bước / từng trường hợp
+    if (again(n) !== again(s)) out.changed.push([phase, "repeat", again(s), again(n)]);
+    if (s.repeat === 20) out.sign = (out.sign || 0) + 1;
   }
   const go = async (phase, had, typed) => {
     TYPED = typed == null ? null : { timeout: String(typed) };
@@ -366,10 +369,10 @@ def if_timeout_tests(node, src, esc_line):
     app = os.path.dirname(HERE)
     py = open(os.path.join(app, "stepexec.py"), encoding="utf-8").read()
     pick = lambda text, pat: [float(x) for x in re.findall(pat, text, re.M)]
-    both = [(pick(src, r"^const %s = ([\d.]+);" % n), pick(py, r"^%s = ([\d.]+)" % n)) for n in ("IF_TIMEOUT_MAX", "IF_TIMEOUT_BUY")]
-    ok(all(len(a) == 1 and a == b for a, b in both), "trần của trình sửa = trần của bộ chạy (thường / giai đoạn mua)", both)
+    both = [(pick(src, r"^const %s = ([\d.]+);" % n), pick(py, r"^%s = ([\d.]+)" % n)) for n in ("IF_TIMEOUT_MAX", "IF_TIMEOUT_BUY", "IF_REPEAT_MAX")]
+    ok(all(len(a) == 1 and a == b for a, b in both), "trần của trình sửa = trần của bộ chạy (giờ chờ thường / giai đoạn mua, số lần bấm lại)", both)
     steps = json.load(open(os.path.join(app, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"]
-    names = [n for n in ("IF_TIMEOUT_MAX", "IF_TIMEOUT_BUY", "API_PHASES", "IF_KEYS", "IF_SCROLL")]
+    names = [n for n in ("IF_TIMEOUT_MAX", "IF_TIMEOUT_BUY", "API_PHASES", "IF_KEYS", "IF_SCROLL", "IF_REPEAT_MAX")]
     funcs = ("ordersCfg", "orderVars", "ifTimeoutMax", "ifCases", "parseIfCases", "ifKey", "ifThenKey", "ifAt", "ifCaseLine", "keepCaseShots", "setIfCases", "aiAfterField", "setAiAfter", "isOn")
     code = "\n".join(["let CFG = null, GW_POOL = null; const toast = (m) => { throw new Error(m); }; const scriptOrders = () => CFG && { orders: CFG };", esc_line]
                      + [const_source(src, n) for n in names] + [function_source(src, n) for n in funcs] + ["async " + function_source(src, "stepPrompt")])
@@ -378,7 +381,8 @@ def if_timeout_tests(node, src, esc_line):
     if r.returncode != 0:
         return ok(False, "hộp sửa bước chạy được bằng node", r.stderr[-600:])
     o = json.loads(r.stdout)
-    ok(o["seen"] >= 5 and o["changed"] == [], "kịch bản mặc định: mở từng bước «nếu thấy…» rồi lưu → thời gian chờ giữ nguyên (cả 180 giây chờ game mở)", o)
+    ok(o["seen"] >= 5 and o["changed"] == [] and o.get("sign") == 1,
+       "kịch bản mặc định: mở từng bước «nếu thấy…» rồi lưu → thời gian chờ (cả 180 giây chờ game mở) và số lần bấm lại (cả 20 của hộp «konami.net») giữ nguyên", o)
     buy = ("purchase", "after")
     ok(set(buy) <= set(o["phases"]) and all(v == ([120, 120, 45] if p in buy else [180, 300, 45]) for p, v in o["phases"].items()) and o["plain"] == [180, 300, 0, 0],
        "gõ quá trần → 300 giây; chặng «Mua một gói» / «Sau mỗi lần mua» → 120 (đúng trần bộ chạy áp ở đó); kịch bản thường → 300", o)
@@ -392,7 +396,7 @@ def main():
     src = ui_source()
     esc_line = next(l for l in src.splitlines() if l.startswith("const esc ="))
     parts = [esc_line] + [const_source(src, n) for n in ("SWIPE_DIR", "STEP_LABEL", "STEP_KIND", "API_PHASES", "ORDER_LABEL", "REQUIRED_PHASES", "TEXT_WAIT_NEW", "REGION_DRAG", "IF_KEYS",
-                                                         "NEAR_DIR_LABEL", "SCROLL_LABEL", "IF_SCROLL")]
+                                                         "NEAR_DIR_LABEL", "SCROLL_LABEL", "IF_SCROLL", "IF_REPEAT_MAX")]
     parts += [function_source(src, n) for n in ("monDur", "monClock", "monResult", "monItems", "monLiveLine", "monGroup", "monEventHtml", "monBlocksHtml")]
     parts += [function_source(src, n) for n in ("ifCases", "parseIfCases", "stepText", "stepKind", "isOn", "stepVal", "stepSentence", "normApi", "scriptStepCount", "setScriptMode", "addPicked",
                                                 "orderVars", "varChips", "insertAtCursor", "textWaitField", "setTextWait", "imageSrc", "dragRegion",

@@ -5345,6 +5345,8 @@ def main():
     banner_chain_tests()
     then_key_tests()
     open_wait_tests()
+    sign_in_tests()
+    sign_in_patch_tests()
     import store
     store.DATA_DIR = tempfile.mkdtemp(prefix="api-data-")        # bộ chạy đọc ví / nhóm của tool: dùng thư mục tạm, không đụng dữ liệu thật
     shop = make_shop()
@@ -9371,6 +9373,183 @@ def open_wait_tests():
         d.append({"id": "khac", "name": "Game khác", "scripts": [{"name": "x", "orders": {"steps": {"login": [{"type": "tap_text", "text": "Login"}], "nav": []}}}]})
         put()
         ok(len(warns(run())) == 3, "kịch bản game khác (không phải KONAMI) → không cảnh báo thừa")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+class DialogNav:
+    """Máy giả có hộp thoại phớt lờ cú bấm. `dialogs` = [(chữ, nút)] hiện nối nhau; hộp đang hiện chỉ nhận cú bấm thứ `eats` của nó (None = không bao giờ), đóng
+    chậm `lag` giây; `at` = giây hộp đầu hiện ra; `leave` = tự đóng lúc con trỏ đang đi bấm lần thứ mấy. Trang phía sau (`behind`) có nút CÙNG CHỮ, CÙNG CHỖ:
+    cú bấm nào rơi xuống đó vào `stray`. Đưa con trỏ tới nơi mất `travel` giây rồi mới gọi hàm kiểm, như Nav thật."""
+
+    def __init__(self, clock, dialogs, eats=1, lag=0.0, at=0.0, leave=None, travel=15.0, behind="my.konami.net E-mail address Continue Buy OK"):
+        self.T, self.dialogs, self.eats, self.lag, self.at, self.leave, self.travel, self.behind = clock, list(dialogs), eats, lag, at, leave, travel, behind
+        self.e, self.h, self.clicks, self.stray, self.on_box, self.trips, self.shut = self, self, 0, 0, 0, 0, None
+        clock[0] = 0.0
+
+    def now(self):
+        if self.shut is not None and self.T[0] >= self.shut:                 # hộp vừa nhận cú bấm nay đã đóng hẳn → hộp kế (nếu có)
+            self.dialogs, self.shut, self.on_box = self.dialogs[1:], None, 0
+        return " ".join(self.dialogs[0]) if self.dialogs and self.T[0] >= self.at else self.behind if not self.dialogs else "Data Transfer"
+
+    def screenshot(self):
+        self.T[0] += 0.3
+        return {"txt": self.now()}
+
+    def read_text(self, img=None, **kw):
+        return img["txt"]
+
+    def text_lines(self, img=None, **kw):
+        return []
+
+    def find_text(self, needle, img=None, **kw):
+        return ((760, 430) if len(needle) < 12 else (667, 300)) if norm_text(needle) in norm_text(img["txt"]) else None
+
+    def tap_at(self, x, y, click=True, verify=None, **kw):
+        self.trips += 1
+        self.T[0] += self.travel
+        if self.leave == self.trips:
+            self.dialogs = self.dialogs[1:]
+        if verify is not None and not verify(self.screenshot()):
+            self.miss = stepexec.VANISHED
+            return False
+        return True
+
+    def send(self, cmd, wait=0.5):
+        if cmd == "click":
+            self.clicks += 1
+            if not self.dialogs:
+                self.stray += 1
+            else:
+                self.on_box += 1
+                if self.on_box == self.eats:
+                    self.shut = self.T[0] + self.lag
+        return "OK " + cmd
+
+
+def sign_in_step(steps):
+    return next(st for st in steps["login"] if st.get("type") == "tap_if" and "konami.net" in str(st.get("text")))
+
+
+def sign_in_tests():
+    """Hộp «"konami.net" to Sign In» chỉ nhận khoảng 1/4 số cú bấm (đo thật 2026-12-30): bấm lại tối đa 20 lần, hộp đóng là dừng; giai đoạn MUA không đổi."""
+    print("\n== Hộp «konami.net» phớt lờ cú bấm: bấm lại tối đa 20 lần, đóng ở lần nào dừng ở lần đó; giai đoạn mua giữ số lần cũ ==")
+    import contextlib, types
+    step = sign_in_step(json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))[0]["scripts"][0]["orders"]["steps"])
+    ok(step["repeat"] == 20 == stepexec.IF_REPEAT_MAX and stepexec.IF_REPEAT == 2 and stepexec.IF_REPEAT_BUY == 10 and step["timeout"] == 40, "kịch bản mặc định khai 20 lần = trần của bộ chạy",
+       (step["repeat"], stepexec.IF_REPEAT_MAX))
+    BOX = [('"eFootball" Wants to Use "konami.net" to Sign In', "Cancel Continue")]
+    T, real = [0.0], (stepexec.time, stepexec._sleep)
+
+    def nap(sec, abort=None):
+        if abort and abort():
+            raise stepexec.Aborted()
+        T[0] += max(0.01, sec)
+    stepexec.time = types.SimpleNamespace(time=lambda: T[0], sleep=nap, monotonic=lambda: T[0], strftime=time.strftime)
+    stepexec._sleep = nap
+    try:
+        bad = []
+        for k in range(1, 21):
+            for lag in (0.0, 1.5, 3.0):                      # đóng ngay / còn thấy ở lần nhìn đầu sau cú bấm / còn thấy cả ở lần nhìn lại
+                n = DialogNav(T, BOX, eats=k, lag=lag, at=39.0)
+                r = stepexec.exec_step(n, step, {})
+                if not r[0] or n.clicks != k or n.stray:
+                    bad.append((k, lag, r, n.clicks, n.stray))
+        ok(not bad, "hộp hiện ở giây 39 (chờ tối đa 40), nhận cú bấm thứ 1…20, đóng ngay hay đóng chậm → bấm đúng chừng ấy lần, không cú nào rơi xuống trang phía sau", bad[:4])
+        bad = []
+        # hộp tự đi đúng lúc con trỏ đang đi bấm lần k → lần đó không bấm. Trang phía sau ở đây là form KONAMI (không có nút «Continue»): ngoài giai đoạn mua, lúc con
+        # trỏ tới nơi chỉ kiểm CHỮ NÚT còn đúng chỗ — trang sau có nút cùng chữ, cùng chỗ thì lớp kiểm này không phân biệt được
+        for k in range(1, 21):
+            n = DialogNav(T, BOX, eats=None, leave=k, behind="Cancel my.konami.net KONAMI ID E-mail address Login")
+            r = stepexec.exec_step(n, step, {})
+            if not r[0] or n.clicks != k - 1 or n.stray:
+                bad.append((k, r, n.clicks, n.stray))
+        ok(not bad, "hộp tự đóng lúc con trỏ đang đi bấm lần 1…20 → cú đó không được bấm, bước xong", bad[:4])
+        n = DialogNav(T, BOX, eats=None, at=39.0)
+        r = stepexec.exec_step(n, step, {})
+        ok(not r[0] and n.clicks == 20 and "20 lần" in r[1] and "không đóng" in r[1] and T[0] <= 40 + 20 * (n.travel + 6), "hộp không bao giờ đóng → dừng sau đúng 20 cú, bước hỏng (%d giây khi mỗi lần đưa con trỏ %g giây)"
+           % (T[0], n.travel), (r, n.clicks, T[0]))
+        n = DialogNav(T, BOX, eats=None)
+        try:
+            stepexec.exec_step(n, step, {}, lambda: n.clicks >= 5)
+            stopped = False
+        except stepexec.Aborted:
+            stopped = True
+        ok(stopped and n.clicks == 5, "bấm Dừng giữa lúc bấm lại → dừng ngay, không bấm thêm", n.clicks)
+
+        # Giai đoạn MUA: số lần bấm với MỌI số đã khai phải đúng như khi trần còn là 10 (`buying` lẫn careful_ocr — xem stepexec.money)
+        old = lambda own, whole, success: (lambda c: c if success else min(c, 2))(max(0, min(own or 0, 10)) or max(1, min(whole or 2, 10)))
+        bad = []
+        for text, btn, success in (("You're all set", "OK", True), ("Confirmation of order", "Buy", False)):
+            for own in (None, 1, 7, 10, 11, 20, 99):
+                for whole in (None, 7, 11, 20, 99):
+                    st = {"type": "tap_if", "timeout": 5, "cases": [{"text": text, "tap": btn}]}
+                    st.update({"repeat": whole} if whole else {})
+                    st["cases"][0].update({"repeat": own} if own else {})
+                    for buying in (True, False):
+                        n = DialogNav(T, [(text, btn)], eats=None, travel=1.0)
+                        n.buying = buying
+                        with stepexec.careful_ocr(n) if not buying else contextlib.nullcontext():
+                            r = stepexec.exec_step(n, st, {})
+                        if r[0] or n.clicks != old(own, whole, success):
+                            bad.append((text, own, whole, buying, n.clicks, old(own, whole, success)))
+        ok(not bad and old(7, None, True) == 7, "giai đoạn MUA: «Buy» tối đa 2 cú, hộp «You're all set» đúng số đã khai với trần cũ 10 — 140 cách khai, không cách nào đổi", bad[:6])
+        chain = [("Hop thoai so %02d" % i, "Dong") for i in range(12)]
+        many = {"type": "tap_if", "timeout": 5, "repeat": 99, "cases": [{"text": a, "tap": b} for a, b in chain]}
+        got = []
+        for careful in (True, False):
+            n = DialogNav(T, chain, travel=1.0)
+            with stepexec.careful_ocr(n) if careful else contextlib.nullcontext():
+                got.append((stepexec.exec_step(n, many, {})[0], n.clicks))
+        ok(got == [(False, 10), (True, 12)], "tổng số cú bấm của một bước ở giai đoạn MUA cũng giữ trần cũ (10); ngoài giai đoạn mua: tới 20", got)
+    finally:
+        stepexec.time, stepexec._sleep = real
+
+
+def sign_in_patch_tests():
+    """Bộ vá mục 12: đúng một chỗ, chạy lại 0; số người dùng đặt cao hơn thì giữ; không thấy bước thì cảnh báo."""
+    import subprocess
+    print("== Bộ vá mục 12: hộp «konami.net» bấm lại 8 → 20 lần ==")
+    want = json.load(open(os.path.join(APP, "defaults", "groups.json"), encoding="utf-8"))
+    tmp = tempfile.mkdtemp(prefix="patch12-")
+    p = os.path.join(tmp, "groups.json")
+    run = lambda *a: subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(APP), "ops", "may-phu", "ipf_patch_data.py"), p, *a], capture_output=True, encoding="utf-8", timeout=60).stdout
+
+    def patch(change):
+        """(dữ liệu trước, sau, số chỗ sửa ở lần chạy thử / thật / chạy lại, cảnh báo) — `change(bước, các bước đăng nhập)` dựng dữ liệu của máy đang cài."""
+        d = json.loads(json.dumps(want))
+        login = d[0]["scripts"][0]["orders"]["steps"]["login"]
+        st = sign_in_step({"login": login})
+        st.update(repeat=8, note=st["note"].replace("tối đa 20 lần", "tối đa 8 lần"))
+        change(st, login)
+        json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+        before = open(p, encoding="utf-8").read()
+        dry = run("--dry")
+        kept = open(p, encoding="utf-8").read() == before
+        first, second = run(), run()
+        count = lambda text: next((int(x.rsplit(":", 1)[1]) for x in text.splitlines() if x.startswith("so cho sua:")), None)
+        return d, json.load(open(p, encoding="utf-8")), (kept, count(dry), count(first), count(second)), [x for x in first.splitlines() if x.startswith("CANH BAO")]
+    login_of = lambda d: d[0]["scripts"][0]["orders"]["steps"]["login"]
+    try:
+        d, got, n, warn = patch(lambda st, login: None)
+        ok(got == want and n == (True, 1, 1, 0) and warn == [] and len([x for x in os.listdir(tmp) if ".bak-data-" in x]) == 1,
+           "dữ liệu đang cài (8 lần) → --dry báo 1 chỗ mà không ghi, chạy thật ra đúng kịch bản mặc định, chạy lại 0, sao lưu một lần", (n, warn))
+        for label, change in (("đặt 30", lambda st, login: st.update(repeat=30)), ("đặt đúng 20", lambda st, login: st.update(repeat=20))):
+            d, got, n, warn = patch(change)
+            ok(got == d and n == (True, 0, 0, 0) and warn == [], "người dùng đã %s lần → giữ nguyên" % label, (n, warn))
+        d, got, n, warn = patch(lambda st, login: st.pop("repeat"))
+        ok(sign_in_step({"login": login_of(got)})["repeat"] == 20 and n == (True, 1, 1, 0), "bước không ghi `repeat` (= 2 lần) → 20", (n, warn))
+
+        def split(st, login):                                # trình sửa của app: thêm một trường hợp thì `repeat` chuyển sang trường hợp cũ
+            case = {"text": st.pop("text"), "tap": st.pop("tap"), "repeat": st.pop("repeat")}
+            st["cases"] = [case, {"text": "Save Password", "tap": "Not Now"}]
+        d, got, n, warn = patch(split)
+        st = next(x for x in login_of(got) if x.get("cases") and "konami.net" in json.dumps(x["cases"]))
+        ok(st["cases"][0]["repeat"] == 20 and "repeat" not in st and "repeat" not in st["cases"][1] and n == (True, 1, 1, 0) and warn == [], "bước nhiều trường hợp: chỉ nâng đúng trường hợp «konami.net»", (st, n))
+        for label, change, word in (("số lần không phải số", lambda st, login: st.update(repeat="nhiều"), "«nhiều»"), ("nút khác", lambda st, login: st.update(tap="Cancel"), "«Cancel»"),
+                                    ("bước đã bị xoá", lambda st, login: login.remove(st), "khong thay buoc")):
+            d, got, n, warn = patch(change)
+            ok(got == d and n == (True, 0, 0, 0) and len(warn) == 1 and "konami.net" in warn[0] and word in warn[0], "%s → CANH BAO, không đụng" % label, (n, warn))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

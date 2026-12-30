@@ -2420,7 +2420,7 @@ def main():
                 return
             for line in data.decode().split("\n"):
                 if line and line not in self.drop:
-                    self.queue += ("OK " + line.split(" ")[0] + "\n").encode()
+                    self.queue += ("OK " + ("ble=connected" if line == "status" else line.split(" ")[0]) + "\n").encode()
         @property
         def in_waiting(self): return len(self.queue)
         def read(self, n=1):
@@ -2647,6 +2647,7 @@ def main():
            "giữ 0,1 s — %s → nút được giữ đủ 0,1 s, không dài hơn đáng kể, nhấn đúng một lần" % what, (round(held, 4), round(waited, 3), r, h.ser.writes))
     # --- nhịp WAKE sau cú bấm: ngay / muộn / không gửi (Hands.CLICK_WAKE, chỉ để đo: farm run … --wake) ---
     WK = "move 1 0\nmove -1 0\n"
+    WKS = WK + "status\n"                            # nhịp gửi khi lệnh trước còn thiếu câu trả lời: kèm `status` để biết chắc mọi câu trả lời cũ đã tới hết
     def wnav(mode, keep=0.0, ser=None, **kw):
         """Board + dòng sự kiện `ev`: ("nghỉ", giây) và ("gửi", chữ ghi ra cổng) theo đúng thứ tự."""
         h = board(**kw); ev = []
@@ -2693,7 +2694,8 @@ def main():
         for keep, drop, sent in ((0.0, "click", "click\n"), (0.05, "down", "down\n")):
             h, n_, ev = wnav(mode, keep, drop={drop}); h.CLICK_ACK = 0.05; r = play(lambda: stepexec.click(n_), ev)
             got.append((r[0], r[2], [x[1] for x in ev if x[0] == "gửi"].count(sent), h.presses, h._owed))
-        ok(got == [(False, True, 1, 1, True)] * 2, "wake %s: mất phản hồi của lệnh nhấn → KHÔNG bấm lại, báo «không chắc», nhớ là còn nợ câu trả lời" % mode, got)
+        ok(got == [(False, True, 1, 1, due)] * 2,     # (late: WAKE gửi sau đã được trả lời → câu trả lời của lệnh nhấn chắc chắn không còn tới nữa)
+           "wake %s: mất phản hồi của lệnh nhấn → KHÔNG bấm lại, báo «không chắc», còn nợ câu trả lời tới khi lệnh sau được trả lời" % mode, got)
         # chính lệnh bấm bị từ chối vì chưa nối Bluetooth: chưa nhấn gì → thử lại như thường, không có WAKE chen vào trước cú bấm lại
         off = Off(); off.on = False; h, n_, ev = wnav(mode, ser=off)
         def on_(t): off.on = True; return True
@@ -2703,9 +2705,73 @@ def main():
     class WakeOff(FakeSerial):                       # lệnh bấm mất phản hồi, còn WAKE gửi sau đó thì bị từ chối
         def write(self, data):
             self.writes.append(data.decode())
-            if data.startswith(b"move"): self.queue += b"ERR not-connected\nERR not-connected\n"
+            if data.startswith(b"move"): self.queue += b"ERR not-connected\nERR not-connected\nOK ble=disconnected\n"
     h, n_, ev = wnav("late", ser=WakeOff()); h.CLICK_ACK = 0.05; r = play(lambda: stepexec.click(n_), ev)
-    ok(r[0] is False and r[2] is True and h.ser.writes == ["click\n", WK], "late: WAKE bị «not-connected» KHÔNG bị đọc thành lệnh bấm bị từ chối → không bấm lần hai", (r, h.ser.writes))
+    ok(r[0] is False and r[2] is True and h.ser.writes == ["click\n", WKS] and h._wake_due is True, "late: WAKE bị «not-connected» KHÔNG bị đọc thành lệnh bấm bị từ chối → không bấm lần hai", (r, h.ser.writes))
+    # Câu trả lời MUỘN của lệnh trước tới sau khi lệnh bấm đã ra cổng (quá hạn chờ board im của _begin). ERR không mang tên lệnh: chưa trả lời hết các
+    # lệnh trước thì không được coi là lệnh bấm bị từ chối (đã tái hiện: bấm HAI lần).
+    class Stale(FakeSerial):
+        """Lệnh `move` đầu tiên không được trả lời; các dòng `stale` của nó chỉ tới ngay trước câu trả lời của lệnh nhấn. `lost`: rơi mất câu trả lời của lệnh nhấn."""
+        def __init__(self, stale, lost=False): super().__init__(); self.stale, self.lost = stale, lost
+        def write(self, data):
+            t = data.decode(); w = t.split("\n")[0]
+            if t.startswith("move 50"): self.writes.append(t); return
+            if w in ("click", "down") and self.stale:
+                self.queue += self.stale; self.stale = b""
+                if self.lost: self.writes.append(t); return
+            super().write(data)
+    for mode in ("late", "none"):
+        got = []
+        for keep, sent in ((0.0, "click\n"), (0.05, "down\n")):
+            for stale in (b"ERR not-connected\n", b"OK move\n"):
+                for lost in (False, True):
+                    h, n_, ev = wnav(mode, keep, ser=Stale(stale, lost)); h.CLICK_ACK = 0.1; h._sent_at = 0.0; h.send("move 50 60")
+                    r = play(lambda: stepexec.click(n_), ev)
+                    got.append((h.ser.writes.count(sent) == 1 and h.presses == 1 and r[0] is (not lost) and r[2] is True, keep, stale, lost, r, h.ser.writes))
+            h, n_, ev = wnav(mode, ser=Stale(b"ERR not-connected\n")); h.CLICK_ACK = 0.1; h.send("move 50 60"); r = play(h.click, ev)
+            got.append((r == "OK click" and h.ser.writes.count("click\n") == 1, "Hands.click", r))
+        ok(all(x[0] for x in got), "wake %s: ERR / «OK move» MUỘN của lệnh trước → không bấm lần hai, không làm mất «OK click» tới sau nó; mất hẳn thì báo «không chắc»" % mode,
+           [x for x in got if not x[0]])
+        # lệnh trước hết nợ theo cách đếm dòng (burst nhận nhầm dòng muộn) — vẫn phải biết ERR chưa chắc là của lệnh bấm
+        h, n_, ev = wnav(mode, ser=Stale(b"ERR not-connected\n", True)); h.CLICK_ACK = 0.1; h.send("move 50 60"); h._owed = False
+        r = play(lambda: stepexec.click(n_), ev)
+        ok(r[0] is False and r[2] is True and h.ser.writes.count("click\n") == 1, "wake %s: `_owed` đã tắt mà câu trả lời cũ còn thiếu → ERR vẫn là «không rõ», không bấm lại" % mode, (r, h.ser.writes))
+    class Slow(FakeSerial):                          # «OK click» chỉ tới sau khi hết giờ chờ, lẫn vào lượt đọc của WAKE
+        def write(self, data):
+            if data == b"click\n": self.writes.append("click\n"); return
+            if self.writes == ["click\n"]: self.queue += b"OK click\n"
+            super().write(data)
+    h, n_, ev = wnav("late", ser=Slow()); h.CLICK_ACK = 0.05; r = play(lambda: stepexec.click(n_), ev)
+    ok(r == (True, "", True) and h.ser.writes[0] == "click\n" and h.presses == 1 and h._wake_due is False, "late: «OK click» tới muộn, lẫn vào lượt đọc của WAKE → vẫn nhận là đã bấm", (r, h.ser.writes))
+    # nhịp «đã nhả» bị từ chối / không được xác nhận → vẫn còn nợ, không báo thành công
+    class WakeBad(FakeSerial):
+        """Từ chối (`how` = err) hoặc im lặng (lost) với `times` lượt nhích đầu tiên."""
+        def __init__(self, how, times): super().__init__(); self.how, self.times = how, times
+        def write(self, data):
+            if data.startswith(b"move 1 0") and self.times:
+                self.times -= 1; self.writes.append(data.decode())
+                if self.how == "err": self.queue += b"ERR not-connected\n" * 2
+                if self.how == "half": self.queue += b"OK move\nERR not-connected\n"
+                return
+            super().write(data)
+    got = []
+    for mode in ("late", "none"):
+        for how in ("err", "half", "lost"):
+            for times, want in ((1, True), (99, False)):
+                h, n_, ev = wnav(mode, ser=WakeBad(how, times)); h.CLICK_ACK = 0.03; r = play(lambda: stepexec.click(n_), ev); a = h._wake_due
+                if mode == "none": h.send("home"); a = a and h._wake_due
+                ends = h.wake_end(); n1 = len(h.ser.writes); h.send("home")
+                got.append((r[0] is True and a is True and ends is want and h.ser.writes[n1:] == ["home\n"] and h.ser.writes[n1 - 1].startswith(WK), mode, how, times, a, ends, h.ser.writes))
+    ok(all(x[0] for x in got), "nhịp «đã nhả» bị từ chối / im lặng → còn nợ, gửi lại lúc hết lần chạy; vẫn không được thì wake_end trả False; lần chạy sau y như thường", [x for x in got if not x[0]])
+    class UpBad(FakeSerial):                         # board từ chối `up` hai lần đầu: nút trên BOARD còn nhấn, chỉ nhích thì chưa phải «đã nhả»
+        def write(self, data):
+            t = data.decode()
+            if t.startswith("up\n") and self.writes.count("up\n") < 2 and t == "up\n": self.writes.append(t); self.queue += b"ERR not-connected\n"; return
+            super().write(data)
+    for mode in ("late", "none"):
+        h, n_, ev = wnav(mode, 0.05, ser=UpBad()); r = play(lambda: stepexec.click(n_), ev); ends = h.wake_end()
+        ok(r[2] is True and h.presses == 1 and h.ser.writes == ["down\n", "up\n", "up\n", UP] and ends is True and h._up_due is False,
+           "press + wake %s: `up` chưa được xác nhận → nhịp báo lại kèm cả `up`" % mode, (r, h.ser.writes))
     for keep, up_ in ((0.0, "click\n"), (0.05, "up\n")):
         h, n_, ev = wnav("late", keep)
         try:
@@ -2738,7 +2804,7 @@ def main():
         stepexec.click(n_); raised = False
     except OSError:
         raised = True
-    ok(raised and h._wake_due is True and h.wake_end() is True and h.ser.writes == ["click\n", WK], "none: cổng lỗi lúc chờ trả lời (lệnh bấm đã ra cổng) → vẫn nhớ phải báo «đã nhả»", h.ser.writes)
+    ok(raised and h._wake_due is True and h.wake_end() is True and h.ser.writes == ["click\n", WKS], "none: cổng lỗi lúc chờ trả lời (lệnh bấm đã ra cổng) → vẫn nhớ phải báo «đã nhả»", h.ser.writes)
     # --- không cho thứ lạ lọt xuống board (verify vòng 5, W-4) ---
     h = board()
     bad = 0

@@ -149,6 +149,9 @@ function parseIfCases(text) {
 // ảnh của đơn): trường hợp mới cùng chữ «thấy» với một trường hợp cũ giữ lại `shot` của nó — sửa dòng khác không làm mất ảnh của đơn.
 // Cùng cách đó giữ «lướt trong hộp tìm nút» (`scroll` + `scroll_max`, nút nằm cuối nội dung dài của hộp — xem stepexec.scroll_tap).
 const IF_SCROLL = ["up", "down", "left", "right"];
+// Trần «bấm lại» của một trường hợp — PHẢI bằng stepexec.IF_REPEAT_MAX (test_ui_steps.py so hai bên): thấp hơn thì chỉ mở bước ra rồi lưu là mất số đang ghi
+// (hộp «konami.net»: 20). Giai đoạn mua có trần riêng thấp hơn, bộ chạy tự áp (IF_REPEAT_BUY).
+const IF_REPEAT_MAX = 20;
 function keepCaseShots(cases, old) {
   const extras = {};
   (Array.isArray(old) ? old : []).forEach(k => {
@@ -170,7 +173,7 @@ function keepCaseShots(cases, old) {
     }
     // «bấm lại» RIÊNG của trường hợp (`repeat` lần, cách nhau `repeat_gap` giây — hộp hệ thống có lúc không nhận cú bấm, xem stepexec.case_repeat)
     const rp = parseInt(k.repeat), rg = parseFloat(k.repeat_gap);
-    if (rp >= 1) e.repeat = Math.min(10, rp);
+    if (rp >= 1) e.repeat = Math.min(IF_REPEAT_MAX, rp);
     if (rg > 0) e.repeat_gap = Math.min(30, rg);
     extras[String(k.text)] = e;
   });
@@ -194,7 +197,7 @@ function scrollNote(k) {                 // «· lướt lên tìm nút (tối �
   const t = parseInt(k && k.tap_retry);
   const s2 = ck ? ` · tích ô bên trái «${ck}» trước (không ăn thì bấm lại tối đa ${Number.isFinite(t) ? Math.max(0, Math.min(5, t)) : 3} lần)` : "";
   const rp = parseInt(k && k.repeat), rg = parseFloat(k && k.repeat_gap);
-  const s3 = rp >= 1 ? ` · hộp chưa đóng thì bấm lại (tối đa ${Math.min(10, rp)} lần${rg > 0 ? `, cách nhau ${Math.min(30, rg)} giây` : ""})` : "";
+  const s3 = rp >= 1 ? ` · hộp chưa đóng thì bấm lại (tối đa ${Math.min(IF_REPEAT_MAX, rp)} lần${rg > 0 ? `, cách nhau ${Math.min(30, rg)} giây` : ""})` : "";
   return s1 + s2 + s3;
 }
 // Bước «bấm vào chữ» của BẢNG MUA hệ thống (`sheet` — xem stepexec.sheet_tap): «· chỉ bấm khi bảng «App Store» đủ … · chờ «…» … bấm lại …».
