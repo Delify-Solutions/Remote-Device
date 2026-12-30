@@ -9380,12 +9380,21 @@ def open_wait_tests():
 class DialogNav:
     """Máy giả có hộp thoại phớt lờ cú bấm. `dialogs` = [(chữ, nút)] hiện nối nhau; hộp đang hiện chỉ nhận cú bấm thứ `eats` của nó (None = không bao giờ), đóng
     chậm `lag` giây; `at` = giây hộp đầu hiện ra; `leave` = tự đóng lúc con trỏ đang đi bấm lần thứ mấy. Trang phía sau (`behind`) có nút CÙNG CHỮ, CÙNG CHỖ:
-    cú bấm nào rơi xuống đó vào `stray`. Đưa con trỏ tới nơi mất `travel` giây rồi mới gọi hàm kiểm, như Nav thật."""
+    cú bấm nào rơi xuống đó vào `stray`. Đưa con trỏ tới nơi mất `travel` giây rồi mới gọi hàm kiểm, như Nav thật. `misses` = các lượt đưa con trỏ KHÔNG tới
+    đích (chưa gửi lệnh bấm nào); `mute` = các lệnh bấm mà board im lặng (không rõ đã bấm hay chưa). `off` = (lượt, trạng thái): từ lượt đó con trỏ hụt hết và
+    lệnh `status` nhận câu trả lời đó ("" = board im, None = cổng lỗi); `blank` = các lần chụp (đếm từ lượt con trỏ hụt đầu tiên) mà bộ đọc không ra chữ nào;
+    `dim` = như `blank` nhưng chỉ đọc hụt chữ NÚT; `why` = lời ghi vào nav.miss của lượt hụt."""
 
-    def __init__(self, clock, dialogs, eats=1, lag=0.0, at=0.0, leave=None, travel=15.0, behind="my.konami.net E-mail address Continue Buy OK"):
+    off, blank, dim, shots, asked, why = None, (), (), 0, 0, "con trỏ dừng lệch đích"
+
+    def __init__(self, clock, dialogs, eats=1, lag=0.0, at=0.0, leave=None, travel=15.0, behind="my.konami.net E-mail address Continue Buy OK", misses=(), mute=()):
         self.T, self.dialogs, self.eats, self.lag, self.at, self.leave, self.travel, self.behind = clock, list(dialogs), eats, lag, at, leave, travel, behind
         self.e, self.h, self.clicks, self.stray, self.on_box, self.trips, self.shut = self, self, 0, 0, 0, 0, None
+        self.misses, self.mute, self.trace, self.kept = misses, mute, [], []
         clock[0] = 0.0
+
+    def _keep_miss(self, x, y):
+        self.kept.append(list(self.trace))
 
     def now(self):
         if self.shut is not None and self.T[0] >= self.shut:                 # hộp vừa nhận cú bấm nay đã đóng hẳn → hộp kế (nếu có)
@@ -9394,7 +9403,9 @@ class DialogNav:
 
     def screenshot(self):
         self.T[0] += 0.3
-        return {"txt": self.now()}
+        if any(t <= self.trips for t in self.misses):
+            self.shots += 1
+        return {"txt": "" if self.shots in self.blank else self.now(), "dim": self.shots in self.dim}
 
     def read_text(self, img=None, **kw):
         return img["txt"]
@@ -9403,21 +9414,34 @@ class DialogNav:
         return []
 
     def find_text(self, needle, img=None, **kw):
-        return ((760, 430) if len(needle) < 12 else (667, 300)) if norm_text(needle) in norm_text(img["txt"]) else None
+        return ((760, 430) if len(needle) < 12 else (667, 300)) if norm_text(needle) in norm_text(img["txt"]) and not (img.get("dim") and len(needle) < 12) else None
 
     def tap_at(self, x, y, click=True, verify=None, **kw):
         self.trips += 1
         self.T[0] += self.travel
         if self.leave == self.trips:
             self.dialogs = self.dialogs[1:]
+        self.trace = ["lượt %d" % self.trips]
+        if self.trips in self.misses or self.off and self.trips >= self.off[0]:
+            self.miss = self.why
+            return False
         if verify is not None and not verify(self.screenshot()):
             self.miss = stepexec.VANISHED
             return False
         return True
 
     def send(self, cmd, wait=0.5):
+        if cmd == "status":
+            self.asked += 1
+            if self.off and self.trips >= self.off[0]:
+                if self.off[1] is None:
+                    raise OSError("cổng COM lỗi")
+                return self.off[1]
+            return "OK ble=connected"
         if cmd == "click":
             self.clicks += 1
+            if self.clicks in self.mute:
+                return ""
             if not self.dialogs:
                 self.stray += 1
             else:
@@ -9476,6 +9500,125 @@ def sign_in_tests():
         except stepexec.Aborted:
             stopped = True
         ok(stopped and n.clicks == 5, "bấm Dừng giữa lúc bấm lại → dừng ngay, không bấm thêm", n.clicks)
+
+        # Con trỏ KHÔNG tới đích (chưa gửi lệnh bấm): tính một lượt rồi thử tiếp, `repeat` khai ở bước (dạng gọn / `cases`) hay ở trường hợp đều như nhau
+        one = {"text": step["text"], "tap": step["tap"]}
+        forms = [step, {"type": "tap_if", "timeout": 40, "repeat": 20, "cases": [one]}, {"type": "tap_if", "timeout": 40, "cases": [dict(one, repeat=20)]}]
+        many_miss = [(), (1,), (2,), (10,), (20,), (1, 2), (1, 2, 3), (4, 5), (4, 5, 6), (1, 5, 9, 13), tuple(range(1, 21, 2)), (1, 2, 4, 5, 7, 8, 10, 11), (19, 20), tuple(range(1, 99))]
+
+        def expect(misses, eats):
+            """(xong?, số cú bấm, số lượt đưa con trỏ): 20 lượt, lượt hụt cũng tính; 3 lượt hụt LIỀN nhau thì thôi, một cú bấm đã gửi thì đếm lại từ 0."""
+            clicks = run = 0
+            for t in range(1, 21):
+                run = run + 1 if t in misses else 0
+                clicks += t not in misses
+                if run == 3 or clicks == eats and not run:
+                    return run != 3, clicks, t
+            return False, clicks, 20
+        bad = []
+        for misses in many_miss:
+            for eats in (1, 4, None):
+                got = []
+                for st in forms:
+                    n = DialogNav(T, BOX, eats=eats, misses=misses)
+                    got.append((stepexec.exec_step(n, st, {}), n.clicks, n.trips, n.stray, n.kept, round(T[0], 2)))
+                (res, clicks, trips, stray, kept, _), miss = got[0], len([t for t in misses if t <= got[0][2]])
+                if got[0] != got[1] or got[0] != got[2] or (res[0], clicks, trips) != expect(misses, eats) or stray \
+                        or miss and ("%d lượt con trỏ không tới đích" % miss not in res[1] or clicks > 1 and "%d lần" % clicks not in res[1]) or not miss and "con trỏ" in res[1] \
+                        or len(set(map(str, got[0][4]))) != len(got[0][4]):
+                    bad.append((misses, eats, got))
+        ok(not bad, "con trỏ hụt ở lượt 1 / giữa / cuối / 2 lượt liền / xen kẽ → thử tiếp trong trần 20 lượt; 3 lượt liền → thôi; ba cách khai y hệt nhau; lời báo tách số cú bấm thật và số lượt "
+           "con trỏ hụt; mỗi cú bấm chỉ lưu bằng chứng một lần", bad[:2])
+        import notify
+        bad = []
+        for off, word in (("OK ble=disconnected", "Bluetooth chưa nối"), ("", "board ESP32 không trả lời"), ("ERR gì đó", "Bluetooth chưa nối"), (None, "cổng serial lỗi")):
+            for at in (1, 4):
+                for st in forms:
+                    n = DialogNav(T, BOX, eats=None)
+                    n.off = (at, off)
+                    r = stepexec.exec_step(n, st, {})
+                    if r[0] or (n.trips, n.clicks) != (at, at - 1) or not r[1].startswith(word if off is not None else "board ESP32") or word not in r[1] or not notify.link_trouble(r[1]) \
+                            or "đã bấm thật %d lần, 1 lượt con trỏ không tới đích" % (at - 1) not in r[1]:
+                        bad.append((off, at, r, n.trips, n.clicks))
+        ok(not bad, "Bluetooth rớt / board im / board trả lời lạ / cổng lỗi lúc con trỏ hụt → hỏng ngay ở lượt đó, nêu đúng nguyên nhân kết nối, không đưa con trỏ đi nữa", bad[:3])
+        n = DialogNav(T, BOX, eats=None)
+        n.off, n.why, n.blank, n.misses = (1, "OK ble=disconnected"), stepexec.LOST, (1,), (1,)
+        r = stepexec.exec_step(n, step, {})
+        ok(not r[0] and (n.trips, n.clicks) == (1, 0) and r[1].startswith("Bluetooth"),
+           "mất dấu con trỏ vì Bluetooth rớt → không đưa lại lần nào (kể cả lượt đưa lại bên trong cú bấm), khung hình đầu đọc hụt cũng vậy", (r, n.trips))
+        for why in (stepexec.LOST, stepexec.OFFSCREEN):      # giai đoạn mua / bước không khai `repeat`: không hỏi board, số lượt đưa con trỏ như cũ
+            n = DialogNav(T, BOX, eats=None, misses=range(1, 99))
+            n.why = why
+            r = stepexec.exec_step(n, {k: v for k, v in step.items() if k != "repeat"}, {})
+            m = DialogNav(T, BOX, eats=None, misses=range(1, 99))
+            m.why, m.buying = why, True
+            q = stepexec.exec_step(m, step, {})
+            ok(not r[0] and not q[0] and (n.trips, n.asked, m.trips, m.asked) == (2 if why == stepexec.LOST else 1 + stepexec.OFFSCREEN_TRIES, 0, 1, 0),
+               "«%s»: bước không khai `repeat` và giai đoạn mua giữ nguyên số lượt đưa con trỏ, không hỏi thêm board" % why[:30], (r, n.trips, n.asked, q, m.trips, m.asked))
+        n = DialogNav(T, BOX, eats=None, misses=range(1, 99))
+        r = stepexec.exec_step(n, step, {})
+        ok(not r[0] and n.trips == stepexec.IF_MISS_MAX == 3 and not notify.link_trouble(r[1]) and "3 lượt liền" in r[1] and T[0] < 3 * (n.travel + 6),
+           "không bao giờ thấy con trỏ mà board vẫn tốt → thôi sau 3 lượt (%d giây khi mỗi lượt %g giây), không đổ cho kết nối" % (T[0], n.travel), (r, n.trips, T[0]))
+        bad = []
+        for st in forms:
+            for why, looks in (("con trỏ dừng lệch đích", 5), (stepexec.VANISHED, 4)):
+                for part in ("blank", "dim"):                # đọc hụt cả khung / chỉ chữ nút
+                    for j in range(1, looks + 1):            # MỘT khung hình đọc hụt ở bất cứ lần nhìn nào từ lúc con trỏ hụt tới cú bấm kế
+                        n = DialogNav(T, BOX, eats=2, misses=(1,))
+                        n.why = why
+                        setattr(n, part, (j,))
+                        r = stepexec.exec_step(n, st, {})
+                        if not r[0] or n.clicks != 2 or n.dialogs or "%d lượt con trỏ không tới đích" % (n.trips - n.clicks) not in r[1]:
+                            bad.append((part, why[:20], j, r, n.clicks, n.trips))
+        ok(not bad, "sau lượt con trỏ hụt, một khung hình đọc hụt chữ → không kết luận «hộp đã đóng», vẫn bấm tiếp tới khi đóng thật", bad[:3])
+        late = []
+        for x in range(150, 260):                            # hộp tự đóng ở giây x/10, quanh lượt con trỏ hụt
+            n = DialogNav(T, BOX, eats=None, misses=(1, 2), behind="Data Transfer")
+            n.at, now = 0.0, n.now
+            n.now = lambda n=n, now=now, x=x: (setattr(n, "dialogs", []) if T[0] >= x / 10.0 else None, now())[1]
+            r = stepexec.exec_step(n, step, {})
+            late.append((round(T[0] - x / 10.0, 1), x, r, n.clicks))
+        ok(all(r[0] and not c and "đã đóng trước khi bấm được cú nào" in r[1] for _, _, r, c in late if "lượt con trỏ" in r[1]) and all(r[0] and not c for _, _, r, c in late)
+           and max(late)[0] < 15 + 6, "hộp tự đóng quanh lượt con trỏ hụt → bước xong ngay sau lượt đang đi, không chờ thừa 40 giây (lâu nhất %g giây, gồm lượt đang đi 15 giây)" % max(late)[0],
+           max(late))
+        n = DialogNav(T, BOX, eats=None, misses=(1,))
+        r = stepexec.exec_step(n, {k: v for k, v in step.items() if k != "repeat"}, {})
+        ok(not r[0] and (n.trips, n.clicks, n.asked) == (1, 0, 0) and "lượt con trỏ" not in r[1], "bước KHÔNG khai `repeat`: con trỏ hụt là bước hỏng ngay, như cũ", (r, n.trips, n.clicks))
+        bad = []
+        for k in (1, 2, 7):
+            for misses in ((), (1,), (k,)):                  # lệnh bấm thứ k: board im lặng → có thể đã bấm → không bấm lại
+                n = DialogNav(T, BOX, eats=None, mute=(k,), misses=misses)
+                r = stepexec.exec_step(n, step, {})
+                if r[0] or r[2] is not True or n.clicks != k or "không rõ" not in r[1]:
+                    bad.append((k, misses, r, n.clicks))
+        ok(not bad, "không rõ lệnh bấm đã gửi hay chưa → bước hỏng ngay, KHÔNG bấm lại (kể cả sau lượt con trỏ hụt)", bad[:3])
+        bad = []
+        for k in range(1, 4):                                # hộp tự đóng đúng ở lượt con trỏ hụt thứ k (các lượt trước cũng hụt)
+            n = DialogNav(T, BOX, eats=None, leave=k, misses=range(1, k + 1))
+            r = stepexec.exec_step(n, step, {})
+            if not r[0] or (n.trips, n.clicks, n.stray) != (k, 0, 0):
+                bad.append((k, r, n.trips, n.clicks, n.stray))
+        ok(not bad, "hộp đóng trong lúc đang thử lại → dừng, không đưa con trỏ đi nữa, không bấm lên trang phía sau", bad[:3])
+        n = DialogNav(T, BOX, eats=None, misses=range(1, 99))
+        try:
+            stepexec.exec_step(n, step, {}, lambda: n.trips >= 2)
+            stopped = False
+        except stepexec.Aborted:
+            stopped = True
+        ok(stopped and (n.trips, n.clicks) == (2, 0), "bấm Dừng giữa lúc con trỏ hụt liên tiếp → dừng ngay", (n.trips, n.clicks))
+        bad = []
+        for buying in (True, False):                         # giai đoạn MUA: `repeat` của bước không cho thử lại lượt con trỏ hụt
+            for st in ({"type": "tap_if", "timeout": 5, "text": "Confirmation of order", "tap": "Buy", "repeat": 9},
+                       {"type": "tap_if", "timeout": 5, "text": "You're all set", "tap": "OK", "repeat": 9},
+                       {"type": "tap_if", "timeout": 5, "repeat": 9, "cases": [{"text": "You're all set", "tap": "OK"}]}):
+                c = (st.get("cases") or [st])[0]
+                n = DialogNav(T, [(c["text"], c["tap"])], eats=None, travel=1.0, misses=(2,))
+                n.buying = buying
+                with stepexec.careful_ocr(n) if not buying else contextlib.nullcontext():
+                    r = stepexec.exec_step(n, st, {})
+                if r[0] or (n.trips, n.clicks, n.asked) != (2, 1, 0) or "lượt con trỏ" in r[1]:
+                    bad.append((st, buying, r, n.trips, n.clicks))
+        ok(not bad, "giai đoạn MUA: con trỏ hụt là bước dừng ngay như cũ, dù bước khai `repeat`", bad[:3])
 
         # Giai đoạn MUA: số lần bấm với MỌI số đã khai phải đúng như khi trần còn là 10 (`buying` lẫn careful_ocr — xem stepexec.money)
         old = lambda own, whole, success: (lambda c: c if success else min(c, 2))(max(0, min(own or 0, 10)) or max(1, min(whole or 2, 10)))

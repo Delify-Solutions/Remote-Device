@@ -342,16 +342,19 @@ def park(nav):
         pass
 
 
-def _tap(nav, x: int, y: int, verify=None, abort=None):
+def _tap(nav, x: int, y: int, verify=None, abort=None, linked=None):
     """Đưa con trỏ tới (x,y) rồi MỚI bấm. Con trỏ không tới nơi thì KHÔNG bấm.
     `verify(ảnh)`: kiểm trên ảnh chụp gần nhất (lúc con trỏ chưa che đích) rằng thứ cần bấm VẪN ở đó —
-    đưa con trỏ tới nơi mất hơn chục giây, màn hình có thể đã đổi (hộp thoại bật lên, danh sách trôi)."""
+    đưa con trỏ tới nơi mất hơn chục giây, màn hình có thể đã đổi (hộp thoại bật lên, danh sách trôi).
+    `linked()` (nếu có): hỏi board + Bluetooth trước khi đưa con trỏ LẠI; False → thôi (Bluetooth rớt thì mỗi lượt đứng nhiều phút)."""
     lost, off = 0, 0                                 # số lần đã đưa lại vì mất dấu (≤ 1) / vì «ngoài màn hình» (≤ OFFSCREEN_TRIES)
     while True:
         if nav.tap_at(int(x), int(y), click=False, verify=verify):
             return click(nav)
         why = getattr(nav, "miss", None)
         if not isinstance(why, str) or money(nav):   # giai đoạn MUA: không đưa lại lần nào
+            break
+        if linked is not None and why.startswith((LOST, OFFSCREEN)) and not linked():
             break
         # (nav.VANISHED — con trỏ tới nơi mà thứ cần bấm không còn ở đó: KHÔNG đưa lại vào CHỖ CŨ bằng hàm kiểm cũ. Nút chỉ đổi màu dưới con trỏ đã
         # được Nav xét ngay tại chỗ — nav._tap_at → hover_park. Màn hình đổi thật thì bước gọi hàm này TÌM LẠI đích từ đầu — xem _moved_on.)
@@ -2062,6 +2065,10 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
         pic = step_image(tmpl) if tmpl.get("image") else None
         pic_hits = 0
         pic_refound, refound = False, [False] * len(cases)      # đã tìm lại đích MỘT lần sau khi màn hình đổi giữa đường chưa (_moved_on)
+        # Con trỏ không tới đích, chỉ tính ngoài giai đoạn mua: số lượt hụt LIÊN TIẾP (IF_MISS_MAX) / số cú bấm thật + số lượt hụt của từng trường hợp (cho
+        # lời báo) / vừa hụt xong — không thấy hộp ở MỘT lần nhìn thì phải nhìn thêm lần nữa rồi mới kết luận hộp đã đóng
+        misses, sent, lost, look_twice = 0, [0] * len(cases), [0] * len(cases), False
+        lost_word = "lượt con trỏ không tới đích"      # (có lượt hụt vì phím / lệnh bấm bị từ chối thì lời báo nói chung là «không bấm được»)
 
         def case_at(c, img):
             return next((p for p in (nav.e.find_text(a, img) for a in c["alts"]) if p), None)
@@ -2253,16 +2260,24 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 else:
                     until_since = None
                 clear = until_since is not None and time.time() - until_since >= UNTIL_STABLE
+                if look_twice and not clear and time.time() >= end:
+                    look_twice = False                # một khung hình đọc chữ hụt không phải bằng chứng hộp đã đóng
+                    _sleep(1.0, abort)
+                    continue
                 if clear or time.time() >= end:
                     extra = " (tự đóng %d banner)" % shuts if shuts else ""
+                    if any(lost):
+                        extra = "; %d %s" % (sum(lost), lost_word) + extra
                     if blocked:
                         return False, "thấy chữ «%s» nhưng không thấy chữ «%s» để bấm" % (blocked["label"], blocked["tap_label"]), acted_any
+                    if not done and any(lost):
+                        return True, "thấy %s nhưng hộp thoại đã đóng trước khi bấm được cú nào" % " / ".join("«%s»" % c["label"] for c, n in zip(cases, lost) if n) + extra, acted_any
                     if not done:
                         return True, ("thấy «%s» — không có gì phải xử lý" % show(str(tmpl.get("until")), vars)) + extra if clear else \
                             "không thấy %s — bỏ qua" % " / ".join("«%s»" % c["label"] for c in cases) + extra, acted_any
                     if len(cases) == 1 and not any("bấm không ăn" in d for d in done):
-                        c = cases[0]
-                        return True, "thấy «%s» → đã %s%s" % (c["label"], c["act"], (" (%d lần)" % hits[0]) if hits[0] > 1 else "") + extra, acted_any
+                        c, n = cases[0], sent[0] if lost[0] else hits[0]
+                        return True, "thấy «%s» → đã %s%s" % (c["label"], c["act"], (" (%d lần)" % n) if n > 1 else "") + extra, acted_any
                     return True, "đã " + ", ".join(done) + extra, acted_any
                 if cover is not None:
                     # (`blocked` cũng tính: banner sự kiện có chữ «… Campaign» mà không có nút «Continue», chỉ có X — chờ thì cũng chỉ tới hết giờ)
@@ -2344,6 +2359,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             if hits[k] > limits[k]:
                 what = ("%s 1 lần rồi nhấn phím %s %d lần" % (c["act"], c["then_key"], limits[k] - 1)) if c["then_key"] and not c["key"] and limits[k] > 1 \
                     else "%s %d lần" % (c["act"], limits[k])
+                if lost[k]:                           # số cú bấm THẬT tách khỏi số lượt con trỏ không tới đích
+                    what = "%s %d lần (thêm %d %s)" % ("bấm / nhấn phím" if c["then_key"] else c["act"], sent[k], lost[k], lost_word)
                 return False, "đã %s mà vẫn còn thấy «%s» (hộp thoại không đóng)" % (what, c["label"]), acted_any
             if len(done) >= max_done:
                 return False, "đã xử lý %d hộp thoại liên tiếp mà vẫn còn thấy «%s» — dừng lại (một bước xử lý tối đa %d lần)" % (len(done), c["label"], max_done), acted_any
@@ -2363,16 +2380,28 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     continue
             if hits[k] == 1:
                 evidence(nav, tmpl, c, img)           # ảnh bằng chứng của trường hợp này (chụp NGAY trước khi xử lý — chỉ lần đầu)
+            again = not money(nav) and bool(c["repeat"] or tmpl.get("repeat"))      # được thử tiếp sau lượt con trỏ hụt (xem `retry` dưới)
+            linked = (lambda: not board_problem(nav, abort)) if again else None
             if use_key:
                 ok, why, acted = _keyed(hid(nav, "key " + use_key), abort)
             elif c["at"]:
                 # nút không đọc được chữ (vd «OK» xanh nhạt của hộp «Sign Players»): bấm theo toạ độ — nhưng CHỈ khi chữ của hộp thoại còn
                 # đang hiện ngay trước cú bấm (không bấm mù vào chỗ đó khi hộp thoại đã đóng)
-                ok, why, acted = _tap(nav, c["at"][0], c["at"][1], verify=lambda im, c=c: any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"]), abort=abort)
+                ok, why, acted = _tap(nav, c["at"][0], c["at"][1], verify=lambda im, c=c: any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"]), abort=abort, linked=linked)
             else:
-                ok, why, acted = _tap(nav, pos[0], pos[1], verify=tap_still(c, pos), abort=abort)
+                ok, why, acted = _tap(nav, pos[0], pos[1], verify=tap_still(c, pos), abort=abort, linked=linked)
             acted_any = acted_any or acted
             tapped_at[k] = time.time()
+            # Con trỏ hụt được thử tiếp khi có khai `repeat`, ở BƯỚC (dạng gọn `text` / `tap`, hoặc bước có `cases`) hay ở trường hợp đều như nhau (đo thật
+            # 2026-12-30: 1/84 lượt con trỏ không tới đích, hộp «konami.net» đi tới 20 lượt). `acted` False = tool coi lệnh bấm chưa chạy; ngoại lệ đã biết: câu
+            # ERR tới MUỘN của lệnh trước bị nhận nhầm là của lệnh bấm (4/40.000 ca nhồi lỗi). Nhánh này vẫn an toàn vì lượt sau luôn nhìn lại, còn thấy hộp mới bấm,
+            # và không mở ở giai đoạn MUA: ở đó `repeat` của trường hợp theo cách cũ bên dưới, `repeat` của bước không cho thử tiếp.
+            retry = again and not ok and not acted
+            if acted:
+                misses, look_twice = 0, False
+                sent[k] += 1
+            elif not ok:
+                misses += 1
             if not ok:
                 if not acted:
                     # Cú bấm KHÔNG thực hiện được (màn hình đổi trước khi con trỏ tới nơi): rất có thể hộp thoại vừa tự đóng trong lúc con trỏ
@@ -2385,15 +2414,38 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                         park(nav)
                         _sleep(LOOK_SETTLE, abort)
                     im = nav.e.screenshot()
-                    if not any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"]):
+                    seen = any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"])
+                    if retry:
+                        lost[k] += 1
+                        last_at = None                # cú bấm trước đó đã lưu bằng chứng rồi (_keep_unclosed); lượt này không có cú bấm nào để lưu
+                        if not str(why).startswith("con trỏ"):
+                            lost_word = "lượt không bấm được"
+                        if not seen:                  # một khung hình đọc chữ hụt không phải bằng chứng hộp đã đóng: nhìn lại rồi mới tin
+                            _sleep(1.0, abort)
+                            im = nav.e.screenshot()
+                            seen = any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"])
+                    if not seen:
                         hits[k] -= 1
                         flips += 1
                         end = time.time() + (timeout if len(cases) > 1 else 0)
                         continue
-                    if moved and not refound[k] and (c["at"] or tap_pos(c, im)):
+                    if retry:
+                        tally = "đã bấm thật %d lần, %d %s" % (sent[k], lost[k], lost_word)
+                        down = board_problem(nav, abort)
+                        if down:                      # Bluetooth rớt / board im: một lượt đưa con trỏ đứng nhiều phút (đo bằng cổng giả: 3–18) → thôi ngay
+                            return False, "%s — không thử tiếp (%s)" % (down, tally), acted_any
+                    if moved and not refound[k] and (c["at"] or tap_pos(c, im)) and not (retry and misses >= IF_MISS_MAX):
                         refound[k] = True             # hộp + nút còn đó, chỉ là có thứ khác vừa hiện ra lúc con trỏ đang đi: tìm lại, thử thêm ĐÚNG MỘT lần
                         hits[k] -= 1
+                        if retry:
+                            end, look_twice = time.time() + (timeout if len(cases) > 1 else 0), True
                         continue
+                    if retry:
+                        if misses < IF_MISS_MAX and hits[k] < limits[k]:
+                            # một lượt con trỏ hụt tính MỘT lần thử; còn thấy hộp thì thử tiếp, hộp đã đóng thì xong như sau một cú bấm thật (xem look_twice)
+                            end, look_twice = time.time() + (timeout if len(cases) > 1 else 0), True
+                            continue
+                        return False, "%s (%s, %d lượt liền)" % (why, tally, misses), acted_any
                 if c["repeat"] and hits[k] < limits[k]:
                     # trường hợp được bấm lại nhiều lần (hộp báo mua XONG): một lần đưa con trỏ hỏng / đọc hụt cũng tính MỘT lần thử rồi nhìn lại, không
                     # bỏ cả bước — lần sau vẫn chỉ bấm khi còn thấy hộp
@@ -2544,6 +2596,26 @@ IF_MOVING_MAX = 8        # bước «nếu … thì bấm»: thấy nút mà nó
 IF_REPEAT_MAX = 20
 IF_REPEAT_BUY = 10       # … ở giai đoạn MUA: giữ trần cũ
 IF_REPEAT = 2            # cùng một trường hợp của bước «nếu … thì bấm» được bấm tối đa chừng này lần (bấm rồi vẫn thấy mãi = hộp thoại không đóng)
+IF_MISS_MAX = 3          # … con trỏ không tới đích chừng này lượt LIỀN nhau thì thôi, dù `repeat` còn lượt (một cú bấm đã gửi thì đếm lại từ 0). Ngoài giai đoạn mua
+
+
+def board_problem(nav, abort=None) -> str:
+    """"" nếu board trả lời và Bluetooth đang nối iPhone, không thì lý do. Chỉ hỏi lệnh `status` sẵn có, tối đa 3 lần (câu trả lời đầu đôi khi còn là của lệnh trước).
+    Cùng cách xét, cùng lời với jobflow.preflight (chỗ đó còn chụp màn hình) — notify.link_trouble nhận ra lỗi kết nối theo lời này. Hỏi mà lỗi = hỏng."""
+    heard = False
+    for i in range(3):
+        if i:
+            _sleep(0.4, abort)
+        try:
+            r = str(nav.h.send("status") or "")
+        except Aborted:
+            raise
+        except Exception as e:
+            return "board ESP32 không trả lời — cổng serial lỗi (%s)" % e.__class__.__name__
+        if "ble=connected" in r:
+            return ""
+        heard = heard or bool(r)
+    return "Bluetooth chưa nối với iPhone" if heard else "board ESP32 không trả lời (kiểm tra cáp USB / nguồn của board)"
 
 
 IF_MAX_TAPS = 6          # tổng số lần bấm tối đa của một bước «nếu … thì bấm»
