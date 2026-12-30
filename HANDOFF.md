@@ -32,6 +32,25 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-31 01:48 — MÁY PHỤ ĐÃ CÀI `38bb39b` (`v2026.12.19.1-131-g38bb39b`). Chỉ máy 04 nhận đơn; 02 NGHỈ (chủ dự án chọn, đừng tự bật), 05 nghỉ.**
+  - **Lỗi gốc (job 61, đơn `NG261230610B4`):** sau mã sai, chữ số ở ô 1 còn sót (OCR không đọc được ô có con trỏ nhấp nháy nên tool tưởng đã trống), mã mới bị lệch;
+    lời «Your verification code is incorrect.» CŨ còn trên màn lại bị hiểu là câu trả lời cho mã mới → cháy cả 3 lượt.
+  - **Sửa:** nhìn từng ô bằng điểm ảnh (`boxes_ink` / `boxes_covered`), dọn rồi điền, đủ 6 ô đúng mã mới Enter; lời báo sai cũ không tính là câu trả lời; 22 giây màn không
+    đổi thì Enter lại ĐÚNG MỘT lần (`OTP_RESEND`); hạn chung 240 giây cho mỗi mã, quá thì là lỗi máy (không báo khách nhập sai). Bước mật khẩu (`clear` + `gap`), chỉ ngoài
+    giai đoạn mua: board im thì chờ ≤ 25 giây rồi xoá + gõ lại, tối đa 3 lần (`board_back`).
+  - **Kiểm:** 40/40 lượt test trên đúng bản cài, kiểm độc lập 3 vòng đạt; giai đoạn mua 2.052/2.052 ca giống hệt `576cd14`; 540 vòng gây lỗi: 0 mã lạ, 0 lần Enter thiếu ô.
+  - **Còn biết:** KONAMI trả lời chậm hơn ~26 giây thì một mã đúng có thể bị gửi hai lần (đo thật: 6, 8, 11 giây); iPhone tự lặp phím vẫn có thể ra mã sai như bản cũ;
+    hai chú thích trong `jobflow.py` (nhánh kiểm số chữ số của `_otp`, docstring `_otp_clean`) còn ghi nhầm «nhập sai tốn một lượt».
+  - **Đơn thử trên máy thật `NG261231034AB`** (job 63, 01:59–02:06, máy 04, tài khoản web thử + tài khoản KONAMI thử của chủ dự án, trang tiếng Nhật), cố ý nhập sai 3 mã:
+    sau mã 1 nhật ký ghi «Dọn ô mã: còn 1/6 ô có số → bấm vào từng ô để xoá» rồi «Gõ mã: vào được 6/6 ô» — đúng lỗi gốc, đã xử lý được; mã 3 cũng 6/6. Mã 1 và 2 báo sai đúng;
+    sau mã 3 trang không còn ô nhập → coi là hết phiên → `otp_limit`, máy nhả đơn. `purchase_touched = 0`; đã huỷ, **40.000đ đã hoàn, không còn gì treo**.
+    Chưa thử trên máy thật: nhập lại mã ĐÚNG sau mã sai, trang tiếng Anh, lần gõ lại mật khẩu khi board im.
+  - Sao lưu `backup-v2026.12.19.1-127-gff637d2-20261231-014711`; không vá dữ liệu, lùi chỉ cần chép ngược code.
+  - **Đơn 30-12 tối:** job 60 (`NG26123035E5B`): nút OK hộp «You're all set» bấm 7 lần không ăn → đối soát, admin đã chốt. Job 62 (`NG261230A3DA4`): board im lúc gõ mật khẩu, đã huỷ, chưa mua gì.
+- **2026-12-31 — iPhone 02 hụt bấm ở HỘP THOẠI HỆ THỐNG (không phải ở game).** Đo ở hộp «konami.net to Sign In»: chỉ ~25–30% cú ăn; bấm trong game thì bình thường;
+  máy 04 cùng loại iPhone 8, cùng firmware board 4 thì 6/6 ăn cú đầu. Đã thử và KHÔNG đỡ: phím Enter / cách 0/16; giữ 0 / 0,15 / 0,4 giây 4/9, 1/8, 0/9; tắt 3D Touch 3/21 (đã bật
+  lại); khởi động lại `assistivetouchd` 5/17; lệnh bấm của Accessibility qua USB không có tác dụng. «Perform Touch Gestures» phải BẬT (tắt là game và vuốt không nhận con trỏ).
+  Board 03 (firmware 3, đang rảnh) ghép với iPhone 02 5 lượt đều «Pairing Unsuccessful» → CHƯA loại trừ được board 02; dữ liệu gán tạm đã gỡ, `devices.json` giống hệt bản gốc.
 - **2026-12-30 19:08 — MÁY PHỤ ĐÃ CÀI `ff637d2` (`v2026.12.19.1-127-gff637d2`).** Hết bấm đôi / gõ đôi vì trả lời ERR muộn: chỉ gửi lại khi chắc ERR là của
   chính lệnh đó; giai đoạn mua, cú không rõ thì không bấm lại (→ đối soát). Ngoài giai đoạn mua: một khung đọc trống chưa đủ để coi hộp đã đóng. 39/39 bộ test, kiểm
   độc lập phần tiền đạt (giả lập: lệnh chạy đôi 1.320 → 0; trả thừa 0; đơn vào đối soát khi cố ý gây lỗi 128 → 148 trên 322).
