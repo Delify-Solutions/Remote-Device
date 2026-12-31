@@ -14,6 +14,7 @@ Chỉ dùng các thao tác cơ bản của máy (để test được bằng máy
 from __future__ import annotations
 import contextlib, json, os, re, time
 
+import keyfocus
 from eyes import IMAGE_TOO_MANY, decode_image, norm_text, text_has
 
 # MỌI loại bước mà bộ chạy (exec_step) biết làm — bảng gốc DUY NHẤT. Trình sửa trong giao diện (app/web/steps.js: STEP_LABEL + bảng chọn hành
@@ -45,6 +46,20 @@ def combo_keys(value) -> str:
         raise ConfigError("tổ hợp phím phải có dạng «gui h», «gui space», «ctrl space»: các phím bổ trợ "
                           "(gui/cmd, ctrl, alt, shift) rồi MỘT phím cuối")
     return " ".join(toks)
+
+
+def key_dialogs_on(nav) -> bool:
+    """Máy này bật cờ «bấm hộp thoại bằng phím» (store «key_dialogs», lệnh `farm keydialogs`): iPhone đang bật Full Keyboard Access. Nơi tạo Nav đặt sẵn."""
+    return getattr(nav, "key_dialogs", False) is True
+
+
+def refuse_fka_combo(keys: str) -> None:
+    """Full Keyboard Access có lệnh mặc định nguy hiểm đều mang đủ ctrl + alt + cmd: P (Pass-Through — đã làm tính năng đứng chết), R (khởi động lại — máy
+    bypass không được khởi động lại), S (SOS). `keys` = tổ hợp đã chuẩn hoá (combo_keys); mang đủ ba phím bổ trợ đó → ConfigError, không gửi gì."""
+    mods = {"gui" if t == "cmd" else t for t in keys.split()[:-1]}
+    if {"ctrl", "alt", "gui"} <= mods:
+        raise ConfigError("tổ hợp «%s» bị chặn: máy này bật Full Keyboard Access, các tổ hợp ctrl + alt + cmd là lệnh hệ thống của nó (khởi động lại máy, SOS, "
+                          "ngắt bàn phím) — chưa gửi gì" % keys)
 
 
 STEP_GAP = 0.35
@@ -261,11 +276,12 @@ def _ran_after_all(nav, cmd: str) -> bool:
     return bool(fn and fn(cmd))
 
 
-def hid(nav, cmd: str, wait: float = 0.5):
+def hid(nav, cmd: str, wait: float = 0.5, tries: int = 3):
     """Gửi 1 lệnh bàn phím/chuột ĐÚNG MỘT LẦN. Chỉ gửi lại khi board báo rõ «not-connected» cho CHÍNH lệnh này
-    (chắc chắn chưa làm gì). Trả (ok, lý do, acted) — acted=True: lệnh CÓ THỂ đã được thực hiện."""
+    (chắc chắn chưa làm gì). Trả (ok, lý do, acted) — acted=True: lệnh CÓ THỂ đã được thực hiện.
+    `tries=1`: bị từ chối cũng KHÔNG gửi lại (vẫn chờ nối lại) — cho lệnh chỉ đúng với màn hình vừa nhìn (phím cách của «bấm bằng phím»)."""
     r = ""
-    for _ in range(3):
+    for _ in range(tries):
         # Đếm TRƯỚC khi gửi: nếu cổng serial ném lỗi sau khi đã ghi lệnh thì bên gọi vẫn biết lệnh
         # có thể đã tới iPhone (xem JobFlow._buy_one — «không chắc» chứ không phải «chưa mua»).
         nav._hid_sent = getattr(nav, "_hid_sent", 0) + 1
@@ -2119,6 +2135,133 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 return _button_at(nav.e.text_lines(img) or [], c["tap_alts"])
             return next((p for p in (nav.e.find_text(a, img) for a in c["tap_alts"]) if p), None)
 
+        # ---- «bấm bằng phím» (máy bật cờ `key_dialogs`, xem key_dialogs_on) — thay cho một cú BẤM LẠI mà hộp thoại không nhận ----
+        pressed, tabs, key_off = [0] * len(cases), [0] * len(cases), [""] * len(cases)      # số lần nhấn phím cách / ctrl tab / lời báo «không dùng được ở bước này»
+        parked = [""] * len(cases)                    # lời cảnh báo «khung còn đỗ ở nút AssistiveTouch»
+        streak = [0] * len(cases)                     # số phím cách LIỀN NHAU mà từ đó tới giờ chưa lần nào thấy hộp đóng (thấy đóng → về 0, xem key_shut)
+
+        def key_look(c, k):
+            """Một lần nhìn của lượt phím: (hộp còn không, ảnh, khung chọn, chỗ nút — None: chữ hộp còn ở chỗ cũ mà không đọc ra nút)."""
+            im = nav.e.screenshot()
+            if not any(text_has(norm_text(nav.e.read_text(im)), a) for a in c["alts"]):
+                return False, im, [], None
+            at = c["at"] or tap_pos(c, im)
+            if not at:                                # chữ còn mà ở CHỖ KHÁC, không có nút: chữ của trang vừa mở, hộp đã đóng (cùng cách xét với vòng nhìn chính)
+                p = case_at(c, im)
+                if p and where[k] and not same_place(p, where[k], im):
+                    return False, im, [], None
+            return True, im, keyfocus.rings(im), at
+
+        def key_frame(frames, at, shape):
+            """Khung chứa `at`, xét riêng hình học. Khung đang ở nút AssistiveTouch thì không bao giờ là khung của nút cần bấm, kể cả khi nút đó nằm ĐÈ lên chỗ bấm
+            (phím cách ở đó mở menu của nó)."""
+            return None if any(keyfocus.on_assistive(r, shape) for r in frames) else keyfocus.pick(frames, at, shape)
+
+        def key_same(a, b, at, ring) -> bool:
+            """Vùng quanh nút và phần bên trong khung ở ảnh `b` còn y như ảnh `a` (ảnh đã đọc chữ) không — khung có thể còn nguyên chỗ mà hộp dưới nó đã khác."""
+            x0, y0, x1, y1 = ring[0] + KEY_RING_IN, ring[1] + KEY_RING_IN, ring[2] - KEY_RING_IN, ring[3] - KEY_RING_IN
+            return _patch_same(a, b, at) and _patch_same(a[y0:y1, x0:x1], b[y0:y1, x0:x1], ((x1 - x0) // 2, (y1 - y0) // 2), r=max(x1 - x0, y1 - y0))
+
+        def key_on_button(c, im, frames, at):
+            """Khung chọn đang nằm trên ĐÚNG nút ở `at`, hoặc None. Trong khung chỉ được có MỘT dòng chữ và cả dòng đúng là chữ của nút; nút bấm theo toạ độ (không đọc
+            được chữ): không được có dòng nào. Còn chữ khác = khung của cả hộp / của nhiều nút. (Các dòng này là của chính lượt đọc chữ vừa rồi — ocr nhớ theo ảnh.)"""
+            ring = key_frame(frames, at, im.shape) if at else None
+            if not ring:
+                return None
+            inside = [ln for ln in nav.e.text_lines(im) or [] if ring[0] <= ln["x"] <= ring[2] and ring[1] <= ln["y"] <= ring[3]]
+            if c["at"]:
+                return None if inside else ring
+            return ring if len(inside) == 1 and _button_at(inside, c["tap_alts"]) else None
+
+        def key_unpark(k, frames, shape, go=True) -> bool:
+            """Không để khung đỗ trên nút AssistiveTouch: ở đó mọi phím gõ chữ của các bước sau đều mất (đo thật 2026-12-31). Ctrl tab thêm (tối đa KEY_PARK_STEPS,
+            nhìn lại sau mỗi lần) tới khi khung rời nút đó; `go` = False: board vừa không nhận lệnh → không gửi thêm, chỉ ghi lời cảnh báo. Trả True nếu lúc vào
+            đây khung đang ở nút đó. Người vận hành bấm Dừng giữa chừng (_sleep ném Aborted) thì dừng luôn, khung nằm đâu để đó: đã bấm Dừng là không gửi
+            thêm phím nào; khung tự ẩn sau 15 giây và lượt phím kế tiếp luôn nhìn lại từ đầu."""
+            nonlocal acted_any
+            was = any(keyfocus.on_assistive(r, shape) for r in frames)
+            for _ in range(KEY_PARK_STEPS):
+                if not go or not any(keyfocus.on_assistive(r, shape) for r in frames):
+                    break
+                go, _, acted = hid(nav, "combo ctrl tab")
+                tabs[k] += acted
+                acted_any = acted_any or acted
+                _sleep(KEY_FOCUS_WAIT, abort)
+                im = nav.e.screenshot()
+                frames, shape = keyfocus.rings(im), im.shape
+            parked[k] = " — khung chọn còn đỗ ở nút AssistiveTouch, bước gõ chữ sau có thể mất chữ" if any(keyfocus.on_assistive(r, shape) for r in frames) else ""
+            return was
+
+        def key_shut(k, im) -> bool:
+            """Ảnh `im` cho thấy hộp của trường hợp `k` đã đóng, sau (các) phím vừa gửi: đếm phím cách lại từ 0 (hộp hiện lại thì lại được dùng phím), và không để
+            khung đỗ ở nút AssistiveTouch (iOS tự chuyển khung đi khi hộp mất). Trả True nếu khung đã ở đó — màn đã khác `im`, bên gọi phải nhìn lại."""
+            streak[k] = 0
+            was = key_unpark(k, keyfocus.rings(im), im.shape)
+            if parked[k]:
+                rule_note(nav, "hộp «%s» đã đóng%s" % (cases[k]["label"], parked[k]))
+            return was
+
+        def key_press(k, pos):
+            """Một lượt «bấm bằng phím» cho trường hợp `k`: chuyển khung chọn của iOS Full Keyboard Access bằng ctrl tab tới khi NHÌN THẤY nó trên đúng nút rồi nhấn
+            phím cách MỘT lần. Trả (kết quả, chỗ nút mới nhất): kết quả = (ok, lý do, acted) của phím cách như hid(); "closed" = hộp không còn ở lần nhìn vừa rồi
+            (không nhấn gì); None = không dùng được, bên gọi bấm con trỏ. Phím cách không bao giờ gửi «mù»: chữ hộp + nút + khung chứa nút phải cùng có trên
+            MỘT ảnh, và ảnh chụp ngay trước khi nhấn còn y như vậy (đọc chữ mất vài giây). KEY_PRESS_MAX lần liền mà hộp không đóng → thôi hẳn tới hết bước."""
+            nonlocal acted_any
+            c, sent_all, first = cases[k], True, tabs[k]
+            if streak[k] >= KEY_PRESS_MAX:            # khung vẽ đúng ở nút mà phím không ăn (iOS treo, đo thật 2026-12-31): đừng để nó ăn hết lượt bấm của bước
+                key_off[k] = "; đã nhấn phím cách %d lần không đóng → quay về con trỏ" % streak[k]
+                rule_note(nav, "thấy «%s»%s" % (c["label"], key_note(k)))
+                return None, pos
+            for i in range(KEY_FOCUS_STEPS + 1):      # (lần nhìn cuối là để xem cú ctrl tab cuối đưa khung tới đâu)
+                here, im, frames, at = key_look(c, k)
+                shape = im.shape
+                if not here:
+                    if tabs[k] > first or streak[k]:  # đã chuyển khung ở lượt này / đã nhấn phím cách trước đó (chưa gửi phím nào thì không đụng gì)
+                        key_shut(k, im)
+                    return "closed", pos
+                pos = at or pos
+                ring = key_on_button(c, im, frames, at)
+                if ring:
+                    now = nav.e.screenshot()          # (chỉ so hình — không đọc chữ lại, để ảnh này sát lúc nhấn)
+                    still = key_frame(keyfocus.rings(now), at, now.shape)
+                    if not still or max(abs(a - b) for a, b in zip(still, ring)) > 4 or not key_same(im, now, at, ring):
+                        frames = keyfocus.rings(now)
+                        continue                     # màn vừa đổi: nhìn lại từ đầu, chưa nhấn gì
+                    ok, why, acted = _keyed(hid(nav, "key space", tries=1), abort)
+                    if not acted:                     # board từ chối: chắc chắn chưa nhấn
+                        break
+                    pressed[k] += 1                   # (cả khi không rõ đã chạy chưa)
+                    streak[k] += 1
+                    return (ok, why if ok else "%s — lúc nhấn phím cách vào nút %s (%d lần ctrl tab)" % (why, key_name(c), tabs[k]), acted), pos
+                if i == KEY_FOCUS_STEPS:
+                    break
+                ok, _, acted = hid(nav, "combo ctrl tab")
+                tabs[k] += acted
+                acted_any = acted_any or acted
+                if not ok:                            # không gửi được, hoặc không rõ đã chạy chưa (khung có thể nhảy lúc khác → không nhấn phím cách nữa)
+                    sent_all = acted
+                    if acted:                         # lệnh có thể đã chạy: khung nay ở đâu phải nhìn lại mới biết
+                        _sleep(KEY_FOCUS_WAIT, abort)
+                        frames = keyfocus.rings(nav.e.screenshot())
+                    break
+                _sleep(KEY_FOCUS_WAIT, abort)
+            key_unpark(k, frames, shape, sent_all)
+            key_off[k] = "; bấm bằng phím không dùng được (%d lần ctrl tab)" % tabs[k]
+            rule_note(nav, "thấy «%s»%s → bấm bằng con trỏ" % (c["label"], key_note(k)))
+            return None, pos
+
+        def key_name(c) -> str:
+            return "tại (%d, %d)" % c["at"] if c["at"] else "«%s»" % c["tap_label"]
+
+        def key_note(k) -> str:
+            """Đuôi lời báo: đường phím không dùng được, hoặc đã ctrl tab mà hộp đóng trước khi nhấn phím cách; không có gì → rỗng (luôn vậy ở máy tắt cờ)."""
+            return (key_off[k] or ("; đã %d lần ctrl tab, chưa nhấn phím cách" % tabs[k] if tabs[k] and not pressed[k] else "")) + parked[k]
+
+        def key_said(k, n) -> str:
+            """Lời báo cho trường hợp đã có lượt bấm bằng phím: `n` = tổng số lần bấm (con trỏ + phím)."""
+            c, rest = cases[k], n - pressed[k]
+            return (("%s %d lần, " % (c["act"], rest)) if rest > 0 else "") + "nhấn phím cách vào nút %s %d lần (%d lần ctrl tab)" % (key_name(c), pressed[k], tabs[k])
+
         def tap_still(c, pos):
             still = _still_there(nav, c["tap_alts"], pos)
             if c["exact"]:
@@ -2202,6 +2345,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             # vào, hoặc đây là một màn hình khác cũng có chữ đó — vd «Tính năng mới trong Game Center» chỉ có nút «Tiếp tục») thì xét
             # trường hợp kế; không trường hợp nào đủ thì NHÌN LẠI tới hết thời gian chờ rồi mới báo hỏng. Trường hợp «nhấn phím»: thấy chữ là đủ.
             k, pos, blocked, scroll_hit = None, None, None, False
+            aside = []                                # trường hợp mà chữ chỉ còn ở CHỖ KHÁC: hộp của nó đã đóng
             for i, c in enumerate(cases):
                 if not any(text_has(txt, a) for a in c["alts"]):
                     gone[i] = gone[i] or bool(hits[i])
@@ -2234,6 +2378,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     # thoại đã đóng; chữ ở ĐÚNG CHỖ cũ (không đo được chỗ thì: chữ đã mất rồi hiện lại) = hộp thoại HIỆN LẠI, nút chưa kịp hiện.
                     p = case_at(c, img)
                     if not (same_place(p, where[i], img) if (p and where[i]) else gone[i]):
+                        aside.append(i)
                         continue
                     if not regrace[i]:                # cho nút thêm IF_REAPPEAR_WAIT giây để hiện (hộp thoại đang trượt vào)
                         regrace[i] = True
@@ -2251,6 +2396,9 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 until_since = None
                 _sleep(IF_AFTER_TAP, abort)
                 end = time.time() + (timeout if len(cases) > 1 else 0)
+                continue
+            # Hộp vừa được nhấn phím cách nay đã đóng (chỉ máy bật cờ mới có `streak`): khung có thể vừa nhảy sang nút AssistiveTouch → đưa nó rời đi rồi nhìn lại
+            if any(key_shut(i, img) for i in range(len(cases)) if streak[i] and i != k and (i in aside or not any(text_has(txt, a) for a in cases[i]["alts"]))):
                 continue
             if k is None and blocked and not cleared_pointer:
                 # Thấy hộp thoại mà chưa đọc ra chữ nút: con trỏ có thể đang ĐÈ lên chữ nút (đo thật: con trỏ có viền màu to ~60px đứng ngay
@@ -2311,6 +2459,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     extra = " (tự đóng %d banner)" % shuts if shuts else ""
                     if any(lost):
                         extra = "; %d %s" % (sum(lost), lost_word) + extra
+                    extra += "".join(key_note(i) for i in range(len(cases)))
                     if blocked:
                         return False, "thấy chữ «%s» nhưng không thấy chữ «%s» để bấm" % (blocked["label"], blocked["tap_label"]), acted_any
                     if not done and any(lost):
@@ -2320,6 +2469,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                             "không thấy %s — bỏ qua" % " / ".join("«%s»" % c["label"] for c in cases) + extra, acted_any
                     if len(cases) == 1 and not any("bấm không ăn" in d for d in done):
                         c, n = cases[0], sent[0] if lost[0] else hits[0]
+                        if pressed[0]:
+                            return True, "thấy «%s» → đã %s" % (c["label"], key_said(0, n)) + extra, acted_any
                         return True, "thấy «%s» → đã %s%s" % (c["label"], c["act"], (" (%d lần)" % n) if n > 1 else "") + extra, acted_any
                     return True, "đã " + ", ".join(done) + extra, acted_any
                 if cover is not None:
@@ -2360,6 +2511,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 if not (p2 and abs(p2[0] - pos[0]) <= FIND_STILL and abs(p2[1] - pos[1]) <= FIND_STILL):
                     if not p2 and not any(text_has(norm_text(nav.e.read_text(img2)), a) for a in c["alts"]):
                         flips += 1                    # hộp thoại vừa đóng giữa hai lần nhìn → «thấy rồi không thấy», không phải «chưa đứng yên»
+                        if streak[k]:
+                            key_shut(k, img2)
                         continue
                     moving += 1
                     if moving > IF_MOVING_MAX:
@@ -2378,6 +2531,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 img = nav.e.screenshot()
                 if not any(text_has(norm_text(nav.e.read_text(img)), a) for a in c["alts"]):
                     flips += 1
+                    if streak[k]:
+                        key_shut(k, img)
                     continue                          # đã đóng trong lúc chờ → nhìn lại từ đầu
                 if not c["key"] and not c["at"]:
                     pos = tap_pos(c, img)
@@ -2406,6 +2561,9 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     else "%s %d lần" % (c["act"], limits[k])
                 if lost[k]:                           # số cú bấm THẬT tách khỏi số lượt con trỏ không tới đích
                     what = "%s %d lần (thêm %d %s)" % ("bấm / nhấn phím" if c["then_key"] else c["act"], sent[k], lost[k], lost_word)
+                if pressed[k]:
+                    what = key_said(k, sent[k] if lost[k] else limits[k]) + (" (thêm %d %s)" % (lost[k], lost_word) if lost[k] else "")
+                what += key_note(k)
                 return False, "đã %s mà vẫn còn thấy «%s» (hộp thoại không đóng)" % (what, c["label"]), acted_any
             if len(done) >= max_done:
                 return False, "đã xử lý %d hộp thoại liên tiếp mà vẫn còn thấy «%s» — dừng lại (một bước xử lý tối đa %d lần)" % (len(done), c["label"], max_done), acted_any
@@ -2427,7 +2585,20 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 evidence(nav, tmpl, c, img)           # ảnh bằng chứng của trường hợp này (chụp NGAY trước khi xử lý — chỉ lần đầu)
             again = not money(nav) and bool(c["repeat"] or tmpl.get("repeat"))      # được thử tiếp sau lượt con trỏ hụt (xem `retry` dưới)
             linked = (lambda: not board_problem(nav, abort)) if again else None
-            if use_key:
+            # Sắp BẤM LẠI một hộp thoại chưa đóng (máy bật cờ, ngoài giai đoạn mua): thử bằng phím trước — thay cho đúng một cú bấm, không cộng thêm lượt
+            by_key = None
+            if hits[k] > 1 and not use_key and not key_off[k] and key_dialogs_on(nav) and not money(nav):
+                before = tabs[k]
+                by_key, pos = key_press(k, pos)
+                last_at = None                        # bằng chứng của cú bấm con trỏ trước đã lưu ở trên (_keep_unclosed) — lượt phím không có gì để lưu
+                if by_key == "closed":
+                    hits[k] -= 1
+                    flips += 1
+                    end = time.time() + (timeout if len(cases) > 1 else 0)
+                    continue                          # đã đóng trong lúc chờ → nhìn lại từ đầu
+            if by_key:
+                ok, why, acted = by_key
+            elif use_key:
                 ok, why, acted = _keyed(hid(nav, "key " + use_key), abort)
             elif c["at"]:
                 # nút không đọc được chữ (vd «OK» xanh nhạt của hộp «Sign Players»): bấm theo toạ độ — nhưng CHỈ khi chữ của hộp thoại còn
@@ -2506,10 +2677,10 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             look_twice = "" if money(nav) else "tap"
             # chỉ cú bấm ĐÃ chạy của chính trường hợp này — chụp lại nhật ký / ảnh của NÓ (lần bấm sau, kể cả hỏng, ghi đè nav.trace)
             last_at = None
-            if acted and not use_key:
+            if acted and not use_key and not by_key:
                 last_at = (k, c["at"] or pos, list(getattr(nav, "trace", None) or []), dict(getattr(nav, "_seen", None) or {}))
             moving = 0                                # đếm «chưa đứng yên» cho từng hộp thoại, không cộng dồn qua các hộp thoại
-            if acted and not use_key:
+            if acted and not use_key and not by_key:
                 # Bấm xong con trỏ đứng NGAY TRÊN chữ nút. Cú bấm không ăn (hộp thoại còn) thì lần nhìn sau đọc chữ nút hụt vì bị con trỏ che
                 # → cho cất con trỏ lại (đo thật: hộp «konami.net», bấm «Continue» không ăn, con trỏ che «ti» → «thấy hộp mà không thấy
                 # Continue» tới hết giờ, 2/2 vòng).
@@ -2518,7 +2689,9 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     # … và khi chữ nút cũng là chữ NHẬN RA trường hợp («Log In with Another KONAMI ID»): con trỏ che nó thì lần nhìn sau tưởng đã đi dù
                     # cú bấm bị bỏ qua → cất con trỏ NGAY, trước khi nhìn lại (như nhánh hình mẫu). Giai đoạn mua: giữ nguyên cách cũ.
                     park(nav)
-            done.append("%s (thấy «%s»)" % (("nhấn phím %s (bấm không ăn)" % use_key) if use_key and not c["key"] else c["act"], c["label"]))
+            did = "nhấn phím cách vào nút %s (%d lần ctrl tab)" % (key_name(c), tabs[k] - before) if by_key else \
+                ("nhấn phím %s (bấm không ăn)" % use_key) if use_key and not c["key"] else c["act"]
+            done.append("%s (thấy «%s»)" % (did, c["label"]))
             _sleep(IF_AFTER_TAP, abort)               # cho hộp thoại vừa xử lý kịp đóng / hộp thoại kế kịp hiện
             end = time.time() + (timeout if len(cases) > 1 else 0)      # một trường hợp: chỉ nhìn lại xem hộp thoại đã đóng chưa
 
@@ -2556,6 +2729,8 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
     if t == "combo":
         if not str(tmpl.get("keys") or "").strip():
             raise ConfigError("bước «Tổ hợp phím» đang để trống")
+        if key_dialogs_on(nav):
+            refuse_fka_combo(combo_keys(tmpl.get("keys")))
         evidence(nav, tmpl)
         return _keyed(hid(nav, "combo " + combo_keys(tmpl.get("keys"))), abort)
 
@@ -2674,6 +2849,16 @@ def board_problem(nav, abort=None) -> str:
             return ""
         heard = heard or bool(r)
     return "Bluetooth chưa nối với iPhone" if heard else "board ESP32 không trả lời (kiểm tra cáp USB / nguồn của board)"
+
+
+# «Bấm bằng phím» của bước «nếu … thì bấm» (máy bật cờ `key_dialogs`): số lần ctrl tab tối đa để khung chọn tới nút (đo: 3–4), nghỉ sau mỗi lần, số lần
+# ctrl tab thêm để khung rời nút AssistiveTouch, số phím cách liền nhau tối đa mà hộp vẫn không đóng (đủ thì quay về con trỏ), phần thụt vào
+# để so bên trong khung (viền dày 7–8 px + khử răng cưa)
+KEY_FOCUS_STEPS = 6
+KEY_FOCUS_WAIT = 0.5
+KEY_PARK_STEPS = 3
+KEY_PRESS_MAX = 2
+KEY_RING_IN = 12
 
 
 IF_MAX_TAPS = 6          # tổng số lần bấm tối đa của một bước «nếu … thì bấm»

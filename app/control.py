@@ -396,7 +396,8 @@ class Control:
                 (" — nhóm «%s»" % d["group"]) if d.get("group") else "",
                 (" — ĐANG CHẠY: %s" % (d.get("status") or "")) if d.get("running") else "",
                 (" — ĐANG DỪNG CHỜ NGƯỜI KIỂM TRA (ON HOLD): %s" % d["hold"]) if d.get("hold") else "")
-                + (" — NGƯỜI VẬN HÀNH ĐÃ DỪNG MÁY để xử lý tay (không điều khiển được cho tới khi họ bấm Tiếp tục)" if d.get("parked") else ""))
+                + (" — NGƯỜI VẬN HÀNH ĐÃ DỪNG MÁY để xử lý tay (không điều khiển được cho tới khi họ bấm Tiếp tục)" if d.get("parked") else "")
+                + (" — bấm hộp thoại bằng phím" if d.get("key_dialogs") else ""))
         return Result("\n".join(lines), {"devices": devs})
 
     def read_screen(self, device=None, include_text=True, include_image=True, scale=1.0):
@@ -503,6 +504,40 @@ class Control:
             raise ToolError(str(e))
         name = self._step(device, {"type": "combo", "keys": combo}, "Tổ hợp phím")
         return Result("Đã nhấn tổ hợp «%s» trên máy %s." % (combo, name))
+
+    def key_dialogs(self, device, state):
+        """Bật / tắt cờ «bấm hộp thoại bằng phím» của một máy (store «key_dialogs» — cách làm: stepexec, bước `tap_if`). Chỉ ghi cờ + cập nhật phiên đang mở,
+        không mở cổng, không gửi lệnh nào xuống board."""
+        if state not in ("on", "off"):
+            raise ToolError("state phải là «on» (bật) hoặc «off» (tắt).")
+        on, name = state == "on", self._resolve(device)
+        why = self.host.acquire(name)                 # máy đang chạy kịch bản / giữ đơn / đang có bên khác điều khiển → từ chối như mọi lệnh điều khiển tay
+        if why:
+            raise ToolError(why)
+        lock = self._lock(name)
+        try:
+            if not lock.acquire(timeout=self.LOCK_WAIT):
+                raise ToolError("Máy «%s» đang thực hiện một lệnh khác — thử lại sau." % name)
+            try:
+                try:
+                    row = next((d for d in store.get_devices(patient=True) if d["name"] == name), None)
+                    if on and not (row or {}).get("udid"):
+                        raise ToolError("Máy «%s» chưa gán iPhone — cờ này nói về cài đặt trên iPhone, gán iPhone trước rồi bật." % name)
+                    store.set_device_flag(name, "key_dialogs", True if on else None)
+                except store.DataError as e:
+                    raise ToolError("%s — chưa đổi gì." % e)
+                nav = self.host.open_session(name)    # SAU khi ghi cờ: phiên mở từ lúc này tự đọc cờ mới
+                if nav is not None:
+                    nav.key_dialogs = on
+            finally:
+                lock.release()
+        finally:
+            self.host.release(name)
+        if not on:
+            return Result("Đã TẮT «bấm hộp thoại bằng phím» cho máy %s — hộp thoại lại chỉ bấm bằng con trỏ." % name, {"device": name, "key_dialogs": False})
+        return Result("Đã BẬT «bấm hộp thoại bằng phím» cho máy %s, có hiệu lực từ bước chạy kế tiếp: hộp thoại không nhận cú bấm con trỏ thì chuyển khung chọn bằng "
+                      "Ctrl+Tab rồi nhấn phím cách (không dùng ở giai đoạn mua). CHỈ bật khi iPhone này đã bật Full Keyboard Access (Cài đặt → Trợ năng → Bàn phím → "
+                      "Truy cập bàn phím đầy đủ); chưa bật thì tắt cờ này đi." % name, {"device": name, "key_dialogs": True})
 
     def board_health(self, device=None):
         """Sức khoẻ của board ESP32 điều khiển máy này: RAM, thời gian chạy, lý do reset lần trước, BLE rớt, lỗi serial…"""
@@ -896,6 +931,13 @@ def build_tools(c: Control) -> list:
              "«gui space» (Spotlight search), «gui tab» (app switcher), «ctrl space» (switch input language).",
              {"keys": {"type": "string", "description": "Space-separated, e.g. \"gui h\"."}, "device": _DEV}, ("keys",),
              fn=c.key_combo, destructive=True, cli="combo", positional=("device", "keys"), help="Tổ hợp phím, vd \"gui h\" (về Home), \"gui space\" (tìm kiếm)"),
+        Tool("key_dialogs", "Press dialogs by keyboard (per device)",
+             "Turn a per-device setting on or off: when a system dialog ignores the pointer tap of a tap_if step, move iOS Full Keyboard Access focus onto the "
+             "button (Ctrl+Tab, verified on the screenshot) and press Space instead of tapping again. Never used while buying. ONLY turn it on when Full "
+             "Keyboard Access is already enabled on that iPhone. Takes effect from the next step; refused while the device runs a script/order.",
+             {"device": dict(_DEV, description="Device (board) name from list_devices — always required here."), "state": {"type": "string", "enum": ["on", "off"], "description": "on or off."}}, ("device", "state"),
+             fn=c.key_dialogs, destructive=False, idempotent=True, cli="keydialogs", positional=("device", "state"),
+             help="Bật / tắt (on | off) «bấm hộp thoại bằng phím» cho một máy — chỉ bật khi iPhone đã bật Full Keyboard Access"),
         Tool("board_health", "Check the ESP32 board health",
              "Read the health of the ESP32 board that drives a phone: RAM used / total, uptime, why it last reset (brownout = weak USB power, "
              "watchdog, crash), Bluetooth drops, serial errors. Refused while the device runs a script/order.",
@@ -1041,6 +1083,7 @@ class StandaloneHost:
                     raise ToolError("Không mở được cổng của máy «%s» (%s) — có chương trình khác đang điều khiển máy này?" % (name, e))
                 import pointerfix
                 pointerfix.apply_device(nav, store.device_flag(name, "pointer_ring"))      # con trỏ có viền màu (nút «Con trỏ»)
+                nav.key_dialogs = store.device_flag(name, "key_dialogs") is True           # hộp thoại lì được bấm bằng phím (lệnh `farm keydialogs`)
                 self.sessions[name] = nav
             self.inuse[name] = self.inuse.get(name, 0) + 1
             self.used[name] = time.time()
@@ -1048,6 +1091,11 @@ class StandaloneHost:
                 self._reaper = threading.Thread(target=self._reap, name="control-idle", daemon=True)
                 self._reaper.start()
             return nav
+
+    def open_session(self, name):
+        """Phiên ĐANG mở của máy, None nếu chưa mở (không mở cổng nào)."""
+        with self.lock:
+            return self.sessions.get(name)
 
     def done(self, name):
         with self.lock:
@@ -1129,7 +1177,8 @@ class StandaloneHost:
             seen.add(d["name"])
             out.append({"name": d["name"], "label": d.get("label") or d["name"], "board": d["name"] in boards,
                         "bluetooth": ble.get(d["name"]), "iphone": info is not None, "ios": info["ios"] if info else None,
-                        "model": info["model"] if info else None, "group": grp.get(d["name"]), "running": False, "status": ""})
+                        "model": info["model"] if info else None, "group": grp.get(d["name"]), "running": False, "status": "",
+                        **flags_view(d)})
         for n in boards:
             if n not in seen:
                 out.append({"name": n, "label": n, "board": True, "bluetooth": ble.get(n), "iphone": False, "ios": None,
@@ -1159,6 +1208,11 @@ class StandaloneHost:
                 return {"ok": False, "error": "Đang có máy được điều khiển — thử lại sau vài chục giây."}
             self._scan()
         return {"ok": True}
+
+
+def flags_view(d: dict) -> dict:
+    """Cờ đang bật của một máy cho AI/CLI; máy không bật cờ nào thì không thêm khoá nào."""
+    return {"key_dialogs": True} if d.get("key_dialogs") is True else {}
 
 
 def group_view(g: dict) -> dict:
@@ -1238,7 +1292,7 @@ class AppHost:
                  "bluetooth": d.get("ble"), "iphone": bool(d.get("ios_connected")), "ios": d.get("ios"), "model": d.get("model"),
                  "group": d.get("group_name"), "running": bool(d.get("running")),
                  "status": (st.get(d["name"]) or {}).get("status") or "", "hold": self._hold(d["name"]),
-                 "parked": bool((st.get(d["name"]) or {}).get("parked"))} for d in self.api.list_devices()]
+                 "parked": bool((st.get(d["name"]) or {}).get("parked")), **flags_view(d)} for d in self.api.list_devices()]
 
     def acquire(self, name):
         hold = self._hold(name)
@@ -1284,6 +1338,11 @@ class AppHost:
                 except Exception:
                     pass
         return self.mgr.session(name)
+
+    def open_session(self, name):
+        """Phiên ĐANG mở của máy, None nếu chưa mở (không mở cổng nào). Hỏi trong khoá của Manager: phiên đang được dựng dở thì chờ nó dựng xong."""
+        with getattr(self.mgr, "lock", None) or contextlib.nullcontext():
+            return self.mgr.sessions.get(name)
 
     def done(self, name):
         pass

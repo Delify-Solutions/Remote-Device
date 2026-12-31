@@ -345,6 +345,11 @@ def save_devices(devices):
     _ensure(); _write(_devices_file(), devices); return devices
 
 
+# Cờ của máy nói về một CÀI ĐẶT TRÊN iPHONE đang gán (không phải của board): «pointer_ring» — con trỏ có viền màu; «key_dialogs» — đã bật Full Keyboard Access,
+# bước «nếu thấy … thì bấm» được bấm hộp thoại bằng phím (stepexec).
+PHONE_FLAGS = ("pointer_ring", "key_dialogs")
+
+
 @_locked
 def upsert_device(name, udid, label=None):
     if not (isinstance(name, str) and name.strip()):
@@ -356,7 +361,8 @@ def upsert_device(name, udid, label=None):
     for d in devs:
         if d["name"] == name:
             if d.get("udid") != udid:
-                d.pop("pointer_ring", None)          # viền con trỏ là cài đặt trên iPHONE: gán iPhone khác → chưa biết, chạy lại «Con trỏ»
+                for k in PHONE_FLAGS:                # cài đặt trên iPHONE: gán iPhone khác → chưa biết (chạy lại «Con trỏ», bật lại «bấm hộp thoại bằng phím»)
+                    d.pop(k, None)
             d["udid"] = udid
             if label is not None: d["label"] = label
             break
@@ -366,7 +372,7 @@ def upsert_device(name, udid, label=None):
 
 
 def device_flag(name, key):
-    """Một cờ cấu hình riêng của máy (vd «pointer_ring» — con trỏ có viền màu). Không có / lỗi đọc → None (chỉ dùng để CHỌN cách nhận con trỏ)."""
+    """Một cờ cấu hình riêng của máy (xem PHONE_FLAGS). Không có / lỗi đọc → None (chỉ dùng để CHỌN cách nhận con trỏ / cách bấm hộp thoại)."""
     try:
         return next((d.get(key) for d in get_devices() if d.get("name") == name), None)
     except Exception:
@@ -375,10 +381,14 @@ def device_flag(name, key):
 
 @_locked
 def set_device_flag(name, key, value):
+    """Đặt một cờ của máy; `value` None = gỡ hẳn khoá khỏi dòng (tệp trở lại đúng dạng như chưa từng đặt)."""
     devs = get_devices(patient=True)
     for d in devs:
         if d.get("name") == name:
-            d[key] = value
+            if value is None:
+                d.pop(key, None)
+            else:
+                d[key] = value
             return save_devices(devs)
     return devs
 
@@ -390,8 +400,8 @@ def delete_device(name):
 
 
 def bare_device(d) -> bool:
-    """Dòng CHỈ CÓ TÊN trong danh sách máy: chưa gán iPhone, không nhãn riêng (vd bấm «Sửa» rồi bỏ trống iPhone). Viền con trỏ là của iPhone → không tính."""
-    return not d.get("udid") and d.get("label") in (None, "", d.get("name")) and set(d) <= {"name", "udid", "label", "pointer_ring"}
+    """Dòng CHỈ CÓ TÊN trong danh sách máy: chưa gán iPhone, không nhãn riêng (vd bấm «Sửa» rồi bỏ trống iPhone). Cờ của iPhone (PHONE_FLAGS) → không tính."""
+    return not d.get("udid") and d.get("label") in (None, "", d.get("name")) and set(d) <= {"name", "udid", "label", *PHONE_FLAGS}
 
 
 @_locked

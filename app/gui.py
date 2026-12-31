@@ -102,6 +102,7 @@ class Manager:
             nav = Nav(port, udid)
             nav.observer = HISTORY.tracker(name)        # mọi bước chạy trên máy này (kịch bản, đơn, chạy thử, AI) đều được ghi lại
             pointerfix.apply_device(nav, store.device_flag(name, "pointer_ring"))      # máy đã bật viền màu cho con trỏ → nhận con trỏ có viền
+            nav.key_dialogs = store.device_flag(name, "key_dialogs") is True           # iPhone đã bật Full Keyboard Access → hộp thoại lì được bấm bằng phím (stepexec)
             self.sessions[name] = nav
             return nav
 
@@ -1450,7 +1451,7 @@ class Api:
                 "port": MGR.board_map.get(d["name"]),
                 "ble": MGR.ble_map.get(d["name"]),
                 "configured": True,     # có trong store → cho phép Xoá
-                "pointer_ring": d.get("pointer_ring") or None, "win": sys.platform.startswith("win"),
+                "pointer_ring": d.get("pointer_ring") or None, "key_dialogs": d.get("key_dialogs") is True, "win": sys.platform.startswith("win"),
             }))
         for name, port in MGR.board_map.items():
             if not any(o["name"] == name for o in out):
