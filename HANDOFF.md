@@ -32,6 +32,24 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-31 19:30 — iPhone 02: TÌM RA CÁCH BẤM HỘP THOẠI BẰNG BÀN PHÍM (Full Keyboard Access, viết tắt FKA) — CHƯA làm vào tool, đang chờ chủ dự án chọn.**
+  - **Lỗi thật sự là gì:** con trỏ AssistiveTouch bấm nút của MỌI hộp kiểu «alert» (hộp hệ thống lẫn hộp trong app, vd hộp «Are you sure you want to turn off…» của Cài đặt)
+    chỉ ăn 1 trong 2 … 11 lượt. Action sheet («Forget Device») 3/3, nút thường / game: ăn. Lệnh bấm của Accessibility qua USB cũng không ăn (cũng là chạm giả lập).
+  - **Cách bấm được:** bật FKA (Settings → Accessibility → Keyboards → Full Keyboard Access). `combo ctrl tab` tới khi KHUNG XANH nằm trên đúng nút (thấy: không khung →
+    Cancel → Cancel → [Cancel] → Continue, tức 3–4 lần nhấn), rồi `key space`. Hộp «konami.net»: **38/38** (mỗi lượt đều nhìn khung trước khi nhấn phím cách — `tab` hai lần rồi
+    phím cách là vào «Cancel»). Bo không gửi được phím mũi tên / tổ hợp «Tab + chữ».
+  - **Gõ khi FKA bật:** đúng chuỗi bước login của kịch bản (bấm con trỏ vào ô rồi gõ) chạy được: email giả 33 lượt đạt, mật khẩu giả ở trang 2: 2/2, kể cả sau khi trang đứng
+    yên 150–170 giây và sau khi chuyển trang (iPhone hiện «Typing Mode: ⌃⇥ to exit»). NHƯNG một lần (16:49) 4 lượt gõ liền trong cùng một trang không vào chữ mà bước vẫn báo ✓
+    — chưa rõ vì sao; ở trang khác, `tab` hai lần đưa khung vào ô thì gõ được → tool phải KIỂM chữ đã vào ô sau khi gõ email, không vào thì `tab` ×2 rồi gõ lại.
+  - **CẤM khi FKA bật:** tổ hợp ⌃⌥⌘P (Pass-Through: sau khi vào / ra chế độ này khung đứng chết ở «Cancel», phím cách không ăn, phải tắt / bật lại FKA); mọi tổ hợp ⌃⌥⌘ khác
+    (lệnh mặc định của FKA: ⌃⌥⌘R = Restart — máy bypass KHÔNG được khởi động lại, ⌃⌥⌘S = SOS).
+  - **FKA dễ treo khi tắt / bật:** tắt FKA luôn hiện hộp hỏi lại (kiểu alert, lúc đó FKA tạm ngưng nên không trả lời bằng phím được → bấm con trỏ 1–11 lượt). Bật lại ngay sau
+    khi tắt (trong ~1 phút, qua Accessibility Shortcut) → trang Cài đặt ghi «On» mà không có khung nào (chết). Cách bật KHOẺ: tắt bằng công tắc, chờ ~3 phút, bật bằng công tắc;
+    kiểm: nhấn `tab` phải thấy khung xanh. Lần gõ đầu (Spotlight) ngay sau khi bật có lượt hụt.
+  - **Chưa thử được:** ô mã OTP + Enter, phím Esc ở hộp «lưu mật khẩu», bước gõ mật khẩu Apple và hộp «You're all set» ở chặng mua (không chạy bước mua), FKA bật liền nhiều giờ.
+  - **iPhone 02 lúc dừng (19:32): FKA ĐANG BẬT (khác máy 04).** Accessibility Shortcut và AssistiveTouch → «Long Press» đã trả về như cũ (trống / None). Tool hiện CHƯA hỗ trợ
+    FKA → ĐỪNG cho máy 02 nhận đơn khi FKA còn bật. Không cần đổi board nữa (dòng «đổi chéo board» bên dưới đã lỗi thời).
+  - Ghi nhận thêm: script gọi `farm run` dồn dập có 2 / ~40 lượt lệnh không in gì ra (không chạy bước nào) — chưa xem lỗi.
 - **2026-12-31 12:48 — MÁY PHỤ ĐÃ CÀI `05a74cd` (`v2026.12.19.1-134-g05a74cd`). Chỉ máy 04 nhận đơn** (web thấy nó xin đơn lại); 02 + 05 nghỉ như trước.
   - **Vì sao:** 08:15 máy phụ chớp nguồn, board 04 rớt USB rồi lên lại, tool giữ cổng COM chết → máy 04 không xin đơn 08:15–08:22, phải dừng + quét lại tay.
   - **Sửa:** máy đang CHỜ ĐƠN tự tìm và mở lại cổng board (thử mỗi 12 giây); nối lại ≥ 3 lần / 10 phút thì báo admin một tin và ngừng xin đơn tới khi ổn định 3 phút.
