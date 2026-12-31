@@ -32,7 +32,20 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
-- **2027-01-01 01:45 — «BẤM HỘP THOẠI BẰNG PHÍM» ĐÃ VIẾT + KIỂM XONG, CHƯA GỘP VÀO `main`, CHƯA CÀI — chờ chủ dự án đồng ý.**
+- **2027-01-01 02:27 — MÁY PHỤ ĐÃ CÀI `01fc130` (`v2026.12.19.1-140-g01fc130`). Chỉ máy 04 nhận đơn; cờ «bấm hộp thoại bằng phím» (`key_dialogs`) CHỈ bật ở máy 02,
+  máy 02 KHÔNG nhận đơn khách** (chủ dự án chốt 02:25: «Cài luôn», cho máy 02 đúng MỘT đơn thử, chặng mua «Làm luôn»).
+  - **Thử thật trên iPhone 02 (FKA bật):** 5 lượt bước `tap_if` ở hộp «konami.net»: 3 lượt cú con trỏ hụt → tool tự chuyển sang phím (3 `ctrl tab` + 1 phím cách, cả bước
+    ~47 giây), 2 lượt con trỏ ăn ngay (~21 giây); gõ email giả sau đó 5/5.
+  - **Đơn thử `NG270101E3750`** (job 64, đơn 125, 02:45–02:53, máy 02, tài khoản web thử + tài khoản KONAMI thử của chủ dự án, cố ý sai 3 mã): hộp «konami.net» đóng bằng
+    phím; email + mật khẩu thật gõ đúng (tới trang mã); 3 mã đều «Gõ mã: vào được 6/6 ô» (có «Dọn ô mã» 3/6 và 1/6), phím Enter gửi được; sau mã 3 trang báo phiên hết hạn →
+    `otp_limit`, máy nhả đơn. Hộp «lưu mật khẩu» không hiện trên máy này. `purchase_touched = 0`; đã huỷ, **40.000đ đã hoàn (ví thử 260.000đ), không còn gì treo**. Máy 02 đã dừng.
+  - Để đơn thử rơi vào máy 02 phải tạm dừng máy 04 ~2 phút (02:44–02:46). Lúc bật lại máy 04 mất ~2,5 phút mới xin đơn (đứng ở «Kiểm tra bàn phím tiếng Anh…» trong khi máy
+    02 đang chạy đơn) — hai máy chạy cùng lúc thì bước khởi động chậm hẳn.
+  - Sao lưu `backup-v2026.12.19.1-134-g05a74cd-20270101-022718`; không vá dữ liệu. **LÙI: chạy `farm keydialogs iPhoneFarm-02 off` TRƯỚC rồi mới chép ngược code.**
+  - Sau lần mở app này `farm devices` báo iPhone của máy 05 «CHƯA cắm USB / chưa gán» (trưa 31-12 còn thấy) — chưa xem; máy 05 vẫn nghỉ.
+  - **Đang làm (chưa gộp):** hộp «You're all set» ở chặng mua được đóng bằng phím trên máy bật cờ — chỉ hộp báo Apple ĐÃ trừ tiền xong; hộp có nút «Buy» không bao giờ.
+  - **Chưa thử trên máy thật khi FKA bật:** mã OTP ĐÚNG, chặng vào Shop + mua, bước gõ mật khẩu Apple, phím Esc ở hộp «lưu mật khẩu».
+- **2027-01-01 01:45 — «BẤM HỘP THOẠI BẰNG PHÍM» ĐÃ VIẾT + KIỂM XONG (ĐÃ GỘP `01fc130` và cài 02:27 — xem mục ngay trên; phần dưới là mô tả bản đó).**
   - Bản đã kiểm: nhánh CỤC BỘ `keydlg-da-kiem` = `b14b826` trong repo trên laptop (không có trên GitHub; bản sao làm việc ở thư mục tạm `fix30\keydlg`). Nền `8bf0712`,
     đổi `app/keyfocus.py` (mới), `stepexec.py`, `store.py`, `control.py`, `gui.py`, `fleet.py` + `tests/test_key_dialogs.py` (mới).
   - Làm gì: cờ riêng từng máy `key_dialogs` (mặc định TẮT; bật / tắt: `farm keydialogs <máy> on|off`, chỉ bật khi iPhone đã bật Full Keyboard Access). Máy bật cờ, NGOÀI

@@ -99,6 +99,9 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    trong khi game có thể còn ở tài khoản khách → mở lại bản mới, xử lý xong máy đó đã. Máy có «mục thiếu mã đơn» (sổ từng hỏng đúng lúc đang ghi)
    thì `CHAN CAI` lẫn cấm lùi: ĐỪNG xoá mục đó để qua cổng — dừng lại, đối chiếu máy với đơn trên web, hỏi chủ dự án. Bản mới chạy trên dữ
    liệu của bản cũ thì không cần làm gì. `app\data\orders.lock` là tệp khoá của app (không chứa dữ liệu; bản cũ bỏ qua nó) — không chép, không xoá lúc app đang mở.
+   **Lùi từ bản `01fc130` trở lên về bản CŨ hơn:** trước khi đóng app, tắt cờ «bấm hộp thoại bằng phím» ở mọi máy đang bật (`farm devices` có ghi) bằng
+   `farm keydialogs <máy> off` — bản cũ đọc được `devices.json` có khoá `key_dialogs` nhưng đổi iPhone thì không xoá cờ (cài lại bản mới là cờ dính sang iPhone khác).
+   Cờ đó chỉ được bật cho iPhone ĐÃ bật Full Keyboard Access; cách bật «khoẻ», tổ hợp phím cấm, cách gỡ khi gõ mất chữ: HANDOFF §3 (mục 31-12 19:30 và 01-01).
 8. Từ bản `53ddd40` bộ đọc dữ liệu CHẶT (từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`) — hai bước kiểm
    kèm theo mỗi lần cài, script ở `ops/may-phu/` (tải về `$env:TEMP` như `ipf_update.py`; chỉ đọc, chỉ in số đếm + số dư ví):
    - **Đếm, lúc app ĐÃ ĐÓNG, TRƯỚC khi chép mã:** `python -I -X utf8 $env:TEMP\ipf_census.py "$env:LOCALAPPDATA\iPhoneFarm"` → dòng cuối phải
