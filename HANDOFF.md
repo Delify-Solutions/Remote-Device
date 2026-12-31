@@ -58,7 +58,12 @@
 - **2026-12-31 — iPhone 02 hụt bấm ở HỘP THOẠI HỆ THỐNG (không phải ở game).** Đo ở hộp «konami.net to Sign In»: chỉ ~25–30% cú ăn; bấm trong game thì bình thường;
   máy 04 cùng loại iPhone 8, cùng firmware board 4 thì 6/6 ăn cú đầu. Đã thử và KHÔNG đỡ: phím Enter / cách 0/16; giữ 0 / 0,15 / 0,4 giây 4/9, 1/8, 0/9; tắt 3D Touch 3/21 (đã bật
   lại); khởi động lại `assistivetouchd` 5/17; lệnh bấm của Accessibility qua USB không có tác dụng. «Perform Touch Gestures» phải BẬT (tắt là game và vuốt không nhận con trỏ).
-  Board 03 (firmware 3, đang rảnh) ghép với iPhone 02 5 lượt đều «Pairing Unsuccessful» → CHƯA loại trừ được board 02; dữ liệu gán tạm đã gỡ, `devices.json` giống hệt bản gốc.
+  **Thử đổi board từ xa (31-12 trưa) — CHƯA kết luận được lỗi do board 02 hay iPhone 02:** board 03 nạp lại firmware 4 thì iPhone 02 ghép được (cần xoá trắng flash VÀ «Forget This Device»;
+  `esp.flash` một mình không xoá dấu ghép cũ). Ngay sau khi ghép: 2/2 cú tới đích nhưng chậm (10 và 20 giây). Từ đó tool không còn thấy con trỏ của board 03, kể cả khi nó là board duy nhất
+  đang nối và vừa khởi động lại; phím Home của nó vẫn ăn. Chưa rõ vì sao → board 03 không dùng làm đối chứng được, CHƯA đo được cú nào ở hộp thoại bằng board khác.
+  Hộp hệ thống khác cũng hụt như vậy: «Cancel» của hộp vị trí ăn ở cú thứ 4, «Ghép đôi» và «OK» của hộp ghép có lượt 6–8 cú liền không ăn.
+  Bước tiếp: đổi chéo với board đang chạy tốt (05, hoặc 01 — cần biết 01 đang nối điện thoại nào).
+- **2026-12-31 13:20 — giao diện app trên máy phụ hiện VỠ sau lần mở lại 12:47** (mọi trang dồn chung, chữ dính liền — như thiếu tệp CSS); máy 04 vẫn nhận đơn. Đóng rồi mở lại app là hết. Chưa rõ nguyên nhân.
 - **2026-12-30 19:08 — MÁY PHỤ ĐÃ CÀI `ff637d2` (`v2026.12.19.1-127-gff637d2`).** Hết bấm đôi / gõ đôi vì trả lời ERR muộn: chỉ gửi lại khi chắc ERR là của
   chính lệnh đó; giai đoạn mua, cú không rõ thì không bấm lại (→ đối soát). Ngoài giai đoạn mua: một khung đọc trống chưa đủ để coi hộp đã đóng. 39/39 bộ test, kiểm
   độc lập phần tiền đạt (giả lập: lệnh chạy đôi 1.320 → 0; trả thừa 0; đơn vào đối soát khi cố ý gây lỗi 128 → 148 trên 322).
