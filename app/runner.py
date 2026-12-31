@@ -144,6 +144,9 @@ class Runner:
     NOT_READY_WAIT = 15.0     # máy chưa sẵn sàng / gateway lỗi → bao lâu thử lại
     REREAD_WAIT = 0.5         # sổ đơn vừa hỏng / vừa đọc lại được giữa vòng → nghỉ chừng này rồi về đầu vòng (không bao giờ quay vòng không nghỉ)
     NOT_READY_ALERT = 2      # chưa sẵn sàng liền chừng này lần (~30 giây) thì báo admin (một lần cho tới khi sẵn sàng lại)
+    REOPEN_EVERY = 12.0       # lúc RẢNH mà cổng serial của board chết: thử mở lại ngay, rồi không dày hơn chừng này giây một lần (xem _board_reopen)
+    # cổng USB CHẬP CHỜN: nối lại được FLAP_MAX lần trong FLAP_WINDOW giây → báo admin một lần, ngừng xin đơn mới tới khi cổng sống liền FLAP_CALM giây
+    FLAP_MAX, FLAP_WINDOW, FLAP_CALM = 3, 600.0, 180.0
     BOARD_CHECK_EVERY = 300.0  # lúc RẢNH (chưa nhận đơn) cứ chừng này giây kiểm sức khoẻ board ESP32 một lần (RAM, đơ…)
     POOL_REFRESH = 60.0       # bao lâu tải lại cấu hình pool
     HEARTBEAT_EVERY = 25.0
@@ -201,6 +204,9 @@ class Runner:
         # iPhone dùng chung của «Apple Devices» (xem _usb_heal). None = không có gì ngoài bộ chạy.
         self.usb_busy = None
         self.usb_healing = False                # đang khởi động lại phần nhận iPhone (usbheal) → không máy nào được xin đơn mới
+        # (tên máy, nav, câu lỗi, () -> thôi chưa?) -> bool: cổng serial của board đã chết → đóng, mở lại đúng board đó (gui._board_reopen). Gọi lúc KHÔNG giữ
+        # khoá nào (nó xin gui.MGR.lock). None = không có ai mở lại được: máy chờ như cũ.
+        self.reopen_board = None
         if journal is not None and hasattr(journal, "on_corrupt"):
             # sổ đơn hỏng (đã cất sang tệp .corrupt-*, bắt đầu sổ mới — xem Journal._load_for_write): báo TO ở nhật ký máy + báo admin đối soát
             journal.on_corrupt = self._journal_corrupt
@@ -486,7 +492,7 @@ class Runner:
             "group_id": w["group_id"], "group_name": w.get("group_name"), "script_id": w.get("script_id"), "script_name": w.get("script_name"),
             "mode": w["mode"],
             "pause_requested": alive and w["pause"].is_set(), "paused": alive and bool(w.get("paused")),     # tạm dừng để người xử lý tay
-            "parked": name in self.parked,
+            "parked": name in self.parked, "shaky": alive and bool(w.get("shaky")),      # cổng USB chập chờn: đang thôi xin đơn mới
             "iter": w["iter"], "status": "DỪNG: " + unsure if unsure else w["status"] + (" · " + note if note else ""),
             "last_ok": w.get("last_ok"), "last_msg": w.get("last_msg"), "hold": hold or unsure, "unsure": bool(unsure),
             # đơn đang TREO «kẹt sau đăng nhập» (FARM-TOOL.md §4.3): {job, ref, step, steps, since, message, state, can_resume} — app hiện ô chọn
@@ -579,6 +585,42 @@ class Runner:
         if health and health["level"] in ("warn", "bad") and health.get("findings"):
             say("Board ESP32 %s: %s" % ("NẶNG" if health["level"] == "bad" else "cảnh báo", "; ".join(f["text"] for f in health["findings"])), "warn")
         return (True, "") if rec["ok"] else (False, "board ESP32 không dùng được (%s)" % ((health or {}).get("summary") or "không trả lời"))
+
+    def _idle_for_sure(self, name, w, st) -> bool:
+        """Máy trong vòng chờ đơn KHÔNG giữ gì của khách: sổ (`st`: mục của máy đọc ở đầu vòng) không còn đơn dở, không mang lời giữ của lần chạy trước, không có
+        đơn chờ đối soát. Không đọc được sổ → không chắc → False. (Đơn treo / máy chưa rõ: vòng chờ đã xét riêng.)"""
+        if (st and st.get("job") and not st.get("delivered")) or any(w.get(k) for k in ("job_id", "in_order", "carry_hold", "human", "hold", "hold_mem")):
+            return False
+        try:
+            return self._review_record(name) is None
+        except store.DataError:
+            return False
+
+    def _board_reopen(self, name, nav, error, say, w) -> bool:
+        """Máy RẢNH mà cổng serial của board đã chết (chập nguồn / rút cắm lại: handle cũ không sống lại dù board đã lên) → đóng, mở lại qua `reopen_board`.
+        True = đã nối lại đúng board của máy. Chưa được thì không ghi gì: lời trạng thái + báo admin vẫn do vòng chờ lo."""
+        if self.reopen_board is None:
+            return False
+        was = getattr(nav.h, "port", None)
+        try:
+            if not self.reopen_board(name, nav, error, lambda: w["stop"].is_set() or w["pause"].is_set()):
+                return False
+        except Exception as e:
+            say("Chưa nối lại được board ESP32: %s" % store.err_text(e), "warn")
+            return False
+        w["port"] = nav.h.port
+        say("Board ESP32 mất cổng serial (rớt USB / chập nguồn) rồi lên lại: đã nối lại đúng board ở cổng %s%s"
+            % (nav.h.port, "" if nav.h.port == was else " (trước ở %s)" % was), "ok")
+        now = time.monotonic()
+        w["port_back"] = back = [t for t in w.get("port_back") or [] if now - t < self.FLAP_WINDOW] + [now]
+        if len(back) >= self.FLAP_MAX and not w.get("shaky"):
+            # nối lại được mãi thì bộ đếm «chưa sẵn sàng» không bao giờ tới lúc báo, mà rớt đúng lúc mua là đơn khách phải đối soát → thôi xin đơn mới (_run_api)
+            w["shaky"] = "cổng USB của board ESP32 chập chờn (rớt rồi lên lại %d lần trong %d phút)" % (len(back), self.FLAP_WINDOW // 60)
+            why = "%s, lần cuối lúc %s — ngừng nhận đơn mới tới khi cổng ổn định liền %d phút; kiểm tra cáp / nguồn / hub USB" % (
+                w["shaky"], time.strftime("%H:%M:%S"), self.FLAP_CALM // 60)            # (có giờ: tin giống hệt trong 10 phút bị notify bỏ)
+            say(why[0].upper() + why[1:], "warn")
+            self._alert(name, "link", why, w)
+        return True
 
     def _usb_heal(self, name, nav, say, w):
         """Máy RẢNH mà không chụp được màn hình (board + Bluetooth vẫn tốt): iPhone biến khỏi USB → usbheal.heal (Windows; nơi khác không làm gì).
@@ -2020,6 +2062,7 @@ class Runner:
         cleaned = False           # vừa dọn máy sau khi web chốt đơn (_clean_held), chưa kiểm lại game
         probe_errors = 0
         not_ready = 0             # số lần liền máy «chưa sẵn sàng» (xem NOT_READY_ALERT)
+        reopened = None           # lần gần nhất thử mở lại cổng board đã chết (đồng hồ đơn điệu; None = chưa lần nào)
         faults = 0
         asked = False             # máy «chưa rõ»: web nạp đã trả lời «không còn giao job nào cho máy» ở lượt chạy này
         alone = bool(w["auto"])   # lần chạy do bộ theo dõi bật (không có người ở đó), chưa qua bước kiểm game: máy hoá «chưa rõ» giữa chừng thì phải dừng
@@ -2326,11 +2369,20 @@ class Runner:
                 problem = str(e)
             if problem:
                 status("Chưa sẵn sàng: " + problem)
+                # Cổng serial của board đã chết (khác với board im) thì không tự sống lại → mở lại, CHỈ khi máy rảnh thật. Đang giữ đơn treo / chờ đối soát /
+                # chưa rõ có giữ đơn không → chờ người như cũ.
+                if (isinstance(problem, jobflow.PortLost) and hold_rec is None and not unready and not lost and self._idle_for_sure(name, w, st)
+                        and (reopened is None or time.monotonic() - reopened >= self.REOPEN_EVERY)):
+                    reopened = time.monotonic()
+                    if self._board_reopen(name, nav, problem.error, say, w):
+                        if not_ready < self.NOT_READY_ALERT:        # nối lại được = hết lần rớt đó: rớt nữa ngay sau đây là lần khác (đếm ở `port_back`, báo MỘT tin)
+                            not_ready = 0
+                        continue                            # kiểm máy lại từ đầu (Bluetooth có thể còn đang nối lại)
                 # Máy đang CHỜ ĐƠN không chạy bước nào nên không có «bước lỗi» để báo: chưa sẵn sàng LIỀN NOT_READY_ALERT lần thì báo admin
                 # một lần (board / Bluetooth → «mất kết nối», còn lại → «bước lỗi / kịch bản dừng»); sẵn sàng lại thì lần sau báo lại được.
                 not_ready += 1
-                if not_ready == self.NOT_READY_ALERT:
-                    import notify
+                import notify
+                if not_ready == self.NOT_READY_ALERT and not (w.get("shaky") and notify.link_trouble(problem)):      # (chập chờn: đã báo, đã thôi xin đơn)
                     self._alert(name, "link" if notify.link_trouble(problem) else "failed",
                                 "máy nhận đơn chưa sẵn sàng (không nhận đơn được): %s" % problem, w)
                 if time.time() - board_checked > 60:        # có thể do board ESP32 đơ: thử cứu (đang rảnh, chưa nhận đơn nào)
@@ -2474,6 +2526,15 @@ class Runner:
             # --- máy trống → xin việc (bấm «Tạm dừng» trong lúc đang kiểm tra ở trên thì KHÔNG xin nữa: quay lại đầu vòng để tạm dừng) ---
             if w["pause"].is_set():
                 continue
+            # Cổng USB đang chập chờn → chưa xin đơn MỚI (đơn treo của máy vẫn nhận lại). Handle đã chết không tự sống lại, mà máy vừa qua bước kiểm ở trên → cổng
+            # sống liền từ lần nối lại cuối. Vòng vẫn quay theo nhịp chờ đơn: rớt nữa thì thấy, nối lại, tính lại từ đầu.
+            if w.get("shaky") and hold_rec is None:
+                if time.monotonic() - w["port_back"][-1] < self.FLAP_CALM:
+                    status("Chờ — %s: ngừng nhận đơn mới tới khi cổng ổn định liền %d phút" % (w["shaky"], self.FLAP_CALM // 60))
+                    stop.wait(self.POLL_IDLE)
+                    continue
+                w["shaky"], w["port_back"] = None, []
+                say("Cổng USB của board ESP32 đã ổn định liền %d phút — nhận đơn tiếp" % (self.FLAP_CALM // 60), "ok")
             # VÍ: đọc MỘT lần ở đây, TRƯỚC khi xin đơn (tài khoản Apple + số gửi kèm lời xin + số hiện nhật ký) — sau khi nhận đơn không đọc lại để quyết
             # định gì nữa. Đọc hỏng → không xin đơn; KHÔNG BAO GIỜ thay bằng «máy không có ví» (web sẽ giao đơn mà không kiểm tiền).
             try:

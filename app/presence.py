@@ -128,6 +128,8 @@ def device_status(f: dict) -> tuple:
     if f.get("parked"):
         return PAUSED, "người vận hành bấm Dừng máy để xử lý tay"
     if f.get("running"):
+        if f.get("shaky"):                                  # (web chỉ giao đơn khi tool xin — đây là để web không ghi máy «đang nhận đơn»)
+            return PAUSED, "cổng USB của board ESP32 chập chờn — tạm ngừng nhận đơn mới tới khi cổng ổn định"
         return (ORDERS, "") if f.get("run_mode") == "api" else (RUNNING, "")
     if f.get("renaming"):                                   # (store.rename_block: không lệnh chạy nào được nhận tới khi dữ liệu chuyển xong)
         return HOLD, "tạm khoá: đang đổi tên máy dở (xem app trên máy tính)"
@@ -149,7 +151,7 @@ def device_status(f: dict) -> tuple:
 def build(devices, groups, tool=None) -> tuple:
     """Dựng thân lời báo. `devices`: danh sách dữ kiện từng máy — {name, label, board_online, udid (có gán hay không), ios_connected, ble,
     running, run_mode, run_group_id, run_script_id, run_group, run_script, iter, parked, hold, hold_note (còn giữ đơn khách: đang chờ web chốt / vì sao chưa tự gỡ), unsure (giữ CHỈ vì chưa rõ có đơn khách không), renaming
-    (đang đổi tên dở), claimed}.
+    (đang đổi tên dở), shaky (đang chạy mà cổng USB chập chờn: thôi xin đơn mới), claimed}.
     Trả (thân KHÔNG kèm danh mục, danh mục). Thân chỉ đổi khi có gì đó thật sự đổi → dùng làm dấu để biết có cần báo ngay không."""
     rows, rev = catalog(groups)
     by_dev = {}

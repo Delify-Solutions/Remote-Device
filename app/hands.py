@@ -21,6 +21,14 @@ from serial.tools import list_ports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from quietserial import QuietSerial
 
+try:
+    import termios
+    # Lỗi khi đọc / ghi mà nghĩa là CỔNG hỏng (rút dây, board mất nguồn: handle chết hẳn, cắm lại cũng không sống lại), khác với board im mà cổng còn
+    # tốt. serial.SerialException và PermissionError đều là OSError; termios.error (macOS / Linux) thì không.
+    PORT_ERRORS = (OSError, termios.error)
+except ImportError:                 # Windows
+    PORT_ERRORS = (OSError,)
+
 UART_VIDPID = {(0x10C4, 0xEA60), (0x1A86, 0x7523), (0x1A86, 0x55D4), (0x0403, 0x6001)}
 
 
@@ -40,22 +48,7 @@ class Hands:
         # Mở cổng KHÔNG reset board (giữ phiên BLE): QuietSerial hạ RTS trước DTR lúc mở (xem quietserial.py;
         # chỉ đặt dtr/rts=False trước khi open KHÔNG đủ — pyserial vẫn hạ DTR trước và board vẫn bị reset).
         self.ser = QuietSerial()
-        self.ser.port = self.port
-        self.ser.baudrate = baud
-        self.ser.timeout = timeout
-        self.ser.dtr = False
-        self.ser.rts = False
-        if os.name == "posix":
-            # Khoá ĐỘC QUYỀN: app, lệnh `farm` và máy chủ MCP có thể cùng muốn điều khiển một board. Hai bên cùng
-            # mở một cổng sẽ đọc lẫn phản hồi của nhau (lệnh bấm của bên này bị bên kia «nuốt» câu trả lời).
-            # Có khoá thì bên mở sau nhận lỗi rõ ràng. (Windows vốn không cho mở một cổng COM hai lần.)
-            self.ser.exclusive = True
-        try:
-            self.ser.open()
-        except serial.SerialException as e:
-            if "lock" in str(e).lower() or "busy" in str(e).lower():
-                raise RuntimeError("Cổng %s đang được chương trình khác điều khiển (app iPhone Farm, lệnh farm hoặc AI)." % self.port)
-            raise
+        self._open(self.ser, self.port, baud, timeout)
         self._rx = b""              # phần dòng chưa trọn vẹn đọc dở từ board
         self._sent_at = 0.0
         if reset:
@@ -66,11 +59,71 @@ class Hands:
             time.sleep(0.3)
         self._drain()
 
-    def _drain(self):
-        """Đọc bỏ hết rác khởi động (boot log) cho tới khi im."""
+    @staticmethod
+    def _open(ser, port: str, baud: int = 115200, timeout: float = 2.0):
+        """Đặt cấu hình rồi mở `ser` (QuietSerial) ở `port`, không reset board."""
+        ser.port = port
+        ser.baudrate = baud
+        ser.timeout = timeout
+        ser.dtr = False
+        ser.rts = False
+        if os.name == "posix":
+            # Khoá ĐỘC QUYỀN: app, lệnh `farm` và máy chủ MCP có thể cùng muốn điều khiển một board. Hai bên cùng
+            # mở một cổng sẽ đọc lẫn phản hồi của nhau (lệnh bấm của bên này bị bên kia «nuốt» câu trả lời).
+            # Có khoá thì bên mở sau nhận lỗi rõ ràng. (Windows vốn không cho mở một cổng COM hai lần.)
+            ser.exclusive = True
+        try:
+            ser.open()
+        except serial.SerialException as e:
+            if "lock" in str(e).lower() or "busy" in str(e).lower():
+                raise RuntimeError("Cổng %s đang được chương trình khác điều khiển (app iPhone Farm, lệnh farm hoặc AI)." % port)
+            raise
+
+    lost = None         # cổng đã chết và đã đóng (drop) → câu lỗi lúc nó chết; mọi lệnh ném lại đúng câu đó cho tới khi reopen() được
+
+    def drop(self, why: str):
+        """Cổng đã chết: đóng hẳn handle cũ (còn giữ nó thì Windows có thể không trả lại đúng số cổng cho board cắm lại)."""
+        self.close()
+        self.lost = self.lost or str(why)
+
+    def reopen(self, port: str, name: str, end: float, give_up=lambda: False) -> str:
+        """Mở lại cổng (sau drop) trong CHÍNH đối tượng này — mọi nơi đang giữ nó (phiên Nav, giao diện, cầu nối) dùng luôn handle mới. Không reset board.
+        Chỉ giữ cổng khi board ở `port` tự xưng ĐÚNG tên `name`; tên khác / im tới hạn `end` / `give_up()` → đóng lại, vẫn ở trạng thái `lost`.
+        Trả tên board vừa nghe được ("" = không nghe được gì). Cổng không mở được → ném lỗi.
+        Board không giữ thiết lập nào của phiên (tên nằm trong firmware; độ trễ bấm… nằm ở đối tượng này) nên nó vừa bật nguồn lại cũng không phải gửi gì."""
+        why, good = self.lost or "cổng %s đang mở lại" % port, False
+        self.close()
+        ser = QuietSerial()
+        try:
+            self._open(ser, port)
+            self.ser, self.lost, heard = ser, None, ""
+            self._forget()
+            time.sleep(0.3)
+            self._drain(end)
+            while not heard and time.time() < end and not give_up():
+                r = self.send("whoami")
+                heard = r[5:].strip() if r.startswith("NAME ") else ""
+            # Board trả lời đúng thứ tự: «pong» của lệnh này về nghĩa là mọi câu trước nó (của phiên cũ, của các lần hỏi tên dư) đã về hết → sổ sạch thật.
+            if heard == name and not give_up() and self.send("ping") == "pong":
+                self._forget()
+                self.port, good = port, True
+            return heard if good or heard != name else ""
+        finally:
+            if not good:
+                try: ser.close()
+                except Exception: pass
+                self.lost = why
+
+    def _forget(self):
+        """Quên mọi điều chỉ đúng với phiên board cũ: dòng đọc dở, sổ «lệnh nào còn chờ trả lời», con trỏ đang ở góc. Không đụng `presses` (bên gọi so hiệu
+        số), các núm chỉnh CLICK_* và dấu «chưa báo đã nhả» (_wake_due / _up_due: nợ với iPhone, không phải với cổng)."""
+        self._rx, self._pending, self._owed, self._left, self._extra, self._homed_at = b"", (), False, 0, (), None
+
+    def _drain(self, end: float | None = None):
+        """Đọc bỏ hết rác khởi động (boot log) cho tới khi im (`end`: hạn chót)."""
         self.ser.timeout = 0.3
         for _ in range(50):
-            if not self.ser.readline():
+            if not self.ser.readline() or (end is not None and time.time() >= end):
                 break
         self.ser.timeout = 2.0
         self.ser.reset_input_buffer()
@@ -172,6 +225,8 @@ class Hands:
         return self._homed_at is not None and time.time() - self._homed_at >= rest
 
     def _begin(self, data: str, urgent: bool = False):
+        if self.lost:                       # cổng đã đóng: lệnh chắc chắn không đi đâu cả → không tính là đã gửi
+            raise serial.SerialException(self.lost)
         words = [c.split(" ", 1)[0] for c in data.split("\n") if c.strip()]
         if self._wake_due and not urgent and any(w in ("home", "move", "click", "rclick", "down") for w in words):
             self.settle()                   # (chỉ có sau cú bấm `--wake none`) báo lại «đã nhả» TRƯỚC thao tác chuột này

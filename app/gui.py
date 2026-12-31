@@ -548,6 +548,73 @@ def _auto_launch(name, g, sc, auto):
 RUNNER.launch = _auto_launch
 
 
+REOPEN_LOCK = 1.0       # giây chờ MGR.lock (đang nạp / xoá board, mở phiên máy khác…): không được thì để nhịp sau
+REOPEN_ROUND = 8.0      # giây tối đa cho một lượt tìm + mở lại…
+REOPEN_PORT = 2.5       # …và cho mỗi cổng (board vừa bật nguồn cần ~1 giây mới trả lời)
+_REOPEN_ASKED = {}      # máy → các cổng KHÁC đã hỏi từ lúc board rớt, hỏi lâu nhất đứng trước (dưới MGR.lock): một lượt không đủ giờ hỏi hết
+
+
+def _board_reopen(name, nav, error, stopped):
+    """(Runner.reopen_board) Cổng serial trong phiên của máy RẢNH `name` đã chết (`error`: câu lỗi) → đóng handle cũ, mở lại đúng board mang tên `name`: cổng cũ
+    trước, rồi cổng khác (cắm lại có thể đổi số COM), mỗi lượt hỏi tiếp từ chỗ lượt trước dừng. True = board đã tự xưng đúng tên; chưa được → cổng để đóng, nhịp sau thử lại.
+    Giữ MGR.lock suốt lượt: không lượt quét nào bắt đầu, không phiên nào mở cổng xen vào. KHÔNG hỏi vào cổng máy khác đang giữ: phiên còn mở cổng, máy đang
+    chạy / đang được điều khiển / đang giữ đơn khách, cổng đang bảo trì."""
+    h = getattr(nav, "h", None)
+    if not hasattr(h, "reopen") or _driver_job():
+        return False
+    holding = {c["name"] for c in RUNNER.customers() if c["hold"]}
+    if not MGR.lock.acquire(timeout=REOPEN_LOCK):
+        return False
+    port = None
+    try:
+        if stopped() or not MGR.scan_idle.is_set() or "*" in MAINT or MGR.sessions.get(name) is not nav:
+            return False
+        taken = set(MAINT) | {MGR.board_map.get(n) for n in (_in_use() | holding) - {name}}
+        taken |= {getattr(s.h, "port", None) for n, s in list(MGR.sessions.items()) if n != name and not getattr(s.h, "lost", None)}
+        h.drop(error)
+        present = [b["port"] for b in esp.list_boards()]
+        known = set(MGR.board_map.values())          # cổng ghi là của board khác: thử sau cùng (bảng quét có thể đã cũ)
+        end = time.time() + REOPEN_ROUND
+        asked = _REOPEN_ASKED.setdefault(name, [])
+        rest = [p for p in dict.fromkeys([MGR.board_map.get(name), MGR.last_port.get(name), *sorted(present, key=lambda q: q in known)]) if p != h.port]
+        for p in [h.port, *sorted(rest, key=lambda q: asked.index(q) if q in asked else -1)]:
+            if p not in present or p in taken:
+                continue
+            if stopped() or time.time() > end - REOPEN_PORT:       # không đủ giờ hỏi trọn một cổng → để lượt sau
+                break
+            if p != h.port:
+                asked[:] = [q for q in asked if q != p] + [p]
+            try:
+                heard = h.reopen(p, name, min(end, time.time() + REOPEN_PORT), stopped)
+            except Exception:                        # chưa mở được (board chưa lên hẳn, chương trình khác đang giữ) / rớt nữa giữa lúc hỏi
+                continue
+            if heard == name:
+                port = p
+                break
+            if heard and MGR.board_map.get(name) == p:
+                MGR.board_map.pop(name)              # cổng này nay là board KHÁC → thôi giữ chỗ (hai board đổi cổng cho nhau: máy kia còn tìm được board của nó)
+        if port is None:
+            return False
+        _REOPEN_ASKED.pop(name, None)
+        for n in [n for n, q in MGR.board_map.items() if q == port and n != name]:
+            MGR.board_map.pop(n)
+            MGR.ble_map.pop(n, None)
+        MGR.board_map[name] = MGR.last_port[name] = port
+        try:
+            if "ble=connected" in h.status():        # (chưa nối thì để nguyên: iPhone đang nối lại sau khi board bật nguồn, preflight chờ)
+                MGR.ble_map[name] = True
+        except Exception:
+            pass                                     # rớt nữa ngay: nhịp sau của vòng chờ thấy
+        ble = MGR.ble_map.get(name)
+    finally:
+        MGR.lock.release()
+    _push("window.__devBoard && window.__devBoard(%s)" % json.dumps({"name": name, "port": port, "ble": ble}))
+    return True
+
+
+RUNNER.reopen_board = _board_reopen
+
+
 class _Maint:
     """with _Maint(port) / _Maint("*"): đánh dấu cổng (hoặc MỌI máy) đang bảo trì trong lúc làm."""
     def __init__(self, what):
@@ -871,7 +938,7 @@ def _presence_facts():
                 "board_online": bool(port) and (not str(port).startswith("/") or os.path.exists(port)),
                 "ios_connected": bool(udid) and Runner.canon_udid(udid) in ios_now,
                 "ble": MGR.ble_map.get(name),
-                "running": running, "run_mode": mode,
+                "running": running, "run_mode": mode, "shaky": bool(w.get("shaky")),
                 "run_group_id": w.get("group_id"), "run_script_id": w.get("script_id"),
                 "run_group": w.get("group_name"), "run_script": w.get("script_name"), "iter": w.get("iter"),
                 "parked": RUNNER.is_parked(name), "hold": hold, "hold_note": RUNNER.watch_text(name), "unsure": bool(w.get("unsure")), "renaming": bool(store.rename_block(name)),

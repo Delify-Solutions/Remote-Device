@@ -55,6 +55,7 @@ import stepexec
 import store
 from eyes import norm_text, text_has
 from gateway import GatewayError, call_retry, run_of
+from hands import PORT_ERRORS
 
 PHASES = ["login", "otp", "nav", "purchase", "after", "finish"]
 
@@ -879,14 +880,24 @@ def shot_jpeg(nav):
 NO_SHOT = "không chụp được màn hình (kiểm tra cáp USB / Developer Mode / DDI)"
 
 
+class PortLost(str):
+    """Lý do của preflight khi CỔNG SERIAL hỏng (đọc / ghi ném lỗi — hands.PORT_ERRORS), khác với board im mà cổng còn tốt. Là chuỗi như mọi lý do khác;
+    `error` = câu lỗi gốc. Runner dựa vào kiểu này để mở lại cổng lúc máy rảnh."""
+    error = ""
+
+
 def preflight(nav):
-    """Máy có sẵn sàng nhận đơn không? Trả None nếu ổn, hoặc lý do (chuỗi)."""
+    """Máy có sẵn sàng nhận đơn không? Trả None nếu ổn, hoặc lý do (chuỗi; cổng serial hỏng → PortLost)."""
     ok, heard = False, False
     for _ in range(3):                    # phản hồi status đầu tiên đôi khi còn là giá trị cũ
         try:
             r = str(nav.h.send("status") or "")
         except Exception as e:            # cổng serial hỏng / board đã rút
-            return "board ESP32 không trả lời — cổng serial lỗi (%s)" % e
+            why = "board ESP32 không trả lời — cổng serial lỗi (%s)" % e
+            if isinstance(e, PORT_ERRORS):
+                why = PortLost(why)
+                why.error = str(e)
+            return why
         heard = heard or bool(r)
         if "ble=connected" in r:
             ok = True
