@@ -32,6 +32,13 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2026-12-31 12:48 — MÁY PHỤ ĐÃ CÀI `05a74cd` (`v2026.12.19.1-134-g05a74cd`). Chỉ máy 04 nhận đơn** (web thấy nó xin đơn lại); 02 + 05 nghỉ như trước.
+  - **Vì sao:** 08:15 máy phụ chớp nguồn, board 04 rớt USB rồi lên lại, tool giữ cổng COM chết → máy 04 không xin đơn 08:15–08:22, phải dừng + quét lại tay.
+  - **Sửa:** máy đang CHỜ ĐƠN tự tìm và mở lại cổng board (thử mỗi 12 giây); nối lại ≥ 3 lần / 10 phút thì báo admin một tin và ngừng xin đơn tới khi ổn định 3 phút.
+    41 bộ test đạt trên đúng bản này (`test_rename` đỏ 1 ca ở 1 lượt vì dấu «đang cài driver» trong thư mục tạm chung, 5 lượt khác đạt); kiểm độc lập: giai đoạn mua không đổi.
+  - **Chưa thử rút board thật.** Máy đang GIỮ ĐƠN / đối soát mà cổng chết vẫn cần người. Còn ghi nhận, chưa sửa: web trả lời xin đơn bị mất đúng lúc cổng chập chờn; bấm Dừng
+    rồi Chạy lại thì bộ đếm chập chờn về 0; nhịp thử 12 giây chưa có test.
+  - Sao lưu `backup-v2026.12.19.1-131-g38bb39b-20261231-124742`; không vá dữ liệu, lùi chỉ cần chép ngược code.
 - **2026-12-31 01:48 — MÁY PHỤ ĐÃ CÀI `38bb39b` (`v2026.12.19.1-131-g38bb39b`). Chỉ máy 04 nhận đơn; 02 NGHỈ (chủ dự án chọn, đừng tự bật), 05 nghỉ.**
   - **Lỗi gốc (job 61, đơn `NG261230610B4`):** sau mã sai, chữ số ở ô 1 còn sót (OCR không đọc được ô có con trỏ nhấp nháy nên tool tưởng đã trống), mã mới bị lệch;
     lời «Your verification code is incorrect.» CŨ còn trên màn lại bị hiểu là câu trả lời cho mã mới → cháy cả 3 lượt.
