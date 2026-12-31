@@ -32,6 +32,21 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-01 01:45 — «BẤM HỘP THOẠI BẰNG PHÍM» ĐÃ VIẾT + KIỂM XONG, CHƯA GỘP VÀO `main`, CHƯA CÀI — chờ chủ dự án đồng ý.**
+  - Bản đã kiểm: nhánh CỤC BỘ `keydlg-da-kiem` = `b14b826` trong repo trên laptop (không có trên GitHub; bản sao làm việc ở thư mục tạm `fix30\keydlg`). Nền `8bf0712`,
+    đổi `app/keyfocus.py` (mới), `stepexec.py`, `store.py`, `control.py`, `gui.py`, `fleet.py` + `tests/test_key_dialogs.py` (mới).
+  - Làm gì: cờ riêng từng máy `key_dialogs` (mặc định TẮT; bật / tắt: `farm keydialogs <máy> on|off`, chỉ bật khi iPhone đã bật Full Keyboard Access). Máy bật cờ, NGOÀI
+    giai đoạn mua: bước «nếu thấy … thì bấm» sắp BẤM LẠI một hộp chưa đóng thì thử phím trước — `ctrl tab` (≤ 6) tới khi khung chọn ôm ĐÚNG MỘT dòng chữ là chữ của nút
+    (không phải khung của nút home ảo), chụp lại so ảnh rồi mới `key space` một lần; 2 phím cách liền không đóng → quay về con trỏ; không dùng được → con trỏ như cũ.
+    Khung đỗ ở nút home ảo thì đưa đi chỗ khác. Máy bật cờ từ chối mọi tổ hợp ctrl+alt+cmd.
+  - Đã kiểm: 40/40 bộ test + `test_api_mode` 2717/2717 + kiểu web nạp cũ 2144/2144 (trên `1c7c8b9`; `b14b826` chỉ thêm ca test, 127/127). Kiểm độc lập 2 lượt: không còn
+    CRITICAL / WARNING; máy TẮT cờ và giai đoạn MUA giống hệt `8bf0712` (≈ 8.000 cặp tình huống, 0 khác); 4 ảnh hộp thoại thật qua đúng bước của tool: 3 `ctrl tab` + 1 phím cách.
+  - Khi được đồng ý: `sh <thư mục tạm>/d30/merge7.sh` (có cổng kiểm; thư mục tạm mất thì gộp tay `git diff main keydlg-da-kiem -- app | git apply`) → cài như mục 5 CLAUDE.md
+    (mọi máy vẫn TẮT cờ) → `farm keydialogs iPhoneFarm-02 on` → thử bằng `farm run` một bước `tap_if` ở hộp «konami.net» (không cần đơn) → xin phép một đơn thử sai mã trên
+    máy 02 (ô OTP, Enter, phím Esc ở hộp «lưu mật khẩu» khi FKA bật đều CHƯA thử) → hỏi riêng việc dùng phím cho hộp «You're all set» ở chặng mua.
+  - **Trước khi LÙI bản có tính năng này: `farm keydialogs <máy> off`** (bản cũ đọc được `devices.json` có khoá `key_dialogs` nhưng đổi iPhone thì không xoá cờ).
+  - Còn biết khi BẬT cờ (chưa phải lỗi nặng, xem khi thử máy thật): khung vẫn có thể nằm lại ở nút home ảo trong 3 tình huống hiếm (nhảy sang đó muộn; lượt chỉ có `ctrl tab`
+    rồi con trỏ đóng được hộp; phím cách «không rõ» ở bước có `repeat`) → bước gõ sau có thể mất chữ; nút có hai dòng chữ / `tap` chỉ là một phần chữ của nút thì luôn về con trỏ.
 - **2026-12-31 19:30 — iPhone 02: TÌM RA CÁCH BẤM HỘP THOẠI BẰNG BÀN PHÍM (Full Keyboard Access, viết tắt FKA) — CHƯA làm vào tool, đang chờ chủ dự án chọn.**
   - **Lỗi thật sự là gì:** con trỏ AssistiveTouch bấm nút của MỌI hộp kiểu «alert» (hộp hệ thống lẫn hộp trong app, vd hộp «Are you sure you want to turn off…» của Cài đặt)
     chỉ ăn 1 trong 2 … 11 lượt. Action sheet («Forget Device») 3/3, nút thường / game: ăn. Lệnh bấm của Accessibility qua USB cũng không ăn (cũng là chạm giả lập).
