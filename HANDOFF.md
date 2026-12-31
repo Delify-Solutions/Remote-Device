@@ -50,6 +50,14 @@
   - **iPhone 02 lúc dừng (19:32): FKA ĐANG BẬT (khác máy 04).** Accessibility Shortcut và AssistiveTouch → «Long Press» đã trả về như cũ (trống / None). Tool hiện CHƯA hỗ trợ
     FKA → ĐỪNG cho máy 02 nhận đơn khi FKA còn bật. Không cần đổi board nữa (dòng «đổi chéo board» bên dưới đã lỗi thời).
   - Ghi nhận thêm: script gọi `farm run` dồn dập có 2 / ~40 lượt lệnh không in gì ra (không chạy bước nào) — chưa xem lỗi.
+  - **Đo thêm 20:00–20:40 (ảnh PNG gốc 750×1334):** khung chọn là viền HAI LỚP MÀU CỐ ĐỊNH (không pha nền): RGB (52,120,246) và (153,188,235), tổng dày 7–8 px, góc bo.
+    Quanh nút hộp thoại ≈ 265×86 px; quanh nút home ảo (AssistiveTouch) 120×120; còn có «viền nhóm» to bằng cả vùng nội dung. Bộ nhận bản mẫu (so đúng hai màu + cạnh thẳng
+    ≥ 40 px) nhận đúng trên mọi ảnh thật, không nhầm nút «Back» xanh của game. Thứ tự `ctrl tab` ở hộp 2 nút: (chưa có khung) → Cancel → Cancel → Continue → **nút home ảo**
+    → … — nhấn phím cách lúc khung ở nút home ảo là mở menu của nó, hộp thoại còn nguyên.
+  - **Vì sao có lúc gõ không vào chữ:** phím đi tới TIẾN TRÌNH đang giữ khung chọn. Khung đứng trên nút home ảo (vd sau vài lần `tab` ở app Cài đặt) thì bước «Mở app» gõ vào
+    Spotlight mất hết chữ. Gỡ: ở màn hình chính nhấn `ctrl tab` 2–3 lần tới khi khung sang chỗ khác (đã thử: gõ lại được). Trong trang KONAMI thì `tab` / `ctrl tab` chỉ đi
+    quanh trong trang, không ra nút home ảo. Khung tự ẩn sau 15 giây không có phím → nhìn ảnh không biết nó đang ở đâu.
+  - Lúc dừng 20:36: iPhone 02 ở màn hình chính, khung chọn đang ở một ô của màn hình chính (không ở nút home ảo), FKA vẫn bật.
 - **2026-12-31 12:48 — MÁY PHỤ ĐÃ CÀI `05a74cd` (`v2026.12.19.1-134-g05a74cd`). Chỉ máy 04 nhận đơn** (web thấy nó xin đơn lại); 02 + 05 nghỉ như trước.
   - **Vì sao:** 08:15 máy phụ chớp nguồn, board 04 rớt USB rồi lên lại, tool giữ cổng COM chết → máy 04 không xin đơn 08:15–08:22, phải dừng + quét lại tay.
   - **Sửa:** máy đang CHỜ ĐƠN tự tìm và mở lại cổng board (thử mỗi 12 giây); nối lại ≥ 3 lần / 10 phút thì báo admin một tin và ngừng xin đơn tới khi ổn định 3 phút.
