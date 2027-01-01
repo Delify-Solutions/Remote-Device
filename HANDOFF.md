@@ -32,6 +32,19 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-01 20:46 — ĐO LẦN HAI BẰNG CHÍNH LỚP `Hands` CỦA APP + BỘ ĐẾM LỆNH CỦA BOARD; chủ dự án chọn (hộp chọn ~20:20) «Sửa phần mềm» và «Để dừng» máy 02.**
+  - **Đính chính mục 18:06:** «rơi chữ trên đường USB» mới là điều thấy ở bài đo ĐỌC THẲNG cổng; trong app, dòng trả lời cụt đầu sẽ ra lời báo «board trả lời lạ…», còn 15 lần của máy 02 đều là
+    «board không phản hồi» (KHÔNG có dòng nào tới trong 0,5 giây). Nên phải đo lại bằng đúng đường đọc của app.
+  - **Cách đo** (app đóng 20:33 → 20:44; script tạm `lat2.py`): 4 lượt × 1.800 lệnh vô hại mỗi board qua `Hands.send(…, wait=0.5)`, trước và sau mỗi lượt đọc `status` và so `cmds=` của board với số dòng đã
+    ghi ra cổng. Kiểu A = y như app (mỗi lần đọc đặt lại `timeout` → pyserial 3.5 cấu hình lại cổng, ~5.000 lần / lượt); kiểu C = không cấu hình lại cổng. Hai lượt cuối chạy lúc máy phụ bị ép tải CPU
+    (8 tiến trình bận / 6 lõi).
+  - **Kết quả:** board 02: 2 / 7.200 lệnh «không có trả lời» (0,57 và 0,61 giây), board 04: 1 / 7.200 (0,62 giây). CẢ BA LẦN bộ đếm của board tăng ĐÚNG bằng số dòng đã ghi, `rxerr` / `ovf` / `drop` không đổi
+    → board ĐÃ nhận và chạy lệnh, chỉ câu trả lời không về. Kiểu A và C như nhau (cấu hình lại cổng không phải thủ phạm); ép tải CPU không làm tăng. Hai board như nhau → không phải lỗi riêng của board 02;
+    lịch sử 15 / 0 phần lớn do máy 02 bị chạy thử rất nhiều (13 / 15 lần nằm ngoài đơn khách). Vì sao câu trả lời mất (khoảng 1 / 3.000 lệnh, cả hai cổng) vẫn CHƯA rõ.
+  - **Việc đang làm (chủ dự án đã chọn):** (1) lớp gửi lệnh: sau một kết quả «không rõ» chỉ gửi `status`, so bộ đếm → chứng minh được board đã xử lý dòng lệnh thì coi là ĐÃ CHẠY, không chứng minh được thì y như
+    hiện nay; không thêm lệnh bấm / phím nào, không có đường gửi lại mới; riêng `type` giữ cách cũ; (2) `tap_if` ngoài giai đoạn mua: kết quả «không rõ» thì nhìn lại + thử tiếp khi `repeat` khai ở BƯỚC (riêng
+    điều này đã đủ cứu job 66); (3) ghi nhật ký mọi lần «không rõ». Giai đoạn mua: chỉ có «không rõ → đã chạy», số cú bấm không được nhiều hơn bản `b049a74`. Viết ở bản sao tạm `fix30\cmds`, kiểm độc lập, đủ test rồi mới cài.
+  - Phần theo dõi của trợ lý nay báo cả đơn ĐÃ TRẢ TIỀN mà quá 5 phút chưa máy nào nhận (đơn `pending` + `payment_status = paid` có gói mang `tool_code`). 20:44 mở lại app, 20:45 bật riêng máy 04.
 - **2027-01-01 18:06 — NẠP LẠI FIRMWARE BOARD 02 (chủ dự án bảo «thử cài lại board latest») + ĐO THẲNG: lỗi «board không phản hồi» là CÂU TRẢ LỜI BỊ RƠI CHỮ trên đường USB, không phải firmware.**
   - **Sửa ghi chú cũ:** board 02 vốn ĐÃ chạy firmware v4 (bản dựng sẵn, mới nhất); board 04 — máy chạy mượt — chạy firmware **v3** (dòng 31-12 ghi «cùng firmware board 4» là sai). Mã nguồn v3 → v4
     chỉ khác chỗ để tên board.
