@@ -9621,12 +9621,25 @@ def sign_in_tests():
         ok(not r[0] and (n.trips, n.clicks, n.asked) == (1, 0, 0) and "lượt con trỏ" not in r[1], "bước KHÔNG khai `repeat`: con trỏ hụt là bước hỏng ngay, như cũ", (r, n.trips, n.clicks))
         bad = []
         for k in (1, 2, 7):
-            for misses in ((), (1,), (k,)):                  # lệnh bấm thứ k: board im lặng → có thể đã bấm → không bấm lại
+            for misses in ((), (1,), (k,)):                  # lệnh bấm thứ k: board im lặng, rồi trả lời `status` bình thường (đơn thật 2027-01-01)
                 n = DialogNav(T, BOX, eats=None, mute=(k,), misses=misses)
                 r = stepexec.exec_step(n, step, {})
-                if r[0] or r[2] is not True or n.clicks != k or "không rõ" not in r[1]:
-                    bad.append((k, misses, r, n.clicks))
-        ok(not bad, "không rõ lệnh bấm đã gửi hay chưa → bước hỏng ngay, KHÔNG bấm lại (kể cả sau lượt con trỏ hụt)", bad[:3])
+                if r[0] or r[2] is not True or n.clicks + len(misses) != 20 or n.stray or n.asked != 1 + len(misses):
+                    bad.append((k, misses, r, n.clicks, n.asked))
+                n = DialogNav(T, BOX, eats=k, mute=(k,), misses=misses)      # …cú không rõ đó không ăn, cú kế ăn → xong, không cú nào rơi xuống trang phía sau
+                r = stepexec.exec_step(n, step, {})
+                if not r[0] or n.clicks != k + 1 or n.stray:
+                    bad.append((k, misses, r, n.clicks, n.stray))
+        ok(not bad, "không rõ lệnh bấm đã gửi hay chưa, `repeat` khai ở bước → nhìn lại, hỏi board, hộp CÒN đó mới bấm lần nữa; vẫn không quá 20 cú", bad[:3])
+        bad = []
+        for k in (1, 2):                                     # giai đoạn MUA (bước này: tối đa 2 cú), hoặc bước không khai `repeat`: có thể đã bấm → không bấm lại, không hỏi thêm board
+            for buying, st in ((True, step), (False, {x: v for x, v in step.items() if x != "repeat"}))[:2 if k == 1 else 1]:
+                n = DialogNav(T, BOX, eats=None, mute=(k,))
+                n.buying = buying
+                r = stepexec.exec_step(n, st, {})
+                if r[0] or r[2] is not True or (n.clicks, n.asked) != (k, 0) or "không rõ" not in r[1]:
+                    bad.append((k, buying, r, n.clicks, n.asked))
+        ok(not bad, "…giai đoạn MUA / bước không khai `repeat`: bước hỏng ngay, KHÔNG bấm lại, như cũ", bad[:3])
         bad = []
         for k in range(1, 4):                                # hộp tự đóng đúng ở lượt con trỏ hụt thứ k (các lượt trước cũng hụt)
             n = DialogNav(T, BOX, eats=None, leave=k, misses=range(1, k + 1))

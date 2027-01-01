@@ -276,10 +276,28 @@ def _ran_after_all(nav, cmd: str) -> bool:
     return bool(fn and fn(cmd))
 
 
+def _listen(nav):
+    """Nối lời báo «không rõ lệnh đã chạy hay chưa» của board (Hands.on_unsure — đã bỏ tham số lệnh) vào nhật ký của máy: nav.rule_log khi đang có bộ chạy (nhật ký app
+    + lịch sử máy), không thì lịch sử máy (nav.observer). Kèm câu hỏi «được dùng bộ đếm lệnh của board không» (Hands.may_prove): chỉ ngoài giai đoạn MUA — đã hứa
+    với chủ dự án: chặng mua không thêm một cú bấm nào. Hàm đọc money(nav) NGAY LÚC được hỏi. Board giả không có chỗ nối → thôi."""
+    def say(text):
+        obs = getattr(nav, "observer", None)
+        if getattr(nav, "rule_log", None):
+            rule_note(nav, text)
+        elif obs is not None:
+            obs.note(text)
+    h = getattr(nav, "h", None)
+    if getattr(h, "on_unsure", say) is None:
+        h.on_unsure = say
+    if hasattr(h, "may_prove"):
+        h.may_prove = lambda: not money(nav)
+
+
 def hid(nav, cmd: str, wait: float = 0.5, tries: int = 3):
     """Gửi 1 lệnh bàn phím/chuột ĐÚNG MỘT LẦN. Chỉ gửi lại khi board báo rõ «not-connected» cho CHÍNH lệnh này
     (chắc chắn chưa làm gì). Trả (ok, lý do, acted) — acted=True: lệnh CÓ THỂ đã được thực hiện.
     `tries=1`: bị từ chối cũng KHÔNG gửi lại (vẫn chờ nối lại) — cho lệnh chỉ đúng với màn hình vừa nhìn (phím cách của «bấm bằng phím»)."""
+    _listen(nav)
     r = ""
     for _ in range(tries):
         # Đếm TRƯỚC khi gửi: nếu cổng serial ném lỗi sau khi đã ghi lệnh thì bên gọi vẫn biết lệnh
@@ -460,6 +478,7 @@ def click(nav):
     Board thật: đứng yên CLICK_DWELL giây rồi gửi [bấm, nhích-về] trong một mạch — KHÔNG nhích trước cú bấm (iOS bỏ qua cú bấm ngay sau
     khi con trỏ nhúc nhích — xem Hands.WAKE). Hands.CLICK_HOLD > 0 (chỉ khi đo: `farm run … --press`): nhấn – giữ – nhả thay cho lệnh `click`.
     Hands.CLICK_WAKE khác "now" (chỉ khi đo: `--wake late | none`): nhịp nhích-về gửi muộn / không gửi sau cú bấm."""
+    _listen(nav)
     if not hasattr(nav.h, "burst"):
         return hid(nav, "click")
     wake = list(getattr(nav.h, "WAKE", ()))
@@ -1575,6 +1594,10 @@ def exec_step(nav, tmpl: dict, vars: dict, abort=None):
     """Chạy 1 bước (mẫu chưa thế biến). Trả (ok, lý do, acted). Lý do không chứa giá trị bí mật.
     Máy có bộ theo dõi (nav.observer) thì báo cho nó lúc BẮT ĐẦU và lúc XONG bước — «máy nào đang chạy bước nào» + lịch sử. Chữ báo đi là
     lời mô tả ĐÃ CHE (describe: giữ nguyên tên {{username}}, {{password}}, {{otp}}). Theo dõi trục trặc không bao giờ làm hỏng bước."""
+    _listen(nav)
+    remark = getattr(getattr(nav, "h", None), "remark", None) if tmpl.get("type") in INPUT_TYPES else None
+    if remark is not None:
+        remark()                                    # ranh giới bước: bộ đếm lệnh của board đang mất mốc thì hỏi `status` một lần (còn mốc: không gửi gì)
     obs = getattr(nav, "observer", None)
     if obs is None:
         return _exec_step(nav, tmpl, vars, abort)
@@ -2672,7 +2695,18 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                 sent[k] += 1
             elif not ok:
                 misses, missed = misses + 1 if missed == k else 1, k      # sang hộp khác thì đếm lại: lượt hụt ở hộp trước không nói gì về hộp này
-            if not ok:
+            # Không rõ cú bấm / phím đã chạy chưa, NGOÀI giai đoạn mua, `repeat` khai ở BƯỚC (đơn thật 2027-01-01, hộp «konami.net»): coi như đã gửi — đi tiếp như sau
+            # một cú bấm thường: nhìn lại, chỉ làm lần nữa khi còn thấy hộp. Hộp còn đó mà board im / Bluetooth rớt thật thì dừng.
+            look_on = again and acted and not ok and not c["repeat"] and hits[k] < limits[k]
+            if look_on:
+                park(nav)                             # (con trỏ đang đè lên chữ nút)
+                _sleep(LOOK_SETTLE, abort)
+                if any(text_has(norm_text(nav.e.read_text(nav.e.screenshot())), a) for a in c["alts"]):
+                    down = board_problem(nav, abort)
+                    if down:
+                        return False, "%s — không thử tiếp (%s)" % (down, why), acted_any
+                rule_note(nav, "thấy «%s»: %s → nhìn lại" % (c["label"], why))
+            if not ok and not look_on:
                 if not acted:
                     # Cú bấm KHÔNG thực hiện được (màn hình đổi trước khi con trỏ tới nơi): rất có thể hộp thoại vừa tự đóng trong lúc con trỏ
                     # đang đi → nhìn lại; đã hết thì (lần bấm trước là đủ / hộp thoại tự đi) không tính đây là lỗi. Cả với lần bấm ĐẦU: đo thật
@@ -2732,10 +2766,10 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
             look_twice = "" if money(nav) else "tap"
             # chỉ cú bấm ĐÃ chạy của chính trường hợp này — chụp lại nhật ký / ảnh của NÓ (lần bấm sau, kể cả hỏng, ghi đè nav.trace)
             last_at = None
-            if acted and not use_key and not by_key:
+            if ok and acted and not use_key and not by_key:
                 last_at = (k, c["at"] or pos, list(getattr(nav, "trace", None) or []), dict(getattr(nav, "_seen", None) or {}))
             moving = 0                                # đếm «chưa đứng yên» cho từng hộp thoại, không cộng dồn qua các hộp thoại
-            if acted and not use_key and not by_key:
+            if ok and acted and not use_key and not by_key:      # (không rõ — `look_on`: con trỏ đã được cất ở trên)
                 # Bấm xong con trỏ đứng NGAY TRÊN chữ nút. Cú bấm không ăn (hộp thoại còn) thì lần nhìn sau đọc chữ nút hụt vì bị con trỏ che
                 # → cho cất con trỏ lại (đo thật: hộp «konami.net», bấm «Continue» không ăn, con trỏ che «ti» → «thấy hộp mà không thấy
                 # Continue» tới hết giờ, 2/2 vòng).
@@ -2746,7 +2780,7 @@ def _exec_step(nav, tmpl: dict, vars: dict, abort=None):
                     park(nav)
             did = "nhấn phím cách vào nút %s (%d lần ctrl tab)" % (key_name(c), tabs[k] - before) if by_key else \
                 ("nhấn phím %s (bấm không ăn)" % use_key) if use_key and not c["key"] else c["act"]
-            done.append("%s (thấy «%s»)" % (did, c["label"]))
+            done.append("%s (thấy «%s»%s)" % (did, c["label"], "" if ok else ", không rõ lệnh đã chạy chưa"))
             _sleep(IF_AFTER_TAP, abort)               # cho hộp thoại vừa xử lý kịp đóng / hộp thoại kế kịp hiện
             end = time.time() + (timeout if len(cases) > 1 else 0)      # một trường hợp: chỉ nhìn lại xem hộp thoại đã đóng chưa
 

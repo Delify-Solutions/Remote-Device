@@ -635,8 +635,11 @@ def step_tests():
     case = {"type": "tap_if", "timeout": 5, "cases": [{"text": "konami.net", "tap": "Continue", "repeat": 8}]}
     n = KeyNav(say={SPACE: [""]})
     r = run(n)
-    ok(not r[0] and r[2] is True and n.keys() == [TAB] * 4 + [SPACE] and r[1].startswith(stepexec.UNSURE) and "phím cách" in r[1],
-       "phím cách không rõ đã chạy chưa, `repeat` khai ở bước → bước dừng như một cú bấm không rõ, KHÔNG gửi lần hai", (r, n.sent))
+    ok(r[0] and r[2] is True and n.keys() == [TAB] * 4 + [SPACE] * 2 and n.sent[-3:] == ["home", "status", SPACE] and not n.wrong,
+       "phím cách không rõ đã chạy chưa, `repeat` khai ở bước → nhìn lại: hộp còn đó, board trả lời → nhấn lần hai (đơn thật 2027-01-01)", (r, n.sent))
+    n = KeyNav(say={SPACE: [""]}, late=True)
+    r = run(n)
+    ok(r[0] and n.keys() == [TAB] * 4 + [SPACE] and not n.wrong, "…thật ra đã chạy, hộp đã đóng → xong, không nhấn lần hai", (r, n.sent))
     n = KeyNav(say={SPACE: [""]}, late=True)
     r = run(n, case)
     ok(r[0] and n.keys() == [TAB] * 4 + [SPACE] and not n.wrong, "…`repeat` khai ở trường hợp: nhìn lại, hộp đã đóng → xong, không gửi lại", (r, n.sent))

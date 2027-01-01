@@ -14,7 +14,7 @@ Trong REPL gõ thẳng lệnh firmware: ping / status / type ... / key enter / m
 Gõ 'q' để thoát.
 """
 from __future__ import annotations
-import os, sys, time
+import collections, os, re, sys, time
 import serial
 from serial.tools import list_ports
 
@@ -30,6 +30,10 @@ except ImportError:                 # Windows
     PORT_ERRORS = (OSError,)
 
 UART_VIDPID = {(0x10C4, 0xEA60), (0x1A86, 0x7523), (0x1A86, 0x55D4), (0x0403, 0x6001)}
+
+
+# Một câu `status` nguyên vẹn của board: các bộ đếm của nó + `sent` = số dòng máy tính đã ghi ra cổng tính tới CHÍNH lệnh `status` đó.
+Count = collections.namedtuple("Count", "cmds sent ble rxerr ovf drop rst up")
 
 
 def find_port() -> str | None:
@@ -118,6 +122,7 @@ class Hands:
         """Quên mọi điều chỉ đúng với phiên board cũ: dòng đọc dở, sổ «lệnh nào còn chờ trả lời», con trỏ đang ở góc. Không đụng `presses` (bên gọi so hiệu
         số), các núm chỉnh CLICK_* và dấu «chưa báo đã nhả» (_wake_due / _up_due: nợ với iPhone, không phải với cổng)."""
         self._rx, self._pending, self._owed, self._left, self._extra, self._homed_at = b"", (), False, 0, (), None
+        self._base = None
 
     def _drain(self, end: float | None = None):
         """Đọc bỏ hết rác khởi động (boot log) cho tới khi im (`end`: hạn chót)."""
@@ -141,6 +146,9 @@ class Hands:
                 line, self._rx = self._rx[:nl], self._rx[nl + 1:]
                 text = line.decode("utf-8", "ignore").strip()
                 if text:
+                    self._raw, self._raw_n = (*self._raw, text)[-64:], self._raw_n + 1
+                    if text.startswith("BOOT"):
+                        self._base = None                    # board vừa khởi động lại: bộ đếm của nó về 0
                     self._answered(text)
                     yield text
                 continue
@@ -166,11 +174,15 @@ class Hands:
         """Board vừa trả `line` → bỏ khỏi _pending những lệnh CHẮC CHẮN đã được trả lời (dòng này là của lệnh đầu tiên khớp, hoặc của lệnh sau nó)."""
         self._left = len(self._pending)
         if line.startswith("ERR"):
+            if not self._pending or "not-connected" not in line:
+                self._base = None           # câu trả lời thừa, hoặc lời chê một dòng app không hề gửi (rác trên đường truyền) → bộ đếm của board có thể cao hơn sổ
             self._pending = self._pending[1:]
             return
         i = next((i for i, w in enumerate(self._pending) if line.startswith(self.REPLY.get(w, ("OK " + w,)))), None)
         if i is not None:
             self._pending = self._pending[i + 1:]
+            if line.startswith("OK ble="):
+                self._heard(line)
         elif line.startswith("OK "):
             self._extra = (*self._extra, line.split(" ")[1])
 
@@ -183,6 +195,124 @@ class Hands:
         """Lệnh thao tác gần nhất là `cmd` và đã bị coi là «từ chối» — hỏi NGAY TRƯỚC khi gửi lại nó: từ đó tới giờ (lúc chờ nối lại có hỏi `status`, board trả lời đúng thứ tự)
         có «OK» nào mang tên nó không? Có = ERR kia là một dòng lạc, lệnh CÓ THỂ đã chạy → không được gửi lại."""
         return cmd.split(" ", 1)[0] in self._extra
+
+    # ---- Bộ đếm lệnh của board: «không rõ» → «đã chạy» khi CHỨNG MINH được ----
+    # Đo thật 2027-01-01 trên hai board (7.200 lệnh mỗi board, qua chính send()): 3 lần không có câu trả lời nào, cả ba lần `cmds=` của board tăng ĐÚNG bằng số dòng
+    # đã ghi → lệnh đã chạy, chỉ câu trả lời rơi trên đường về. Firmware cộng `cmds` cho MỌI dòng không rỗng, trước khi xét dòng đó là lệnh gì.
+    #   Mốc (_base) = một câu `status` nguyên vẹn, Bluetooth đang nối, CHẮC là của lệnh `status` vừa gửi. Nhặt từ mọi câu `status` mà app vốn đã hỏi (mở phiên: Nav →
+    # wait_connected; trước đơn: preflight; board_problem, board_back…), không lệnh nào thêm; mất mốc thì remark() hỏi lại ở đầu bước kế.
+    #   Vì sao phép so BẰNG là đủ: `cmds` − `sent` của một câu `status` chỉ có thể THẤP hơn thật (dòng không tới board; câu trả lời muộn của một `status` trước bị ghép
+    # vào `status` sau; board khởi động lại). Bằng đúng mốc nghĩa là không có chuyện nào trong số đó: mọi dòng từ mốc tới giờ đã được xử lý. Chỉ rác trên đường
+    # truyền thành một dòng thừa mới làm nó CAO hơn — board trả ERR cho dòng đó: thấy câu trả lời thừa thì bỏ mốc (_answered), thấy lúc đang xét thì không kết luận.
+    _base = None
+    _wrote = 0              # số dòng lệnh đã ghi ra cổng (đếm ở MỘT chỗ: _begin)
+    _counts = False         # board này đã từng trả `status` có `cmds=` chưa (firmware cũ: không bao giờ → không bao giờ hỏi thêm câu nào)
+    _raw, _raw_n = (), 0    # các dòng thô gần nhất board gửi về / tổng số dòng đã đọc
+    _at = (None, 0.0, 0)    # lúc ghi lệnh thao tác gần nhất: (mốc có TRƯỚC nó, giờ, _raw_n)
+    PROOF_ASKS = 4          # sau một kết quả «không rõ»: hỏi `status` tối đa chừng này lần
+    may_prove = None        # () → lúc NÀY có được dùng bộ đếm không (stepexec._listen đặt: chỉ ngoài giai đoạn MUA). Hỏi mỗi lần dùng, không nhớ lại; chưa ai đặt = không
+    on_unsure = None        # (lời) → nơi giữ phiên ghi nhật ký mọi lần «không rõ» (stepexec._listen đặt)
+
+    _STATUS = re.compile(r"OK ble=(connected|disconnected) fw=\d+ up=(\d+) heap=\d+ tot=\d+ min=\d+ blk=\d+ rst=([a-z_]+) "
+                         r"rxerr=(\d+) ovf=(\d+) drop=(\d+) cmds=(\d+)(?: bthold=\d+)?")
+    # Lệnh mà firmware luôn trả «OK» khi Bluetooth đang nối → «đã xử lý dòng lệnh» cũng là «đã chạy». Lệnh sai dạng (board trả ERR) thì không. Không có `type`:
+    # bước gõ có đường riêng (xoá ô rồi gõ lại).
+    _RUNS = re.compile(r"click|rclick|down|up|home|move -?\d+ -?\d+|key (?:enter|return|tab|esc|back|space)|combo \S.*")
+    _HID = ("click", "rclick", "down", "up", "home", "move", "key", "combo", "type")
+    _ERRS = ("ERR not-connected", "ERR cmd?", "ERR key?", "ERR combo?", "ERR move x y", "ERR line-too-long", "ERR no-peer")
+
+    def _free(self) -> bool:
+        """Ngoài giai đoạn MUA? Không → y như trước khi có bộ đếm: không kết luận gì, không một câu `status` nào thêm. Không hỏi được thì coi như đang mua."""
+        try:
+            return self.may_prove is not None and bool(self.may_prove())
+        except Exception:
+            return False
+
+    def _count(self, line: str):
+        """Count của một câu `status` NGUYÊN VẸN (đủ các trường, đúng thứ tự); cụt / lệch dạng / firmware không có `cmds=` → None."""
+        m = self._STATUS.fullmatch(line)
+        return m and Count(int(m[7]), self._wrote, m[1] == "connected", int(m[4]), int(m[5]), int(m[6]), m[3], int(m[2]))
+
+    def _heard(self, line: str):
+        """Một câu `status` vừa về → lấy làm mốc mới nếu CHẮC nó là của lệnh `status` vừa gửi: _pending hết sạch = trong các lệnh còn chờ chỉ có đúng một `status` và nó
+        là dòng ghi sau cùng. Còn `status` khác đang chờ thì câu này có thể là của lệnh kia (mốc thành thấp hơn thật → về sau bù đúng vào một lệnh bị mất)."""
+        st = self._count(line)
+        if st:
+            self._counts = True
+            if not self._pending:
+                self._base = st if st.ble else None         # (đang mất Bluetooth: lệnh sau đó có thể bị từ chối mà `drop` không đổi)
+
+    def remark(self):
+        """Gọi ở ĐẦU BƯỚC: board có bộ đếm mà đang không có mốc (vừa mở lại cổng, vừa khởi động lại, lần «không rõ» trước chưa phân định được…) → hỏi `status` một lần.
+        Còn mốc / firmware không có bộ đếm / giai đoạn mua → không gửi gì. Không ném lỗi: cổng hỏng thì lệnh kế của bước tự báo như trước giờ."""
+        if self._counts and self._base is None and not self.lost and self._free():
+            try:
+                self.send("status")
+            except Exception:
+                pass
+
+    @staticmethod
+    def _doubt(base, a, b) -> str:
+        """Hai câu `status` liên tiếp `a`, `b` (gửi SAU lệnh đang xét) và mốc `base` (có TRƯỚC nó) có chứng minh board đã xử lý mọi dòng từ mốc tới giờ không?
+        Trả "" nếu có, không thì lý do."""
+        if b.cmds - a.cmds != b.sent - a.sent:
+            return "hai câu `status` không khớp nhau"
+        if not (a.ble and b.ble):
+            return "Bluetooth đang mất kết nối"
+        if a.rst != base.rst or b.rst != base.rst or not base.up <= a.up <= b.up:
+            return "board đã khởi động lại"
+        if any((x.drop, x.rxerr, x.ovf) != (base.drop, base.rxerr, base.ovf) for x in (a, b)):
+            return "Bluetooth / đường truyền có trục trặc từ lúc lấy mốc"
+        if b.cmds - base.cmds != b.sent - base.sent:
+            return "bộ đếm của board không khớp số dòng đã ghi"
+        return ""
+
+    def _ran(self, cmds, at=None) -> bool:
+        """Vừa có kết quả «không rõ» cho (mạch) lệnh `cmds`, ghi ra cổng lúc `at` (None = lệnh thao tác gần nhất): board đã xử lý nó CHẮC CHẮN chưa? Chỉ gửi `status`, tối đa
+        PROOF_ASKS lần, không bao giờ gửi lại / gửi thêm lệnh thao tác nào. True = đã chứng minh, bên gọi trả đúng như khi câu trả lời về nguyên vẹn; False = vẫn
+        «không rõ» như trước giờ. Chỉ gọi khi cú bấm / cử chỉ đã xong hẳn (mọi lệnh của nó, kể cả lệnh nhả, đã ghi). Lần nào cũng ghi một dòng nhật ký."""
+        base, t0, n0 = at or self._at
+        waited, a, b = time.time() - t0, None, None
+
+        def seen():
+            return self._raw[-(self._raw_n - n0):] if self._raw_n > n0 else ()
+
+        def refusal():                                      # (kể cả câu từ chối bị cụt đầu: «R not-connected», «cted»)
+            return any("ERR" in x or any(e[4:] in x or e.endswith(x) for e in self._ERRS) for x in seen())
+        if not self._free():
+            why = "giai đoạn mua, không xét bộ đếm"         # (chỉ ghi nhật ký)
+        elif not all(self._RUNS.fullmatch(c) for c in cmds):
+            why = "lệnh gõ / lệnh lạ, không xét bộ đếm"
+        elif base is None:
+            why = "chưa có mốc bộ đếm của board"
+        elif refusal():
+            why = "board có trả ERR"
+        else:
+            why = "không đọc được hai câu `status` liền nhau"
+            try:
+                for _ in range(self.PROOF_ASKS):
+                    a, b = b, self._count(self.send("status"))
+                    if a and b and b.cmds - a.cmds == b.sent - a.sent:
+                        why = ("board có trả ERR" if refusal() else
+                               "board đã khởi động lại" if any(x.startswith("BOOT") for x in seen()) else self._doubt(base, a, b))
+                        break
+            except Exception as e:                          # cổng chết lúc đang hỏi: kết quả vẫn là «không rõ»; lệnh kế sẽ tự báo lỗi cổng
+                why = "cổng serial lỗi lúc hỏi `status` (%s)" % e.__class__.__name__
+            if not why:                                     # mọi dòng tới `b` đã được xử lý, `b` là câu trả lời của dòng ghi sau cùng → không còn câu nào sắp tới
+                self._pending, self._base = (), b           # (_owed đã tắt khi `b` về)
+            elif self._base is base:
+                self._base = None                           # mốc cũ không còn dùng được; hỏi lại ở đầu bước kế (remark)
+        if self.on_unsure is not None:
+            # Chỉ TÊN lệnh, không tham số (`type` mang mật khẩu / mã OTP; `key space` có thể là một ký tự của mật khẩu); chữ số trong dòng lạ che đi («OK type 8» = độ dài)
+            odd = [x if "ble=" in x else re.sub(r"\d", "#", x) for x in seen() if not self._count(x)]
+            try:
+                self.on_unsure("không rõ lệnh «%s» đã chạy chưa (chờ %.1f giây; board gửi: %s)%s → %s" % (
+                    " + ".join(dict.fromkeys(c.split(" ", 1)[0] for c in cmds)), waited, " | ".join(x[:40] for x in odd[-5:]) or "không gì",
+                    "; bộ đếm của board +%d / đã ghi %d dòng" % (b.cmds - base.cmds, b.sent - base.sent) if b else "",
+                    "vẫn KHÔNG RÕ: " + why if why else "lệnh ĐÃ CHẠY"))
+            except Exception:
+                pass
+        return not why
 
     def _sweep(self):
         """Dọn hàng chờ đọc trước khi gửi lệnh mới: không chờ gì, và mọi câu trả lời đã về đều được GHI SỔ rồi mới bỏ (xoá trắng bộ đệm thì sổ tưởng chúng
@@ -250,9 +380,14 @@ class Hands:
         if any(w not in ("ping", "status") for w in words):
             self._homed_at = None           # (lệnh «home» này được board báo xong thì send() ghi lại)
             self._extra = ()
+            self._at = (self._base, time.time(), self._raw_n)
         self._pending = (*self._pending, *words)[-64:]      # (ghi TRƯỚC khi gửi: ghi lỗi giữa chừng thì lệnh vẫn có thể đã tới board)
+        # Giai đoạn mua: dòng nào cũng làm mất mốc — ra khỏi đó thì lấy mốc mới (remark), không kết luận dựa trên những dòng đã ghi lúc mua.
+        base, self._base = self._base if self._free() else None, None      # (ghi lỗi giữa chừng: không biết mấy dòng đã đi → cũng không còn mốc)
+        self._wrote += len(words)                           # chỗ DUY NHẤT ghi ra cổng; đếm như firmware: mỗi dòng không rỗng là một lệnh
         self.ser.write(data.encode("ascii"))
         self.ser.flush()
+        self._base = base
 
     def send(self, cmd: str, wait: float = 0.5) -> str:
         """Gửi 1 lệnh, trả dòng phản hồi của nó ("" nếu hết `wait` giây mà không có câu trả lời nào CHẮC là của nó).
@@ -262,6 +397,7 @@ class Hands:
         khác (câu trả lời muộn của lệnh trước, dòng log của board) bị bỏ qua trong lúc chờ. Hết giờ: trả dòng
         LẠ cuối cùng nếu có (để bên gọi biết board có nói gì đó), còn «OK của lệnh khác» / «ERR mơ hồ» thì KHÔNG
         được trả về như thể là của lệnh này → trả "" (bên gọi coi là «không rõ đã chạy hay chưa»).
+        Ngoài giai đoạn mua, lệnh thao tác (trừ `type`) hết giờ mà bộ đếm lệnh của board chứng minh nó đã chạy → trả «OK <lệnh>» như thường (xem _ran).
         `wait` = tối đa bao lâu chờ (tối thiểu 0.5s). Lệnh chạy lâu (gõ chuỗi dài, di chuột xa) chỉ trả lời
         SAU khi làm xong → phải truyền `wait` đủ lớn, nếu không sẽ tưởng «không phản hồi» khi board còn đang làm."""
         cmd = self._clean(cmd)
@@ -285,6 +421,10 @@ class Hands:
         finally:
             self.ser.timeout = 2.0
             self._sent_at = time.time()
+        if word in self._HID and self._ran([cmd]):
+            if word == "home":
+                self._homed_at = time.time()
+            return "OK " + (cmd if word == "key" else word)
         return odd
 
     def wait_connected(self, timeout: float = 15.0) -> bool:
@@ -361,7 +501,8 @@ class Hands:
         r, own = self._burst(cmds, self.CLICK_ACK, need="OK click")
         # Từ chối: mọi lệnh của mạch đều có câu trả lời RIÊNG và câu của lệnh bấm là ERR. Thiếu một câu là không rõ: ERR thấy được có thể là của nhịp nhích
         # (Bluetooth rớt ngay SAU cú bấm) hay của lệnh trước tới muộn, còn «OK click» thì mất.
-        return any(x.startswith("OK click") for x in r), not self._pending and len(own) == len(cmds) and self.refused(own[0]), r
+        done, refused = any(x.startswith("OK click") for x in r), not self._pending and len(own) == len(cmds) and self.refused(own[0])
+        return done or not refused and self._ran(cmds), refused, r
 
     # Giữ nút chuột chừng này giây giữa «nhấn» và «nhả» của một cú bấm. 0 = dùng lệnh `click` của board như trước giờ (nhấn rồi nhả liền nhau, cách
     # vài mili giây). ĐỂ ĐO, chưa đổi mặc định: đêm 29-12 trên một máy ~20/28 cú bấm vào hộp hệ thống iOS không ăn dù con trỏ đúng đích — nghi cú
@@ -407,6 +548,7 @@ class Hands:
         seen = []
         try:
             own, seen = self._ask(["click"])
+            at = self._at
             done = own is not None and own[0].startswith("OK click")
             refused = own is not None and "not-connected" in own[0]
         finally:                                                             # cổng lỗi lúc chờ trả lời: lệnh bấm có thể đã tới iPhone
@@ -414,6 +556,9 @@ class Hands:
             late = self._wake_after(refused)
         if not done and due and sum(x.startswith("OK click") for x in late) >= due:      # «OK click» tới muộn, lẫn vào lượt đọc của WAKE
             done = True
+        woke = self.CLICK_WAKE == "late"                                     # ("none": nhịp WAKE chưa gửi, còn nợ)
+        if not refused and (not done or woke and self._wake_due) and self._ran(["click", *(self.WAKE if woke else ())], at):
+            done, self._wake_due = True, not woke                            # chứng minh được = nhịp WAKE đã gửi cũng đã chạy
         return done, refused, seen + late
 
     def _wake_after(self, refused: bool) -> list:
@@ -454,7 +599,7 @@ class Hands:
     def wake_end(self) -> bool:
         """Hết lần chạy có `--wake`: báo «đã nhả» nếu còn thiếu, rồi xoá dấu — lần chạy sau trên cùng phiên không gửi thêm lệnh nào."""
         try:
-            return self.settle()
+            return self.settle() or self._ran(self.WAKE)
         except Exception:                                                    # cổng lỗi: báo cho người đo, không che lỗi / kết quả của lần chạy
             return False
         finally:
@@ -473,6 +618,7 @@ class Hands:
         r, u = [], []
         try:
             self._begin("down\n")
+            at = self._at
             t0 = time.perf_counter()                                        # đã write + flush xong
             try:
                 while not r:
@@ -515,7 +661,12 @@ class Hands:
                 self._up_due = self.CLICK_WAKE != "now" and not refused and not any(x.startswith("OK up") for x in u)
                 u = u + self._wake_after(refused)
         down = next((x for x in r + u if x.startswith("OK down")), r[0] if r else "")      # («OK down» tới muộn có thể lẫn vào lượt đọc sau)
-        return down, any(x.startswith("OK up") for x in u)
+        up = any(x.startswith("OK up") for x in u)
+        woke = self.CLICK_WAKE == "late"
+        if not refused and (not (down.startswith("OK down") and up) or woke and self._wake_due) \
+                and self._ran(["down", "up", *(self.WAKE if woke else ())], at):               # (chỉ hỏi sau khi đã nhả xong)
+            down, up, self._up_due, self._wake_due = "OK down", True, False, self.CLICK_WAKE == "none"
+        return down, up
 
     # Chờ board báo «OK click» tối đa chừng này giây kể từ dòng trả lời cuối. Đo thật 2026-12-16 (vòng 60 phút, eFootball): 1/18 lượt cú bấm
     # «Shop» ĐÃ tới máy (ảnh lỗi: thẻ Shop đã mở) mà chưa thấy «OK click» sau 1,0 s → bước bị coi là «không rõ đã bấm chưa», đơn dừng oan.
@@ -531,6 +682,7 @@ class Hands:
         r = []
         try:                                # kể cả lệnh «nhấn» lỗi giữa chừng (đã ghi ra cổng) cũng phải có lệnh nhả
             r = self.burst([*self.WAKE, "down"], wait=1.0)
+            at = self._at
             time.sleep(max(0.0, seconds))
         finally:
             u = self.burst(["up", *self.WAKE], wait=1.0, urgent=True)
@@ -541,7 +693,7 @@ class Hands:
                     except Exception:
                         pass
                 u = self.burst(["up", *self.WAKE], wait=1.0, urgent=True)
-        return any(x.startswith("OK down") for x in r) and any(x.startswith("OK up") for x in u)
+        return any(x.startswith("OK down") for x in r) and any(x.startswith("OK up") for x in u) or self._ran(["down", "up"], at)
 
     RELEASE_AGAIN = (0.12, 0.25)    # sau cú kéo: nghỉ từng quãng này (giây) rồi gửi lại trạng thái «đã nhả»
 
@@ -558,6 +710,7 @@ class Hands:
         r = []
         try:
             r = self.burst(cmds, wait=1.0 + max(abs(dx), abs(dy)) * 0.002)
+            at = self._at
         finally:                            # lệnh chính lỗi giữa chừng (cổng rớt…) vẫn thử nhả nút thêm vài lần
             for pause in self.RELEASE_AGAIN:
                 time.sleep(pause)
@@ -565,9 +718,9 @@ class Hands:
                     self.burst(["up", *self.WAKE], wait=0.6, urgent=True)
                 except Exception:
                     pass
-        if not any(x.startswith("OK up") for x in r):
-            return False                    # board không xác nhận lệnh nhả trong mạch chính → báo «không chắc»
-        return len(r) == len(cmds) and all(x.startswith("OK") for x in r)
+        if any(x.startswith("OK up") for x in r) and len(r) == len(cmds) and all(x.startswith("OK") for x in r):
+            return True
+        return self._ran(cmds, at)          # board không xác nhận đủ mạch chính (nhất là lệnh nhả) → «không chắc», trừ khi bộ đếm chứng minh được
 
     def burst(self, cmds: list, wait: float = 1.0, urgent: bool = False) -> list:
         """Gửi NHIỀU lệnh trong một lần ghi để board chạy LIỀN MẠCH (không có khoảng nghỉ giữa các lệnh như
