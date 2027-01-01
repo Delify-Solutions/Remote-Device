@@ -34,8 +34,8 @@
 
 - **2027-01-01 09:12 — MÁY PHỤ ĐÃ CÀI `b049a74` (`v2026.12.19.1-142-gb049a74`): hộp «You're all set» ở chặng mua đóng được BẰNG PHÍM trên máy bật cờ `key_dialogs`.
   Chỉ máy 04 nhận đơn; cờ chỉ bật ở máy 02; máy 02 VẪN KHÔNG nhận đơn khách (chờ chủ dự án trả lời).** Chủ dự án chọn «Làm luôn» lúc 02:25.
-  - **Đổi gì (so với `01fc130`):** `app/stepexec.py`, hai câu mô tả trong `app/control.py`, `app/tests/test_key_dialogs.py` (127 → 265 ca). Nhánh CỤC BỘ
-    `keydlg-mua-da-kiem` = `d81ca18` (bản sao làm việc ở thư mục tạm `fix30\keydlg`; code chạy cuối là `f26bffb`, `d81ca18` chỉ thêm ca test).
+  - **Đổi gì (so với `01fc130`):** `app/stepexec.py`, hai câu mô tả trong `app/control.py`, `app/tests/test_key_dialogs.py` (127 → 267 ca; ca thứ 266–267 thêm sau ở `e424658`, chỉ test). Nhánh CỤC BỘ
+    `keydlg-mua-da-kiem` = `86ffcfa` (bản sao làm việc ở thư mục tạm `fix30\keydlg`; code chạy cuối là `f26bffb`, `d81ca18` + `86ffcfa` chỉ thêm ca test).
   - **Luật ở giai đoạn mua, máy bật cờ** (tắt cờ / ngoài giai đoạn mua: y như `01fc130`):
     - Chỉ trường hợp mà code cũ vốn đã xếp là hộp Apple báo mua THÀNH CÔNG (`success_anchor`; hộp «Purchase Successful» của game thì không), nút đọc được chữ, MỌI cách
       viết chữ nút nằm trong `KEY_CLOSE` (OK / 0K / Close / Done / Đóng / Xong), bước không bấm theo toạ độ và con trỏ đã bấm thật ít nhất một cú → lần bấm LẠI mới thử phím.
@@ -49,12 +49,16 @@
     `test_buyfix` 331; đối chiếu với `01fc130` 10.752 ca, 0 khác. Lượt riêng trên bản sao sạch: 39 tệp test còn lại đều đạt, `test_buyfix` 331, `test_key_dialogs` 265.
     Kiểm độc lập 4 lượt (`0963ce7`, `a6b200e`, `622f5e9`, `d81ca18`): không CRITICAL, «ĐƯỢC GỘP + CÀI»; ba nhóm «tắt cờ», «bật cờ ngoài giai đoạn mua», «bật cờ ở giai đoạn mua nhưng không phải hộp mua
     xong» giống hệt `01fc130` (0 khác trên mọi lượt so cặp); 192 cặp đơn giả 1–3 gói: đóng bằng con trỏ và bằng phím cho cùng kết quả, số lần mua, mốc tiền, bằng chứng.
-    Đột biến của tác giả lúc gộp: 16/28 bị bắt, 12 mục còn đang chạy (có mục «không đặt lại `seen`») — mục nào sống thì thêm commit chỉ-test.
+    Đột biến của tác giả trên phần sửa cuối (xong 09:40, sau khi đã gộp): 28 mục, 27 bị bắt — một mục («không xoá lần hẹn đưa khung khi hộp được xử lý lại») nhờ ca test thêm ở
+    `e424658`; mục còn sống (bỏ `k is None` ở vòng nhìn chính) là thay đổi tương đương: có trường hợp đang xử lý thì chữ của nó có trên ảnh và `key_home` đã từ chối.
     `test_buyfix` chạy liền một mạch trên laptop này bị hệ thống dừng vì thiếu bộ nhớ → chạy 14 phần nối tiếp (`python app/tests/test_buyfix.py <tên hàm>`), tổng vẫn 331.
   - **Còn lại đã biết, không chặn cài — nói thẳng với chủ dự án:** (W2) khe từ ảnh cuối tới lúc phím cách tới máy: để nhấn nhầm «Buy» phải đủ cả bốn điều cùng lúc (hộp tự đóng /
     cú con trỏ ăn trễ đúng khe đó, một «Confirmation» MỚI hiện ngay, iOS đặt khung lên «Buy») — bước này không mở yêu cầu mua mới nên coi như không xảy ra, nhưng code không bịt
     hẳn được. (W-a) bảng mua App Store / «Sign In» / hộp lỗi game (không khai trong bước) hiện CÙNG LÚC với chữ `until` thì vẫn có tối đa 3 `ctrl tab`; không có phím cách theo sau.
     (N1) chữ «You're all set» còn trên màn mà «OK» thuộc hộp khác thì phím cách nhấn «OK» đó — bản cũ cũng bấm lại đúng nút ấy bằng con trỏ.
+    Khung vẫn có lúc nằm lại ở nút AssistiveTouch mà tool không đưa đi: phím cách không rõ đã chạy chưa, hộp đóng khi chưa có phím cách nào, hoặc bước không có `until`.
+    Dữ liệu đang chạy (đọc 09:42): trường hợp «You're all set|Bạn Đã Hoàn Tất» → «OK» khai `repeat: 7`, `repeat_gap: 20` → phím không ăn thì vẫn còn lượt con trỏ;
+    kịch bản nào KHÔNG khai `repeat` cho hộp này thì chỉ có 2 lượt (1 con trỏ + 1 phím cách).
   - **Cài:** 09:08 không đơn mở → dừng 02 + 04, census «KET LUAN: DAT», chép 3 tệp, sao lưu `backup-v2026.12.19.1-140-g01fc130-20270101-090935`, «CONG DOC: DAT» (ví 02 =
     402,37 USD, 04 = 370 JPY, 05 = 432,13 USD — khớp bảng ví trên web), mở app 09:09:52, 09:10:52 bật RIÊNG máy 04, 09:12 «Chờ đơn» + web thấy xin đơn lại (máy 04 ngừng xin
     đơn ~3 phút, không có đơn tới). Không vá dữ liệu. **LÙI về `01fc130`: chỉ chép ngược code** (dữ liệu không đổi dạng, cờ để nguyên được); lùi cũ hơn nữa thì tắt cờ trước.
