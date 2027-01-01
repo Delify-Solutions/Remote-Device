@@ -104,6 +104,8 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    Cờ đó chỉ được bật cho iPhone ĐÃ bật Full Keyboard Access; cách bật «khoẻ», tổ hợp phím cấm, cách gỡ khi gõ mất chữ: HANDOFF §3 (mục 31-12 19:30 và 01-01).
    Lùi `b049a74` (máy bật cờ đóng hộp «You're all set» bằng phím ở chặng mua) về `01fc130`: chỉ chép ngược code, cờ để nguyên. Máy bật cờ nhận đơn thật LẦN ĐẦU:
    đơn MỘT gói, có người theo dõi — tool không tự ép điều kiện này (HANDOFF §3 mục 01-01 09:12).
+   Lùi `badda09` (mất câu trả lời của board thì hỏi bộ đếm lệnh `cmds=`) về `b049a74`: chỉ chép ngược code. Nhật ký bản này có dòng «không rõ lệnh … → lệnh ĐÃ CHẠY» là bình thường;
+   nhiều dòng «vẫn KHÔNG RÕ: bộ đếm … không khớp» thì xem cáp / cổng USB của board (HANDOFF §3 mục 01-02 02:22).
 8. Từ bản `53ddd40` bộ đọc dữ liệu CHẶT (từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`) — hai bước kiểm
    kèm theo mỗi lần cài, script ở `ops/may-phu/` (tải về `$env:TEMP` như `ipf_update.py`; chỉ đọc, chỉ in số đếm + số dư ví):
    - **Đếm, lúc app ĐÃ ĐÓNG, TRƯỚC khi chép mã:** `python -I -X utf8 $env:TEMP\ipf_census.py "$env:LOCALAPPDATA\iPhoneFarm"` → dòng cuối phải

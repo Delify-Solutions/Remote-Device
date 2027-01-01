@@ -32,6 +32,32 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 02:22 — MÁY PHỤ ĐÃ CÀI `badda09` (`v2026.12.19.1-152-gbadda09`): mất câu trả lời của board thì hỏi BỘ ĐẾM LỆNH `cmds=` để biết chắc lệnh đã chạy. Chỉ máy 04 nhận đơn; máy 02 VẪN DỪNG (chờ chủ dự án).**
+  - **Đổi gì (so với `b049a74` / `e424658`):** `app/hands.py` (đếm mọi dòng ghi ra cổng ở `_begin`; mốc = câu `status` nguyên vẹn mà app vốn đã hỏi; sau một kết quả «không rõ» chỉ gửi `status`, tối đa 4 câu;
+    đủ điều kiện ở `_doubt` thì trả ra như câu trả lời nguyên vẹn; áp dụng cho `click` / `rclick` / `down` / `up` / `home` / `move` / `key` / `combo`, KHÔNG cho `type`), `app/stepexec.py` (`_listen` gắn công tắc
+    `may_prove = not money(nav)` + ghi nhật ký; `look_on`: `tap_if` ngoài giai đoạn mua nhìn lại + thử tiếp sau «không rõ» khi `repeat` khai ở bước; đầu bước hỏi lại mốc khi mất), test mới
+    `app/tests/test_cmd_counter.py` (101 ca; tự bỏ qua phần đối chiếu nếu lịch sử git thiếu `e424658`), sửa 1 ca ở `test_key_dialogs.py` + 1 ca ở `test_api_mode.py` (hai ca cũ đòi «dừng ngay» ở bước có `repeat`).
+    Nhánh CỤC BỘ `cmds-da-kiem` = `9884320` (bản sao tạm `fix30\cmds`).
+  - **GIAI ĐOẠN MUA GIỮ Y HỆT BẢN CŨ** (quyết định của trợ lý, theo lời đã nói với chủ dự án «chặng mua không thêm cú bấm nào»): `money(nav)` đúng thì không dùng bộ đếm, không gửi thêm câu `status` nào,
+    mọi dòng ghi lúc mua làm mất mốc; công tắc chưa gắn = coi như đang mua. Ở bản đầu của người viết, «đã chạy» ở chặng mua cho phép bấm tiếp tới trần của đường bình thường — đã bỏ.
+  - **Đã kiểm:** người viết: mọi bộ đạt (`test_cmd_counter` 101, `test_late_reply` 59, `test_board` 44, `test_key_dialogs` 268, `test_mcp` 254, `test_otp_boxes` 61, `test_pointerfix` 36, `test_usb_reopen` 56,
+    `test_nav` 408, `test_api_mode` 2718 + `--old-shop` 2145, `test_buyfix` 331), đối chiếu chặng mua với `e424658` 10.000 kịch bản nhồi lỗi 0 khác, đột biến công tắc 17/17. Kiểm độc lập (board giả tự viết
+    theo `handle()` của firmware): «ĐƯỢC GỘP + CÀI», không CRITICAL; chặng mua y hệt (4.000 lượt gói + 500 lượt cả chặng), `status` không bao giờ nằm giữa nhấn và nhả, 4.791 lần «đã chạy» đều đúng với các
+    kiểu lỗi đã thấy trên board thật, không thao tác nào chạy hai lần; với đúng các kiểu lỗi đã thấy thật, số cú bấm ở một hộp mua của bản mới không bao giờ nhiều hơn bản cũ (30.000 chặng). Lượt riêng của
+    trợ lý trên bản sao sạch: 40/40 tệp test, `test_buyfix` 14 phần 331, `test_api_mode` 2718, `--old-shop` 2145.
+  - **Thử trên BOARD THẬT lúc cài (app đóng, lệnh vô hại):** board 02 (fw 4) và 04 (fw 3): câu `status` khớp mẫu chặt, có mốc; giả lập mất câu trả lời ở phía máy tính → `send` trả «OK move» sau ~1 giây, chỉ
+    gửi thêm 2 câu `status`, nhật ký «không rõ lệnh «move» đã chạy chưa … bộ đếm của board +23 / đã ghi 23 dòng → lệnh ĐÃ CHẠY»; với công tắc giai đoạn mua → trả rỗng như cũ, không gửi thêm dòng nào.
+  - **Còn lại đã biết, KHÔNG chặn cài:** (W1) dòng lệnh bị HỎNG CHỮ trên đường tới board + câu `ERR` của board cũng mất (hai lỗi trùng một lệnh) → bộ đếm vẫn khớp, tool tưởng đã chạy; chỉ ngoài giai đoạn mua,
+    không gây bấm đôi, nặng nhất là bước gõ có `clear` gõ nối vào chữ cũ; chưa từng thấy «hỏng chữ chiều đi» trên board thật; chú thích ở `hands.py` (khối «Vì sao phép so BẰNG là đủ») nói quá — cần sửa; hết
+    gốc thì firmware phải đếm cả dòng bị ERR. (W2) ERR của dòng rác bị đọc thành lời từ chối của lệnh đã chạy: có sẵn ở bản cũ, bản mới nhiều hơn ~5% trong phép nhồi lỗi (sổ `_pending` sạch hơn). (N1) nhật
+    ký có thể ghi chữ «space» của `OK key space` về muộn. (N2) board chết hẳn: mỗi lần «không rõ» ngoài giai đoạn mua chậm thêm ~3 giây, lúc đó nút «Dừng» không cắt được. **Lỗ CÓ SẴN ở cả bản cũ (việc
+    riêng, chưa làm):** «OK click» cụt đầu + Bluetooth rớt ngay sau cú bấm + một dòng nhích bị vỡ đôi → `click_once` tưởng cú bấm bị từ chối và gửi lại (bấm đôi, kể cả ở hộp mua); cần có dòng vỡ đôi — chưa
+    từng thấy trên board thật (60.000 chặng không có dòng rác / vỡ đôi: 0 ca).
+  - **Cài:** 02:18 không đơn mở → dừng máy, census «KET LUAN: DAT», chép 5 tệp, sao lưu `backup-v2026.12.19.1-142-gb049a74-20270102-021902`, «CONG DOC: DAT» (ví 02 = 402,37 USD, 04 = 10 JPY, 05 = 432,13 USD — khớp
+    web), mở app 02:19:53, 02:21:09 bật RIÊNG máy 04, 02:22 «Chờ đơn» + web thấy xin đơn (máy 04 ngừng xin đơn ~4 phút, không có đơn tới). Không vá dữ liệu. **LÙI về `b049a74`: chỉ chép ngược code.**
+  - **Đọc nhật ký:** dòng «không rõ lệnh «…» đã chạy chưa … → lệnh ĐÃ CHẠY» là bình thường (câu trả lời của board mất, bộ đếm xác nhận); «→ vẫn KHÔNG RÕ: …» ghi kèm lý do (giai đoạn mua / chưa có mốc / bộ đếm
+    không khớp / board có trả ERR…). Nhiều dòng «vẫn KHÔNG RÕ: bộ đếm … không khớp» = lệnh thật sự không tới board → xem cáp / cổng USB.
+  - **Máy 02:** chủ dự án đã chọn «Để dừng» tới khi sửa xong và (12:52) «Thử 1 đơn có người xem» cho lần mua đầu → vẫn DỪNG, chờ chủ dự án nhắn. Ví máy 04 trên web còn 10 JPY (chủ dự án cần sửa).
 - **2027-01-01 20:46 — ĐO LẦN HAI BẰNG CHÍNH LỚP `Hands` CỦA APP + BỘ ĐẾM LỆNH CỦA BOARD; chủ dự án chọn (hộp chọn ~20:20) «Sửa phần mềm» và «Để dừng» máy 02.**
   - **Đính chính mục 18:06:** «rơi chữ trên đường USB» mới là điều thấy ở bài đo ĐỌC THẲNG cổng; trong app, dòng trả lời cụt đầu sẽ ra lời báo «board trả lời lạ…», còn 15 lần của máy 02 đều là
     «board không phản hồi» (KHÔNG có dòng nào tới trong 0,5 giây). Nên phải đo lại bằng đúng đường đọc của app.
