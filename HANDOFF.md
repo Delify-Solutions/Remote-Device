@@ -69,6 +69,9 @@
     gõ mật khẩu Apple vào hộp của hệ thống, «Sign In», «Confirmation» → «Buy» (vẫn bấm con trỏ), mã OTP ĐÚNG, chặng vào Shop, phím Esc ở hộp «lưu mật khẩu»; khung chọn ở hộp
     hệ thống MỘT nút cũng chưa đo được (không dựng ra được hộp như vậy mà không mua).
   - iPhone của máy 05 vẫn «CHƯA cắm USB / chưa gán» sau lần mở app này; máy 05 vẫn nghỉ.
+  - **Chủ dự án chốt 01-01 ~12:52 (hộp chọn): «Thử 1 đơn có người xem».** Máy 02 VẪN DỪNG tới khi chủ dự án nhắn là có người ngồi xem; lúc đó mới bật máy 02, đơn thật
+    đầu tiên phải là đơn MỘT gói, theo dõi nhật ký cùng lúc; ổn (khung chọn rời được nút AssistiveTouch, gõ mật khẩu Apple vào được) mới cho đơn nhiều gói. Muốn đơn rơi vào
+    máy 02 thì tạm dừng máy 04 vài phút (như đơn thử 02:44). KHÔNG tự bật máy 02 khi chưa có lời nhắn đó. Lúc 12:45 web ghi máy 02 «offline» một nhịp rồi lại «idle» — chưa xem nguyên nhân.
 - **2027-01-01 02:27 — MÁY PHỤ ĐÃ CÀI `01fc130` (`v2026.12.19.1-140-g01fc130`). Chỉ máy 04 nhận đơn; cờ «bấm hộp thoại bằng phím» (`key_dialogs`) CHỈ bật ở máy 02,
   máy 02 KHÔNG nhận đơn khách** (chủ dự án chốt 02:25: «Cài luôn», cho máy 02 đúng MỘT đơn thử, chặng mua «Làm luôn»).
   - **Thử thật trên iPhone 02 (FKA bật):** 5 lượt bước `tap_if` ở hộp «konami.net»: 3 lượt cú con trỏ hụt → tool tự chuyển sang phím (3 `ctrl tab` + 1 phím cách, cả bước
