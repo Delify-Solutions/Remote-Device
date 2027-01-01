@@ -536,7 +536,7 @@ class Control:
         if not on:
             return Result("Đã TẮT «bấm hộp thoại bằng phím» cho máy %s — hộp thoại lại chỉ bấm bằng con trỏ." % name, {"device": name, "key_dialogs": False})
         return Result("Đã BẬT «bấm hộp thoại bằng phím» cho máy %s, có hiệu lực từ bước chạy kế tiếp: hộp thoại không nhận cú bấm con trỏ thì chuyển khung chọn bằng "
-                      "Ctrl+Tab rồi nhấn phím cách (không dùng ở giai đoạn mua). CHỈ bật khi iPhone này đã bật Full Keyboard Access (Cài đặt → Trợ năng → Bàn phím → "
+                      "Ctrl+Tab rồi nhấn phím cách (ở giai đoạn mua chỉ dùng để đóng hộp Apple báo đã mua xong, không bao giờ cho nút mua). CHỈ bật khi iPhone này đã bật Full Keyboard Access (Cài đặt → Trợ năng → Bàn phím → "
                       "Truy cập bàn phím đầy đủ); chưa bật thì tắt cờ này đi." % name, {"device": name, "key_dialogs": True})
 
     def board_health(self, device=None):
@@ -933,7 +933,7 @@ def build_tools(c: Control) -> list:
              fn=c.key_combo, destructive=True, cli="combo", positional=("device", "keys"), help="Tổ hợp phím, vd \"gui h\" (về Home), \"gui space\" (tìm kiếm)"),
         Tool("key_dialogs", "Press dialogs by keyboard (per device)",
              "Turn a per-device setting on or off: when a system dialog ignores the pointer tap of a tap_if step, move iOS Full Keyboard Access focus onto the "
-             "button (Ctrl+Tab, verified on the screenshot) and press Space instead of tapping again. Never used while buying. ONLY turn it on when Full "
+             "button (Ctrl+Tab, verified on the screenshot) and press Space instead of tapping again. While buying it is only used to close Apple's «You're all set» receipt, never on a buy button. ONLY turn it on when Full "
              "Keyboard Access is already enabled on that iPhone. Takes effect from the next step; refused while the device runs a script/order.",
              {"device": dict(_DEV, description="Device (board) name from list_devices — always required here."), "state": {"type": "string", "enum": ["on", "off"], "description": "on or off."}}, ("device", "state"),
              fn=c.key_dialogs, destructive=False, idempotent=True, cli="keydialogs", positional=("device", "state"),

@@ -176,7 +176,7 @@ def ring_tests():
 # ====================== máy giả có Full Keyboard Access ======================
 SEEN = ["cancel", "cancel", "cancel", "continue", "assist", "group"]      # thứ tự `ctrl tab` đo trên máy thật (hộp 2 nút)
 SPOT = {"cancel": (105, 700, 370, 786), "continue": (380, 700, 645, 786), "assist": (620, 900, 740, 1020), "group": (0, 60, 750, 1265), "box": (95, 520, 655, 796),
-        "both": (100, 692, 650, 794), "over": (455, 690, 575, 810), "wide": (380, 700, 700, 786)}      # ôm cả hai nút / nút AssistiveTouch nằm đè lên «Continue» / nút khác rộng hơn
+        "both": (100, 692, 650, 794), "over": (455, 690, 575, 810), "wide": (380, 700, 700, 786), "ok": (105, 700, 645, 786)}      # ôm cả hai nút / nút AssistiveTouch nằm đè lên «Continue» / nút khác rộng hơn
 TITLE = '"konami.net" Wants to Sign In'
 WORDS = {TITLE: (375, 580), "Cancel": (237, 743), "Continue": (512, 743)}
 
@@ -186,6 +186,8 @@ class KeyNav:
     `shut_tab` = tự đóng ngay sau `ctrl tab` thứ mấy; `say` = {lệnh: [câu trả lời lần 1, 2…]} (hết danh sách thì «OK»; phím mà board từ chối thì không chạy;
     trả lời "" thì `late` quyết định phím có chạy không); `dead` = số lần nhấn phím cách đầu bị iOS bỏ qua; `behind` = chữ của trang phía sau;
     `words` = chữ của hộp; `off` = các lần chụp đọc ra như hộp đã đóng dù nó còn đó."""
+
+    press = "continue"                                       # phím cách chỉ «ăn» khi khung ở nút này
 
     def __init__(self, flag=True, order=SEEN, eats=None, shut_tab=None, say=None, late=False, dead=0, behind=None, dim=(), words=None, off=()):
         self.key_dialogs, self.order, self.eats, self.shut_tab, self.say, self.late, self.dead = flag, order, eats, shut_tab, {k: list(v) for k, v in (say or {}).items()}, late, dead
@@ -220,6 +222,8 @@ class KeyNav:
         if self.shots in self.dim:
             words.pop("Continue", None)
         self.seen[id(img)] = (img, words)
+        while len(self.seen) > 8:                            # chỉ giữ vài ảnh cuối (3 MB mỗi ảnh, máy giả có tham chiếu vòng nên không được dọn ngay)
+            self.seen.pop(next(iter(self.seen)))
         return img
 
     def _words(self, img):
@@ -265,7 +269,7 @@ class KeyNav:
             self.tabs += 1
             self.open = self.open and self.tabs != self.shut_tab
         elif cmd == "key space":
-            if self.open and self.focus() == "continue":
+            if self.open and self.focus() == self.press:
                 if self.dead:
                     self.dead -= 1
                 else:
@@ -664,6 +668,265 @@ def step_tests():
     ok(stopped and n.keys() == [TAB] * 2, "bấm Dừng giữa lượt phím → dừng ngay", n.sent)
 
 
+# ====================== giai đoạn mua: chỉ hộp Apple báo đã mua xong ======================
+PAID = {"You're all set.": (375, 560), "Your purchase was successful.": (375, 610), "OK": (375, 743)}
+CONFIRM = {"Confirmation": (375, 560), "Cancel": (237, 743), "Buy": (512, 743)}
+REQUIRE = {"Require password for additional purchases on this device?": (375, 560), "Always Require": (375, 743), "Require After 15 Minutes": (375, 830)}
+GAME_OK = {"Purchase Successful": (375, 540), "OK": (375, 743)}      # hộp của game: nút «OK» ở ĐÚNG chỗ nút của hộp Apple
+BUY = {"type": "tap_if", "timeout": 40, "optional": True, "until": "Purchase Successful",
+       "cases": [{"text": "Require password for", "tap": "Always Require"}, {"text": "Confirmation", "tap": "Buy"}, {"text": "You're all set", "tap": "OK"}]}
+BUY7 = dict(BUY, cases=BUY["cases"][:2] + [dict(BUY["cases"][2], repeat=7, repeat_gap=20)])      # hộp mua xong được bấm lại nhiều lần
+OKS = ["group", "group", "ok", "assist"]
+
+
+class BuyNav(KeyNav):
+    """Máy ở giai đoạn mua. `rest` = khung sau khi hộp đóng bằng phím; `swap` = chữ của hộp KHÁC hiện thay chỗ (vẽ khác ở vùng tiêu đề, nút y nguyên) từ lần chụp
+    thứ 2 có khung ở nút; `gone` = lúc đó hộp đóng hẳn; `slow` = số lần chụp đầu sau khi hộp đóng mà trang phía sau chưa hiện chữ; `back` = lần chụp thứ mấy sau
+    khi hộp đóng thì khung tự quay về nút đầu của `rest`; `hide` = số lần chụp đầu sau khi hộp đóng mà khung chưa hiện."""
+    press, rest, swap, gone, c, slow, back, after, hide = "ok", None, None, False, 0, 0, 0, 0, 0
+
+    def focus(self):
+        return None if not self.open and self.after <= self.hide else super().focus()
+
+    def __init__(self, words=PAID, order=OKS, behind=GAME_OK, **kw):
+        super().__init__(words=words, order=order, behind=behind, **kw)
+
+    def shut(self):
+        self.open = False
+        if self.rest:
+            self.order, self.at = self.rest, 0
+
+    def screenshot(self):
+        self.c += self.focus() == self.press
+        if self.c >= 2 and self.gone:
+            self.open = False
+        if self.c >= 2 and self.swap:
+            self.words = self.swap
+        page = self.behind
+        if not self.open:
+            self.after += 1
+            self.behind = {} if self.after <= self.slow else page
+            if self.after == self.back:
+                self.at = 0
+        img = super().screenshot()
+        self.behind = page
+        if self.c >= 2 and self.swap:
+            img[545:575, 320:430] = 0
+        return img
+
+
+def buy_run(n, st, how):
+    n.buying = how == "buying"
+    with stepexec.careful_ocr(n) if how == "careful" else contextlib.nullcontext():
+        return run(n, st)
+
+
+def buy_tests():
+    for how in ("buying", "careful"):
+        print("== Giai đoạn MUA (%s), hộp Apple báo đã mua xong ==" % how)
+        go = lambda n, st=BUY: buy_run(n, st, how)
+
+        def same(st, **kw):
+            """Máy bật cờ y hệt máy tắt cờ (kết quả, chuỗi lệnh, số ảnh, số lần đọc chữ, nhật ký) và không có lệnh phím nào — với khung nằm sẵn ở `at`."""
+            got = []
+            for flag in (True, False):
+                n = BuyNav(flag=flag, **{k: v for k, v in kw.items() if k != "at"})
+                n.at = kw.get("at", -1)
+                r = go(n, st)
+                got.append((r, n.sent, n.shots, n.reads, n.notes, n.keys()))
+            return got[0] == got[1] and not got[0][5], got
+        for st in (BUY, BUY7):
+            n = BuyNav()
+            r = go(n, st)
+            ok(r[0] and n.clicks == 1 and n.keys() == [TAB] * 3 + [SPACE] and not n.wrong and not n.open and n.sent.index("click") < n.sent.index(TAB)
+               and "nhấn phím cách vào nút «OK» (3 lần ctrl tab)" in r[1], "a) cú con trỏ đầu không ăn → ctrl tab tới «OK», MỘT phím cách, hộp đóng, bước đạt, lời báo ghi rõ", (r, n.sent, n.wrong))
+        n = BuyNav(eats=1)
+        r = go(n)
+        ok(r[0] and n.keys() == [] and n.clicks == 1, "…con trỏ ăn ngay → không lệnh phím nào", (r, n.sent))
+        bad = []
+        for words, name in ((CONFIRM, "Confirmation"), (REQUIRE, "Require password for")):
+            for st in (BUY, dict(BUY, cases=[dict(c, repeat=9) for c in BUY["cases"]])):
+                for order, at in ((["continue", "ok"], 0), (["ok", "continue"], 0), (["assist"], 0)):
+                    for more in ({}, {"eats": 1}, {"eats": 2}, {"say": {"click": ["OK click", ""]}}, {"say": {"click": [""]}, "late": True}, {"say": {"click": ["ERR not-connected"] * 3}}):
+                        good, got = same(st, words=words, order=order, at=at, **more)
+                        if not good:
+                            bad.append((name, order, more, got))
+        ok(not bad, "b) «Confirmation» → «Buy», «Require password for» → «Always Require», khung nằm sẵn / chuyển tới được nút → KHÔNG lệnh phím nào, y hệt máy tắt cờ", bad[:1])
+        bad = [got for st, words in (({"type": "tap_if", "timeout": 5, "text": "Purchase Successful", "tap": "OK", "repeat": 9}, GAME_OK),
+                                     ({"type": "tap_if", "timeout": 5, "text": "You're all set", "at": [375, 743], "repeat": 9}, PAID),
+                                     ({"type": "tap_if", "timeout": 5, "text": "You're all set", "at": [375, 743], "tap": "OK", "repeat": 9}, PAID),
+                                     ({"type": "tap_if", "timeout": 5, "text": "You're all set|Confirmation", "tap": "OK", "repeat": 9}, PAID),
+                                     ({"type": "tap_if", "timeout": 5, "text": "You're all set", "tap": "OK|Buy", "repeat": 9}, PAID))
+               for good, got in [same(st, words=words, behind={"x": (9, 9)})] if not good]
+        ok(not bad, "…hộp «mua thành công» của GAME / bấm theo toạ độ / chữ nhận ra hộp lẫn chữ của hộp khác / nút «OK|Buy» → cũng không lệnh phím nào", bad[:1])
+        paid = lambda label: {"You're all set.": (375, 560), label: (375, 743)}
+        bad = [got for label in ("Buy", "Buy Now", "Purchase", "Confirm", "Confirm Purchase", "Subscribe", "Pay", "PAY", "Double Click to Pay", "Get", "Xác nhận", "Thanh toán", "Tiếp tục mua", "Đăng ký",
+                                 "Mua", "Continue", "OK, Buy", "Đồng ý")
+               for good, got in [same({"type": "tap_if", "timeout": 5, "text": "You're all set", "tap": label, "repeat": 9}, words=paid(label), behind={"x": (9, 9)})] if not good]
+        ok(not bad, "…nút của hộp mua xong mang chữ khác nhóm đóng hộp (Buy, Confirm, Subscribe, Pay, Get, Xác nhận, Đăng ký, Mua…) → không lệnh phím nào, y hệt máy tắt cờ", bad[:1])
+        bad = []
+        for label in ("OK", "0K", "Close", "Done", "DONE", "Đóng", "Xong"):
+            n = BuyNav(words=paid(label), behind={"x": (9, 9)})
+            r = go(n, {"type": "tap_if", "timeout": 5, "text": "You're all set", "tap": label, "repeat": 9})
+            if not r[0] or n.keys() != [TAB] * 3 + [SPACE]:
+                bad.append((label, r, n.sent))
+        ok(not bad, "…nút đóng hộp (OK / Close / Done / Đóng / Xong) → được nhấn bằng phím", bad[:1])
+        both = dict(PAID, **{"Confirmation": (375, 300), "Buy": (512, 400)})
+        good, got = same(dict(BUY, cases=BUY["cases"][::-1]), words=both)
+        ok([c for c in got[0][1] if c.startswith(("key", "combo"))] == [], "…hộp mua xong mà trên màn CÒN thấy «Confirmation» + «Buy» → không lệnh phím nào", got)
+        for other in ({"key": "return"}, {"at": [512, 400]}, {"key": "return", "tap": "Buy"}, {"at": [512, 400], "tap": "Buy"}):      # (có `tap` mà màn không đọc ra chữ nút)
+            n = BuyNav(words=dict(PAID, Confirmation=(375, 300)), eats=2)
+            r = go(n, dict(BUY, cases=[BUY["cases"][2], dict({"text": "Confirmation"}, **other)]))
+            ok(TAB not in n.keys() and SPACE not in n.keys() and n.clicks >= 2, "…hộp khác khai bằng %s cũng vậy" % " + ".join(other), (r, n.sent))
+        n = BuyNav(words={"You're all": (375, 550), "set.": (375, 575), "OK": (375, 743)}, eats=2)
+        r = go(n)
+        ok(r[0] and SPACE not in n.keys() and n.clicks == 2, "chữ của hộp bị đọc thành hai dòng, không biết hộp nằm từ đâu → không phím cách, quay về con trỏ", (r, n.sent))
+        for order, tabs in ((["group"], 6), (["cancel"], 6), (["assist"], 6)):
+            n = BuyNav(order=order, eats=2)
+            r = go(n)
+            ok(r[0] and n.keys() == [TAB] * tabs and n.clicks == 2, "c) khung chỉ tới được %s → không phím cách, quay về con trỏ" % order, (r, n.sent))
+        for st in (BUY, BUY7):
+            n, m = BuyNav(say={SPACE: [""]}), BuyNav(flag=False, say={"click": ["OK click", ""]})
+            r, q = go(n, st), go(m, st)
+            ok(not r[0] and n.keys() == [TAB] * 3 + [SPACE] and n.sent[-1] == SPACE and n.clicks == 1 and (r[0], r[2]) == (q[0], q[2]) and r[1].startswith(stepexec.UNSURE) and "phím cách" in r[1]
+               and ("không bấm lại" in r[1]) == ("không bấm lại" in q[1]), "d) phím cách không rõ đã chạy chưa → không gửi thêm gì, bước hỏng đúng nhánh của cú bấm không rõ", (r, q, n.sent))
+        n = BuyNav(say={SPACE: [""]}, late=True)
+        n.rest = ["assist"]
+        r = go(n, BUY7)
+        ok(r[0] and n.sent[-1] == SPACE and "còn đỗ ở nút AssistiveTouch" in r[1], "…thật ra đã chạy, hộp đóng → bước đạt; khung ở nút AssistiveTouch cũng không gửi thêm ctrl tab, chỉ cảnh báo", (r, n.sent))
+        n = BuyNav(say={TAB: [""]}, eats=2)
+        r = go(n)
+        ok(r[0] and n.keys() == [TAB] and n.clicks == 2, "…ctrl tab không rõ → thôi dùng phím, quay về con trỏ", (r, n.sent))
+        n = BuyNav(say={TAB: [""]}, late=True, order=["assist", "group", "ok"], eats=2)
+        r = go(n)
+        ok(r[0] and n.keys() == [TAB] and n.clicks == 2 and any("còn đỗ ở nút AssistiveTouch" in x for x in n.notes),
+           "…ctrl tab không rõ mà thật ra đã chạy, khung tới nút AssistiveTouch → cũng không gửi thêm ctrl tab nào, chỉ cảnh báo", (r, n.sent, n.notes))
+        n = BuyNav(say={TAB: [""]}, late=True, order=["assist", "group"], shut_tab=1)
+        r = go(n)
+        ok(r[0] and n.keys() == [TAB] and not n.open, "…ctrl tab không rõ, hộp vừa tự đóng, màn game đã hiện chữ `until` → vẫn không gửi thêm ctrl tab nào", (r, n.sent))
+        for st, most in ((BUY, 2), (BUY7, 7), (dict(BUY, repeat=99), 10)):
+            n, m = BuyNav(dead=99), BuyNav(flag=False)
+            r, q = go(n, st), go(m, st)
+            press = n.keys().count(SPACE)
+            ok(not r[0] and not q[0] and press == min(2, most - 1) and n.clicks + press == m.clicks == most and ("quay về con trỏ" in r[1]) == (most > 3) and not any(c in (TAB, SPACE) for c in n.sent[n.sent.index(SPACE) + 3:]),
+               "e) hai phím cách không đóng → các lượt sau là con trỏ, tổng đúng bằng trần cũ (%d)" % most, (r, q, n.sent))
+        for kw, name in (({"gone": True}, "hộp vừa đóng"), ({"swap": GAME_OK}, "hộp của game thay chỗ, nút «OK» y chỗ cũ"), ({"swap": dict(CONFIRM, OK=(375, 743))}, "hộp «Confirmation» thay chỗ")):
+            n = BuyNav()
+            for k, v in kw.items():
+                setattr(n, k, v)
+            r = go(n)
+            ok(SPACE not in n.keys() and n.keys() == [TAB] * 3, "f) %s đúng lúc sắp nhấn → không phím cách, không ctrl tab thêm" % name, (r, n.sent))
+        n = BuyNav(say={"click": ["ERR not-connected"] * 3})
+        r = go(n, BUY7)
+        ok(r[0] and n.sent.count("click") == 4 and n.sent.index(TAB) > n.sent.index("click") + 3 and n.clicks == 1, "cú con trỏ đầu bị từ chối (chưa bấm thật) → cú kế vẫn là con trỏ, chưa dùng phím", (r, n.sent))
+        n = BuyNav()
+        n.rest = ["assist", "group"]
+        r = go(n)
+        ok(r[0] and n.keys() == [TAB] * 3 + [SPACE, TAB], "phím cách đóng được hộp, khung nhảy sang nút AssistiveTouch → ctrl tab cho khung rời đi", (r, n.sent))
+        n = BuyNav(behind=CONFIRM)
+        n.rest = ["assist", "group"]
+        r = go(n)
+        ok(n.keys() == [TAB] * 3 + [SPACE], "…mà ngay sau đó hiện «Confirmation» + «Buy» → không ctrl tab nào", (r, n.sent))
+        # W1: khung sang nút AssistiveTouch sau phím cách — chỉ gửi ctrl tab khi nhận ra đúng màn mong đợi (chữ `until`, không chữ của trường hợp nào)
+        sheet = {"App Store": (375, 400), "In-App Purchase": (375, 520), "$0.99": (375, 560), "One-time charge": (375, 600), "Purchase": (375, 743)}
+        sign = {"Sign In with Apple ID": (375, 560), "Password": (375, 640), "Sign In": (512, 743)}
+        miss = {k: v for k, v in CONFIRM.items() if k != "Buy"}
+        plain = {k: v for k, v in BUY.items() if k != "until"}
+        for behind, st, name in ((miss, BUY, "«Confirmation» đọc hụt chữ «Buy»"), (sheet, BUY, "bảng mua App Store"), (sign, BUY, "hộp «Sign In»"),
+                                 (dict(miss, **{"Purchase Successful": (375, 200)}), BUY, "«Confirmation» (hụt «Buy») đè lên chữ `until`"),
+                                 (GAME_OK, plain, "đúng màn của game mà bước không khai `until`")):
+            n = BuyNav(behind=behind)
+            n.rest = ["assist", "group"]
+            r = go(n, st)
+            ok(n.keys() == [TAB] * 3 + [SPACE] and any("còn đỗ ở nút AssistiveTouch, bước gõ chữ sau có thể mất chữ" in x for x in n.notes), "…màn kế là %s → không ctrl tab nào, có cảnh báo" % name, (r, n.sent, n.notes))
+        n = BuyNav()
+        n.rest = ["assist"]
+        r = go(n)
+        ok(r[0] and n.keys() == [TAB] * 3 + [SPACE] + [TAB] * stepexec.KEY_PARK_STEPS and "còn đỗ ở nút AssistiveTouch" in r[1], "…màn kế có chữ `until` mà khung không rời được → tối đa KEY_PARK_STEPS ctrl tab, cảnh báo", (r, n.sent))
+        n = BuyNav()
+        n.rest, real_send = ["assist"], n.send
+
+        def later(cmd, wait=0.5):                            # bảng mua hiện ra ngay sau ctrl tab đầu tiên
+            if cmd == TAB and not n.open:
+                n.behind = sheet
+            return real_send(cmd, wait)
+        n.send = later
+        r = go(n)
+        ok(n.keys() == [TAB] * 3 + [SPACE, TAB], "…đang đưa khung rời đi thì bảng mua hiện ra → dừng ngay, không ctrl tab thứ hai", (r, n.sent))
+        # W-b: chữ `until` tới trễ → vòng nhìn chính xét tiếp, đúng một đợt cho mỗi lần hộp đóng
+        done4 = [TAB] * 3 + [SPACE]
+        for slow in (1, 2, 5):
+            for rest, tabs in ((["assist", "group"], 1), (["assist", "assist", "group"], 2), (["assist"], stepexec.KEY_PARK_STEPS)):
+                n = BuyNav()
+                n.slow, n.rest = slow, rest
+                r = go(n)
+                ok(r[0] and n.keys() == done4 + [TAB] * tabs and ("còn đỗ" in r[1]) == (rest == ["assist"]), "chữ `until` hiện trễ %d lần nhìn → vẫn đưa khung rời đi (%d ctrl tab), không phím cách" % (slow, tabs), (r, n.sent))
+        for hide in (1, 2, 3):                               # W-d: ảnh đầu sau lúc hộp đóng CHƯA có khung, vài lần nhìn sau nó mới hiện ở nút AssistiveTouch
+            for rest, tabs in ((["assist", "group"], 1), (["assist"], stepexec.KEY_PARK_STEPS)):
+                n = BuyNav()
+                n.hide, n.slow, n.rest = hide, hide, rest
+                r = go(n)
+                ok(r[0] and n.keys() == done4 + [TAB] * tabs and ("còn đỗ" in r[1]) == any("còn đỗ" in x for x in n.notes) == (tabs > 1),
+                   "khung hiện trễ %d lần nhìn cùng chữ `until` → vẫn đưa khung rời đi (%d ctrl tab); rời được thì không cảnh báo gì" % (hide, tabs), (r, n.sent, n.notes))
+            n = BuyNav(behind={})
+            n.hide, n.rest = hide, ["assist", "group"]
+            r = go(n)
+            ok(r[0] and r[2] and n.keys() == done4 and r[1].count("còn đỗ ở nút AssistiveTouch, bước gõ chữ sau có thể mất chữ") == 1 and sum("còn đỗ" in x for x in n.notes) == 1,
+               "…khung hiện trễ %d lần nhìn mà không có chữ `until` → không ctrl tab nào, cảnh báo đúng một lần" % hide, (r, n.sent, n.notes))
+            n = BuyNav()
+            n.hide, n.slow, n.rest = hide, hide + 2, ["assist", "group"]
+            r = go(n)
+            ok(r[0] and n.keys() == done4 + [TAB] and "còn đỗ" not in r[1] and "đã đưa khung chọn rời" in n.notes[-1], "…rồi chữ `until` hiện, khung được đưa đi → lời báo của bước không còn cảnh báo", (r, n.sent, n.notes))
+        n = BuyNav(behind=CONFIRM)
+        n.hide, n.rest = 1, ["assist", "group"]
+        r = go(n)
+        ok(n.keys() == done4 and sum("còn đỗ" in x for x in n.notes) == 1, "…khung hiện trễ trên hộp «Confirmation» → không lệnh phím nào, cảnh báo đúng một lần", (r, n.sent, n.notes))
+        n = BuyNav()
+        n.slow, n.rest, real_send = 2, ["assist"], n.send
+
+        def later(cmd, wait=0.5):                            # bảng mua hiện ngay sau ctrl tab đầu của đợt xét lại
+            if cmd == TAB and not n.open:
+                n.behind = sheet
+            return real_send(cmd, wait)
+        n.send = later
+        r = go(n)
+        ok(n.keys() == done4 + [TAB], "đợt xét lại: bảng mua App Store hiện sau ctrl tab đầu → không ctrl tab thứ hai (xét bằng chữ của ảnh MỚI)", (r, n.sent))
+        n = BuyNav(behind={})
+        n.rest = ["assist", "group"]
+        r = go(n)
+        ok(r[0] and n.keys() == done4 and "còn đỗ ở nút AssistiveTouch" in r[1], "chữ `until` không bao giờ hiện → không ctrl tab nào, lời báo có cảnh báo", (r, n.sent))
+        n = BuyNav(behind=dict(GAME_OK, Confirmation=(375, 300)))
+        n.slow, n.rest = 2, ["assist", "group"]
+        r = go(n)
+        ok(n.keys() == done4, "chữ `until` hiện trễ cùng lúc với «Confirmation» → không ctrl tab nào", (r, n.sent))
+        for slow in (0, 2):
+            n = BuyNav()
+            n.slow, n.back, n.rest = slow, slow + 3, ["assist", "group"]
+            r = go(n)
+            ok(r[0] and n.at == 0 and n.keys() == done4 + [TAB], "đã đưa khung đi một đợt mà khung quay lại nút đó → không đợt thứ hai (chữ trễ %d)" % slow, (r, n.at, n.after, n.sent))
+        n = BuyNav(say={SPACE: [""]}, late=True)
+        n.slow, n.rest = 2, ["assist", "group"]
+        r = go(n, BUY7)
+        ok(r[0] and n.sent[-1] == SPACE, "phím cách không rõ đã chạy chưa, chữ `until` hiện trễ → vẫn không gửi thêm gì", (r, n.sent))
+        n = BuyNav(behind=CONFIRM)
+        n.rest, real_send = ["assist", "group"], n.send
+
+        def second(cmd, wait=0.5):                           # cú bấm vào hộp KẾ («Confirmation») đóng được nó nhưng board im lặng: không rõ đã chạy chưa
+            r = real_send(cmd, wait)
+            if cmd == "click" and not n.open:
+                n.behind, r = GAME_OK, ""
+            return r
+        n.send = second
+        r = go(n, dict(BUY, cases=[dict(c, repeat=3) for c in BUY["cases"]]))
+        ok(n.behind == GAME_OK and n.clicks == 2 and n.keys() == done4, "cú bấm hộp kế không rõ đã chạy chưa, rồi chữ `until` hiện → không gửi ctrl tab nào nữa", (r, n.sent))
+        n = BuyNav(words=dict(PAID, **{"Purchase Successful": (375, 200)}), order=["assist"], eats=2)
+        r = go(n)
+        ok(r[0] and n.keys() == [TAB] * 6 and n.clicks == 2, "lượt phím bỏ cuộc, khung ở nút AssistiveTouch, hộp mua xong CÒN trên màn cùng chữ `until` → không ctrl tab thêm", (r, n.sent))
+        n = BuyNav(order=["group", "assist"], shut_tab=2)
+        r = go(n)
+        ok(r[0] and n.keys() == [TAB] * 2 and "còn đỗ ở nút AssistiveTouch" in r[1], "hộp tự đóng khi chưa có phím cách nào → không ctrl tab thêm, chỉ cảnh báo", (r, n.sent))
+
+
 def combo_tests():
     print("== Chặn tổ hợp ctrl + alt + cmd ==")
     import itertools
@@ -817,6 +1080,7 @@ def _err(fn) -> str:
 def main():
     ring_tests()
     step_tests()
+    buy_tests()
     combo_tests()
     flag_tests()
     print("\n%d đạt, %d hỏng" % (PASS, FAIL))
