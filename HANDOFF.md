@@ -32,6 +32,16 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-01 17:05 — ĐO «BẤM TRƯỢT» CỦA 3 MÁY từ lịch sử bước trên máy phụ** (`app\data\history\may-<máy>.jsonl`, chỉ đọc; đếm lời báo của bước `tap_if` / bảng App Store:
+  «đã bấm … (N lần)» = cần N cú, «… mà vẫn còn thấy …» = không đóng được). Chủ dự án hỏi «còn bấm trượt nhiều không, cả 3 máy».
+  - **Máy 04** (19-12 → 31-12, 40 đơn): 251 hộp đã bấm, 237 ăn ngay cú đầu (94%), 13 cần 2 cú, 1 cần 3 cú, 2 không đóng (21-12 và 23-12). Riêng 28 → 31-12 (11 đơn): 43 hộp,
+    41 ăn ngay, 2 cần cú thứ hai, không hộp nào kẹt. Hộp hệ thống «konami.net» 39/45 ăn ngay (nhiều nhất 3 cú), «You're all set» 13/14, nút «Purchase» bảng App Store 12/12.
+    «Con trỏ không tới đích» 15 lần từ 19-12 (6 lần ngày 20-12, 5 lần ngày 24-12), từ 30-12 không có.
+  - **Máy 05** (28 → 29-12, 7 đơn; từ 30-12 không chạy): 31 hộp, 30 ăn ngay, 1 cần 2 cú; 2 lần nút «Purchase» của bảng App Store bấm rồi không ra hộp mật khẩu (28-12).
+  - **Máy 02** (29-12 → 01-01, gồm cả các lượt chạy thử ngày 31-12): hộp của game / trang web 207 lần, 203 ăn ngay (98%). Hộp kiểu HỆ THỐNG («konami.net» 2 nút, «You're all
+    set», «Are you sure», hộp ghép đôi) 51 lần: chỉ 15 ăn ngay (29%), trung bình ~3 cú, có lần 11 cú, 5 lần không đóng được (2 lần là «You're all set» → job 47, 60 đối soát).
+    Ngày 01-01 (bản có phím, cờ bật): 22 hộp, 18 ăn ngay bằng con trỏ, 4 hộp con trỏ trượt → đóng bằng đúng một phím cách cả 4, không hộp nào kẹt (ít mẫu, chưa có đơn mua).
+  - Cú bấm vào nút thường (`tap` / `tap_text`) không đo được kiểu này: lịch sử không ghi cú bấm có ăn hay không, chỉ thấy gián tiếp khi bước sau không thấy chữ.
 - **2027-01-01 09:12 — MÁY PHỤ ĐÃ CÀI `b049a74` (`v2026.12.19.1-142-gb049a74`): hộp «You're all set» ở chặng mua đóng được BẰNG PHÍM trên máy bật cờ `key_dialogs`.
   Chỉ máy 04 nhận đơn; cờ chỉ bật ở máy 02; máy 02 VẪN KHÔNG nhận đơn khách (chờ chủ dự án trả lời).** Chủ dự án chọn «Làm luôn» lúc 02:25.
   - **Đổi gì (so với `01fc130`):** `app/stepexec.py`, hai câu mô tả trong `app/control.py`, `app/tests/test_key_dialogs.py` (127 → 267 ca; ca thứ 266–267 thêm sau ở `e424658`, chỉ test). Nhánh CỤC BỘ
