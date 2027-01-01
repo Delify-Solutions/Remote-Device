@@ -32,6 +32,22 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-01 18:06 — NẠP LẠI FIRMWARE BOARD 02 (chủ dự án bảo «thử cài lại board latest») + ĐO THẲNG: lỗi «board không phản hồi» là CÂU TRẢ LỜI BỊ RƠI CHỮ trên đường USB, không phải firmware.**
+  - **Sửa ghi chú cũ:** board 02 vốn ĐÃ chạy firmware v4 (bản dựng sẵn, mới nhất); board 04 — máy chạy mượt — chạy firmware **v3** (dòng 31-12 ghi «cùng firmware board 4» là sai). Mã nguồn v3 → v4
+    chỉ khác chỗ để tên board.
+  - **Cách đo** (app ĐÓNG 17:49:52 → 18:03:49, máy 04 không xin đơn 17:49 → 18:06, không có đơn nào tới): script tạm gửi thẳng qua cổng COM 4.500 lệnh vô hại mỗi board (500 `ping`, 3.000 lần nhích con trỏ
+    1 điểm rồi nhích lại, 500 `up`, 500 `combo shift` = một báo cáo bàn phím rỗng), đo từng câu trả lời. Không bấm, không gõ gì vào iPhone.
+  - **Kết quả:** cả hai board trả lời đều 32–34 ms (combo 63–66 ms), KHÔNG lần nào chậm quá 0,3 giây. Nhưng có câu trả lời bị hỏng / mất: board 02 trước khi nạp 2 / 4.500 (nhận «K move» và «move»
+    thay cho «OK move» — rơi mấy chữ đầu dòng), board 04 1 / 4.500 (không nhận được gì), một lần của mỗi board rơi ĐÚNG CÙNG GIÂY 17:53:01. Nhật ký hệ thống Windows không ghi gì ở các giây đó.
+  - **Nạp lại:** `esp.flash` firmware v4 vào board 02 (giữ tên, không xoá flash) → «Nạp xong», tên đúng, iPhone 02 tự nối lại Bluetooth sau 5 giây. Đo lại sau khi nạp (một mình board 02): 1 / 4.500
+    vẫn hỏng kiểu cũ (nhận «ombo» thay cho «OK combo») → **nạp lại firmware không đổi gì**.
+  - **Kết luận:** tool chờ đúng dòng «OK <lệnh>» trong 0,5 giây; dòng tới bị rơi chữ thì coi như không có → «không rõ lệnh đã chạy hay chưa» → cú bấm / phím một-lần làm hỏng bước (ngoài giai đoạn mua)
+    hoặc đưa đơn vào đối soát (giai đoạn mua). Lệnh gần như chắc chắn ĐÃ chạy. Nguyên nhân rơi chữ chưa rõ (cáp / cổng / hub USB, nguồn, hay phía máy tính — hai cổng rơi cùng giây nghiêng về phía máy tính).
+    Trong lịch sử bước: máy 02 15 lần / 3.100 bước, máy 04 0 / 2.618.
+  - **Đề xuất, CHƯA làm (chờ chủ dự án):** (a) phần mềm — khi không nhận được dòng trả lời nguyên vẹn thì hỏi `status` (vô hại) và so bộ đếm lệnh `cmds=` của board với số dòng tool đã gửi: biết chắc
+    board đã nhận lệnh hay chưa → không còn «không rõ», không gửi lại mù; kèm cho `tap_if` ngoài giai đoạn mua nhìn lại + thử tiếp sau kết quả «không rõ» khi `repeat` khai ở bước; (b) phần cứng — cắm
+    board 02 sang cổng USB khác nằm thẳng trên máy (không qua hub), đổi cáp.
+  - Đơn `NG270101D1302`: lúc 18:06 trên web đã là `completed` (chủ dự án tự xử lý). 18:03:49 mở lại app, 18:05:28 bật RIÊNG máy 04, 18:06 web thấy xin đơn. Máy 02 vẫn DỪNG.
 - **2027-01-01 17:45 — ĐƠN KHÁCH ĐẦU TIÊN TRÊN MÁY 02 HỎNG Ở BƯỚC ĐĂNG NHẬP (chưa đụng tiền); đã cho máy 02 DỪNG. Đơn `NG270101D1302` đang `pending` trên web, CHỜ CHỦ DỰ ÁN xử lý.**
   - 17:26:34 có người bật máy 02 nhận đơn ngay trong app ở máy phụ (nhật ký app: «Bắt đầu nhận đơn từ pool…»; KHÔNG phải trợ lý bật — lệnh cuối của trợ lý trước đó là đọc lịch sử lúc 17:05).
   - 17:27 máy 04 nhận `NG27010195AEF` («300 Coin») → 17:36 «Đã mua», coin 327 → 627, khớp gói: **đơn thật đầu tiên trên bản `b049a74`, ổn**. Ví máy 04 trên web còn 10 JPY (370 − 360)
@@ -173,7 +189,7 @@
   - Sao lưu `backup-v2026.12.19.1-127-gff637d2-20261231-014711`; không vá dữ liệu, lùi chỉ cần chép ngược code.
   - **Đơn 30-12 tối:** job 60 (`NG26123035E5B`): nút OK hộp «You're all set» bấm 7 lần không ăn → đối soát, admin đã chốt. Job 62 (`NG261230A3DA4`): board im lúc gõ mật khẩu, đã huỷ, chưa mua gì.
 - **2026-12-31 — iPhone 02 hụt bấm ở HỘP THOẠI HỆ THỐNG (không phải ở game).** Đo ở hộp «konami.net to Sign In»: chỉ ~25–30% cú ăn; bấm trong game thì bình thường;
-  máy 04 cùng loại iPhone 8, cùng firmware board 4 thì 6/6 ăn cú đầu. Đã thử và KHÔNG đỡ: phím Enter / cách 0/16; giữ 0 / 0,15 / 0,4 giây 4/9, 1/8, 0/9; tắt 3D Touch 3/21 (đã bật
+  máy 04 cùng loại iPhone 8 (board 04 chạy firmware v3, board 02 v4 — đo 01-01 18:06; ghi chú cũ «cùng firmware board 4» là sai) thì 6/6 ăn cú đầu. Đã thử và KHÔNG đỡ: phím Enter / cách 0/16; giữ 0 / 0,15 / 0,4 giây 4/9, 1/8, 0/9; tắt 3D Touch 3/21 (đã bật
   lại); khởi động lại `assistivetouchd` 5/17; lệnh bấm của Accessibility qua USB không có tác dụng. «Perform Touch Gestures» phải BẬT (tắt là game và vuốt không nhận con trỏ).
   **Thử đổi board từ xa (31-12 trưa) — CHƯA kết luận được lỗi do board 02 hay iPhone 02:** board 03 nạp lại firmware 4 thì iPhone 02 ghép được (cần xoá trắng flash VÀ «Forget This Device»;
   `esp.flash` một mình không xoá dấu ghép cũ). Ngay sau khi ghép: 2/2 cú tới đích nhưng chậm (10 và 20 giây). Từ đó tool không còn thấy con trỏ của board 03, kể cả khi nó là board duy nhất
