@@ -32,6 +32,39 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-01 09:12 — MÁY PHỤ ĐÃ CÀI `b049a74` (`v2026.12.19.1-142-gb049a74`): hộp «You're all set» ở chặng mua đóng được BẰNG PHÍM trên máy bật cờ `key_dialogs`.
+  Chỉ máy 04 nhận đơn; cờ chỉ bật ở máy 02; máy 02 VẪN KHÔNG nhận đơn khách (chờ chủ dự án trả lời).** Chủ dự án chọn «Làm luôn» lúc 02:25.
+  - **Đổi gì (so với `01fc130`):** `app/stepexec.py`, hai câu mô tả trong `app/control.py`, `app/tests/test_key_dialogs.py` (127 → 265 ca). Nhánh CỤC BỘ
+    `keydlg-mua-da-kiem` = `d81ca18` (bản sao làm việc ở thư mục tạm `fix30\keydlg`; code chạy cuối là `f26bffb`, `d81ca18` chỉ thêm ca test).
+  - **Luật ở giai đoạn mua, máy bật cờ** (tắt cờ / ngoài giai đoạn mua: y như `01fc130`):
+    - Chỉ trường hợp mà code cũ vốn đã xếp là hộp Apple báo mua THÀNH CÔNG (`success_anchor`; hộp «Purchase Successful» của game thì không), nút đọc được chữ, MỌI cách
+      viết chữ nút nằm trong `KEY_CLOSE` (OK / 0K / Close / Done / Đóng / Xong), bước không bấm theo toạ độ và con trỏ đã bấm thật ít nhất một cú → lần bấm LẠI mới thử phím.
+    - Trước phím cách: nhìn thấy khung chọn trên đúng nút; ảnh chụp lại ngay trước khi nhấn phải giống ảnh đã đọc ở cả vùng từ chữ của hộp tới nút (`key_same_box`);
+      trên màn không có hộp nào khác bấm được (`key_safe`). Phím cách gửi đúng một lần (`tries=1`); 2 lần liền mà hộp không đóng → về con trỏ như cũ.
+    - «Confirmation» → «Buy», «Require password…», «Sign In», hộp của game: KHÔNG một lệnh phím nào, kể cả `ctrl tab`.
+    - Hộp đóng rồi: chỉ `ctrl tab` (≤ 3) đưa khung rời nút AssistiveTouch khi ảnh có chữ `until` của bước và không có chữ của trường hợp nào đã khai (`key_home`), và phím cách
+      trước đó chắc chắn đã chạy. Chữ `until` hoặc khung hiện trễ thì vòng nhìn chính xét lại (mỗi lần hộp đóng một đợt). Không đủ điều kiện → không gửi gì, chỉ ghi cảnh báo
+      «khung chọn còn đỗ ở nút AssistiveTouch, bước gõ chữ sau có thể mất chữ» (khung tự ẩn sau 15 giây cũng để lại cảnh báo này — sai về phía thận trọng).
+  - **Đã kiểm:** tác giả trên `f26bffb`: `test_key_dialogs` 265 (trên `d81ca18`), `test_mcp` 254, `test_late_reply` 59, `test_otp_boxes` 61, `test_api_mode` 2717 + `--old-shop` 2144,
+    `test_buyfix` 331; đối chiếu với `01fc130` 10.752 ca, 0 khác. Lượt riêng trên bản sao sạch: 39 tệp test còn lại đều đạt, `test_buyfix` 331, `test_key_dialogs` 265.
+    Kiểm độc lập 5 lượt (tới `d81ca18`): không CRITICAL, «ĐƯỢC GỘP + CÀI»; ba nhóm «tắt cờ», «bật cờ ngoài giai đoạn mua», «bật cờ ở giai đoạn mua nhưng không phải hộp mua
+    xong» giống hệt `01fc130` (0 khác trên mọi lượt so cặp); 192 cặp đơn giả 1–3 gói: đóng bằng con trỏ và bằng phím cho cùng kết quả, số lần mua, mốc tiền, bằng chứng.
+    Đột biến của tác giả lúc gộp: 16/28 bị bắt, 12 mục còn đang chạy (có mục «không đặt lại `seen`») — mục nào sống thì thêm commit chỉ-test.
+    `test_buyfix` chạy liền một mạch trên laptop này bị hệ thống dừng vì thiếu bộ nhớ → chạy 14 phần nối tiếp (`python app/tests/test_buyfix.py <tên hàm>`), tổng vẫn 331.
+  - **Còn lại đã biết, không chặn cài — nói thẳng với chủ dự án:** (W2) khe từ ảnh cuối tới lúc phím cách tới máy: để nhấn nhầm «Buy» phải đủ cả bốn điều cùng lúc (hộp tự đóng /
+    cú con trỏ ăn trễ đúng khe đó, một «Confirmation» MỚI hiện ngay, iOS đặt khung lên «Buy») — bước này không mở yêu cầu mua mới nên coi như không xảy ra, nhưng code không bịt
+    hẳn được. (W-a) bảng mua App Store / «Sign In» / hộp lỗi game (không khai trong bước) hiện CÙNG LÚC với chữ `until` thì vẫn có tối đa 3 `ctrl tab`; không có phím cách theo sau.
+    (N1) chữ «You're all set» còn trên màn mà «OK» thuộc hộp khác thì phím cách nhấn «OK» đó — bản cũ cũng bấm lại đúng nút ấy bằng con trỏ.
+  - **Cài:** 09:08 không đơn mở → dừng 02 + 04, census «KET LUAN: DAT», chép 3 tệp, sao lưu `backup-v2026.12.19.1-140-g01fc130-20270101-090935`, «CONG DOC: DAT» (ví 02 =
+    402,37 USD, 04 = 370 JPY, 05 = 432,13 USD — khớp bảng ví trên web), mở app 09:09:52, 09:10:52 bật RIÊNG máy 04, 09:12 «Chờ đơn» + web thấy xin đơn lại (máy 04 ngừng xin
+    đơn ~3 phút, không có đơn tới). Không vá dữ liệu. **LÙI về `01fc130`: chỉ chép ngược code** (dữ liệu không đổi dạng, cờ để nguyên được); lùi cũ hơn nữa thì tắt cờ trước.
+  - **Vì sao đáng làm — lịch sử đơn thật của máy 02 trên web:** 4 đơn đã mua bằng con trỏ (job 46, 47 ngày 29-12; 60, 61 ngày 30-12 — lúc đó FKA còn TẮT). Cả 4 lần các nút trước khi
+    trả tiền đều ăn; 2/4 (job 47, 60) kẹt đúng ở «You're all set» («hộp không đóng nên chưa thấy game xác nhận» → đối soát tay).
+  - **MÁY 02 CHƯA ĐƯỢC NHẬN ĐƠN KHÁCH. Đường mới có hiệu lực NGAY khi máy 02 được bật nhận đơn — tool không tự ép điều kiện nào.** Người vận hành phải tự thu xếp: lần mua đầu
+    trên máy 02 là đơn MỘT gói, có người theo dõi; thấy khung chọn rời được nút AssistiveTouch sau khi hộp đóng rồi mới cho đơn nhiều gói. **Chưa thử trên máy thật khi FKA bật:**
+    gõ mật khẩu Apple vào hộp của hệ thống, «Sign In», «Confirmation» → «Buy» (vẫn bấm con trỏ), mã OTP ĐÚNG, chặng vào Shop, phím Esc ở hộp «lưu mật khẩu»; khung chọn ở hộp
+    hệ thống MỘT nút cũng chưa đo được (không dựng ra được hộp như vậy mà không mua).
+  - iPhone của máy 05 vẫn «CHƯA cắm USB / chưa gán» sau lần mở app này; máy 05 vẫn nghỉ.
 - **2027-01-01 02:27 — MÁY PHỤ ĐÃ CÀI `01fc130` (`v2026.12.19.1-140-g01fc130`). Chỉ máy 04 nhận đơn; cờ «bấm hộp thoại bằng phím» (`key_dialogs`) CHỈ bật ở máy 02,
   máy 02 KHÔNG nhận đơn khách** (chủ dự án chốt 02:25: «Cài luôn», cho máy 02 đúng MỘT đơn thử, chặng mua «Làm luôn»).
   - **Thử thật trên iPhone 02 (FKA bật):** 5 lượt bước `tap_if` ở hộp «konami.net»: 3 lượt cú con trỏ hụt → tool tự chuyển sang phím (3 `ctrl tab` + 1 phím cách, cả bước
@@ -43,7 +76,7 @@
     02 đang chạy đơn) — hai máy chạy cùng lúc thì bước khởi động chậm hẳn.
   - Sao lưu `backup-v2026.12.19.1-134-g05a74cd-20270101-022718`; không vá dữ liệu. **LÙI: chạy `farm keydialogs iPhoneFarm-02 off` TRƯỚC rồi mới chép ngược code.**
   - Sau lần mở app này `farm devices` báo iPhone của máy 05 «CHƯA cắm USB / chưa gán» (trưa 31-12 còn thấy) — chưa xem; máy 05 vẫn nghỉ.
-  - **Đang làm (chưa gộp):** hộp «You're all set» ở chặng mua được đóng bằng phím trên máy bật cờ — chỉ hộp báo Apple ĐÃ trừ tiền xong; hộp có nút «Buy» không bao giờ.
+  - Phần chặng mua (đóng hộp «You're all set» bằng phím) ĐÃ GỘP `b049a74` và cài 09:12 — xem mục ngay trên.
   - **Chưa thử trên máy thật khi FKA bật:** mã OTP ĐÚNG, chặng vào Shop + mua, bước gõ mật khẩu Apple, phím Esc ở hộp «lưu mật khẩu».
 - **2027-01-01 01:45 — «BẤM HỘP THOẠI BẰNG PHÍM» ĐÃ VIẾT + KIỂM XONG (ĐÃ GỘP `01fc130` và cài 02:27 — xem mục ngay trên; phần dưới là mô tả bản đó).**
   - Bản đã kiểm: nhánh CỤC BỘ `keydlg-da-kiem` = `b14b826` trong repo trên laptop (không có trên GitHub; bản sao làm việc ở thư mục tạm `fix30\keydlg`). Nền `8bf0712`,
