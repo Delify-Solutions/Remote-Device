@@ -919,6 +919,17 @@ def buy_tests():
         n.send = second
         r = go(n, dict(BUY, cases=[dict(c, repeat=3) for c in BUY["cases"]]))
         ok(n.behind == GAME_OK and n.clicks == 2 and n.keys() == done4, "cú bấm hộp kế không rõ đã chạy chưa, rồi chữ `until` hiện → không gửi ctrl tab nào nữa", (r, n.sent))
+        n = BuyNav(behind={}, eats=2)
+        n.rest, real_shot = ["assist"], n.screenshot
+
+        def reopen():                                        # hộp đóng bằng phím (chữ `until` chưa hiện) rồi HIỆN LẠI, khung nằm lì ở nút AssistiveTouch → con trỏ đóng nó
+            if n.after == 3 and not n.open and n.clicks == 1:
+                n.open, n.behind = True, GAME_OK
+            return real_shot()
+        n.screenshot = reopen
+        r = go(n, BUY7)
+        ok(r[0] and n.clicks == 2 and not n.open and n.keys().count(SPACE) == 1 and TAB not in n.sent[len(n.sent) - n.sent[::-1].index("click"):],
+           "hộp hiện lại rồi được CON TRỎ đóng → lần hẹn của lượt phím trước đã hết hiệu lực, không ctrl tab nào sau cú bấm", (r, n.sent))
         n = BuyNav(words=dict(PAID, **{"Purchase Successful": (375, 200)}), order=["assist"], eats=2)
         r = go(n)
         ok(r[0] and n.keys() == [TAB] * 6 and n.clicks == 2, "lượt phím bỏ cuộc, khung ở nút AssistiveTouch, hộp mua xong CÒN trên màn cùng chữ `until` → không ctrl tab thêm", (r, n.sent))
