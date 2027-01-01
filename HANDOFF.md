@@ -32,6 +32,25 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 04:45 — ĐÃ KHOANH ĐƯỢC LỖI «board không phản hồi»: câu trả lời ĐẦU TIÊN sau một quãng board nghỉ bị mất trên đường USB về máy tính; lệnh gửi NGAY SAU nó không bao giờ mất.**
+  Đo với app đóng (02:29 → 04:40, bốn đợt, giữa các đợt có mở lại app vài phút; không có đơn nào tới), script tạm `lat3.py` / `lat5.py`, lệnh vô hại qua chính `Hands.send(wait=0.5)`, công tắc bộ đếm TẮT (đo thô),
+  mỗi vòng: nghỉ → 3 lệnh liền nhau. Lần nào mất câu trả lời bộ đếm `cmds=` của board cũng khớp (board ĐÃ chạy lệnh), và câu trả lời không về muộn (chờ thêm 2,5 giây vẫn không có).
+  | Lượt (nghỉ 3–8 giây rồi gửi) | Board 02 (fw 4): lệnh 1 / lệnh 2 / lệnh 3 | Board 04 (fw 3) |
+  |---|---|---|
+  | `move` → `move` → `up`, cài đặt gốc | 9/380 · 0 · 0 | 3/380 · 0 · 0 |
+  | như trên, đã TẮT «USB selective suspend» của Windows | 9/200 · 0 · 0 | 4/200 · 0 · 0 |
+  | như trên, cài đặt gốc, KHÔNG cấu hình lại cổng (pyserial) | 3/200 · 0 · 0 | 5/200 · 0 · 0 |
+  | `ping` → `move` → `move` (lệnh đầu không đụng Bluetooth) | 3/200 · 0 · 0 | 4/200 · 0 · 0 |
+  - **Theo độ dài quãng nghỉ** (`ping` → `ping`, 110 vòng mỗi mức 0,15 / 0,3 / 0,6 / 1 / 2 / 4 giây): board 02 mất câu đầu 0 / 0 / 1 / 1 / 1 / 3; board 04: 0 ở mọi mức (0/660). Câu thứ hai: 0 ở cả hai.
+    → board 02 bắt đầu mất từ quãng nghỉ ~0,6 giây, board 04 chỉ mất khi nghỉ lâu hơn ~4 giây. App thường nghỉ 1–4 giây (chụp màn hình + đọc chữ) trước mỗi cú bấm / phím → máy 02 dính, máy 04 gần như không.
+  - **Đã loại:** firmware (v3 và v4 như nhau; nạp lại không đổi), Bluetooth / iPhone (`ping` cũng mất), tiết kiệm điện USB của Windows (tắt không đỡ — ĐÃ TRẢ về như cũ: AC = DC = 1), việc pyserial cấu hình lại cổng
+    mỗi lần đặt `timeout`, tải CPU. **Chưa biết** cơ chế vật lý. Khác nhau giữa hai board: board 02 (COM10) nằm chung một hub USB với hai board khác, board 04 (COM5) ở hub khác; cả hai đều qua hai tầng hub.
+    Mỗi board còn có `DeviceSelectiveSuspended=1`, `SelectiveSuspendTimeout=10000` trong registry của trình điều khiển CP210x 11.2.0.167 (chưa thử tắt).
+  - **Vì sao lịch sử máy 04 không có lời báo này:** cú bấm «không rõ» mà màn hình đổi đúng thì bước vẫn xong, lệnh di chuột mất câu trả lời thì tự gửi lại — không để lại lời báo. Máy 02 lộ ra vì hộp hệ thống
+    của nó hay không nhận cú bấm (hộp còn đó → bước hỏng) và vì đường «bấm bằng phím» gửi phím ngay sau quãng chụp màn hình. ĐÍNH CHÍNH mục 20:46: câu «máy 02 lỗi nhiều vì bị chạy thử nhiều» là sai.
+  - **Đề xuất, CHƯA làm (chờ chủ dự án):** (a) phần mềm — trước một lệnh bấm / phím / gõ mà board đã nghỉ quá ~0,3 giây thì gửi một `ping` «mồi» (không gửi gì lên iPhone; mất câu trả lời của `ping` thì vô hại) rồi mới
+    gửi lệnh thật; dùng được cả ở giai đoạn mua vì không thêm cú bấm / phím nào, chỉ thêm dòng `ping` — phải qua viết + kiểm độc lập + đủ test như mọi lần; (b) phần cứng — nhờ người ở máy phụ đổi chỗ cắm USB của
+    board 02 với board 04 rồi đo lại (`lat5.py`) để biết do cổng / hub hay do board.
 - **2027-01-02 02:22 — MÁY PHỤ ĐÃ CÀI `badda09` (`v2026.12.19.1-152-gbadda09`): mất câu trả lời của board thì hỏi BỘ ĐẾM LỆNH `cmds=` để biết chắc lệnh đã chạy. Chỉ máy 04 nhận đơn; máy 02 VẪN DỪNG (chờ chủ dự án).**
   - **Đổi gì (so với `b049a74` / `e424658`):** `app/hands.py` (đếm mọi dòng ghi ra cổng ở `_begin`; mốc = câu `status` nguyên vẹn mà app vốn đã hỏi; sau một kết quả «không rõ» chỉ gửi `status`, tối đa 4 câu;
     đủ điều kiện ở `_doubt` thì trả ra như câu trả lời nguyên vẹn; áp dụng cho `click` / `rclick` / `down` / `up` / `home` / `move` / `key` / `combo`, KHÔNG cho `type`), `app/stepexec.py` (`_listen` gắn công tắc
@@ -43,7 +62,7 @@
   - **Đã kiểm:** người viết: mọi bộ đạt (`test_cmd_counter` 101, `test_late_reply` 59, `test_board` 44, `test_key_dialogs` 268, `test_mcp` 254, `test_otp_boxes` 61, `test_pointerfix` 36, `test_usb_reopen` 56,
     `test_nav` 408, `test_api_mode` 2718 + `--old-shop` 2145, `test_buyfix` 331), đối chiếu chặng mua với `e424658` 10.000 kịch bản nhồi lỗi 0 khác, đột biến công tắc 17/17. Kiểm độc lập (board giả tự viết
     theo `handle()` của firmware): «ĐƯỢC GỘP + CÀI», không CRITICAL; chặng mua y hệt (4.000 lượt gói + 500 lượt cả chặng), `status` không bao giờ nằm giữa nhấn và nhả, 4.791 lần «đã chạy» đều đúng với các
-    kiểu lỗi đã thấy trên board thật, không thao tác nào chạy hai lần; với đúng các kiểu lỗi đã thấy thật, số cú bấm ở một hộp mua của bản mới không bao giờ nhiều hơn bản cũ (30.000 chặng). Lượt riêng của
+    kiểu lỗi đã thấy trên board thật, không thao tác nào chạy hai lần; với đúng các kiểu lỗi đã thấy thật, số cú bấm ở một hộp mua của bản mới không bao giờ nhiều hơn bản cũ (30.000 chặng). Lưu ý (N3): chặng mua chỉ y hệt khi VÀO mua với cùng trạng thái sổ `_pending`; nếu chặng trước mua có lần «không rõ» đã được phân định thì sổ của bản mới sạch hơn, chuỗi lệnh lúc mua có thể lệch về giờ gửi. Lượt riêng của
     trợ lý trên bản sao sạch: 40/40 tệp test, `test_buyfix` 14 phần 331, `test_api_mode` 2718, `--old-shop` 2145.
   - **Thử trên BOARD THẬT lúc cài (app đóng, lệnh vô hại):** board 02 (fw 4) và 04 (fw 3): câu `status` khớp mẫu chặt, có mốc; giả lập mất câu trả lời ở phía máy tính → `send` trả «OK move» sau ~1 giây, chỉ
     gửi thêm 2 câu `status`, nhật ký «không rõ lệnh «move» đã chạy chưa … bộ đếm của board +23 / đã ghi 23 dòng → lệnh ĐÃ CHẠY»; với công tắc giai đoạn mua → trả rỗng như cũ, không gửi thêm dòng nào.
@@ -65,8 +84,8 @@
     ghi ra cổng. Kiểu A = y như app (mỗi lần đọc đặt lại `timeout` → pyserial 3.5 cấu hình lại cổng, ~5.000 lần / lượt); kiểu C = không cấu hình lại cổng. Hai lượt cuối chạy lúc máy phụ bị ép tải CPU
     (8 tiến trình bận / 6 lõi).
   - **Kết quả:** board 02: 2 / 7.200 lệnh «không có trả lời» (0,57 và 0,61 giây), board 04: 1 / 7.200 (0,62 giây). CẢ BA LẦN bộ đếm của board tăng ĐÚNG bằng số dòng đã ghi, `rxerr` / `ovf` / `drop` không đổi
-    → board ĐÃ nhận và chạy lệnh, chỉ câu trả lời không về. Kiểu A và C như nhau (cấu hình lại cổng không phải thủ phạm); ép tải CPU không làm tăng. Hai board như nhau → không phải lỗi riêng của board 02;
-    lịch sử 15 / 0 phần lớn do máy 02 bị chạy thử rất nhiều (13 / 15 lần nằm ngoài đơn khách). Vì sao câu trả lời mất (khoảng 1 / 3.000 lệnh, cả hai cổng) vẫn CHƯA rõ.
+    → board ĐÃ nhận và chạy lệnh, chỉ câu trả lời không về. Kiểu A và C như nhau (cấu hình lại cổng không phải thủ phạm); ép tải CPU không làm tăng. Khi gửi DỒN liên tục hai board như nhau (~1 / 3.000 lệnh).
+    (Đính chính 01-02 04:45: câu cũ «lịch sử 15 / 0 là do máy 02 bị chạy thử nhiều» là SAI — xem mục 04:45: câu trả lời đầu tiên sau quãng nghỉ mới là chỗ mất, và board 02 nhạy hơn board 04.)
   - **Việc đang làm (chủ dự án đã chọn):** (1) lớp gửi lệnh: sau một kết quả «không rõ» chỉ gửi `status`, so bộ đếm → chứng minh được board đã xử lý dòng lệnh thì coi là ĐÃ CHẠY, không chứng minh được thì y như
     hiện nay; không thêm lệnh bấm / phím nào, không có đường gửi lại mới; riêng `type` giữ cách cũ; (2) `tap_if` ngoài giai đoạn mua: kết quả «không rõ» thì nhìn lại + thử tiếp khi `repeat` khai ở BƯỚC (riêng
     điều này đã đủ cứu job 66); (3) ghi nhật ký mọi lần «không rõ». Giai đoạn mua: chỉ có «không rõ → đã chạy», số cú bấm không được nhiều hơn bản `b049a74`. Viết ở bản sao tạm `fix30\cmds`, kiểm độc lập, đủ test rồi mới cài.
