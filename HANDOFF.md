@@ -47,7 +47,7 @@
       «khung chọn còn đỗ ở nút AssistiveTouch, bước gõ chữ sau có thể mất chữ» (khung tự ẩn sau 15 giây cũng để lại cảnh báo này — sai về phía thận trọng).
   - **Đã kiểm:** tác giả trên `f26bffb`: `test_key_dialogs` 265 (trên `d81ca18`), `test_mcp` 254, `test_late_reply` 59, `test_otp_boxes` 61, `test_api_mode` 2717 + `--old-shop` 2144,
     `test_buyfix` 331; đối chiếu với `01fc130` 10.752 ca, 0 khác. Lượt riêng trên bản sao sạch: 39 tệp test còn lại đều đạt, `test_buyfix` 331, `test_key_dialogs` 265.
-    Kiểm độc lập 5 lượt (tới `d81ca18`): không CRITICAL, «ĐƯỢC GỘP + CÀI»; ba nhóm «tắt cờ», «bật cờ ngoài giai đoạn mua», «bật cờ ở giai đoạn mua nhưng không phải hộp mua
+    Kiểm độc lập 4 lượt (`0963ce7`, `a6b200e`, `622f5e9`, `d81ca18`): không CRITICAL, «ĐƯỢC GỘP + CÀI»; ba nhóm «tắt cờ», «bật cờ ngoài giai đoạn mua», «bật cờ ở giai đoạn mua nhưng không phải hộp mua
     xong» giống hệt `01fc130` (0 khác trên mọi lượt so cặp); 192 cặp đơn giả 1–3 gói: đóng bằng con trỏ và bằng phím cho cùng kết quả, số lần mua, mốc tiền, bằng chứng.
     Đột biến của tác giả lúc gộp: 16/28 bị bắt, 12 mục còn đang chạy (có mục «không đặt lại `seen`») — mục nào sống thì thêm commit chỉ-test.
     `test_buyfix` chạy liền một mạch trên laptop này bị hệ thống dừng vì thiếu bộ nhớ → chạy 14 phần nối tiếp (`python app/tests/test_buyfix.py <tên hàm>`), tổng vẫn 331.
