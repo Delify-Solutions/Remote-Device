@@ -32,6 +32,19 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-01 17:45 — ĐƠN KHÁCH ĐẦU TIÊN TRÊN MÁY 02 HỎNG Ở BƯỚC ĐĂNG NHẬP (chưa đụng tiền); đã cho máy 02 DỪNG. Đơn `NG270101D1302` đang `pending` trên web, CHỜ CHỦ DỰ ÁN xử lý.**
+  - 17:26:34 có người bật máy 02 nhận đơn ngay trong app ở máy phụ (nhật ký app: «Bắt đầu nhận đơn từ pool…»; KHÔNG phải trợ lý bật — lệnh cuối của trợ lý trước đó là đọc lịch sử lúc 17:05).
+  - 17:27 máy 04 nhận `NG27010195AEF` («300 Coin») → 17:36 «Đã mua», coin 327 → 627, khớp gói: **đơn thật đầu tiên trên bản `b049a74`, ổn**. Ví máy 04 trên web còn 10 JPY (370 − 360)
+    → đơn kế (`NG270101D1302`, «1.000 Coin»×1, 220.000đ, job 66) rơi vào máy 02 (ví USD).
+  - Máy 02, 17:38:58, bước hộp «konami.net»: cú con trỏ không ăn → đường phím: 3 `ctrl tab` → phím cách: **board không trả lời rõ** («board không phản hồi (không rõ lệnh đã chạy hay chưa) — lúc nhấn
+    phím cách…») → bước hỏng → AI cứu không chạy (khoá OpenAI sai — việc cũ) → đơn «THẤT BẠI (chưa nạp)», `purchase_touched = 0`, ví không trừ. 17:41 trợ lý `farm stop iPhoneFarm-02` (máy không có đơn dở).
+  - **Vì sao hỏng ngay:** kết quả «không rõ» (lệnh có thể đã chạy) của một cú bấm / phím trong `tap_if` chỉ được nhìn lại + thử tiếp khi `repeat` khai ở TRƯỜNG HỢP (`c["repeat"]`, `stepexec.py`
+    nhánh `if c["repeat"] and hits[k] < limits[k]`); bước «konami.net» khai `repeat` ở BƯỚC → `return False`. Cú bấm con trỏ «không rõ» cũng hỏng y như vậy (3 lần trong lịch sử máy 02).
+  - **Máy 02 có lỗi THỨ HAI, riêng của board / đường nối của nó:** lịch sử bước ghi 15 lần «board không phản hồi / không rõ lệnh» trong 3.100 bước (30-12 → 01-01, ở đủ loại lệnh: tap, type, combo,
+    key, home; có 2 lần nằm trong đơn khách: job 62 lúc gõ mật khẩu, job 66); máy 04: 0 lần / 2.618 bước, máy 05: 0 / 321. `farm health iPhoneFarm-02` báo KHOẺ (RAM 51%, chạy 33 giờ, BLE rớt 1).
+    Chưa rõ do cáp / cổng USB, board hay đường Bluetooth của iPhone 02. Gặp ở giai đoạn mua thì đơn sẽ vào đối soát.
+  - **Chờ chủ dự án:** (1) đơn `NG270101D1302`: «giao lại cho tool» (máy nào? ví máy 04 trên web chỉ còn 10 JPY) hay hoàn tiền — trợ lý KHÔNG tự hoàn / tự giao lại; (2) máy 02: đổi cáp / cổng / board,
+    và / hoặc sửa code cho kết quả «không rõ» ngoài giai đoạn mua được nhìn lại + thử tiếp khi bước có `repeat`; tới lúc đó máy 02 DỪNG; (3) sửa số dư ví máy 04 trên web theo số thật.
 - **2027-01-01 17:05 — ĐO «BẤM TRƯỢT» CỦA 3 MÁY từ lịch sử bước trên máy phụ** (`app\data\history\may-<máy>.jsonl`, chỉ đọc; đếm lời báo của bước `tap_if` / bảng App Store:
   «đã bấm … (N lần)» = cần N cú, «… mà vẫn còn thấy …» = không đóng được). Chủ dự án hỏi «còn bấm trượt nhiều không, cả 3 máy».
   - **Máy 04** (19-12 → 31-12, 40 đơn): 251 hộp đã bấm, 237 ăn ngay cú đầu (94%), 13 cần 2 cú, 1 cần 3 cú, 2 không đóng (21-12 và 23-12). Riêng 28 → 31-12 (11 đơn): 43 hộp,
