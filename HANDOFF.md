@@ -32,6 +32,23 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-03 01:30 — (1) ĐƠN `NG270103D8B52` (job 82, 3 gói) Ở ĐỐI SOÁT, MÁY 02 DỪNG CHỜ WEB CHỐT; (2) chủ dự án chốt 4 việc + «đồng bộ các máy đều kiểu mới»; (3) từ 21:56 máy 02 đã xong 12 đơn thật trên `8241906`.**
+  - **Job 82 — chuyện gì:** gói 1 «1.500 Coin Sale» mua xong 01:10:14 (coin 160 → 1.660, «Purchase» 1 lần). Tìm gói 2 «800 Coin Sale» (01:10:23 → 01:10:58) thì dừng: «nhận diện ô … không chắc: hai ô khác nhau cùng
+    khớp gói khi lướt danh sách» → CHƯA bấm mua gói 2, gói 3 («190 Coin Sale») chưa làm → «Nạp được 1/3 gói», đối soát. Trừ thật 8,49 USD; ví máy 02 trên web: số dư 295,85 USD, đang GIỮ 13,67 USD tới khi chốt đơn.
+    Máy 02: «máy dừng, còn giữ đơn của khách: đang chờ web nạp chốt đơn — chốt xong máy tự dọn rồi nhận đơn tiếp». Việc của người: nạp tay 2 gói còn lại rồi hoàn thành, hoặc «Hoàn một phần».
+  - **Gốc lỗi (từ 2 ảnh của job trên web — `store` 01:10:14 và `error` 01:10:56 — + `cards.CardBook`):** gói Sale mua MỘT lần; mua xong game GỠ ô «1.500» khỏi danh sách. Ô «800» nằm ngay cạnh: lần nhìn đầu hàng xóm
+    phải của nó là ô «1.500», lần nhìn sau đã là ô «Starter Set … $0.99». `CardBook.add_screen` thấy một phía cả hai lần đều biết hàng xóm mà hàng xóm KHÁC (`n_bad`) → không chứng minh được là cùng một ô → ghi
+    thành ô thứ hai → `_find_card.found`: `len(hit_ids) > 1` → từ chối bấm. Là cuộc đua giữa lúc game làm mới danh sách và lúc tool bắt đầu tìm gói kế: job 73, 78 (cũng «1.500 Sale» rồi «800 Sale») qua được vì
+    game kịp gỡ ô trước. KHÔNG do lệnh mồi / bản giao diện. Lượt nhìn của lần tìm không được ghi lại nên chưa tái hiện từng khung; bản sửa phải có test dựng đúng chuỗi này.
+  - **Hướng sửa (chủ dự án đã được báo, sẽ làm):** trong một lần tìm, khi sổ ô ra hơn một ô khớp thì KHÔNG dừng ngay: chờ danh sách đứng yên (hai lần nhìn liền giống nhau), bỏ sổ, quét lại từ đầu (có trần số lần);
+    quét lại trên danh sách đã yên mà vẫn hơn một ô khớp thì mới «không chắc». Giữ nguyên luật «hai ô khác nhau trên danh sách ĐỨNG YÊN thì không bấm».
+  - **Chủ dự án chọn (hộp chọn, ~01:15):** «Làm cả hai» (tăng tốc con trỏ cho mọi máy + dùng Tab / Enter ở trang đăng nhập trên máy bật bấm phím; nút «Purchase» vẫn bấm bằng con trỏ; đo trên máy thật trước khi cài);
+    «Tự bấm lại 2 lần» (bấm gói mà bảng mua App Store không hiện → tự bấm lại gói tối đa 2 lần rồi mới treo); «Bật lại cả 02 và 04» sau mỗi lần cài; số dư ví trong HANDOFF «Giữ như cũ». Nhắn thêm (nguyên văn):
+    «hãy đồng bộ các máy đều kiểu mới chứ k mỗi loại 1 kiểu» → bật Full Keyboard Access + cờ `key_dialogs` cho MỌI máy (04 khi làm được, 05 khi iPhone cắm lại), nút Setup tự bật để máy mới cũng vậy. Trước đó
+    (nguyên văn): «dùng con trỏ rà rà thấy lâu quá, dùng full phím đc k» — đã trả lời: phím chỉ tới được hộp thoại hệ thống, trang web đăng nhập, bảng Apple; nút trong game thì không (chưa thử trên máy thật).
+  - **12 đơn xong trên máy 02 tối nay:** job 67–73, 77–81 (có đơn 2 và 3 gói), coin đều khớp; job 74–76 không tồn tại trên web. Ví web lúc 01:18: 02 = 295,85 USD (giữ 13,67), 04 = 10 JPY, 05 = 432,13 USD.
+  - Đợt 2 bộ canh tệp: người viết xong `6015f6b` ở `fix30\uifix2` (40 bộ test xanh; W1–W6 có test; `app/gui.py` không đổi). Giữ nguyên hành vi «thiếu hẳn `run.js` thì không `init()`» (ép chạy thì «Dừng tất cả»
+    chết mà trang không thấy trạng thái máy). CHƯA kiểm độc lập / chưa gộp. Kênh lệnh qua Remio chạy lại được từ ~01:19 (bộ nhớ tạm laptop đọc được lại).
 - **2027-01-02 22:40 — đơn thứ ba trên máy 02 `NG270102DAB01` (job 69, HAI gói) HOÀN TẤT 22:35: «1.500 Coin Sale» coin 10 → 1.510, «300 Coin» 1.510 → 1.810 (khớp cả hai); ví máy 02 trên web 389,59 → 378,51 USD
   (trừ đúng 11,08). Ba đơn thật liền nhau trên máy 02 bằng bản `8241906` đều xong (991 / 606 / 716 giây), chỉ job 67 treo một lần TRƯỚC mốc tiền. 22:36 cả máy 02 và 04 «Chờ đơn», không đơn nào chờ.**
   - Đây là đơn NHIỀU GÓI đầu tiên của máy 02 với cờ «bấm hộp thoại bằng phím» — chạy khi có người vận hành ngồi ở app. Máy 02 hiện do người đó bật; phiên AI không dừng, không bật lại.
