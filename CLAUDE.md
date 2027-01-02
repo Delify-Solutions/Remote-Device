@@ -106,6 +106,8 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    đơn MỘT gói, có người theo dõi — tool không tự ép điều kiện này (HANDOFF §3 mục 01-01 09:12).
    Lùi `badda09` (mất câu trả lời của board thì hỏi bộ đếm lệnh `cmds=`) về `b049a74`: chỉ chép ngược code. Nhật ký bản này có dòng «không rõ lệnh … → lệnh ĐÃ CHẠY» là bình thường;
    nhiều dòng «vẫn KHÔNG RÕ: bộ đếm … không khớp» thì xem cáp / cổng USB của board (HANDOFF §3 mục 01-02 02:22).
+   Lùi `1761fe5` (lệnh mồi: trước lệnh thao tác mà cổng serial đã im thì gửi `ping`, có «pong» mới ghi lệnh thật — chạy cả ở chặng mua) về `badda09`: chỉ chép ngược code. Nhật ký bản này có dòng
+   «lệnh mồi trước «…»: lần n/3 … → mồi lại» là bình thường; nhiều dòng «… → thôi mồi, vẫn gửi lệnh như thường» thì xem cáp / cổng USB của board (HANDOFF §3 mục 01-02 19:32).
 8. Từ bản `53ddd40` bộ đọc dữ liệu CHẶT (từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`) — hai bước kiểm
    kèm theo mỗi lần cài, script ở `ops/may-phu/` (tải về `$env:TEMP` như `ipf_update.py`; chỉ đọc, chỉ in số đếm + số dư ví):
    - **Đếm, lúc app ĐÃ ĐÓNG, TRƯỚC khi chép mã:** `python -I -X utf8 $env:TEMP\ipf_census.py "$env:LOCALAPPDATA\iPhoneFarm"` → dòng cuối phải

@@ -32,6 +32,27 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 19:32 — ĐÃ GỘP + CÀI `1761fe5` («lệnh mồi») lên máy phụ; máy 04 «Chờ đơn» trở lại, web thấy nó xin đơn. Máy 02 VẪN DỪNG (chờ chủ dự án), máy 05 nghỉ.**
+  - **Đổi gì (chỉ `app/hands.py`):** trong `Hands._begin`, trước một lệnh thao tác (`click`, `rclick`, `down`, `key`, `combo`, `type`, hoặc mạch bắt đầu bằng `move` / `home`) mà cổng serial đã im quá
+    `PRIME_IDLE` = 0,1 giây (không gấp, không giữa cử chỉ, sổ `_pending` trống) thì gửi `ping`, chờ «pong» ≤ 0,25 giây, tối đa 3 lần; có «pong» là ghi lệnh thật NGAY. Không «pong» nào → lệnh thật vẫn đi
+    như trước + ghi nhật ký. Chạy cả ở giai đoạn mua (chủ dự án chốt 14:17: chỉ thêm dòng `ping`, không thêm / bớt / đổi thứ tự lệnh bấm, phím, gõ). `PRIME_IDLE = None` / `0` = tắt hẳn, từng byte như `badda09`.
+  - **Kiểm trước khi gộp:** người kiểm độc lập (đề bài scratchpad `cmds\VERIFY2.md`) kết luận «ĐƯỢC GỘP + CÀI», không CRITICAL / WARNING; tự chạy board giả mức byte: 309.852 ca không rớt Bluetooth — 0 khác về
+    lệnh bấm / phím / gõ; 978.480 ca có rớt Bluetooth — 0 thao tác chạy hai lần; giai đoạn mua so `badda09` (lọc `ping`): 2.800 + 2.000 + 2.000 phần và 250 đơn qua `jobflow` — 0 khác về lệnh; công tắc tắt: 0 khác
+    tới từng thao tác cổng; đột biến bắt 22 / 27 (3 cái không đổi hành vi, 2 cái là lỗ test N5). Lượt của mình trên đúng cây đã gộp: 41 / 41 bộ + `test_buyfix` 331 + `test_api_mode` 2718 / `--old-shop` 2145.
+  - **Board thật:** bản ứng viên 17:06 → 17:46 (mồi TẮT mất 18 / 760, BẬT 0 / 760). **Cổng sau cài, bằng chính bản ĐÃ CÀI, app đóng, 19:11 → 19:28** (`lat8.py`: 320 vòng mỗi board, nghỉ 1–5 giây rồi một lệnh
+    nhích con trỏ): lệnh thật mất câu trả lời 0 / 640; `ping` 320 + 321; «pong» mất 0 (board 02) + 1 (board 04, mồi lại lần hai là được); hết lượt 0; bộ đếm `cmds=` khớp. Nhật ký chỉ có đúng 1 dòng, là dòng «pong» mất.
+  - **Cài:** đếm `KET LUAN: DAT`, cổng đọc `CONG DOC: DAT` (bộ đọc dấu «¥» dùng được), sao lưu `backup-v2026.12.19.1-152-gbadda09-20270102-191108`; app đóng 19:10:50 → 19:30:08 (không có đơn chờ); máy 04 bật 19:32:03.
+  - **Hệ quả ở giai đoạn mua — ĐÃ BÁO chủ dự án (~18:35, sau câu «xong thì cài cả 2 lên máy phụ luôn»), CHƯA có lời xác nhận riêng:** trước đây mất câu trả lời đúng lúc bấm thì bước dừng ở «không rõ» và đơn vào
+    đối soát; nay câu trả lời hầu như không mất nên bước đi tiếp theo luật bấm lại SẴN CÓ khi hộp còn đó (vd «Buy» tối đa 2 lần). Lệnh mồi không sinh cú bấm nào; số cú bấm thực tế ở những lần trước kia bị dừng có thể tăng.
+  - **Còn lại đã biết (ghi chú của người kiểm, không chặn cài):** N1 «pong» về muộn + «pong» kế bị cụt mất dấu xuống dòng dính vào câu trả lời thật → lệnh đã chạy bị báo «không rõ» (thận trọng hơn, không bấm đôi);
+    N2 dòng `ping` hỏng trên đường xuống board → board trả `ERR cmd?`, lệnh thật không chạy, tool báo lỗi / «không rõ» (chưa từng thấy hỏng chiều đi trên board thật); N4 cờ đo `--wake none`; N5 hai lỗ nhỏ của
+    `test_prime` (dòng trừ `_strays`; dòng «đọc được dòng thì tính là cổng vừa hoạt động»). Mồi KHÔNG xoá được lỗi: nhịp gửi liền nhau vẫn mất ~1 / 3.000; mất đúng lúc «Buy» thì đơn vẫn vào đối soát.
+    **Chưa giải thích:** «pong» của lệnh mồi (là câu trả lời ĐẦU TIÊN sau quãng nghỉ) mất ít hơn hẳn câu trả lời của lệnh thật đi đầu: 1 / 641 lần này, 4 / 535 lúc 17:06 → 17:46, so với 18 / 760 khi không mồi.
+  - **Lùi `1761fe5` → `badda09`:** chỉ chép ngược code (thư mục sao lưu trên), không đụng dữ liệu. Nhật ký bản này có dòng «lệnh mồi trước «…»: lần n/3 … → mồi lại» là BÌNH THƯỜNG (đúng thứ nó sinh ra để hứng);
+    nhiều dòng «… → thôi mồi, vẫn gửi lệnh như thường» thì xem cáp / cổng USB của board.
+  - **Chuẩn bị cho đợt giao diện:** máy phụ dùng pywebview 6.2.1, `webview/http.py` trùng từng byte với bản trên laptop (đã so mã băm) → đường bọc `make_server` của bản sửa giao diện áp dụng như ở phòng thử.
+  - **Việc ghi lại, chưa làm:** người kiểm lưu ý (N6) HANDOFF của repo PUBLIC có ghi số dư ví các máy (không kèm tên / tài khoản) — đang giữ như cũ, chờ ý chủ dự án; `packaging/smoke.sh` không chạy `test_ui_assets`
+    (khi bản sửa giao diện vào main thì nên thêm).
 - **2027-01-02 18:10 — GIAO DIỆN APP LẠI «VỠ» (chủ dự án gửi ảnh: mọi trang hiện chồng nhau, bảng ESP32 thành chữ xếp dọc) — lần hai, sau lần 31-12 12:47; cả hai đều ngay sau một lần mở lại app.**
   - **Đọc mã:** trang ẩn / hiện CHỈ bằng luật trong `app/web/style.css` (`.view { display: none } .view.active { display: block }`); trong ảnh kiểu của vuexy vẫn có → khớp với «`style.css` không được nạp /
     áp dụng trong lần mở đó». Trang không có phép kiểm «tệp của mình đã nạp đủ chưa». pywebview dựng máy chủ HTTP cục bộ lúc app đang khởi động nặng. Nguyên nhân kích hoạt CHƯA chứng minh.
