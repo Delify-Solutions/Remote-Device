@@ -45,6 +45,11 @@
   - Lần đóng app thứ hai (21:34:51, lúc app mới mở 1 phút 47 giây) mất hơn 5 giây mới tắt hẳn (bước đếm báo «app chưa tắt hẳn», vài giây sau tự hết, mở lại bình thường); lần đóng thứ ba ≤ 6 giây. Chưa rõ có
     liên quan bản mới không — lần cài tới để ý.
   - **Lùi `8241906` → `1761fe5`:** chỉ chép ngược code (thư mục sao lưu trên), không đụng dữ liệu. Dấu hiệu buộc lùi + phần còn nợ sửa (W1–W5): mục 20:35. `packaging/smoke.sh` chưa chạy `test_ui_assets`.
+  - **Ba phép kiểm bổ sung 21:45 → 21:47 (máy 04 đang «Chờ đơn», không có đơn mở):** (1) bấm «Tải lại GD» trên bản MỚI qua Remio → 50 giây sau trang «Theo dõi» hiện lại đúng kiểu, «Đã kết nối», không dải lỗi
+    (lệnh `reload_ui` thật chạy được với trang mới), máy 04 vẫn xin đơn; (2) `farm status` lấy nhật ký từ `runner.log_tail` — nơi `_ui_log` ghi vào — nên việc KHÔNG thấy dòng «không nới được hàng chờ…» là có nghĩa;
+    (3) đối chiếu ví (CLAUDE.md §5.8, cho cả hai lần cài tối nay): tool 02 = 402,37 USD, 04 = 10 JPY, 05 = 432,13 USD — khớp bảng `farm_wallets` trên web.
+  - **VIỆC PHẢI LÀM KHI CÓ ĐƠN ĐẦU TIÊN (job > 66) trên máy 04:** đây là lần mua đầu tiên có dòng `ping` ở giai đoạn mua — đọc lịch sử bước của đơn đó (`app\data\history\may-iPhoneFarm-04.jsonl`): tìm «lệnh mồi» /
+    «không rõ», đếm số cú bấm «Buy», rồi mới coi là chạy thường. Tới 21:47 chưa có đơn thật nào chạy trên bản có lệnh mồi (mới chứng minh trên board thật lúc app đóng + mô phỏng).
 - **2027-01-02 20:35 — bản sửa giao diện `889bd2c` (bản sao tạm `fix30\uifix`, CHƯA gộp): kiểm độc lập kết luận «ĐƯỢC GỘP + CÀI», không CRITICAL. CÒN NỢ SỬA W1–W5 (dưới).**
   - **Gốc lỗi dựng lại được trong phòng thử (người kiểm tự làm):** không `accept`, mở 150 kết nối → máy chủ của pywebview nhận 5, bản nới nhận 129. Trang thật trên lớp máy chủ của pywebview, luồng nhận
     đứng 0,02 giây → mất `style.css` trước tiên, 9 trang chồng nhau, 3 / 3 lần; đã nới: đứng 0,1 và 0,5 giây đủ tệp 3 / 3, đứng 5 giây vẫn đủ tệp. Vì sao luồng nhận khựng trên máy thật: VẪN là giả thuyết.
