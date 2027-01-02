@@ -32,6 +32,14 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 18:10 — GIAO DIỆN APP LẠI «VỠ» (chủ dự án gửi ảnh: mọi trang hiện chồng nhau, bảng ESP32 thành chữ xếp dọc) — lần hai, sau lần 31-12 12:47; cả hai đều ngay sau một lần mở lại app.**
+  - **Đọc mã:** trang ẩn / hiện CHỈ bằng luật trong `app/web/style.css` (`.view { display: none } .view.active { display: block }`); trong ảnh kiểu của vuexy vẫn có → khớp với «`style.css` không được nạp /
+    áp dụng trong lần mở đó». Trang không có phép kiểm «tệp của mình đã nạp đủ chưa». pywebview dựng máy chủ HTTP cục bộ lúc app đang khởi động nặng. Nguyên nhân kích hoạt CHƯA chứng minh.
+  - **Gỡ tại chỗ:** bấm «Tải lại GD» ở thanh trên cùng (cạnh «Dừng tất cả») — nạp lại giao diện, không dừng máy. Máy / đơn không bị ảnh hưởng.
+  - **Đang cho sửa** ở bản sao tạm `fix30\uifix` (đề bài: scratchpad `cmds\BRIEF_UI.md`): tìm gốc, trang tự kiểm + tự nạp lại tệp CSS / JS thiếu, luật ẩn / hiện trang tối thiểu nội tuyến trong
+    `index.html`. Phải qua kiểm độc lập + test giao diện rồi mới cài (chung đợt «lệnh mồi» nếu kịp).
+  - Bản «lệnh mồi» ứng viên `1cc2f28` (nhánh cục bộ `prime-da-kiem`) đã thử trên hai board thật 17:06 → 17:46 (760 vòng mỗi board, nghỉ 1–5 giây, xen kẽ): mồi TẮT mất 9/380 + 9/380, mồi BẬT 0/380 + 0/380,
+    bộ đếm `cmds=` khớp. Sau mỗi lần mất câu trả lời, mồi ngừng tới khi một câu trả lời KHÁC TÊN dọn sổ `_pending` (luật «sổ còn lệnh chưa trả lời thì không mồi» của người viết). Đang kiểm độc lập + chạy đủ test.
 - **2027-01-02 15:10 — chủ dự án chốt (14:17, nguyên văn): «thêm lệnh mồi đi, xong thì cài luôn».** Đang cho viết ở bản sao tạm `fix30\prime` (đề bài: scratchpad `cmds\BRIEF2.md`); CHƯA gộp, CHƯA cài.
   - **Thử nguyên mẫu trên board thật trước khi viết** (14:19 → 14:59, app đóng, `lat6.py`): 760 vòng mỗi board, nghỉ 1–5 giây, xen kẽ. KHÔNG mồi: câu trả lời của lệnh thật mất 3/380 (board 02) và 4/380
     (board 04). CÓ mồi (`ping`, chờ `pong` ≤ 0,25 giây, không thấy thì `ping` lại, tối đa 3, rồi mới gửi lệnh thật): 0/380 và 0/380; `pong` đầu mất 2 và 1 lần, lần nào `ping` thứ hai cũng có `pong`.
