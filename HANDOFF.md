@@ -32,6 +32,21 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-03 04:00 — trạng thái các việc đang làm (CHƯA gộp / cài gì mới; bản chạy thật vẫn là `8241906`). MÁY 02 KHÔNG XIN ĐƠN từ 01:25: app báo «Chưa sẵn sàng: Bluetooth chưa nối với iPhone» — cần NGƯỜI bật / nối lại
+  Bluetooth trên iPhone 02 (đã báo chủ dự án 01:36; có thể Bluetooth bị tắt lúc nạp tay job 82). Máy 04 xin đơn đều nhưng ví 10 JPY → hiện không máy nào nhận được đơn.**
+  - **Sửa nhận diện ô gói khi danh sách tự đổi:** người viết xong `cc0b4fa` (nhánh `fix/list-self-change` ở `fix30\idfix`; `cards.py` +63, `jobflow.py` +29, `stepexec.py` +294 / −65, mới `test_list_change.py` 74 ca; các bộ
+    họ được chạy đều xanh, `test_buyfix` 331; đột biến 17 / 17). Cách nhận «tự đổi»: hai lần nhìn đều đứng yên + không cú lướt ở giữa + sổ chưa có hai ô khớp + có ô đứng nguyên chỗ mà ô cạnh đổi (`cards.changed_in_place`);
+    khi đó bỏ sổ, tìm lại (≤ 2 lần, ≤ 300 giây), lần tìm lại phải quét hết và đúng MỘT ô khớp. `_scan_all` / `_once_left` nay đi hết danh sách HAI lượt, hai lượt phải khớp (`cards.same_list`). Hạn chế người viết nêu:
+    khe «danh sách đổi sau lần đọc cuối, trước cú chạm» (có sẵn từ bản cũ; lớp chặn sau là bảng App Store so giá — không phân biệt được hai gói CÙNG giá); gỡ ô đứng TRƯỚC ô đích vẫn bị từ chối; chậm hơn ở ca tự đổi;
+    «không chắc» có thể nhiều hơn khi OCR chập chờn. ĐANG kiểm độc lập (đề bài `cmds\VERIFY_ID.md`, trọng tâm: không bao giờ bấm nhầm, không từ chối oan / chậm hơn ở đường thường) + chạy đủ test trên cây ghép
+    `fix30\id_run` (kết quả `fix30\res_id`, gồm `test_api_mode` hai kiểu + `test_nav` mà người viết không được chạy).
+  - **Bộ canh tệp đợt 2 (`6015f6b`):** kiểm độc lập «ĐƯỢC GỘP + CÀI», không CRITICAL, app khoẻ không báo oan (118 tổ hợp ngẫu nhiên + các ca W1–W4, W6 đợt 1 đều đạt; bấm thử các nút khi thiếu từng tệp JS: giống hệt bản
+    cũ). NHƯNG kém `8241906` ở ca «tệp im hẳn»: W1 tệp ở `<head>` im thì dải lỗi + nút «Tải lại GD» có trong DOM mà KHÔNG được vẽ (cửa sổ trắng; test đọc DOM nên đạt oan); W2 một tệp JS im đúng một lần thì không còn tự
+    chữa (`8241906` tự vào app sau 38 giây); W3 `style.css` im hai lần: vẽ lần đầu ở giây 63 (so với 22). Người kiểm không dựng được ca «im hẳn» trên máy chủ pywebview thật (hàng chờ 128: tệp chỉ chậm, không mất).
+    → CHƯA cài; đã giao người viết đợt 3 (commit chồng lên `6015f6b`): vẽ thật dải lỗi, hỏi dò tệp JS im rồi mới tự tải lại, rút ngắn ca CSS im hai lần.
+  - **Thử lại khi bảng mua không hiện (job 67):** đề bài đã viết (scratchpad `cmds\BRIEF_RETAP.md`), CHƯA giao — chờ bản sửa nhận diện chốt xong (chồng lên `cc0b4fa`). Lưu ý trong đề bài: «Unable to Purchase» cũng có thể
+    hiện SAU khi Apple đã trừ tiền (đơn thật 2026-12-29) → chỉ thử lại khi từ lúc bấm ô gói CHƯA lần nhìn nào thấy bảng mua / hộp Apple; nhìn lại lúc con trỏ tới nơi; tối đa 2 lần.
+  - Chưa bắt đầu: tăng tốc con trỏ, Tab / Enter ở trang đăng nhập, bật Full Keyboard Access cho máy 04 + nút Setup (chủ dự án: «đồng bộ các máy đều kiểu mới»).
 - **2027-01-03 01:45 — job 82 đã được chốt trên web (01:26, hoàn thành; ví máy 02 trừ đủ 13,67 → 282,18 USD), máy 02 tự chạy lại. Kiểm bổ sung + việc đang làm.**
   - **Đính chính mục 22:13 về job 67:** lần bấm gói đầu (22:04) KHÔNG phải cú bấm trượt. Ảnh `error` của job lúc treo (22:06:02): game hiện hộp **«Unable to Purchase — An unexpected error has occurred. Error code:
     20-26-0-0»** (nút OK) phủ trên danh sách gói. Tool không có luật nào cho chữ này ở chặng chờ bảng mua nên chờ đủ 90 giây rồi treo «bảng mua App Store không hiện». Người vận hành chạy lại từ «Shop» thì bảng mua ra
