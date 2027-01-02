@@ -32,6 +32,21 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 20:35 — bản sửa giao diện `889bd2c` (bản sao tạm `fix30\uifix`, CHƯA gộp): kiểm độc lập kết luận «ĐƯỢC GỘP + CÀI», không CRITICAL. CÒN NỢ SỬA W1–W5 (dưới).**
+  - **Gốc lỗi dựng lại được trong phòng thử (người kiểm tự làm):** không `accept`, mở 150 kết nối → máy chủ của pywebview nhận 5, bản nới nhận 129. Trang thật trên lớp máy chủ của pywebview, luồng nhận
+    đứng 0,02 giây → mất `style.css` trước tiên, 9 trang chồng nhau, 3 / 3 lần; đã nới: đứng 0,1 và 0,5 giây đủ tệp 3 / 3, đứng 5 giây vẫn đủ tệp. Vì sao luồng nhận khựng trên máy thật: VẪN là giả thuyết.
+  - **Không tìm ra ca «báo oan» nào ở app khoẻ** (mở bằng `file://`, `_test.html`, cầu nối tới muộn, tệp chậm 25 giây, lỗi lúc chạy về sau…): không tự tải lại, không chặn `init()`, không dải lỗi.
+    Luật ẩn / hiện nội tuyến: ~840 thuộc tính của hơn 1.000 phần tử trên cả 9 trang không khác bản cũ (`[hidden] … !important` vốn có ở `style.css:7`).
+  - **`gui.py`:** an toàn (gọi hai lần không bọc chồng, `wsgiref` / `TCPServer` không đổi, `--web` thoát trước chỗ đó, lỗi chỉ ghi nhật ký). Ngoại lệ ghim trong `test_menuguard.py` không làm yếu phần bảo vệ
+    cửa sổ .NET của luật; người kiểm chọn cách này hơn «dời sang mô-đun được miễn» và «đặt `WSGIServer.request_queue_size` cho cả tiến trình».
+  - **NỢ SỬA — chỉ xảy ra khi có tệp hỏng thật trên đĩa hoặc chậm hơn 20 giây:**
+    W1 kẹt mãi ở «Trang sắp tự tải lại…» (`index.html` ~101–107: `decided` chỉ bật một lần; tái hiện: hai tệp vuexy chậm 25 / 28 giây + `esp.js` rớt một lần + cầu nối tới sau sự kiện `load`) — nút «Tải lại GD» vẫn
+    chạy nhưng dải lỗi không nhắc; W2 tệp CSS hết lượt mà về muộn thì dải «trang hiện sai kiểu» không tự cất; W3 thiếu HẲN một tệp phụ (`wallets.js` / `ai.js` / `esp.js`) thì bản cũ còn dùng được phần lớn,
+    bản mới không chạy `init()` (chỉ khi tệp hỏng trên đĩa — tức lỗi lúc cài; rớt một lần thì tự chữa); **W4 có một đường tải lại trang SAU `init()`** (`index.html` ~115–116: thiếu mãi `menu.js` của vuexy VÀ
+    app mất hơn 8 giây mới điều hướng; bình thường 0,2 giây) — trái đề bài «chỉ tự tải lại trước `init()`»; W5 chốt chưa có test giữ: lời gọi `_deepen_ui_queue()` trong `gui.main` (đáng thêm nhất — ghép vào
+    ca kiểm thứ tự sẵn có của `test_menuguard`), `A.busy`, kiểm thông báo đang hiện, `API_MS`, luật `[hidden]` nội tuyến. Thêm: tệp JS chậm 40 giây mọi lần → tải lại đủ 3 lần, 150 giây mới vào app.
+  - **Chưa thử:** WebView2 trong app thật (phải nhìn khi cài), WebKit của macOS (đọc mã: có thể thừa vài lần nạp CSS, không chặn `init()`).
+  - **Dấu hiệu buộc lùi bản sau khi cài:** «Thiếu tệp giao diện» / «Trang sắp tự tải lại…» không hết sau khi bấm «Tải lại GD» và mở lại app một lần, hoặc trang tự tải lại khi đang dùng. Lùi = chỉ chép ngược code.
 - **2027-01-02 20:12 — cửa sổ app trên máy phụ LẠI VỠ sau lần mở 19:30:08 (lần mở để cài `1761fe5`) — lần thứ hai trong hôm nay (lần trước: mở 17:49 → ảnh của chủ dự án ~18:00), lần thứ ba trong ba ngày.**
   - Nhìn qua ảnh chụp cửa sổ Remio (`ops/remio/rc.sh get-app-state`) lúc 20:10: đang chọn «Theo dõi» mà đầu trang là trang «Hệ thống» (`view-overview` — trang ĐẦU TIÊN trong `index.html`) với chữ xếp dọc;
     kiểu của vuexy vẫn có, «Đã kết nối», máy 04 vẫn «Chờ đơn» và xin đơn đều. Tức đúng kiểu `style.css` không được áp dụng → mọi `.view` hiện theo thứ tự trong trang.
