@@ -32,6 +32,19 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 21:40 — ĐÃ GỘP + CÀI `8241906` (sửa «giao diện app vỡ») lên máy phụ; 3 / 3 lần mở app trên bản mới đều hiện đúng; máy 04 «Chờ đơn» trở lại 21:39:36, web thấy nó xin đơn. Máy 02 VẪN DỪNG, máy 05 nghỉ.**
+  - **Đổi gì:** `app/gui.py` (`_deepen_ui_queue`, gọi ngay trước `webview.start()`: bọc `webview.http.make_server` để máy chủ tệp của cửa sổ có hàng chờ kết nối 128 thay vì 5), `app/web/index.html` (luật ẩn / hiện
+    trang nội tuyến + bộ canh tệp: CSS hỏng → nạp lại tại chỗ ≤ 5 lần; thiếu tệp JS lúc khởi động → tự tải lại trang ≤ 3 lần, hoãn khi người dùng đang bận; hết lượt → dải lỗi nêu tên tệp), `app/web/main.js`
+    (hoãn `init()` khi thiếu tệp), `app/web/style.css` (dấu «đã áp dụng» ở dòng cuối), `app/web/_test.html`, test mới `test_ui_assets.py` (40 ca), `test_menuguard.py` (ghim một ngoại lệ cho `gui._deepen_ui_queue`).
+  - **Kiểm trước khi gộp:** kiểm độc lập «ĐƯỢC GỘP + CÀI» (mục 20:35). Lượt của mình trên cây ghép (main + diff): 41 / 42 bộ xanh + `test_buyfix` 331 + `test_api_mode` 2718 / `--old-shop` 2145; bộ còn lại
+    (`test_menuguard`) đỏ ở cây đó, người viết sửa ĐÚNG MỘT tệp test (`889bd2c`), chạy lại trên cây cuối 47 / 47; cây được gộp trùng cây đã chạy test (script gộp có cổng so mã băm cây `app/`).
+  - **Cài 21:32:** đếm `KET LUAN: DAT`, cổng đọc `CONG DOC: DAT`, sao lưu `backup-v2026.12.19.1-157-g1761fe5-20270102-213251`, bộ cập nhật chép đúng 7 tệp. Không đụng `hands.py` → không chạy lại cổng board.
+  - **Nhìn cửa sổ WebView2 THẬT (ảnh chụp cửa sổ Remio, scratchpad `o0102\mo*.jpg` — có tên hiển thị của máy, chỉ để tại chỗ):** mở 21:33:04, 21:35:05, 21:37:14 — mỗi lần chụp ở ~30 giây và ~80–90 giây:
+    cả 6 ảnh đúng MỘT trang «Theo dõi», đúng kiểu, «Đã kết nối», không dải lỗi; nhật ký app không có dòng «không nới được hàng chờ…». Ảnh thứ 7 sau khi bật máy 04: vẫn đúng. Hai lần mở gần nhất của bản CŨ
+    (17:49, 19:30) đều vỡ. **Đây là «3 / 3 lần mở sạch», KHÔNG phải «đã chứng minh gốc lỗi trên máy phụ»:** lỗi vốn thất thường, và cửa sổ lành không cho biết là nhờ hàng chờ 128 hay nhờ trang tự chữa êm.
+  - Lần đóng app thứ hai (21:34:51, lúc app mới mở 1 phút 47 giây) mất hơn 5 giây mới tắt hẳn (bước đếm báo «app chưa tắt hẳn», vài giây sau tự hết, mở lại bình thường); lần đóng thứ ba ≤ 6 giây. Chưa rõ có
+    liên quan bản mới không — lần cài tới để ý.
+  - **Lùi `8241906` → `1761fe5`:** chỉ chép ngược code (thư mục sao lưu trên), không đụng dữ liệu. Dấu hiệu buộc lùi + phần còn nợ sửa (W1–W5): mục 20:35. `packaging/smoke.sh` chưa chạy `test_ui_assets`.
 - **2027-01-02 20:35 — bản sửa giao diện `889bd2c` (bản sao tạm `fix30\uifix`, CHƯA gộp): kiểm độc lập kết luận «ĐƯỢC GỘP + CÀI», không CRITICAL. CÒN NỢ SỬA W1–W5 (dưới).**
   - **Gốc lỗi dựng lại được trong phòng thử (người kiểm tự làm):** không `accept`, mở 150 kết nối → máy chủ của pywebview nhận 5, bản nới nhận 129. Trang thật trên lớp máy chủ của pywebview, luồng nhận
     đứng 0,02 giây → mất `style.css` trước tiên, 9 trang chồng nhau, 3 / 3 lần; đã nới: đứng 0,1 và 0,5 giây đủ tệp 3 / 3, đứng 5 giây vẫn đủ tệp. Vì sao luồng nhận khựng trên máy thật: VẪN là giả thuyết.

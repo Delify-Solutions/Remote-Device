@@ -108,6 +108,8 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
    nhiều dòng «vẫn KHÔNG RÕ: bộ đếm … không khớp» thì xem cáp / cổng USB của board (HANDOFF §3 mục 01-02 02:22).
    Lùi `1761fe5` (lệnh mồi: trước lệnh thao tác mà cổng serial đã im thì gửi `ping`, có «pong» mới ghi lệnh thật — chạy cả ở chặng mua) về `badda09`: chỉ chép ngược code. Nhật ký bản này có dòng
    «lệnh mồi trước «…»: lần n/3 … → mồi lại» là bình thường; nhiều dòng «… → thôi mồi, vẫn gửi lệnh như thường» thì xem cáp / cổng USB của board (HANDOFF §3 mục 01-02 19:32).
+   Lùi `8241906` (sửa «giao diện vỡ»: hàng chờ máy chủ giao diện 128 + trang tự kiểm / tự nạp lại tệp của mình) về `1761fe5`: chỉ chép ngược code. Phải lùi khi dải lỗi «Giao diện thiếu tệp …» /
+   «Trang sắp tự tải lại…» không hết sau khi bấm «Tải lại GD» và mở lại app một lần, hoặc trang tự tải lại lúc đang dùng (HANDOFF §3 mục 01-02 20:35 và 21:40).
 8. Từ bản `53ddd40` bộ đọc dữ liệu CHẶT (từ chối cả tệp khi có máy thiếu `name` / nhóm thiếu `id` / ví thiếu `currency`) — hai bước kiểm
    kèm theo mỗi lần cài, script ở `ops/may-phu/` (tải về `$env:TEMP` như `ipf_update.py`; chỉ đọc, chỉ in số đếm + số dư ví):
    - **Đếm, lúc app ĐÃ ĐÓNG, TRƯỚC khi chép mã:** `python -I -X utf8 $env:TEMP\ipf_census.py "$env:LOCALAPPDATA\iPhoneFarm"` → dòng cuối phải
@@ -129,6 +131,8 @@ Script hỗ trợ nằm trong `ops/` (chạy bằng Git Bash từ gốc repo).
   rồi mở lại app. B2 (B1 không đủ): khởi động lại cổng USB của iPhone bằng quyền quản trị — `pnputil /restart-device "USB\VID_05AC&PID_12A8\<mã thiết bị>"`
   (chạy qua `Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -EncodedCommand <base64 UTF-16LE>'`, bấm Yes ở UAC), rồi `farm rescan`.
 - Dán lệnh báo «Clipboard operation did not succeed» / không Enter → chạy lại `rpaste.sh` hoặc `rc.sh press-key --key Return`.
+- **Cửa sổ app hiện mọi trang chồng nhau, bảng thành chữ xếp dọc** (bản `1761fe5` trở về trước, hay gặp ngay sau khi mở app; máy và đơn vẫn chạy): tệp `style.css` không nạp được trong lần mở đó.
+  Gỡ: bấm «Tải lại GD» ở thanh trên cùng (cạnh «Dừng tất cả»). Từ `8241906` trang tự chữa; nếu hiện dải lỗi «Giao diện thiếu tệp …» thì cũng bấm «Tải lại GD», vẫn còn sau một lần mở lại app → lùi bản (§5.7).
 - **Nhật ký app báo «giao diện app không phản hồi»** (cửa sổ đứng hình, các máy vẫn chạy / nhận đơn): một phím **Alt lẻ** tới cửa sổ app
   lúc tiêu điểm nằm trong trang đưa cửa sổ vào «chế độ menu» vô hình — lệnh giao diện chờ mãi, luồng dồn lại; đứng lâu (quá ~1.000 lệnh
   chờ) thì ~1.000 luồng kẹt hẳn tới khi đóng / mở lại app (tái hiện trong phòng thử 2026-12-26). Bản từ 2026-12-27 tối trở đi chặn phím Alt lẻ ở
