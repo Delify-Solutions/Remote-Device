@@ -196,9 +196,14 @@ const BOOT = {
   reloadMs: 5000,                       // chờ trả lời của «Tải lại GD»
 };
 
+// Bộ canh tệp nội tuyến ở đầu index.html (trang thử không có thì coi như đủ tệp): hold() = còn thiếu tệp, chưa được chạy init(); note = câu của nó cho dải lỗi
+const ASSETS = window.__ipfAssets || { note: "", hold: () => false, fresh() {} };
+let BOOT_MSG = "";
 function bootError(msg) {               // dải báo lỗi ở đầu trang (không phải toast: toast bị thu gọn / bị cái mới đẩy ra được); "" = cất đi
+  BOOT_MSG = msg;
   const el = $("#boot-error");
   if (!el) { if (msg) toast(msg, "bad", 0); return; }
+  msg = [msg, ASSETS.note].filter(Boolean).join("\n");       // câu về tệp thiếu không bị việc khởi động xong / hỏng xoá mất
   if (el.textContent !== msg) el.textContent = msg;
   el.hidden = !msg;
   document.documentElement.classList.toggle("boot-bad", !!msg);      // khung hẹp vốn giấu chữ của nút «Tải lại GD» — lúc này phải hiện (style.css)
@@ -208,6 +213,7 @@ const RELOAD_HOW = "bấm nút «Tải lại GD» ở thanh trên cùng (ngay c�
 
 // «Tải lại GD»: gắn NGAY lúc nạp trang, không chờ init() — đây là nút phải dùng được khi khởi động hỏng.
 async function reloadUi() {
+  ASSETS.fresh();                       // người dùng tự bấm: bộ canh tệp được tự chữa lại từ đầu
   // Ưu tiên nhờ backend điều hướng lại (giữ cầu nối pywebview API). location.reload() trên pywebview/macOS làm MẤT window.pywebview.api.
   try {
     if (window.pywebview && window.pywebview.api && window.pywebview.api.reload_ui) {
@@ -263,8 +269,8 @@ async function bootGroups() {
 const apiReady = () => { const api = window.pywebview && window.pywebview.api; return !!api && typeof api.groups_list === "function"; };
 let BOOTED = false;                     // đã gọi init() (đúng một lần, kể cả khi nó hỏng giữa chừng: chạy lại là gắn trùng)
 function tryInit() {
-  if (BOOTED || !apiReady()) return;
-  BOOTED = true;
+  if (BOOTED || ASSETS.hold() || !apiReady()) return;
+  BOOTED = ASSETS.started = true;       // từ đây bộ canh tệp không bao giờ tự tải lại trang
   clearInterval(BOOT_POLL);
   bootError("");
   try { init(); }
@@ -278,8 +284,12 @@ function tryInit() {
 const BOOT_AT = Date.now();
 const BOOT_POLL = setInterval(() => {   // hỏi tới khi được: sự kiện có thể đã bắn trước khi tệp này nạp xong, hoặc không bao giờ bắn
   tryInit();
-  if (BOOTED || Date.now() - BOOT_AT < BOOT.apiMs) return;
+  if (BOOTED) return;
+  if (ASSETS.hold()) { setConn(false, "Thiếu tệp giao diện"); return; }      // dải lỗi do bộ canh tệp viết
+  if (Date.now() - BOOT_AT < BOOT.apiMs) return;
   setConn(false, "Chưa nối được app");
   bootError(`Giao diện CHƯA nối được với phần xử lý của app sau ${fmtSecs(Math.round(BOOT.apiMs / 1000))} — các nút chưa dùng được. Trang vẫn đang chờ, nối được là tự chạy.\nQuá lâu thì ${RELOAD_HOW}; vẫn không được thì đóng app rồi mở lại (khi không còn đơn dở).`);
 }, BOOT.pollMs);
 window.addEventListener("pywebviewready", tryInit);
+ASSETS.busy = () => HELD > 0;            // còn lệnh chưa trả lời (vd «Dừng tất cả»): chưa được tự tải lại trang
+ASSETS.changed = () => bootError(BOOT_MSG);

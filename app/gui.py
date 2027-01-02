@@ -3018,6 +3018,41 @@ def _bridge_wait():
         return
 
 
+UI_QUEUE = 128                      # số kết nối được xếp hàng chờ máy chủ tệp của cửa sổ (Windows cho tới 200)
+
+
+def _ui_queue_failed(why):
+    try:
+        _ui_log("không nới được hàng chờ của máy chủ giao diện (%s) — app vẫn chạy; mở app mà trang thiếu tệp thì trang tự nạp lại, không được thì bấm «Tải lại GD»" % why, "bad")
+    except Exception:
+        pass
+
+
+def _deepen_ui_queue():
+    """Nới hàng chờ kết nối của máy chủ HTTP nội bộ mà pywebview dựng để phát app/web cho cửa sổ. Gọi TRƯỚC webview.start().
+    Mặc định của Python là 5 (socketserver.TCPServer.request_queue_size), mà trình duyệt mở 6 kết nối cùng lúc — trang này có đúng 6 tệp CSS ở đầu,
+    style.css là tệp thứ sáu. Luồng nhận đứng ~0,1 giây là hàng đầy, Windows TỪ CHỐI kết nối thứ sáu,
+    trình duyệt không thử lại: cửa sổ mở ra thiếu style.css, có khi thiếu cả tệp JS (dựng lại được: tests/test_ui_assets.py; khớp với ba lần trang vỡ
+    trên máy thật 28-12, 31-12-2026 và 02-01-2027 — vì sao luồng nhận đứng ở đó thì chưa đo được, có thể do các luồng khác tranh GIL lúc app khởi động). Chỉ đổi máy chủ của pywebview, không đổi máy chủ nào khác trong tiến trình. Hỏng thì app vẫn mở (trang tự kiểm tệp thiếu)."""
+    try:
+        from webview import http as web_http
+        make = web_http.make_server
+        if getattr(make, "ui_queue", 0):
+            return
+
+        def make_server(*a, **k):                   # (chạy trong luồng máy chủ của pywebview: ném lỗi ở đây là cửa sổ trắng)
+            cls = k.get("server_class")
+            if isinstance(cls, type):
+                k["server_class"] = type(cls.__name__, (cls,), {"request_queue_size": UI_QUEUE})
+            else:
+                _ui_queue_failed("pywebview gọi make_server kiểu khác")
+            return make(*a, **k)
+        make_server.ui_queue = UI_QUEUE
+        web_http.make_server = make_server
+    except Exception as e:                          # pywebview đổi cấu trúc: không được làm app không mở được
+        _ui_queue_failed(store.err_text(e))
+
+
 def main(argv=None):
     """`python app/gui.py` mở cửa sổ app. `--web [--web-port N]` chạy giao diện như một trang WEB trên máy này (dev; xem webdev.py)."""
     global WINDOW, CONTROL, WEBDEV
@@ -3069,6 +3104,7 @@ def main(argv=None):
         js_api=api, width=1280, height=840, min_size=(1024, 640),
     )
     menuguard.install(WINDOW, _menu_guard_failed)
+    _deepen_ui_queue()
     try:
         webview.start()
     finally:

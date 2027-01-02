@@ -811,3 +811,6 @@ html.ipf-menu-off.layout-navbar-fixed .layout-navbar.navbar-detached { inline-si
 .aip-prov.is-active { border-color: var(--bs-primary); box-shadow: 0 0 0 1px var(--bs-primary) inset; }
 .aip-head { display: flex; align-items: center; gap: .55rem; cursor: pointer; margin: 0; flex-wrap: wrap; }
 .aip-fields { margin-top: .6rem; }
+
+/* Dấu «tệp này đã áp dụng TRỌN VẸN» cho bộ canh tệp ở đầu index.html — phải là luật CUỐI CÙNG của tệp (tệp bị cắt cụt là mất dấu) */
+:root { --ipf-style: 1; }

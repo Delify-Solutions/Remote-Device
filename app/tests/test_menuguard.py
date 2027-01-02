@@ -228,12 +228,61 @@ def net_uses(src):
     return sorted(out)
 
 
+# NGOẠI LỆ DUY NHẤT của luật: gui._deepen_ui_queue nới hàng chờ kết nối của máy chủ tệp mà pywebview dựng (webview/http.py — ổ cắm HTTP thuần Python, không
+# có cửa sổ nào ở đó). Ghim theo tệp + hàm + đúng câu nhập + đúng cách dùng; muốn thêm chỗ nào nữa thì phải xét lại ở đây, không có «được phép webview.http» chung.
+HTTP_PIN = ("gui.py", "_deepen_ui_queue", "from webview import http")
+
+
+def http_pin(name, src):
+    """Dòng của ngoại lệ trong tệp `name`, hoặc None khi tệp không được hưởng. Chỉ được hưởng khi cả tệp có ĐÚNG MỘT câu nhập từ webview.*, câu đó đúng là
+    `from webview import http [as tên]`, nằm thẳng trong hàm cấp ngoài HTTP_PIN[1] (không phải hàm con của nó: hàm con chạy ở luồng khác, lúc khác), và tên đó chỉ
+    được dùng trong chính hàm ấy dưới dạng `tên.make_server`."""
+    tree = ast.parse(src)
+    up = {c: p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+
+    def home(n):                                        # hàm cấp ngoài chứa THẲNG `n` (None: ngoài mọi hàm / trong hàm con / trong lớp)
+        while n in up and not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            n = up[n]
+        return n if isinstance(n, ast.FunctionDef) and isinstance(up[n], ast.Module) else None
+    froms = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "webview"]
+    if name != HTTP_PIN[0] or len(froms) != 1 or froms[0].module != "webview" or froms[0].level or [a.name for a in froms[0].names] != ["http"]:
+        return None
+    fn, alias = home(up[froms[0]]), froms[0].names[0].asname or "http"
+    if fn is None or fn.name != HTTP_PIN[1]:
+        return None
+    uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == alias]
+    return froms[0].lineno if all(home(u) is fn and isinstance(up[u], ast.Attribute) and up[u].attr == "make_server" for u in uses) else None
+
+
+def broken(name, src):
+    """net_uses trừ đúng ngoại lệ đã ghim."""
+    line, out = http_pin(name, src), net_uses(src)
+    if line is not None:
+        out.remove((line, HTTP_PIN[2]))
+    return out
+
+
 def rule_tests():
     print("== b. Luật: không tệp nào khác đụng cửa sổ .NET ==")
     files = sorted(glob.glob(os.path.join(APP, "*.py")))
-    bad = {os.path.basename(f): net_uses(open(f, encoding="utf-8").read()) for f in files if os.path.basename(f) != "menuguard.py"}
-    ok(len(bad) > 30 and not any(bad.values()), "app/*.py (trừ menuguard.py): không `.native`, không API cửa sổ .NET, cửa sổ chỉ gọi %s" % sorted(WINDOW_OK), {k: v for k, v in bad.items() if v})
+    bad = {os.path.basename(f): broken(os.path.basename(f), open(f, encoding="utf-8").read()) for f in files if os.path.basename(f) != "menuguard.py"}
+    ok(len(bad) > 30 and not any(bad.values()), "app/*.py (trừ menuguard.py): không `.native`, không API cửa sổ .NET, cửa sổ chỉ gọi %s; không tệp nào nhập gì từ bên trong pywebview — "
+       "trừ đúng một chỗ: `%s` trong %s:%s" % (sorted(WINDOW_OK), HTTP_PIN[2], *HTTP_PIN[:2]), {k: v for k, v in bad.items() if v})
     ok(net_uses(open(os.path.join(APP, "menuguard.py"), encoding="utf-8").read()), "(bộ dò có thấy chính menuguard.py)")
+    gui_src = open(os.path.join(APP, "gui.py"), encoding="utf-8").read()
+    ok(http_pin("gui.py", gui_src) is not None and [w for _, w in net_uses(gui_src)] == [HTTP_PIN[2]], "ngoại lệ đang được dùng đúng một lần, bộ dò gốc vẫn thấy nó (hết dùng thì gỡ ngoại lệ)", net_uses(gui_src))
+    # bản mẫu được phép, rồi các kiểu GẦN GIỐNG: mỗi kiểu phải còn bị bắt
+    pin = "def _deepen_ui_queue():\n    try:\n        from webview import http as web_http\n        web_http.make_server = f(web_http.make_server)\n    except Exception:\n        pass\n"
+    imp = "from webview import http as web_http"
+    near = {"nhập thêm windows": ("gui.py", pin.replace(imp, "from webview import http, windows")), "from webview.http": ("gui.py", pin.replace(imp, "from webview.http import BottleServer")),
+            "nhập thứ khác dưới tên đó": ("gui.py", pin.replace(imp, "from webview import windows as web_http")), "import webview.http": ("gui.py", pin.replace(imp, "import webview.http")),
+            "import webview.http cạnh câu được phép": ("gui.py", pin + "import webview.http\n"), "ở tệp khác": ("fleet.py", pin), "ngoài hàm": ("gui.py", imp + "\n"),
+            "ở hàm khác": ("gui.py", pin.replace("_deepen_ui_queue", "main")), "trong hàm con": ("gui.py", "def _deepen_ui_queue():\n    def g():\n        %s\n" % imp),
+            "trong hàm trùng tên của một lớp": ("gui.py", "class A:\n    def _deepen_ui_queue(self):\n        %s\n" % imp), "hai lần trong hàm": ("gui.py", pin.replace("    except", "        from webview import http\n    except")),
+            "lần hai ở hàm khác": ("gui.py", pin + "def g():\n    from webview import http\n"), "dùng thứ khác của http": ("gui.py", pin.replace("    except", "        web_http.global_server\n    except")),
+            "đưa mô-đun đi chỗ khác": ("gui.py", pin.replace("    except", "        f(web_http)\n    except")), "kèm thứ bị cấm khác": ("gui.py", pin + "WINDOW.on_top = True\n")}
+    ok(broken("gui.py", pin) == [] and not [k for k, v in near.items() if not broken(*v)], "…ghim chặt: %d kiểu gần giống (tệp khác, hàm khác, hai lần, webview.http…) vẫn bị bắt" % len(near),
+       (broken("gui.py", pin), [k for k, v in near.items() if not broken(*v)]))
     samples = ["t = WINDOW.native.Text", "f = win.native", "getattr(w, 'native')", "import clr", "from System.Windows.Forms import Form", "from webview.platforms import winforms",
                "import webview.platforms.winforms as W", "WINDOW.on_top = True", "WINDOW.set_title('x')", "webview.windows[0].title = 'x'", "webview.guilib.set_on_top(1, True)"]
     ok(not [s for s in samples if not net_uses(s)], "bộ dò bắt được mọi cách viết phạm luật đã biết", [s for s in samples if not net_uses(s)])

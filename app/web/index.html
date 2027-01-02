@@ -12,6 +12,168 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>iPhone Farm Manager</title>
 
+  <!-- Luật ẩn / hiện tối thiểu, NỘI TUYẾN: thiếu style.css thì vẫn chỉ một trang hiện, thứ đang ẩn vẫn ẩn. Đặt trước mọi tệp CSS để style.css đè được. -->
+  <style>
+    [hidden] { display: none !important; }
+    .view { display: none; }
+    .view.active { display: block; }
+    #boot-error { white-space: pre-line; overflow-wrap: anywhere; }
+  </style>
+
+  <!-- BỘ CANH TỆP của trang. Nội tuyến + đứng trước mọi tệp: tệp nào của trang cũng có thể là tệp bị thiếu, kể cả core.js / main.js.
+       • Tệp CSS hỏng (không tải được, rỗng, bị cắt cụt) → thay thẻ <link> tại chỗ, không tải lại trang; lúc nào cũng được.
+       • Tệp JS hỏng → tải lại CẢ trang (các tệp dùng chung phạm vi, nạp bù một tệp thì các tệp sau nó đã chạy lỗi rồi), CHỈ trước khi init() chạy, có trần
+         đếm trong sessionStorage, và chờ khi người dùng đang mở hộp thoại / đang gõ / còn thông báo chưa đọc / còn lệnh chưa trả lời.
+       • Hết lượt → dải lỗi #boot-error nói thiếu tệp nào + phải làm gì.
+       Đủ tệp thì không gửi thêm yêu cầu nào. Dấu «đã áp dụng» của style.css: biến --ipf-style ở dòng CUỐI tệp đó. Dấu «đã chạy» của một tệp JS: không ném lỗi
+       lúc nạp + có hàm khai ở data-fn của thẻ. main.js dùng hold() (hoãn init), note / changed (dải lỗi chung), busy (còn lệnh chưa trả lời), started. -->
+  <script>
+  (() => {
+    const CSS_WAIT = [300, 1000, 2000, 4000, 8000];      // nghỉ trước mỗi lần nạp lại một tệp CSS (số phần tử = trần số lần)
+    const JS_WAIT = [1000, 3000, 8000];                  // nghỉ trước mỗi lần tự tải lại trang vì thiếu tệp JS (như trên)
+    const STUCK_MS = 20000;                              // còn tệp đang chờ mà chừng này không tệp nào xong → coi tệp đang chờ là hỏng
+    const API_MS = 15000;                                // chờ cầu nối để tải lại qua app (macOS: location.reload() làm mất cầu nối); quá thì tải lại kiểu thường
+    const KEY = "ipf-asset-reload";
+    const STOP_NEEDS = ["core.js", "run.js", "main.js"]; // thiếu một trong các tệp này thì nút «Dừng tất cả» cũng không chạy
+    const files = new Map();                             // tên tệp → { name, css, el, state: "wait" | "ok" | "bad", tries }
+    let moved = performance.now(), ticking = null, decided = false, gaveUp = false, paused = false;
+    const all = (css, state) => [...files.values()].filter(f => f.css === css && f.state === state);
+    const own = (f) => !f.name.startsWith("vuexy/");
+    const names = (list) => list.map(f => f.name.split("/").pop()).join(", ");
+
+    const A = window.__ipfAssets = {
+      note: "", changed: null, busy: null, started: false,
+      // Chưa được chạy init(): thiếu tệp của app thì không bao giờ (init() sẽ hỏng giữa chừng); chỉ thiếu tệp của vuexy thì chờ tới khi hết lượt tự chữa
+      hold: () => all(false, "bad").some(f => own(f) || !gaveUp),
+      fresh: () => { try { sessionStorage.removeItem(KEY); } catch (e) {} },      // người dùng tự bấm tải lại → đếm lại từ đầu
+    };
+    const spent = () => {                                // số lần đã tự tải lại; null = không đếm được → KHÔNG tự tải lại (không có trần là lặp vô hạn)
+      try {
+        const n = Number(sessionStorage.getItem(KEY) || 0);
+        sessionStorage.setItem(KEY, String(n));
+        return Number.isInteger(n) && n >= 0 && sessionStorage.getItem(KEY) === String(n) ? n : null;
+      } catch (e) { return null; }
+    };
+
+    function track(el) {
+      const css = el.tagName === "LINK";
+      if (css ? el.rel !== "stylesheet" : el.tagName !== "SCRIPT" || !el.hasAttribute("src")) return null;
+      const name = el.getAttribute(css ? "href" : "src").split("?")[0];
+      if (!files.has(name)) files.set(name, { name, css, el, state: "wait", tries: 0 });
+      const f = files.get(name);
+      return f.el === el ? f : null;                     // thẻ <link> đã bị thay: sự kiện tới muộn của nó không tính
+    }
+    function works(f) {                                  // tệp đã tải xong: có thật sự áp dụng / chạy không
+      if (!f.css) return !f.el.dataset.fn || typeof window[f.el.dataset.fn] === "function";
+      if (!f.el.sheet) return false;
+      try { if (!f.el.sheet.cssRules.length) return false; } catch (e) { /* trang mở bằng file:// — không được xem luật bên trong, tin sự kiện load */ }
+      return f.name !== "style.css" || getComputedStyle(document.documentElement).getPropertyValue("--ipf-style").trim() === "1";
+    }
+    function settle(f, good, threw) {
+      if (!f || (f.state !== "wait" && !(good && f.stuck))) return;       // tệp bị coi là kẹt mà rồi vẫn chạy được → tính là đủ
+      moved = performance.now();
+      f.state = good ? "ok" : "bad"; f.stuck = false; f.threw = !!threw;
+      if (!good && f.css) healCss(f); else if (good) paint();
+    }
+    function healCss(f) {
+      if (f.tries < CSS_WAIT.length) setTimeout(() => {
+        const el = document.createElement("link");
+        el.rel = "stylesheet";
+        el.href = f.name + "?_a=" + Date.now() + "-" + f.tries;      // địa chỉ mới: không dùng lại bản hỏng trong bộ nhớ đệm
+        const old = f.el;
+        f.el = el; f.state = "wait"; moved = performance.now();
+        old.replaceWith(el);                             // đúng chỗ cũ: thứ tự đè giữa các tệp CSS không đổi
+        tick();
+      }, CSS_WAIT[f.tries++]);
+      else f.dead = true;
+      paint();
+    }
+
+    // Người dùng đang làm gì đó trên trang: tải lại bây giờ là mất hộp đang mở / chữ đang gõ / thông báo chưa đọc
+    function occupied() {
+      const at = document.activeElement;
+      let calls = false;
+      try { calls = !!(A.busy && A.busy()); } catch (e) { /* core.js là tệp thiếu: chưa lệnh nào gửi đi được */ }
+      return [...document.querySelectorAll(".modal-overlay")].some(x => !x.hidden) || !!(at && at.matches("input, textarea, select, [contenteditable]"))
+        || !!document.querySelector("#toasts .app-toast") || calls;
+    }
+    function decideJs() {                                // mọi thẻ <script> đã xong (hoặc kẹt): đủ → quên số đếm; thiếu → hẹn tải lại trang
+      if (decided) return;
+      decided = true;
+      if (!all(false, "bad").length) { A.fresh(); return; }
+      const n = spent(), from = performance.now();
+      if (n === null || n >= JS_WAIT.length) { gaveUp = true; paint(); return; }
+      const go = () => {
+        if (A.started || !all(false, "bad").length) return;
+        const busy = occupied();
+        if (busy !== paused) { paused = busy; paint(); }
+        if (busy) { setTimeout(go, 1000); return; }
+        const api = window.pywebview && window.pywebview.api, viaApp = api && typeof api.reload_ui === "function";
+        if (!viaApp && performance.now() - from < API_MS) { setTimeout(go, 300); return; }
+        sessionStorage.setItem(KEY, String(n + 1));
+        if (!viaApp) { location.reload(); return; }
+        Promise.resolve(api.reload_ui()).catch(() => {});
+        setTimeout(() => { gaveUp = true; paint(); }, 8000);         // còn chạy tới đây = app không tải lại trang: thôi tự chữa, nói ra
+      };
+      setTimeout(go, JS_WAIT[n]);
+      paint();
+    }
+
+    function paint() {
+      const out = [], css = all(true, "bad").concat(all(true, "wait").filter(f => f.tries)), dead = css.filter(f => f.dead), bad = all(false, "bad");
+      const js = bad.some(f => !f.threw) ? bad.filter(f => !f.threw) : bad;       // tệp ném lỗi vì thiếu tệp trước nó: chỉ nêu tệp thiếu
+      const how = "bấm nút «Tải lại GD» ở thanh trên cùng (ngay cạnh nút «Dừng tất cả»); vẫn lỗi thì đóng app rồi mở lại (khi không còn đơn dở)";
+      if (dead.length) out.push(`Giao diện thiếu tệp kiểu ${names(dead)} — đã tự nạp lại ${CSS_WAIT.length} lần không được, trang hiện sai kiểu. Máy và đơn không bị ảnh hưởng.\nHãy ${how}.`);
+      else if (css.some(f => f.tries > 1)) out.push(`Giao diện thiếu tệp kiểu ${names(css)} — đang tự nạp lại…`);
+      if (js.length) {
+        const cut = !bad.some(own) ? "một phần giao diện có thể không đúng" : !bad.some(f => STOP_NEEDS.includes(f.name)) ? "các nút chưa dùng được"
+          : "các nút chưa dùng được, kể cả «Dừng tất cả» (cần dừng máy thì dùng dòng lệnh: «farm status», rồi «farm stop <máy>»)";
+        out.push(`Giao diện thiếu tệp mã ${names(js)} — ${cut}. Máy và đơn không bị ảnh hưởng.\n` + (gaveUp ? `Tự tải lại trang không được. Hãy ${how}.`
+          : paused ? "Trang sẽ tự tải lại khi bạn đóng hộp thoại / thông báo đang mở và rời ô đang gõ." : "Trang sắp tự tải lại…"));
+      }
+      A.note = out.join("\n");
+      const btn = document.querySelector("#btn-reload-ui"), box = document.querySelector("#boot-error");
+      if (btn && !btn.onclick && out.length) btn.onclick = () => {   // main.js chưa chạy tới chỗ gắn nút này (chạy rồi thì nó gắn đè reloadUi)
+        A.fresh();
+        const api = window.pywebview && window.pywebview.api;
+        if (api && typeof api.reload_ui === "function") api.reload_ui(); else location.reload();
+      };
+      if (A.changed && !bad.some(own)) { A.changed(); return; }      // main.js ghép với câu của nó (thiếu tệp của app thì không nhờ: main.js có thể đang chạy trên nền thiếu)
+      if (!box) return;                                  // chưa đọc tới thân trang: vẽ lại lúc DOMContentLoaded
+      box.textContent = A.note;
+      box.hidden = !A.note;
+      document.documentElement.classList.toggle("boot-bad", !!A.note);       // như bootError của main.js: khung hẹp vẫn thấy chữ «Tải lại GD»
+    }
+
+    function tick() {                                    // canh tệp không bao giờ trả lời (không có sự kiện nào): chỉ chạy khi còn tệp đang chờ
+      if (!ticking) ticking = setInterval(() => {
+        document.querySelectorAll("link, script").forEach(track);
+        const wait = [...files.values()].filter(f => f.state === "wait");
+        if (!wait.length && document.readyState === "complete") { clearInterval(ticking); ticking = null; return; }
+        if (performance.now() - moved < STUCK_MS) return;
+        if (!wait.length) { decideJs(); return; }        // sự kiện load của trang còn bị một yêu cầu kẹt giữ lại: thiếu tệp JS thì không đợi nó nữa
+        wait.forEach(f => { settle(f, false); f.stuck = !f.css; });
+        if (all(false, "bad").length) decideJs();
+      }, 1000);
+    }
+    // Sự kiện của thẻ <link> / <script> không nổi bọt → nghe ở pha bắt ("load" của thẻ không đi tới window, chỉ tới document)
+    document.addEventListener("load", (e) => { const f = track(e.target); if (f) settle(f, works(f)); }, true);
+    addEventListener("load", () => {
+      document.querySelectorAll("link, script").forEach(el => { const f = track(el); if (f && !f.tries) settle(f, works(f)); });
+      decideJs();
+      paint();
+    });
+    addEventListener("error", (e) => {
+      if (e.target !== window) { if (e.target.tagName) settle(track(e.target), false); return; }
+      const el = [...document.scripts].find(s => s.src && s.src === e.filename);       // tệp JS ném lỗi NGAY LÚC NẠP (cắt cụt, lỗi cú pháp, thiếu tệp trước nó);
+      const f = el && track(el);                         // sự kiện load của nó tới sau, nên lỗi lúc chạy về sau không bị tính
+      if (f && own(f)) settle(f, false, true);
+    }, true);
+    addEventListener("DOMContentLoaded", paint);
+    tick();
+  })();
+  </script>
+
   <!-- Icons (offline) -->
   <link rel="stylesheet" href="vuexy/assets/vendor/fonts/iconify-icons.css" />
   <!-- Core CSS -->
@@ -697,20 +859,21 @@
 <script src="vuexy/assets/vendor/js/menu.js"></script>
 <script src="vuexy/assets/js/main.js"></script>
 
-<!-- App — các tệp dùng chung một phạm vi toàn cục. core.js nạp ĐẦU TIÊN (webdev.py chèn cầu nối ngay trước thẻ này), main.js nạp SAU CÙNG (khởi động) -->
-<script src="core.js"></script>
-<script src="devices.js"></script>
-<script src="esp.js"></script>
-<script src="monitor.js"></script>
-<script src="run.js"></script>
-<script src="groups.js"></script>
-<script src="steps.js"></script>
-<script src="stepedit.js"></script>
-<script src="screen.js"></script>
-<script src="orders.js"></script>
-<script src="ai.js"></script>
-<script src="alerts.js"></script>
-<script src="wallets.js"></script>
-<script src="main.js"></script>
+<!-- App — các tệp dùng chung một phạm vi toàn cục. core.js nạp ĐẦU TIÊN (webdev.py chèn cầu nối ngay trước thẻ này), main.js nạp SAU CÙNG (khởi động).
+     data-fn = hàm cấp ngoài CUỐI CÙNG của tệp: có hàm đó nghĩa là tệp đã chạy trọn (bộ canh tệp ở đầu trang) -->
+<script src="core.js" data-fn="setAuto"></script>
+<script src="devices.js" data-fn="readyAction"></script>
+<script src="esp.js" data-fn="handleEsp"></script>
+<script src="monitor.js" data-fn="uninstallTool"></script>
+<script src="run.js" data-fn="stopStatusPoll"></script>
+<script src="groups.js" data-fn="removeMember"></script>
+<script src="steps.js" data-fn="testStep"></script>
+<script src="stepedit.js" data-fn="testFlow"></script>
+<script src="screen.js" data-fn="bleStatus"></script>
+<script src="orders.js" data-fn="runApiSteps"></script>
+<script src="ai.js" data-fn="renewAiToken"></script>
+<script src="alerts.js" data-fn="aiProvidersTest"></script>
+<script src="wallets.js" data-fn="walletRemove"></script>
+<script src="main.js" data-fn="tryInit"></script>
 </body>
 </html>
