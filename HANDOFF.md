@@ -32,6 +32,17 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 22:13 — ĐƠN `NG2701022D123` (job 67) HOÀN TẤT trên máy 02: coin 22 → 822 (+800, khớp gói), ví máy 02 trên web 402,37 → 398,08 USD. Đơn thật ĐẦU TIÊN trên bản có lệnh mồi, và lần mua thật đầu tiên
+  của máy 02 (FKA bật, cờ `key_dialogs` bật).**
+  - 22:08:43 người vận hành bấm trong app «Tiếp tục từ bước «Vào gói 6. Tap chữ «Shop»»» → vào lại shop, 22:10:20 bấm lại gói «800» / «$4.29» → lần này bảng mua HIỆN (lần đầu 22:04 bấm xong 90 giây không
+    thấy — nhiều khả năng cú bấm gói không ăn hoặc shop chưa sẵn sàng ngay sau «Download Latest Data»; không phải gói «đã mua rồi»).
+  - **Chặng mua (đọc từ lịch sử bước):** «Purchase» bấm ĐÚNG 1 lần (bảng «800Coins(Paid477+Free323)» · «$4.29») → «Sign in with Apple ID» → kịch bản tự gõ mật khẩu ví → «Sign In» → hộp «You're all set» đóng
+    bằng PHÍM («nhấn phím cách vào nút «OK» (1 lần ctrl tab)» — đường của `b049a74`, lần đầu chạy thật) → «Đã mua» → đọc coin khớp. Không có hộp «Confirmation → Buy» lần này. Cả đơn 986,7 giây (gồm ~2,5 phút treo).
+  - **Lệnh mồi trong đơn này:** 2 dòng «↺ lệnh mồi trước «home»: lần 1/3 không có «pong» … → mồi lại» (21:58:19 ở hộp «konami.net»; 22:11:28 NGAY trong chặng mua, ở bước bấm «Sign In») — cả hai lần lệnh thật sau
+    đó chạy bình thường. KHÔNG có dòng «board không phản hồi» / «không rõ lệnh» nào. (Job 66 hôm 01-01 hỏng đúng ở hộp «konami.net» vì mất một câu trả lời như vậy.)
+  - 22:13:17 máy 02 nhận luôn đơn thứ hai của cùng khách `NG270102D76A1` (job 68, «1.500 Coin Sale» ×1, 8,49 USD). Dòng nhận đơn của tool ghi «ví còn 402,37 USD» trong khi web đã trừ còn 398,08 —
+    cần đối chiếu sổ ví của tool với web sau khi đơn này xong (chỉ đọc).
+  - **Đáng cân nhắc (chưa làm, cần chủ dự án quyết):** bước «Mua 1» bấm gói xong mà 90 giây không có bảng mua thì treo chờ người; vì chưa qua mốc tiền, có thể cho tool tự bấm lại gói 1–2 lần trước khi treo.
 - **2027-01-02 22:06 — ĐƠN KHÁCH `NG2701022D123` (job 67, «800 Coin Sale» ×1, 4,29 USD) ĐANG TREO TRÊN MÁY 02 «kẹt sau đăng nhập», CHƯA trừ tiền (`purchase_touched=0`). Máy giữ tài khoản game của khách. CHỜ NGƯỜI XỬ LÝ.**
   - **Ai bật máy 02:** 21:55:16 có người bật máy 02 trong app (KHÔNG phải phiên AI — phiên này chỉ bật máy 04 lúc 21:39:36; chủ dự án chưa nhắn gì trong phiên). 21:56:42 máy 02 nhận đơn (khách quen, không phải
     tài khoản thử). Đây là đơn đầu tiên chạy trên bản có lệnh mồi (`8241906`), và là lần đầu máy 02 (FKA bật, cờ `key_dialogs` bật) đi tới chặng mua.
