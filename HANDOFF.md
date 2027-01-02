@@ -32,6 +32,14 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 20:12 — cửa sổ app trên máy phụ LẠI VỠ sau lần mở 19:30:08 (lần mở để cài `1761fe5`) — lần thứ hai trong hôm nay (lần trước: mở 17:49 → ảnh của chủ dự án ~18:00), lần thứ ba trong ba ngày.**
+  - Nhìn qua ảnh chụp cửa sổ Remio (`ops/remio/rc.sh get-app-state`) lúc 20:10: đang chọn «Theo dõi» mà đầu trang là trang «Hệ thống» (`view-overview` — trang ĐẦU TIÊN trong `index.html`) với chữ xếp dọc;
+    kiểu của vuexy vẫn có, «Đã kết nối», máy 04 vẫn «Chờ đơn» và xin đơn đều. Tức đúng kiểu `style.css` không được áp dụng → mọi `.view` hiện theo thứ tự trong trang.
+  - Gỡ tại chỗ: bấm «Tải lại GD» qua Remio (20:11) → 20:12 trang «Theo dõi» hiện đúng kiểu, danh sách máy + lịch sử đủ. Ảnh trước / sau để tại scratchpad `o0102\` (có tên hiển thị của máy → không đưa vào repo).
+  - Hai lần mở app gần nhất đều vỡ → sau khi cài bản sửa giao diện, lần mở đầu tiên là phép thử thật: chụp cửa sổ TRƯỚC khi bật máy 04 (một trang, «Đã kết nối», không dải lỗi).
+  - Bản sửa giao diện: lượt test đầy đủ của mình bắt được 1 ca đỏ — `test_menuguard.py` (luật «ngoài `menuguard.py` không tệp nào nhập gì từ bên trong pywebview») vì `gui._deepen_ui_queue` có
+    `from webview import http`. Người viết sửa bằng `889bd2c` (chỉ đổi test đó: ghim ĐÚNG MỘT ngoại lệ theo tệp + hàm + câu nhập + cách dùng, 15 kiểu gần giống vẫn bị bắt); chạy lại trên cây ghép cuối 47 / 47.
+    Đang chờ kết luận kiểm độc lập (đề bài scratchpad `cmds\VERIFY_UI.md`, đã báo thêm phần này) + phần còn lại của lượt test (`fix30\res_ui`). Script gộp có cổng: scratchpad `d30\merge11.sh 889bd2c`.
 - **2027-01-02 19:32 — ĐÃ GỘP + CÀI `1761fe5` («lệnh mồi») lên máy phụ; máy 04 «Chờ đơn» trở lại, web thấy nó xin đơn. Máy 02 VẪN DỪNG (chờ chủ dự án), máy 05 nghỉ.**
   - **Đổi gì (chỉ `app/hands.py`):** trong `Hands._begin`, trước một lệnh thao tác (`click`, `rclick`, `down`, `key`, `combo`, `type`, hoặc mạch bắt đầu bằng `move` / `home`) mà cổng serial đã im quá
     `PRIME_IDLE` = 0,1 giây (không gấp, không giữa cử chỉ, sổ `_pending` trống) thì gửi `ping`, chờ «pong» ≤ 0,25 giây, tối đa 3 lần; có «pong» là ghi lệnh thật NGAY. Không «pong» nào → lệnh thật vẫn đi
