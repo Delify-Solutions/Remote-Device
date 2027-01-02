@@ -32,6 +32,21 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-03 01:45 — job 82 đã được chốt trên web (01:26, hoàn thành; ví máy 02 trừ đủ 13,67 → 282,18 USD), máy 02 tự chạy lại. Kiểm bổ sung + việc đang làm.**
+  - **Đính chính mục 22:13 về job 67:** lần bấm gói đầu (22:04) KHÔNG phải cú bấm trượt. Ảnh `error` của job lúc treo (22:06:02): game hiện hộp **«Unable to Purchase — An unexpected error has occurred. Error code:
+    20-26-0-0»** (nút OK) phủ trên danh sách gói. Tool không có luật nào cho chữ này ở chặng chờ bảng mua nên chờ đủ 90 giây rồi treo «bảng mua App Store không hiện». Người vận hành chạy lại từ «Shop» thì bảng mua ra
+    và Apple hỏi đăng nhập. Chưa rõ mã lỗi nghĩa là gì (lần mua đầu của máy 02 sau nhiều ngày); 18 gói sau đó không gặp lại. → Việc «tự bấm lại gói 2 lần» chủ dự án chọn sẽ làm theo đúng ca này: trước mốc tiền, thấy
+    hộp lỗi đó thì bấm OK rồi bấm lại gói (nhận diện lại từ đầu), tối đa 2 lần; màn hình y nguyên cũng vậy; đã thấy bảng mua / hộp của Apple ở bất kỳ lúc nào thì KHÔNG được coi là «chưa thể trừ tiền». CHƯA giao viết.
+  - **Dựng lại lỗi job 82 bằng chính `cards.CardBook`:** hai màn giống nhau → 1 ô khớp; màn thứ hai thay ô «1.500» bằng ô «Starter Set» → 2 ô khớp; cả hai màn sau khi ô mất → 1. Trong `_find_card` chỉ đường «lướt rồi
+    thấy» mới nhìn ô hai lần liền nhau (`stable_look` ×2) — đó là chỗ cuộc đua xảy ra. Đang giao viết bản sửa ở `fix30\idfix` (đề bài scratchpad `cmds\BRIEF_ID.md`: chỉ tha «danh sách TỰ ĐỔI khi không có cú lướt nào
+    của tool ở giữa» → bỏ sổ, bắt đầu lại có trần; giữ mọi luật từ chối; xét cả `_scan_all` / `_once_left`; thêm dấu vết dò lại).
+  - **Lịch sử bước của máy 02 từ 21:55 tới 01:28 (15 lần nhận đơn, 19 gói):** «Purchase» bấm 1 lần ở CẢ 19 gói; 13 dòng «lệnh mồi … → mồi lại», 0 dòng «thôi mồi»; 2 dòng «không rõ lệnh «move» … bộ đếm … → lệnh ĐÃ CHẠY»
+    (đường bộ đếm của `badda09`, giữa chuỗi lệnh liền nhau); 0 dòng «board không phản hồi». Bước hỏng không tính bước tuỳ chọn: 3 (chờ bảng mua job 67; «Chờ chữ Terms of Use» 15 giây; «Tap chữ You can purchase» 8 giây).
+    Thời gian theo loại bước (tổng ~7.080 giây): `tap_if` 3.681 (140 bước, TB 26 — phần lớn là chờ), `tap_text` 2.473 (221 bước, TB 11,2), `tap` 329 (44, TB 7,5), `wait_text` 225, `type` 186, `key` 12 (30, TB 0,4)
+    → các cú bấm con trỏ (`tap_text` + `tap`) chiếm ~40% thời gian bước, ~190 giây mỗi đơn.
+  - **Đối chiếu ví (chỉ đọc, 01:29):** tool 02 = 282,18 USD, 04 = 10 JPY, 05 = 432,13 USD — KHỚP web (`farm_wallets`), không còn khoản giữ. Dòng «ví còn 402,37» lúc 22:13 chỉ là lời ghi lúc nhận đơn, sổ vẫn đúng.
+  - Đang chạy song song: người viết `fix30\idfix` (nhận diện ô) và người kiểm độc lập đợt 2 bộ canh tệp (`6015f6b`, đề bài `cmds\VERIFY_UI2.md`). Chưa gộp / cài gì mới. Việc tăng tốc con trỏ + phím ở trang đăng nhập +
+    bật Full Keyboard Access cho máy 04 / nút Setup: CHƯA bắt đầu (phải đo trên máy thật; máy bật cờ lần đầu vẫn theo luật «đơn đầu một gói, có người xem» trừ khi chủ dự án bỏ).
 - **2027-01-03 01:30 — (1) ĐƠN `NG270103D8B52` (job 82, 3 gói) Ở ĐỐI SOÁT, MÁY 02 DỪNG CHỜ WEB CHỐT; (2) chủ dự án chốt 4 việc + «đồng bộ các máy đều kiểu mới»; (3) từ 21:56 máy 02 đã xong 12 đơn thật trên `8241906`.**
   - **Job 82 — chuyện gì:** gói 1 «1.500 Coin Sale» mua xong 01:10:14 (coin 160 → 1.660, «Purchase» 1 lần). Tìm gói 2 «800 Coin Sale» (01:10:23 → 01:10:58) thì dừng: «nhận diện ô … không chắc: hai ô khác nhau cùng
     khớp gói khi lướt danh sách» → CHƯA bấm mua gói 2, gói 3 («190 Coin Sale») chưa làm → «Nạp được 1/3 gói», đối soát. Trừ thật 8,49 USD; ví máy 02 trên web: số dư 295,85 USD, đang GIỮ 13,67 USD tới khi chốt đơn.
