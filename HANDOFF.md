@@ -32,6 +32,16 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-03 04:40 — kiểm độc lập bản sửa nhận diện `cc0b4fa`: «CHƯA ĐƯỢC» — một CRITICAL (C1). Đã giao người viết vòng 2. KHÔNG gộp / cài `cc0b4fa`.**
+  - **C1:** lần «quét hết» sau khi danh sách tự đổi vẫn BẤM dù chính nó đọc rõ HAI ô khớp gói (lượt kiểm chỉ hỏi «có ô khớp không», không đếm; `same_list` coi lệch đúng dòng giá là cùng ô; lượt lướt tới ô đích gặp ô khớp
+    khác chữ thì bỏ qua). Tái hiện: chuỗi job 82 + một ô thứ hai «800 · $4.29» khác dòng Paid / Free + lượt đầu đọc sai giá ô đó → bản cũ từ chối, bản mới bấm. Thực tế thấp (cần hai gói cùng coin + giá — cửa hàng hiện
+    không có), nhưng đúng lớp «cũ từ chối, mới bấm». Người kiểm có bản vá thử 4 dòng khép được (gặp ô khớp khác chữ ô đã chốt → coi là danh sách đổi), chưa tăng từ chối oan.
+  - **W1:** mới sửa NỬA cuộc đua — gỡ ô đứng SAU ô đích (job 82) hết từ chối oan (24 / 720 thời điểm → 0); gỡ ô đứng TRƯỚC ô đích (mua 800 rồi 1.500; 190 rồi 800) vẫn từ chối như bản cũ (24 / 720). Đề xuất: mua xong gói
+    «1 lần» thì chờ ô của nó biến mất (có trần) rồi mới tìm gói kế. **W2 / W3:** «hai lượt phải khớp» của `_scan_all` / `_once_left` làm tăng «không chắc» khi OCR chập chờn (mô hình nhiễu 1%: kiểm gói «1 lần» 66 / 400
+    «đã mua» thành «không chắc») — hai đường này hiện chưa bật trên máy thật. **W4:** 6 đột biến chưa có test giữ.
+  - **Điều đã được xác nhận:** 13.300 thế giới ngẫu nhiên không lần nào chọn ô không khớp gói; tìm thường trên danh sách yên Y HỆT bản cũ (0 / 305 ca khác về số lần nhìn / cú lướt / thời gian); khe «danh sách đổi ngay
+    trước cú chạm» có sẵn từ bản cũ, không bị nới; dấu vết dò lại ổn (≤ 10 dòng × 270 ký tự, chỉ chữ của ô).
+  - Lượt test đầy đủ của mình trên `cc0b4fa` (`fix30\res_id`) vẫn cho chạy nốt để biết sớm `test_api_mode` / `test_nav` có đỏ không; KHÔNG dùng để gộp (mã sẽ đổi).
 - **2027-01-03 04:00 — trạng thái các việc đang làm (CHƯA gộp / cài gì mới; bản chạy thật vẫn là `8241906`). MÁY 02 KHÔNG XIN ĐƠN từ 01:25: app báo «Chưa sẵn sàng: Bluetooth chưa nối với iPhone» — cần NGƯỜI bật / nối lại
   Bluetooth trên iPhone 02 (đã báo chủ dự án 01:36; có thể Bluetooth bị tắt lúc nạp tay job 82). Máy 04 xin đơn đều nhưng ví 10 JPY → hiện không máy nào nhận được đơn.**
   - **Sửa nhận diện ô gói khi danh sách tự đổi:** người viết xong `cc0b4fa` (nhánh `fix/list-self-change` ở `fix30\idfix`; `cards.py` +63, `jobflow.py` +29, `stepexec.py` +294 / −65, mới `test_list_change.py` 74 ca; các bộ
