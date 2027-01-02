@@ -32,6 +32,19 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 22:06 — ĐƠN KHÁCH `NG2701022D123` (job 67, «800 Coin Sale» ×1, 4,29 USD) ĐANG TREO TRÊN MÁY 02 «kẹt sau đăng nhập», CHƯA trừ tiền (`purchase_touched=0`). Máy giữ tài khoản game của khách. CHỜ NGƯỜI XỬ LÝ.**
+  - **Ai bật máy 02:** 21:55:16 có người bật máy 02 trong app (KHÔNG phải phiên AI — phiên này chỉ bật máy 04 lúc 21:39:36; chủ dự án chưa nhắn gì trong phiên). 21:56:42 máy 02 nhận đơn (khách quen, không phải
+    tài khoản thử). Đây là đơn đầu tiên chạy trên bản có lệnh mồi (`8241906`), và là lần đầu máy 02 (FKA bật, cờ `key_dialogs` bật) đi tới chặng mua.
+  - **Chặng đăng nhập: QUA HẾT** — hộp «konami.net» (chỗ hỏng ở job 66 hôm 01-01) bấm được ở 21:58:09–21:58:29; ngay trong bước đó nhật ký có «↺ lệnh mồi trước «home»: lần 1/3 không có «pong» … → mồi lại»
+    (lệnh mồi hứng đúng một lần mất câu trả lời đầu tiên sau quãng nghỉ); gõ tài khoản / mật khẩu, khách nhập OTP 22:00 (vào 6 / 6 ô), «Đăng nhập thành công» 22:02:56 (còn 9 lượt chuyển dữ liệu).
+    Lúc 21:57:21 bước dọn hộp thoại đầu game chờ 32 giây rồi hỏi AI, AI không trả lời được (khoá OpenAI sai — việc cũ) nhưng bước vẫn xong.
+  - **Chặng mua: DỪNG TRƯỚC mốc tiền.** 22:04:11 bấm gói «800» có «$4.29» (bước báo xong); 22:04:22 → 22:05:54 chờ 90 giây KHÔNG thấy bảng mua «App Store» → «chưa bấm «Purchase», chưa thể trừ tiền» → 22:06:01 treo
+    trên web ở bước «Mua 1» («tiếp tục từ một bước / nạp tay / huỷ + hoàn»). Không có dòng «board không phản hồi» / «không rõ» nào. `hold_notified_at` trên web còn NULL (chưa thấy báo Telegram).
+  - **Chưa biết vì sao bảng mua không hiện** (phiên AI không được xem màn hình máy đang giữ tài khoản khách). Khả năng: (1) gói «Sale» chỉ mua MỘT lần mỗi tài khoản game — tài khoản này đã mua rồi thì bấm không ra
+    bảng mua (nhật ký 22:03:05: pool chưa khai `list_start` / `list_end` nên KHÔNG kiểm trước gói «1 lần»; web không có đơn cũ nào của tài khoản game này); (2) cú bấm gói trượt; (3) hộp của Apple (đăng nhập /
+    mật khẩu) hiện thay cho bảng mua — lần đầu máy 02 thử mua thật. Người xem máy cần nhìn màn hình iPhone 02 rồi chọn: «Tiếp tục từ bước «Mua 1»» (an toàn: tool chưa bấm «Purchase»), nạp tay, hoặc huỷ + hoàn.
+  - **Đơn thứ hai của cùng khách** `NG270102D76A1` («1.500 Coin Sale» ×1, đặt 21:59:25) đã trả tiền, CHƯA máy nào nhận: máy 02 đang treo, máy 04 ví 10 JPY, máy 05 nghỉ.
+  - Phiên AI KHÔNG đụng máy 02, không tiếp tục / huỷ / hoàn đơn; chỉ đọc nhật ký + web, đã báo chủ dự án trong phiên (thông báo đẩy chỉ tới được màn hình laptop).
 - **2027-01-02 21:40 — ĐÃ GỘP + CÀI `8241906` (sửa «giao diện app vỡ») lên máy phụ; 3 / 3 lần mở app trên bản mới đều hiện đúng; máy 04 «Chờ đơn» trở lại 21:39:36, web thấy nó xin đơn. Máy 02 VẪN DỪNG, máy 05 nghỉ.**
   - **Đổi gì:** `app/gui.py` (`_deepen_ui_queue`, gọi ngay trước `webview.start()`: bọc `webview.http.make_server` để máy chủ tệp của cửa sổ có hàng chờ kết nối 128 thay vì 5), `app/web/index.html` (luật ẩn / hiện
     trang nội tuyến + bộ canh tệp: CSS hỏng → nạp lại tại chỗ ≤ 5 lần; thiếu tệp JS lúc khởi động → tự tải lại trang ≤ 3 lần, hoãn khi người dùng đang bận; hết lượt → dải lỗi nêu tên tệp), `app/web/main.js`
