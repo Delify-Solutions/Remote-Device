@@ -32,6 +32,13 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 22:40 — đơn thứ ba trên máy 02 `NG270102DAB01` (job 69, HAI gói) HOÀN TẤT 22:35: «1.500 Coin Sale» coin 10 → 1.510, «300 Coin» 1.510 → 1.810 (khớp cả hai); ví máy 02 trên web 389,59 → 378,51 USD
+  (trừ đúng 11,08). Ba đơn thật liền nhau trên máy 02 bằng bản `8241906` đều xong (991 / 606 / 716 giây), chỉ job 67 treo một lần TRƯỚC mốc tiền. 22:36 cả máy 02 và 04 «Chờ đơn», không đơn nào chờ.**
+  - Đây là đơn NHIỀU GÓI đầu tiên của máy 02 với cờ «bấm hộp thoại bằng phím» — chạy khi có người vận hành ngồi ở app. Máy 02 hiện do người đó bật; phiên AI không dừng, không bật lại.
+  - **Kênh lệnh qua Remio HỎNG từ ~22:16:** cửa sổ Remio trên laptop tự nối lại phiên lúc đó (tiêu đề «Connected» đếm lại từ 0); từ đó đọc bộ nhớ tạm của laptop luôn báo «Requested Clipboard operation did
+    not succeed» khi Remio là chủ bộ nhớ tạm → `rs2.sh` không đọc được câu trả lời (yêu cầu có thể vẫn sang được máy phụ). Chưa thử đóng / mở lại Remio (app của chủ dự án). Trong lúc kênh hỏng các lần thử của
+    phiên AI (22:20 → 22:39, ~6 lần) có thể đã ghi đè bộ nhớ tạm của người đang dùng máy phụ — đã NGỪNG dùng kênh. Theo dõi đơn / máy vẫn đủ qua web (`ops/vps/q.sh`).
+  - **Còn nợ khi kênh chạy lại:** đọc lịch sử bước của job 68 / 69 (số cú bấm «Purchase» / «Buy», dòng «lệnh mồi» / «không rõ»), đối chiếu sổ ví của tool với web (web: 02 = 378,51 USD, 04 = 10 JPY, 05 = 432,13 USD).
 - **2027-01-02 22:25 — đơn thứ hai trên máy 02 `NG270102D76A1` (job 68, «1.500 Coin Sale» ×1) HOÀN TẤT 22:22: coin 80 → 1.580 (+1.500, khớp gói), không treo lần nào; ví máy 02 trên web 398,08 → 389,59 USD (trừ đúng 8,49).
   Máy 02 đang chạy đơn thứ ba `NG270102DAB01` (job 69, HAI gói: «1.500 Coin Sale» ×1 + «300 Coin» ×1, 11,08 USD) — có người vận hành ngồi ở app (họ bật máy 02 lúc 21:55 và đã gỡ treo job 67).**
   - Phiên AI chỉ theo dõi qua web (`tool_jobs`: `status` / `stage` / `hold_since` / `message`), không đụng máy 02. Kênh lệnh qua Remio (bộ nhớ tạm) từ 22:20 không trả lời (2 lần hết giờ, 1 lần rỗng) — có thể do
