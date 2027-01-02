@@ -32,6 +32,11 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 22:25 — đơn thứ hai trên máy 02 `NG270102D76A1` (job 68, «1.500 Coin Sale» ×1) HOÀN TẤT 22:22: coin 80 → 1.580 (+1.500, khớp gói), không treo lần nào; ví máy 02 trên web 398,08 → 389,59 USD (trừ đúng 8,49).
+  Máy 02 đang chạy đơn thứ ba `NG270102DAB01` (job 69, HAI gói: «1.500 Coin Sale» ×1 + «300 Coin» ×1, 11,08 USD) — có người vận hành ngồi ở app (họ bật máy 02 lúc 21:55 và đã gỡ treo job 67).**
+  - Phiên AI chỉ theo dõi qua web (`tool_jobs`: `status` / `stage` / `hold_since` / `message`), không đụng máy 02. Kênh lệnh qua Remio (bộ nhớ tạm) từ 22:20 không trả lời (2 lần hết giờ, 1 lần rỗng) — có thể do
+    người vận hành đang dùng máy phụ; KHÔNG dùng kênh này khi họ đang thao tác (bộ nhớ tạm dùng chung). Việc còn nợ khi máy rảnh: đọc lịch sử bước của job 68 / 69 (tìm «lệnh mồi» / «không rõ», số cú bấm
+    «Purchase» / «Buy») và đối chiếu sổ ví của tool với web.
 - **2027-01-02 22:13 — ĐƠN `NG2701022D123` (job 67) HOÀN TẤT trên máy 02: coin 22 → 822 (+800, khớp gói), ví máy 02 trên web 402,37 → 398,08 USD. Đơn thật ĐẦU TIÊN trên bản có lệnh mồi, và lần mua thật đầu tiên
   của máy 02 (FKA bật, cờ `key_dialogs` bật).**
   - 22:08:43 người vận hành bấm trong app «Tiếp tục từ bước «Vào gói 6. Tap chữ «Shop»»» → vào lại shop, 22:10:20 bấm lại gói «800» / «$4.29» → lần này bảng mua HIỆN (lần đầu 22:04 bấm xong 90 giây không
