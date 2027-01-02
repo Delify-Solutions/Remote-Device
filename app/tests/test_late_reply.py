@@ -46,7 +46,11 @@ class Clock:
 
 class Board:
     """Cổng serial + firmware giả. `plan(n, lệnh)` → {lost, late, dup, log} cho câu trả lời của lệnh thứ n; `up(t)` = Bluetooth có đang nối lúc t không.
-    `ran` = những lệnh ĐÃ chạy thật (tới iPhone)."""
+    `ran` = những lệnh ĐÃ chạy thật (tới iPhone).
+    `ping` (lệnh mồi của Hands): trả «pong» dù Bluetooth có nối hay không, như firmware; không chiếm số thứ tự của `plan` (cùng kịch bản lỗi có mồi hay không mồi).
+    `pongs(k)` → {lost, late, cut} cho «pong» thứ k."""
+    pongs = staticmethod(lambda k: {})
+    pings = 0
 
     def __init__(self, clock, plan=None, up=None):
         self.c, self.plan, self.up = clock, plan or (lambda n, w: {}), up or (lambda t: True)
@@ -58,6 +62,14 @@ class Board:
             if not cmd:
                 continue
             w = cmd.split(" ")[0]
+            if w == "ping":
+                self.pings += 1
+                how = self.pongs(self.pings) or {}
+                self.free = max(self.free, self.c.t)
+                if not how.get("lost"):
+                    self.gone = max(self.gone, self.free + how.get("late", 0.0))
+                    self.way.append((self.gone, ("pong"[how.get("cut", 0):] + "\n").encode()))
+                continue
             self.n += 1
             how = self.plan(self.n, w) or {}
             t = max(self.free, self.c.t) + how.get("hang", 0.0)         # (hang: board đứng chừng ấy giây rồi mới làm lệnh này — và mọi lệnh sau nó)
@@ -408,8 +420,8 @@ def money_tests():
         n = Screen(h, lambda: "Password")
         n.buying = True
         r = stepexec.exec_step(n, step, {})
-        ok(r == (False, "board không phản hồi (không rõ lệnh đã chạy hay chưa)", True) and [x[2].split(" ")[0].strip() for x in c.log if x[1] == "gửi"] == ["combo", "key", "type"],
-           "…giai đoạn MUA: đúng ba lệnh như cũ, không `status`, không gõ lại, lời báo như cũ", (r, c.log[-3:]))
+        ok(r == (False, "board không phản hồi (không rõ lệnh đã chạy hay chưa)", True) and [x[2].split(" ")[0].strip() for x in c.log if x[1] == "gửi" and x[2] != "ping\n"] == ["combo", "key", "type"],
+           "…giai đoạn MUA: đúng ba lệnh như cũ (ngoài lệnh mồi), không `status`, không gõ lại, lời báo như cũ", (r, c.log[-3:]))
     down = [0.0]
     c, b, h, _ = rig(lambda k, w: {"lost": True} if w == "type" and down[0] == 0 and not down.__setitem__(0, 1000 + 12.0) else {}, up=lambda t: not (down[0] and t < down[0]))
     r = stepexec.exec_step(Screen(h, lambda: "Password"), step, {})
@@ -465,8 +477,8 @@ def normal_tests():
     stepexec.click(n); KEY(n); h.send("home")
     acts = [(k, v) for _, k, v in c.log]
     naps = [round(v, 2) for k, v in acts if k == "nghỉ"]
-    ok([v for k, v in acts if k == "gửi"] == ["click\nmove 1 0\nmove -1 0\n", "key enter\n", "home\n"] and naps[0] == Hands.CLICK_DWELL and len(naps) == 3 and naps[1] <= Hands.MIN_GAP
-       and naps[2] <= Hands.AFTER_RELEASE + 0.15 and c.t - t < 1.4, "đứng yên 0,5 s → một mạch bấm; phím chờ nhịp ngắn; ghim góc chờ AFTER_RELEASE; không lệnh / quãng nghỉ nào thêm", (acts, c.t - t))
+    ok([v for k, v in acts if k == "gửi"] == ["ping\n", "click\nmove 1 0\nmove -1 0\n", "key enter\n", "ping\n", "home\n"] and naps[0] == Hands.CLICK_DWELL and len(naps) == 3 and naps[1] <= Hands.MIN_GAP
+       and naps[2] <= Hands.AFTER_RELEASE + 0.15 and c.t - t < 1.4, "đứng yên 0,5 s → một mạch bấm; phím chờ nhịp ngắn; ghim góc chờ AFTER_RELEASE; chỉ thêm một lệnh mồi sau mỗi quãng nghỉ dài, không quãng nghỉ nào thêm", (acts, c.t - t))
 
 
 def main():

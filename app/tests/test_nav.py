@@ -2415,6 +2415,8 @@ def main():
         def reset_input_buffer(self): self.queue = b""
         def flush(self): pass
         def write(self, data):
+            if data == b"ping\n":                # lệnh mồi (Hands._prime — test_prime.py): board trả lời ngay; không tính vào chuỗi lệnh đang xét
+                self.queue += b"pong\n"; return
             self.writes.append(data.decode())
             if self.feed is not None:
                 return
@@ -2510,6 +2512,7 @@ def main():
     ok((p0, p1, p2, p3) == (0, 1, 2, 3), "đếm số lần NHẤN nút: di chuột / phím không tính; bấm, vuốt, giữ mỗi thứ +1 (để biết một cử chỉ hỏng đã kịp chạm vào máy chưa)", (p0, p1, p2, p3))
     class DropBle(FakeSerial):                       # Bluetooth rớt đúng lúc đang giữ: lệnh nhả bị board từ chối
         def write(self, data):
+            if data == b"ping\n": return super().write(data)
             self.writes.append(data.decode())
             for line in data.decode().split("\n"):
                 if line:
@@ -2588,6 +2591,7 @@ def main():
     ok(r == (True, "", True) and waited == [8] and h.ser.writes == ["down\n", UP, UP], "Bluetooth rớt đúng lúc đang giữ → chờ nối lại rồi nhả lần nữa", (r, waited, h.ser.writes))
     class Off(FakeSerial):                           # chưa nối Bluetooth: board từ chối cả lệnh nhấn; nối lại sau `ups` lần chờ
         def write(self, data):
+            if data == b"ping\n": return super().write(data)
             self.writes.append(data.decode())
             for line in data.decode().split("\n"):
                 if line: self.queue += (("OK " + line.split(" ")[0] if self.on else "ERR not-connected") + "\n").encode()
@@ -2655,7 +2659,7 @@ def main():
         n_ = pnav(h, keep)
         if mode is not None: h.CLICK_WAKE = mode
         put = h.ser.write
-        h.ser.write = lambda data: (ev.append(("gửi", data.decode())), put(data))[1]
+        h.ser.write = lambda data: (data == b"ping\n" or ev.append(("gửi", data.decode())), put(data))[1]      # (lệnh mồi: không ghi)
         return h, n_, ev
     def play(fn, ev, real=False, cut=None):
         """Chạy `fn`, ghi mọi quãng nghỉ vào `ev`; quãng giữ nút (ngay sau `down`) luôn nghỉ thật. `cut` = quãng nghỉ thứ mấy SAU lệnh nhả thì bị ngắt."""
@@ -2704,6 +2708,7 @@ def main():
            "wake %s: board từ chối lệnh bấm (chưa nối) → nối lại rồi bấm đúng một cú" % mode, (r, ev))
     class WakeOff(FakeSerial):                       # lệnh bấm mất phản hồi, còn WAKE gửi sau đó thì bị từ chối
         def write(self, data):
+            if data == b"ping\n": return super().write(data)
             self.writes.append(data.decode())
             if data.startswith(b"move"): self.queue += b"ERR not-connected\nERR not-connected\nOK ble=disconnected\n"
     h, n_, ev = wnav("late", ser=WakeOff()); h.CLICK_ACK = 0.05; r = play(lambda: stepexec.click(n_), ev)

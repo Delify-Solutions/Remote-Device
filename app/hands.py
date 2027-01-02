@@ -123,6 +123,7 @@ class Hands:
         số), các núm chỉnh CLICK_* và dấu «chưa báo đã nhả» (_wake_due / _up_due: nợ với iPhone, không phải với cổng)."""
         self._rx, self._pending, self._owed, self._left, self._extra, self._homed_at = b"", (), False, 0, (), None
         self._base = None
+        self._strays, self._held, self._io_at = 0, False, 0.0
 
     def _drain(self, end: float | None = None):
         """Đọc bỏ hết rác khởi động (boot log) cho tới khi im (`end`: hạn chót)."""
@@ -137,15 +138,21 @@ class Hands:
     REPLY = {"ping": ("pong",), "whoami": ("NAME ",), "status": ("OK ble=",)}
     MIN_GAP = 0.06      # nghỉ tối thiểu giữa hai lệnh liên tiếp (đừng dồn sự kiện HID sát nhau quá)
 
-    def _lines(self, deadline: float):
+    def _lines(self, deadline: float, prime: bool = False):
         """Sinh lần lượt từng DÒNG trọn vẹn board gửi về, cho tới hạn `deadline`. Dòng mới về một nửa thì gom
-        tiếp chứ không trả nửa dòng (đọc theo timeout ngắn hay cắt đôi một dòng thành hai mẩu vô nghĩa)."""
+        tiếp chứ không trả nửa dòng (đọc theo timeout ngắn hay cắt đôi một dòng thành hai mẩu vô nghĩa).
+        «pong» của lệnh mồi không phải câu trả lời của lệnh nào bên gọi đang chờ → chỉ _prime() (`prime`) thấy nó, mọi nơi đọc khác coi như không có."""
         while True:
             nl = self._rx.find(b"\n")
             if nl >= 0:
                 line, self._rx = self._rx[:nl], self._rx[nl + 1:]
                 text = line.decode("utf-8", "ignore").strip()
                 if text:
+                    self._io_at = time.time()
+                    if self._stray_pong(text):
+                        if prime:
+                            yield text
+                        continue
                     self._raw, self._raw_n = (*self._raw, text)[-64:], self._raw_n + 1
                     if text.startswith("BOOT"):
                         self._base = None                    # board vừa khởi động lại: bộ đếm của nó về 0
@@ -173,6 +180,9 @@ class Hands:
     def _answered(self, line: str):
         """Board vừa trả `line` → bỏ khỏi _pending những lệnh CHẮC CHẮN đã được trả lời (dòng này là của lệnh đầu tiên khớp, hoặc của lệnh sau nó)."""
         self._left = len(self._pending)
+        if line == "pong" and self._strays:
+            self._strays -= 1               # có `ping` của bên gọi đang chờ, mà «pong» này có thể là của lệnh mồi trước nó → không chứng minh được gì cho sổ
+            return
         if line.startswith("ERR"):
             if not self._pending or "not-connected" not in line:
                 self._base = None           # câu trả lời thừa, hoặc lời chê một dòng app không hề gửi (rác trên đường truyền) → bộ đếm của board có thể cao hơn sổ
@@ -181,6 +191,7 @@ class Hands:
         i = next((i for i, w in enumerate(self._pending) if line.startswith(self.REPLY.get(w, ("OK " + w,)))), None)
         if i is not None:
             self._pending = self._pending[i + 1:]
+            self._strays = 0                # (lệnh vừa được trả lời ghi SAU lệnh mồi gần nhất — chỉ mồi khi sổ trống — nên «pong» chưa thấy thì đã mất hẳn)
             if line.startswith("OK ble="):
                 self._heard(line)
         elif line.startswith("OK "):
@@ -205,7 +216,7 @@ class Hands:
     # vào `status` sau; board khởi động lại). Bằng đúng mốc nghĩa là không có chuyện nào trong số đó: mọi dòng từ mốc tới giờ đã được xử lý. Chỉ rác trên đường
     # truyền thành một dòng thừa mới làm nó CAO hơn — board trả ERR cho dòng đó: thấy câu trả lời thừa thì bỏ mốc (_answered), thấy lúc đang xét thì không kết luận.
     _base = None
-    _wrote = 0              # số dòng lệnh đã ghi ra cổng (đếm ở MỘT chỗ: _begin)
+    _wrote = 0              # số dòng lệnh đã ghi ra cổng (đếm ở hai chỗ ghi: _begin, _prime)
     _counts = False         # board này đã từng trả `status` có `cmds=` chưa (firmware cũ: không bao giờ → không bao giờ hỏi thêm câu nào)
     _raw, _raw_n = (), 0    # các dòng thô gần nhất board gửi về / tổng số dòng đã đọc
     _at = (None, 0.0, 0)    # lúc ghi lệnh thao tác gần nhất: (mốc có TRƯỚC nó, giờ, _raw_n)
@@ -314,6 +325,65 @@ class Hands:
                 pass
         return not why
 
+    # ---- Lệnh mồi: không để một lệnh thao tác là lệnh ĐẦU TIÊN sau quãng cổng nghỉ ----
+    # Đo thật 2027-01-02 trên hai board: nghỉ vài giây rồi gửi ba lệnh liền nhau → câu trả lời của lệnh thứ nhất mất 33/1.560, của lệnh thứ hai / ba 0/2.360 (board đã chạy
+    # lệnh, câu trả lời không về muộn; lệnh nào cũng vậy, kể cả `ping`). Trước mỗi cú bấm / phím app chụp + đọc màn hình vài giây → chính cú bấm là lệnh thứ nhất.
+    #   Nên trước lệnh thao tác mà cổng đã im quá PRIME_IDLE: gửi `ping` (không đụng tới iPhone), và chỉ ghi lệnh thật NGAY SAU khi vừa nhận được «pong». Thử bằng
+    # nguyên mẫu, xen kẽ: không mồi mất 7/760, có mồi 0/760. Mồi không bấm / gõ / gửi lại gì, không đổi sổ _pending / _owed: lệnh thật thành hay bại, rõ hay không rõ
+    # đều xét y như khi không mồi; hết lượt mà không có «pong» nào thì lệnh thật vẫn đi như trước.
+    PRIME_IDLE = 0.1        # cổng im (không ghi, không đọc được dòng nào) quá chừng này giây thì mồi. Lớn hơn nhịp MIN_GAP → các lệnh gửi liền nhau không mồi. None / 0 = tắt hẳn
+    PRIME_WAIT = 0.25       # chờ «pong» của mỗi lệnh mồi tối đa chừng này giây (board trả lời trong ~0,03 giây; đo thật: không về ngay thì không về nữa)
+    PRIME_TRIES = 3         # …tối đa chừng này lệnh mồi cho một lệnh thật → lệnh thật đi trễ thêm không quá PRIME_TRIES × PRIME_WAIT
+    primes = primes_lost = primes_out = 0       # để đo ở máy thật: số `ping` mồi đã gửi / số không thấy «pong» / số lần hết lượt mà không có «pong» nào
+    _io_at = 0.0            # lúc ghi / đọc được dòng gần nhất trên cổng
+    _held = False           # đã ghi lệnh nhấn `down` mà chưa ghi lệnh nhả → đang ở GIỮA một cử chỉ: không chen gì vào
+    _strays = 0             # số «pong» của lệnh mồi CÒN CÓ THỂ về (chỉ có thể thừa, không thiếu — như _pending)
+    _PONG = re.compile(r"(?:ong|ng|g)?(?:pong)*(?:pon|po|p)?")     # «pong», hoặc mẩu đầu / mẩu đuôi của nó, kể cả dính nhau vì rơi dấu xuống dòng (chỉ so với dòng không rỗng)
+
+    def _stray_pong(self, text: str) -> bool:
+        """Dòng này là «pong» của một lệnh mồi (kể cả về muộn, cụt)? Không có lệnh mồi nào còn nợ «pong» → không bao giờ. Bên gọi cũng đang chờ một `ping` của nó thì để
+        dòng đi tiếp cho bên gọi (board đúng là còn sống), phần sổ do _answered giữ."""
+        if not self._strays or "ping" in self._pending or not self._PONG.fullmatch(text):
+            return False
+        self._strays -= 1
+        return True
+
+    def _cold(self, words: list) -> bool:
+        """Mạch lệnh `words` sắp ghi có phải mồi trước không: có lệnh bấm / phím / gõ, hoặc bắt đầu bằng lệnh di chuột; cổng đã im quá PRIME_IDLE; không đang giữa cử chỉ."""
+        return bool(self.PRIME_IDLE) and not self._held and (any(w in self.ONCE for w in words) or words[:1] in (["home"], ["move"])) \
+            and not 0 <= time.time() - self._io_at <= self.PRIME_IDLE
+
+    def _prime(self, words: list):
+        """Gửi `ping` tới khi vừa nhận được một «pong», tối đa PRIME_TRIES lần. Chỉ gọi từ _begin, khi sổ _pending TRỐNG: không câu trả lời nào của lệnh trước còn có thể
+        về trong lúc chờ. `ping` không vào sổ, không đặt _owed / _sent_at; nó vẫn là một dòng board đếm (_wrote). Không ném lỗi: cổng hỏng thì lệnh thật ngay sau tự báo."""
+        for n in range(1, self.PRIME_TRIES + 1):
+            got = why = ""
+            try:
+                base, self._base = self._base, None     # (ghi lỗi giữa chừng → mất mốc, như mọi lần ghi — xem _begin)
+                self._wrote, self.primes, self._strays = self._wrote + 1, self.primes + 1, self._strays + 1
+                self.ser.write(b"ping\n")
+                self.ser.flush()
+                self._io_at, self._base = time.time(), base
+                got = next((x for x in self._lines(time.time() + self.PRIME_WAIT, prime=True) if self._PONG.fullmatch(x)), "")
+                self.ser.timeout = 2.0
+            except Exception as e:
+                why = "cổng serial lỗi (%s)" % e.__class__.__name__
+            if got == "pong":
+                break
+            self.primes_lost += 1                       # (mẩu «ong» cũng là mất: số đo chỉ bảo đảm sau một câu trả lời nguyên vẹn)
+            out = bool(why) or n == self.PRIME_TRIES
+            self.primes_out += out
+            if self.on_unsure is not None:
+                try:
+                    self.on_unsure("lệnh mồi trước «%s»: lần %d/%d %s → %s" % (
+                        " + ".join(dict.fromkeys(words)), n, self.PRIME_TRIES, why or "không có «pong» trong %g giây" % self.PRIME_WAIT if not got else "«pong» về bị cụt",
+                        "thôi mồi, vẫn gửi lệnh như thường" if out else "mồi lại"))
+                except Exception:
+                    pass
+            if out:
+                break
+        self._sweep()                                   # dòng lạ về cùng lúc với «pong» là có TRƯỚC lệnh thật → ghi sổ rồi bỏ, không để nó bị đọc thành câu trả lời của lệnh thật
+
     def _sweep(self):
         """Dọn hàng chờ đọc trước khi gửi lệnh mới: không chờ gì, và mọi câu trả lời đã về đều được GHI SỔ rồi mới bỏ (xoá trắng bộ đệm thì sổ tưởng chúng
         còn sắp tới). Dòng mới về một nửa mà còn lệnh chưa được trả lời thì giữ lại, đọc tiếp sau; không còn thì là mẩu log → bỏ."""
@@ -376,7 +446,13 @@ class Hands:
             while time.time() < min(end, quiet):
                 if next(self._lines(time.time() + 0.05), None) is not None:
                     quiet = time.time() + 0.25
+        cold = not urgent and self._cold(words)     # (xét TRƯỚC khi dọn hàng chờ: dòng dọn ra đã tới từ lúc nào không biết)
         self._sweep()
+        if cold and not self._pending:      # Sổ còn lệnh chưa được trả lời → không mồi: «pong» khi đó chỉ về sau câu muộn của lệnh trước, chờ nó là đổi giờ gửi và cách đọc của lệnh thật
+            t = time.time()
+            self._prime(words)
+            if any(w in ("click", "rclick", "up") for w in words):
+                self._released_at += time.time() - t        # (mốc AFTER_RELEASE ở trên ước từ trước khi mồi)
         if any(w not in ("ping", "status") for w in words):
             self._homed_at = None           # (lệnh «home» này được board báo xong thì send() ghi lại)
             self._extra = ()
@@ -384,9 +460,12 @@ class Hands:
         self._pending = (*self._pending, *words)[-64:]      # (ghi TRƯỚC khi gửi: ghi lỗi giữa chừng thì lệnh vẫn có thể đã tới board)
         # Giai đoạn mua: dòng nào cũng làm mất mốc — ra khỏi đó thì lấy mốc mới (remark), không kết luận dựa trên những dòng đã ghi lúc mua.
         base, self._base = self._base if self._free() else None, None      # (ghi lỗi giữa chừng: không biết mấy dòng đã đi → cũng không còn mốc)
-        self._wrote += len(words)                           # chỗ DUY NHẤT ghi ra cổng; đếm như firmware: mỗi dòng không rỗng là một lệnh
+        self._wrote += len(words)                           # ngoài lệnh mồi, chỗ DUY NHẤT ghi ra cổng; đếm như firmware: mỗi dòng không rỗng là một lệnh
+        for w in words:
+            self._held = w == "down" or self._held and w not in ("up", "click", "rclick")
         self.ser.write(data.encode("ascii"))
         self.ser.flush()
+        self._io_at = time.time()
         self._base = base
 
     def send(self, cmd: str, wait: float = 0.5) -> str:

@@ -40,7 +40,11 @@ class Board:
     """Cổng serial + firmware giả. `plan(n, lệnh)` → điều xảy ra với dòng thứ n:
       gone: dòng không tới board (không đếm) · junk: board nhận thêm một dòng rác ngay trước dòng này — đếm thêm, trả «ERR cmd?» ("mute": câu đó mất) · reboot: board khởi động lại ngay trước dòng này, dòng mất (boot: dòng BOOT có về không)
       lost / cut (bỏ mấy chữ đầu) / tail (bỏ mấy chữ cuối) / late (giây) / text (thay hẳn) / log: câu trả lời · hang: board đứng chừng ấy giây.
-    `off` = các quãng (từ, tới) Bluetooth mất. `fate` = số lần mỗi dòng ĐÃ chạy thật, theo thứ tự ghi."""
+    `off` = các quãng (từ, tới) Bluetooth mất. `fate` = số lần mỗi dòng ĐÃ chạy thật, theo thứ tự ghi.
+    Lệnh mồi `ping` (Hands._prime): board đếm và trả «pong» như firmware, nhưng không nằm trong `sent` / `fate` và không chiếm số thứ tự của `plan` → cùng một kịch bản lỗi thì
+    bản có mồi và bản không mồi gặp cùng lỗi trên cùng lệnh. Có trong nhật ký cổng `c.log` (bỏ bằng no_ping()); `pings` = số lần; `pongs(k)` → {lost, late, cut, gone} của `ping` thứ k."""
+    pongs = staticmethod(lambda k: {})
+    pings = 0
 
     def __init__(self, clock, plan=None, off=(), form=None):
         self.c, self.plan, self.off, self.form = clock, plan or (lambda n, w: {}), off, form or (lambda s: s)
@@ -55,6 +59,17 @@ class Board:
         self.c.log.append((round(self.c.t, 6), "gửi", data.decode()))
         for cmd in data.decode().split("\n"):
             if not cmd:
+                continue
+            if cmd == "ping":
+                self.pings += 1
+                how = self.pongs(self.pings) or {}
+                if how.get("gone"):
+                    continue
+                self.cmds += 1
+                self.free = max(self.free, self.c.t)
+                if not how.get("lost"):
+                    self.last = max(self.last, self.free + how.get("late", 0.0))
+                    self.way.append((self.last, ("pong"[how.get("cut", 0):] + "\n").encode()))
                 continue
             w, n = cmd.split(" ")[0], len(self.sent) + 1
             self.sent.append(cmd); self.fate.append(0)
@@ -77,8 +92,6 @@ class Board:
             if w == "status":
                 text = self.form("OK ble=%s fw=4 up=%d heap=150000 tot=320000 min=120000 blk=90000 rst=%s rxerr=%d ovf=%d drop=%d cmds=%d" % (
                     "connected" if self.ble(t) else "disconnected", t - self.t0, self.rst, self.rxerr, self.ovf, sum(a <= t for a, _ in self.off), self.cmds))
-            elif w == "ping":
-                text = "pong"
             elif self.ble(t) and w == "key" and cmd[4:] not in stepexec.KEYS:
                 text = "ERR key?"
             elif self.ble(t):
@@ -101,6 +114,9 @@ class Board:
 
     def count(self, *words): return sum(w.split(" ")[0] in words for w in self.sent)
     def ran(self, *words): return sum(f for w, f in zip(self.sent, self.fate) if w.split(" ")[0] in words)
+
+
+def no_ping(log): return [x for x in log if x[1:] != ("gửi", "ping\n")]
 
 
 class Screen(L.Screen):
@@ -515,13 +531,13 @@ def tap_if_tests():
     ok(got == [(False, True, 1, ["click", *Hands.WAKE], [])] * 6, "giai đoạn MUA, không chứng minh được → bước hỏng ngay sau cú đó, không một lệnh nào thêm (như trước)", got[:2])
 
 
-def load_origin():
-    """(hands, stepexec) của bản ORIGIN từ lịch sử git, hoặc None (bản chép không có lịch sử)."""
+def load_origin(ref=ORIGIN):
+    """(hands, stepexec) của bản `ref` từ lịch sử git, hoặc None (bản chép không có lịch sử)."""
     tmp = tempfile.mkdtemp(prefix="ipf-goc-")
     try:
         mods = []
         for name in ("hands", "stepexec"):
-            p = subprocess.run(["git", "-C", APP, "show", "%s:app/%s.py" % (ORIGIN, name)], capture_output=True)
+            p = subprocess.run(["git", "-C", APP, "show", "%s:app/%s.py" % (ref, name)], capture_output=True)
             if p.returncode:
                 return None
             path = os.path.join(tmp, name + "_goc.py")
@@ -568,7 +584,7 @@ def origin_tests(rounds=1500):
             else:
                 r = (lambda: h.do("home"), lambda: h.move(a, 40), lambda: h.swipe(a, 0), lambda: h.hold(0.3))[kind - 4]()
             out.append(r)
-        return out, [x for x in c.log if not (x[1] == "gửi" and x[2] == "status\n")] if not lose_mark else [w for w in b.sent if w != "status"], b.sent, b.ran("click", "down", "key", "combo"), log
+        return out, [x for x in no_ping(c.log) if not (x[1] == "gửi" and x[2] == "status\n")] if not lose_mark else [w for w in b.sent if w != "status"], b.sent, b.ran("click", "down", "key", "combo"), log
     bad, same_time, lines = [], 0, 0
     for seed in range(rounds):
         for lose in (False, True):
@@ -594,9 +610,9 @@ def origin_tests(rounds=1500):
                             a, z = (box_run(step, eats, mute, how, count=count, mods=m, word=word, text=text, kind=kind) for m in (old, new))
                             n += 1
                             noted += any("giai đoạn mua, không xét bộ đếm" in x for x in z[2].notes)
-                            if a[0] != z[0] or a[3].log != z[3].log or a[2].notes != [x for x in z[2].notes if not x.startswith("không rõ lệnh «")]:
+                            if a[0] != z[0] or a[3].log != no_ping(z[3].log) or a[2].notes != [x for x in z[2].notes if not x.startswith("không rõ lệnh «")]:
                                 bad.append((how, text, eats, mute, kind, count, a[0], z[0], a[1].sent[-9:], z[1].sent[-9:]))
-    ok(not bad and noted > 300, "giai đoạn MUA (%d kịch bản, %d có lần «không rõ» — vẫn được ghi nhật ký): y nguyên bản gốc từng lệnh, từng quãng nghỉ, từng lời" % (n, noted), (noted, bad[:2]))
+    ok(not bad and noted > 300, "giai đoạn MUA (%d kịch bản, %d có lần «không rõ» — vẫn được ghi nhật ký): bỏ dòng `ping` mồi ra thì y nguyên bản gốc từng lệnh, từng quãng nghỉ, từng lời" % (n, noted), (noted, bad[:2]))
 
 
 def fuzz_tests(rounds=6000):
@@ -708,11 +724,11 @@ def switch_tests():
                         h.may_prove = ask
                         if what == "remark":
                             h._base = None
-                        got.append((b.sent, act(h), c.log) if what != "remark" else (act(h) or b.sent, None, c.log))
+                        got.append((b.sent, act(h), no_ping(c.log)) if what != "remark" else (act(h) or b.sent, None, no_ping(c.log)))
                     n += 1
                     if got[0] != got[1] or any("ĐÃ CHẠY" in x for x in log) or what != "remark" and not log and how.get("lost"):
                         bad.append((name, what, wake, how, got[0][:2], got[1][:2], log))
-    ok(not bad, "chưa gắn câu hỏi / đang mua / hỏi lỗi: %d đường gửi lệnh × 3 kiểu WAKE, câu trả lời mất / cụt / muộn (%d ca) → y bản gốc từng lệnh, từng giây" % (len(acts), n), (len(bad), bad[:2]))
+    ok(not bad, "chưa gắn câu hỏi / đang mua / hỏi lỗi: %d đường gửi lệnh × 3 kiểu WAKE, câu trả lời mất / cụt / muộn (%d ca) → ngoài dòng `ping` mồi thì y bản gốc từng lệnh, từng giây" % (len(acts), n), (len(bad), bad[:2]))
 
 
 # ---------------- Cặp giai đoạn mua: cùng kịch bản, cùng lỗi đường truyền, mã gốc ↔ mã mới, mỗi bên một tiến trình ----------------
@@ -726,6 +742,7 @@ def pair_plan(rnd):
                                    {"junk": True}, {"hang": rnd.choice((0.7, 2.0))}, {"log": True, "lost": True}, {"text": "OK ble=conn"},
                                    {"reboot": "sw", "boot": rnd.random() < 0.5})) if x < worst else {}
         return cache[n]
+    plan.hit = lambda: {k for how in cache.values() for k in how}         # các kiểu lỗi đã xảy ra
     return plan
 
 
@@ -831,17 +848,17 @@ def pair_main(first, last):
         except Exception as e:                                          # (máy giả có chốt số lệnh; cổng giả ném lỗi: cả hai bản phải như nhau)
             out, notes, c, b = ["%s: %s" % (e.__class__.__name__, e)], [], *LAST
         unsure = [x for x in notes if x.startswith("không rõ lệnh «")]
-        row = {"seed": seed, "kind": kind, "out": out, "notes": [x for x in notes if x not in unsure], "wire": [x for x in c.log if x[1] == "gửi"], "end": round(c.t, 6),
+        row = {"seed": seed, "kind": kind, "out": out, "notes": [x for x in notes if x not in unsure], "wire": [x for x in no_ping(c.log) if x[1] == "gửi"], "end": round(c.t, 6),
                "ran": b.ran("click", "down", "key", "combo", "type")}
-        say.write(json.dumps({"row": json.loads(json.dumps(row, default=str)), "unsure": len(unsure), "proven": sum("ĐÃ CHẠY" in x for x in unsure)}) + "\n")
+        say.write(json.dumps({"row": json.loads(json.dumps(row, default=str)), "unsure": len(unsure), "pings": b.pings, "mixed": "junk" in b.plan.hit() and bool({"late", "hang"} & b.plan.hit()), "proven": sum("ĐÃ CHẠY" in x for x in unsure)}) + "\n")
     say.flush()
 
 
-def pair_tests(first=0, last=800):
-    print("== 12. Giai đoạn MUA, lỗi đường truyền nhồi ngẫu nhiên: mã mới ↔ bản %s ==" % ORIGIN)
+def pair_tests(first=0, last=800, ref=ORIGIN):
+    print("== 12. Giai đoạn MUA, lỗi đường truyền nhồi ngẫu nhiên: mã mới (bỏ dòng `ping` mồi) ↔ bản %s ==" % ref)
     tmp = tempfile.mkdtemp(prefix="ipf-goc-")
     try:
-        p = subprocess.run(["git", "-C", os.path.dirname(APP), "archive", "--format=tar", ORIGIN, "app"], capture_output=True)
+        p = subprocess.run(["git", "-C", os.path.dirname(APP), "archive", "--format=tar", ref, "app"], capture_output=True)
         if p.returncode:
             print("  (bỏ qua: bản chép này không có lịch sử git)")
             return
@@ -856,12 +873,21 @@ def pair_tests(first=0, last=800):
         rows = [[json.loads(x) for x in o[0].decode("utf-8").splitlines()] for o in outs]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    # Dòng rác (câu ERR của nó bị ghi sổ cho lệnh khác — sổ hụt, có từ trước) + câu trả lời muộn trong CÙNG một kịch bản: lệnh mồi có thể gửi lúc còn một câu muộn đang tới và
+    # chờ nó → các lệnh sau lệch giờ vài chục mili giây. Ở những kịch bản đó so mọi thứ trừ giờ; còn lại so cả giờ.
+    shifted = 0
+    for a, z in zip(*rows):
+        if z["mixed"] and a["row"] != z["row"] and max((abs(x[0] - y[0]) for x, y in zip(a["row"]["wire"], z["row"]["wire"])), default=0) <= 1.0:
+            shifted += 1
+            for r in (a["row"], z["row"]):
+                r["wire"], r["end"] = [x[1:] for x in r["wire"]], None
     bad = [(a["row"]["seed"], a["row"]["kind"], {k: (a["row"][k], z["row"][k]) for k in a["row"] if a["row"][k] != z["row"][k]}) for a, z in zip(*rows) if a["row"] != z["row"]]
+    ok(shifted <= (last - first) / 200, "lệch giờ (không lệch gì khác) chỉ ở %d / %d kịch bản, đều có cả dòng rác lẫn câu trả lời muộn" % (shifted, last - first), shifted)
     for kind, least in (("bước", 100), ("hộp", 30), ("đơn", 30)):
         mine = [z for z in rows[1] if z["row"]["kind"] == kind]
         hit, diff = sum(bool(z["unsure"]) for z in mine), [x for x in bad if x[1] == kind]
-        ok(len(rows[0]) == len(rows[1]) == last - first and not diff and hit >= least * (last - first) / 800 and not any(z["proven"] for z in mine) and sum(len(z["row"]["wire"]) for z in mine) > 2 * len(mine),
-           "%s: %d kịch bản (%d có lần «không rõ»), %d lần ghi ra cổng — 0 khác về chuỗi lệnh, giờ gửi, kết quả, số cú bấm, lời báo" % (kind, len(mine), hit, sum(len(z["row"]["wire"]) for z in mine)),
+        ok(len(rows[0]) == len(rows[1]) == last - first and not diff and hit >= least * (last - first) / 800 and not any(z["proven"] for z in mine) and sum(z["pings"] for z in mine) > len(mine) / 2 and sum(len(z["row"]["wire"]) for z in mine) > 2 * len(mine),
+           "%s: %d kịch bản (%d có lần «không rõ»), %d lần ghi ra cổng + %d `ping` mồi — 0 khác về chuỗi lệnh, giờ gửi, kết quả, số cú bấm, lời báo" % (kind, len(mine), hit, sum(len(z["row"]["wire"]) for z in mine), sum(z["pings"] for z in mine)),
            (len(diff), hit, str(diff[:1])[:1500], [o[1].decode("utf-8", "replace")[-600:] for o in outs]))
     orders = [z["row"]["out"] for z in rows[1] if z["row"]["kind"] == "đơn" and len(z["row"]["out"]) > 5]
     ends = {k: sum(o[0] == k for o in orders) for k in sorted({o[0] for o in orders})}

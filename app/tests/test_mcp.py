@@ -1286,6 +1286,8 @@ def dwell_checks(tmp):
         def in_waiting(self): return len(self.q)
         def write(self, data):
             if self.dead: raise OSError("cổng serial rớt")
+            if data == b"ping\n":                            # lệnh mồi (Hands._prime): không đụng iPhone, không tính vào chuỗi lệnh đang xét
+                self.q += b"pong\n"; return
             self.writes.append(data.decode())
             self.q += b"".join(b"OK " + (b"ble=connected" if x == b"status" else x.split(b" ")[0]) + b"\n" for x in data.split(b"\n") if x)
             if self.on_click and data.split(b"\n")[0] in (b"click", b"down"): self.on_click()
