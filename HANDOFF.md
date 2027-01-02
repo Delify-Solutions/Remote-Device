@@ -32,6 +32,16 @@
 
 ## 3. Việc đã làm gần đây (mới nhất trước)
 
+- **2027-01-02 15:10 — chủ dự án chốt (14:17, nguyên văn): «thêm lệnh mồi đi, xong thì cài luôn».** Đang cho viết ở bản sao tạm `fix30\prime` (đề bài: scratchpad `cmds\BRIEF2.md`); CHƯA gộp, CHƯA cài.
+  - **Thử nguyên mẫu trên board thật trước khi viết** (14:19 → 14:59, app đóng, `lat6.py`): 760 vòng mỗi board, nghỉ 1–5 giây, xen kẽ. KHÔNG mồi: câu trả lời của lệnh thật mất 3/380 (board 02) và 4/380
+    (board 04). CÓ mồi (`ping`, chờ `pong` ≤ 0,25 giây, không thấy thì `ping` lại, tối đa 3, rồi mới gửi lệnh thật): 0/380 và 0/380; `pong` đầu mất 2 và 1 lần, lần nào `ping` thứ hai cũng có `pong`.
+  - **ĐÍNH CHÍNH mục 04:45:** câu «board 02 nhạy hơn board 04 (02 mất từ 0,6 giây, 04 chỉ khi nghỉ > 4 giây)» dựa trên 6 sự kiện so với 0 — KHÔNG đứng vững: ở bài này board 04 mất 4/380 với quãng nghỉ
+    1–5 giây. Hai board mất câu trả lời đầu tiên sau nghỉ với tỉ lệ cùng cỡ (~1–3%). Máy 02 lộ lỗi nhiều hơn trong lịch sử vì chỗ lộ ra (hộp hệ thống không nhận cú bấm, đường «bấm bằng phím»), không
+    phải vì đường USB của nó tệ hơn rõ rệt.
+  - **Lời hứa cũ bị thay thế:** «giai đoạn mua giữ y hệt bản cũ» (mục 02:22) KHÔNG còn đúng từ quyết định 14:17 — lệnh mồi hoạt động cả ở giai đoạn mua: thêm dòng `ping` (không gửi gì lên iPhone) và
+    một độ trễ có trần trước lệnh thao tác; mọi lệnh bấm / phím / gõ, thứ tự và số lần phải giữ nguyên như `badda09` (đây là điều người kiểm độc lập phải chứng minh). Bộ đếm `cmds=` vẫn không dùng ở giai đoạn mua.
+  - **Lệnh mồi không xoá hẳn việc mất câu trả lời:** nó đưa tỉ lệ về mức «gửi dồn» (đo được ~1 / 3.000 lệnh). Mất đúng ở nút mua thì đơn vẫn vào đối soát như cũ.
+  - 15:05 mở lại app, 15:06 bật riêng máy 04. Máy 02 vẫn DỪNG.
 - **2027-01-02 04:45 — ĐÃ KHOANH ĐƯỢC LỖI «board không phản hồi»: câu trả lời ĐẦU TIÊN sau một quãng board nghỉ bị mất trên đường USB về máy tính; lệnh gửi NGAY SAU nó không bao giờ mất.**
   Đo với app đóng (02:29 → 04:40, bốn đợt, giữa các đợt có mở lại app vài phút; không có đơn nào tới), script tạm `lat3.py` / `lat5.py`, lệnh vô hại qua chính `Hands.send(wait=0.5)`, công tắc bộ đếm TẮT (đo thô),
   mỗi vòng: nghỉ → 3 lệnh liền nhau. Lần nào mất câu trả lời bộ đếm `cmds=` của board cũng khớp (board ĐÃ chạy lệnh), và câu trả lời không về muộn (chờ thêm 2,5 giây vẫn không có).
